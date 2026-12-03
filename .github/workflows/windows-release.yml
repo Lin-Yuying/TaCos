@@ -5,6 +5,8 @@ on:
   push:
     tags:
       - "v*"
+      # Publish v3.0.0 with the three manually verified desktop installers.
+      - "!v3.0.0"
 
 permissions:
   contents: write
