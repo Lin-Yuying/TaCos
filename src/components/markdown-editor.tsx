@@ -1953,7 +1953,7 @@ export const MarkdownEditor = forwardRef<
   function onRangeKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     const key = e.key.toLowerCase();
     const target = e.target as HTMLElement;
-    if (e.defaultPrevented) return;
+    if (e.defaultPrevented || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing && key === "a" &&
         !target.closest("textarea,input,[contenteditable]") && (range || target === e.currentTarget || blockIndexAt(target) !== null)) {
       e.preventDefault();
@@ -2031,6 +2031,9 @@ export const MarkdownEditor = forwardRef<
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    // The IME owns the keyboard until the text candidate has been committed.
+    // Some browsers report the final composition key as 229 instead.
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     const area = e.currentTarget;
     openedByPointer.current = false;
     const visible = visibleCommands();
@@ -2880,7 +2883,7 @@ export const MarkdownEditor = forwardRef<
                 startEdit(index, "", e.currentTarget);
               }}
               onKeyDown={(e) => {
-                if (e.key !== "Enter" && e.key !== " ") return;
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || (e.key !== "Enter" && e.key !== " ")) return;
                 e.preventDefault();
                 startEdit(index, "", e.currentTarget);
               }}
@@ -2913,7 +2916,12 @@ export const MarkdownEditor = forwardRef<
               startEdit(index, block, e.currentTarget);
             }}
             onKeyDown={(e) => {
-              if (e.target === e.currentTarget && !(parseBlock(block).kind === "code" && collapsedCode.has(index)) && (e.key === "Enter" || e.key === " ")) startEdit(index, block, e.currentTarget);
+              if (e.target !== e.currentTarget || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 ||
+                  (e.key !== "Enter" && e.key !== " ") ||
+                  (parseBlock(block).kind === "code" && collapsedCode.has(index))) return;
+              // Space opens the block, rather than also scrolling its containing page.
+              e.preventDefault();
+              startEdit(index, block, e.currentTarget);
             }}
             className={`w-full cursor-text rounded-md text-left transition-colors ${alignWithReader ? "flow-root" : "px-2 py-0.5"} ${
               selected(index) ? "md-block-selected" : ""
