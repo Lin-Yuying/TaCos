@@ -82,6 +82,7 @@ Always-on rules for this repo. Put occasional workflows in skills or docs, and d
 | Recurrence | A task that opens again on a schedule. | `issues.recurrence` |
 | Blocker | A report that a task is stuck. | `blockers` |
 | Document | A markdown page. Either private to its author or shared with the workspace. | `pages` |
+| Daily Papers | A member's private dated paper cards, with a seven-day feed and an archive. | `daily_papers` |
 | Harness | An agent CLI a member runs: `codex`, `pi`, `opencode`, `codebuddy`, `dsh`; ACP agents are an opt-in extra. | `src/lib/harness` |
 | Agent | A named or personal teammate a task can be delegated to. The human assignee keeps the task. | `workspace_agents` |
 | Delegation | Handing a task to an agent while keeping human ownership; ends in review. | `issues.delegated_agent_id` |

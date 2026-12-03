@@ -2154,6 +2154,7 @@ const zh: Record<string, string> = {
   "Plan work in cycles": "用周期规划工作",
   "Planning sections": "规划分区",
   "Planning": "规划",
+  "Daily Papers": "每日论文",
   "Progress": "进度",
   "Projects and their milestones by target date, grouped by initiative.": "按目标日期展示项目和里程碑，并按倡议分组。",
   "Quarter": "季度",

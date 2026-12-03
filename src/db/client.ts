@@ -15,6 +15,21 @@ import * as schema from "./schema";
 export { DATA_DIR };
 
 const DDL = `
+CREATE TABLE IF NOT EXISTS daily_papers (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  date TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, doi TEXT,
+  source TEXT NOT NULL, archived_at TEXT,
+  PRIMARY KEY(workspace_id,user_id,date),
+  UNIQUE(workspace_id,user_id,doi)
+);
+CREATE TABLE IF NOT EXISTS daily_paper_events (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  date TEXT NOT NULL, type TEXT NOT NULL, actor TEXT NOT NULL, via TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS attachment_references(attachment_id TEXT NOT NULL,source TEXT NOT NULL,PRIMARY KEY(attachment_id,source));
 CREATE TABLE IF NOT EXISTS attachment_reference_checks(workspace_id TEXT PRIMARY KEY,checked_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS attachment_reclaim_candidates(attachment_id TEXT PRIMARY KEY,unreferenced_since TEXT NOT NULL);

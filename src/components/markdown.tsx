@@ -1,5 +1,6 @@
 "use client";
 import { SafeImage } from "./safe-image";
+import { DailyPaperFigure, DailyPaperFigureContext } from "./daily-paper-figure";
 import { memo } from "react";
 
 import Link from "next/link";
@@ -7,6 +8,7 @@ import { FileText } from "lucide-react";
 import { splitMentions } from "@/lib/mentions";
 import {
   useEffect,
+  useContext,
   useMemo,
   useRef,
   useState,
@@ -564,6 +566,7 @@ export function MarkdownBlock({
   preserveStandaloneBulletShape?: boolean;
 }) {
   const t = useT();
+  const dailyPaperFigure = useContext(DailyPaperFigureContext);
   const inline = (nodes: Inline[], keyPrefix: string) =>
     renderInline(nodes, keyPrefix, pages, issues);
   switch (block.kind) {
@@ -692,13 +695,13 @@ export function MarkdownBlock({
     case "image":
       return (
         <figure className="my-3" style={{ marginLeft: block.depth * 20 }}>
-          <SafeImage
+          {dailyPaperFigure ? <DailyPaperFigure src={block.src} alt={block.alt} /> : <SafeImage
             src={block.src}
             alt={block.alt}
             loading="lazy"
             referrerPolicy="no-referrer"
             className="max-h-[520px] max-w-full rounded-lg border border-border bg-elevated object-contain"
-          />
+          />}
           {/* A pasted screenshot's alt is its file name ("image.png"); that is not a caption. */}
           {block.alt && !/^[^\s/]+\.(png|jpe?g|gif|webp|heic|bmp|svg)$/i.test(block.alt.trim()) && (
             <figcaption className="mt-1 text-small text-faint">{block.alt}</figcaption>

@@ -594,6 +594,11 @@ function SidebarNav({
       </div>}
       {sectionOrder.map((key) => <Fragment key={key}>{sections[key]}</Fragment>)}
 
+      {shows("daily-papers") && <NavItem href={`/${workspaceId}/daily-papers`}
+        active={pathname.startsWith(`/${workspaceId}/daily-papers`)} icon={<FileText size={16} />} testId="nav-daily-papers">
+        {t("Daily Papers")}
+      </NavItem>}
+
       {/* The planning, activity and insights pages keep a labelled group in the design
           canvas, but a sidebar group must not be called "Workspace" (the task group was
           renamed to "Tasks" for the same reason); the group stays unlabelled. */}
@@ -1305,6 +1310,9 @@ function SidebarRail({
         />
         )}
         {sectionOrder.map((key) => <Fragment key={key}>{sections[key]}</Fragment>)}
+        {!hidden.includes("daily-papers") && <RailLink href={`/${workspaceId}/daily-papers`}
+          active={pathname.startsWith(`/${workspaceId}/daily-papers`)} label={t("Daily Papers")}
+          icon={<FileText size={16} />} labeled={labeled} />}
         {hasUtilities && (
           <div data-sidebar-divider="utilities" aria-hidden className="my-1.5 h-px w-6 shrink-0 bg-border" />
         )}
@@ -1382,6 +1390,7 @@ const HIDDEN_KEY = "tacos.sidebar.hidden";
 // Pre-rail key: it listed the extras that were ON. Kept only to carry old choices over.
 const LEGACY_OPTIONAL_KEY = "tacos.sidebar.optional";
 const SIDEBAR_SECTIONS = [
+  { key: "daily-papers", label: "Daily Papers" },
   { key: "inbox", label: "Inbox" },
   { key: "mine", label: "My Tasks" },
   { key: "agent", label: "Agent" },

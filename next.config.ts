@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // Never trace accounts or previous installers into the next server bundle.
   outputFileTracingExcludes: {
-    "*": ["./data/**", "./dist/**", "./release/**", "./release-standalone/**"],
+    "*": ["./data/**", "./dist/**", "./release/**", "./release-standalone/**", "./output/**"],
   },
   cacheComponents: true,
   partialPrefetching: true,

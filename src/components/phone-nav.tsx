@@ -39,6 +39,7 @@ export function PhoneNav({ workspaceId, workspaceName, switcher, projects, accou
     { key: "all-projects", href: `${base}/projects`, label: t("All projects") },
     ...projects.map((project) => ({ key: project.id, href: `${base}/projects/${project.id}`, label: project.name })),
     { key: "docs", href: `${base}/docs`, label: t("Documents") },
+    { key: "daily-papers", href: `${base}/daily-papers`, label: t("Daily Papers") },
     { key: "planning", href: `${base}/planning`, label: t("Planning") },
     { key: "activity", href: `${base}/activity`, label: t("Activity") },
     { key: "insights", href: `${base}/insights`, label: t("Insights") },

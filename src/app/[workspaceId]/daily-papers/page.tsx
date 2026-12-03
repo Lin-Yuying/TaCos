@@ -1,0 +1,110 @@
+import { Suspense } from "react";
+import Link from "next/link";
+import { Archive, ArchiveRestore, ArrowLeft } from "lucide-react";
+import { connection } from "next/server";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { requireWorkspace } from "@/lib/auth";
+import { getPage, listPageMetadata } from "@/lib/pages";
+import { DAILY_PAPERS_TITLE, paperArticleUrl, paperDocumentId, parseDailyPapers, parsePaperPaste, splitPaperLanguages } from "@/lib/daily-papers";
+import { addDailyPaper, dailyPaperLinkRef, listDailyPapers, paperDay, setDailyPaperArchive } from "@/lib/daily-paper-store";
+import { DailyPaperCard } from "@/components/daily-paper-card";
+import { DailyPaperPaste, type DailyPaperPasteState } from "@/components/daily-paper-paste";
+import { READING_PAGE_STYLE } from "@/lib/page-chrome";
+
+type Props = { params: Promise<{ workspaceId: string }>; searchParams: Promise<{ archive?: string; paper?: string }> };
+const BUTTON = "inline-flex min-h-8 items-center justify-center gap-2 rounded-md px-3 py-1 text-small font-medium text-muted hover:bg-elevated hover:text-text focus-visible:outline-2";
+
+async function Papers({ params, searchParams }: Props) {
+  await connection();
+  const { workspaceId } = await params;
+  const { user } = await requireWorkspace(workspaceId);
+  const query = await searchParams;
+  const href = `/${workspaceId}/daily-papers`;
+  const scope = { workspaceId, userId: user.id };
+  const cutoff = paperDay(-6);
+  const papers = listDailyPapers(scope);
+  const archived = (paper: typeof papers[number]) => !!paper.archivedAt || paper.date < cutoff;
+  const linked = typeof query.paper === "string" && /^[\w-]{43}$/.test(query.paper)
+    ? papers.find(paper => dailyPaperLinkRef(scope, paper.date) === query.paper) : undefined;
+  const archive = linked ? archived(linked) : query.archive === "1";
+  const visible = papers.filter(paper => archived(paper) === archive);
+  const original = (await listPageMetadata(workspaceId, user.id)).find(page => !page.shared && page.createdBy === user.id && !page.parentId && !page.projectId && page.title === DAILY_PAPERS_TITLE);
+
+  async function paste(_previous: DailyPaperPasteState, form: FormData): Promise<DailyPaperPasteState> {
+    "use server";
+    const { user: viewer } = await requireWorkspace(workspaceId);
+    const value = form.get("paste");
+    if (typeof value !== "string" || !value.trim() || value.length > 61000) return { error: "Paste one paper or document link." };
+    try {
+      let text = value.trim();
+      let title: string | undefined;
+      if (/^(?:https?:\/\/|\/)\S+$/i.test(text)) {
+        const id = paperDocumentId(text, workspaceId);
+        if (!id) return { error: "Use a TaCos document link from this workspace, or paste the notes as Markdown." };
+        const document = await getPage(workspaceId, id, viewer.id);
+        if (!document) return { error: "That document is unavailable to your account." };
+        text = document.doc; title = document.title;
+      }
+      const parsed = parsePaperPaste(text, paperDay(), title);
+      if (parsed.error || !parsed.paper) return { error: parsed.error };
+      if (!addDailyPaper({ workspaceId, userId: viewer.id }, parsed.paper).created) return { error: "This date or DOI is already saved. The existing paper was not changed." };
+    } catch { return { error: "Could not save the paper. Your text is still here." }; }
+    revalidatePath(href);
+    redirect(href);
+  }
+
+  async function toggle(date: string, next: boolean) {
+    "use server";
+    const { user: viewer } = await requireWorkspace(workspaceId);
+    setDailyPaperArchive({ workspaceId, userId: viewer.id }, date, next);
+    revalidatePath(href);
+    redirect(href + (next ? "" : "?archive=1"));
+  }
+
+  async function copyOriginal() {
+    "use server";
+    const { user: viewer } = await requireWorkspace(workspaceId);
+    const original = (await listPageMetadata(workspaceId, viewer.id)).find(page => !page.shared && page.createdBy === viewer.id && !page.parentId && !page.projectId && page.title === DAILY_PAPERS_TITLE);
+    const document = original && await getPage(workspaceId, original.id, viewer.id);
+    if (document && !document.shared && document.createdBy === viewer.id) {
+      for (const entry of parseDailyPapers(document.doc).entries) {
+        if (entry.body.trim() && entry.date <= paperDay() && entry.body.length <= 60000 && entry.title.length <= 600) {
+          addDailyPaper({ workspaceId, userId: viewer.id }, { ...entry, source: "manual" });
+        }
+      }
+    }
+    revalidatePath(href);
+    redirect(href);
+  }
+
+  return <main data-testid="daily-papers-scroll" className="min-h-0 flex-1 overflow-y-auto" style={{ scrollbarGutter: "stable" }}>
+    <div className="space-y-3 px-6 pb-8 pt-5" style={READING_PAGE_STYLE}>
+      <header className="relative flex items-center justify-between gap-2">
+        <h1 className="text-title font-semibold">{archive ? "Daily Papers Archive" : "Daily Papers"}</h1>
+        <div className="flex items-center gap-1">
+          {!archive && <DailyPaperPaste key={papers.length} action={paste} buttonClass={BUTTON} />}
+          <Link href={archive ? href : href + "?archive=1"} className={BUTTON} aria-label={archive ? "Back to recent papers" : "Open archive"} title={archive ? "Back to recent papers" : "Archive"}>
+            {archive ? <ArrowLeft size={16} /> : <Archive size={16} />}
+            {!archive && <span className="tabular-nums">{papers.filter(archived).length || null}</span>}
+          </Link>
+        </div>
+      </header>
+      {!archive && original && papers.length === 0 && <form action={copyOriginal}><button className={BUTTON} type="submit">Copy dated entries from the original document</button></form>}
+      {query.paper && !linked && <p role="status" className="text-small text-muted">This paper is unavailable to your account.</p>}
+      {visible.length === 0 && <p className="text-small text-muted">{archive ? "The archive is empty." : "No papers in the last seven days."}</p>}
+      {visible.map(paper => {
+        const { primary, chinese } = splitPaperLanguages(paper.body);
+        const isLinked = linked?.date === paper.date;
+        return <DailyPaperCard key={paper.date + (isLinked ? ":linked" : "")} entry={{ date: paper.date, title: paper.title, ...primary }} chinese={chinese}
+          paperHref={href + "?paper=" + dailyPaperLinkRef(scope, paper.date)} linked={isLinked} articleUrl={paperArticleUrl(paper.doi, paper.body)} preprint={paper.source === "preprint"}
+          actions={paper.date >= cutoff && <form action={toggle.bind(null, paper.date, !archive)}><button type="submit" title={archive ? "Restore" : "Archive"} aria-label={archive ? "Restore" : "Archive"}
+            className="flex size-8 items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-text">{archive ? <ArchiveRestore size={16} /> : <Archive size={16} />}</button></form>} />;
+      })}
+    </div>
+  </main>;
+}
+
+export default function Page(props: Props) {
+  return <Suspense fallback={null}><Papers {...props} /></Suspense>;
+}
