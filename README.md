@@ -554,10 +554,10 @@ Every mutation records an event with an actor (`you`, `api:<key-name>`, or `mcp`
 - Ta stands for “獭” (otter) 🦦 in Chinese, the cutest animals in the world,
 - Co, abbreviation of “collaboration”.
 
-And that's why TaCos' icon features a little otter gazing up at the starry sky.
+And that's why TaCos' icon features a little otter gazing up at the starry sky. Enjoy!
 
 
 ## License
 
-[MIT](LICENSE) © 2026 Zhenglin Chen, Yongqi Liu, Jiahao Xu, Xinyue Zhang and Yuying Lin. 
+[MIT](LICENSE) © 2026 Macaque Bioinfo by Zhenglin Chen, Yongqi Liu, Jiahao Xu, Xinyue Zhang and Yuying Lin. 
 
