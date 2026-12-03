@@ -14,7 +14,12 @@ Reuse the four original source files retained in the installer. Reconstruct miss
 - [PASS] Apply the preserved IME and keyboard scrolling patch.
 - [PASS] Verify privacy, duplicate handling, parsing, archive links, REST scopes and production build on synthetic data.
 - [PASS] Upload the three installers and verify GitHub SHA-256 digests against the local files.
-- [READY] Push the recovery branch and publish the English release.
+- [PASS] Push the recovered source and v3.0.0 tag to GitHub.
+- [PASS] Approve the English release text and verify the four uploaded assets.
+
+## Validation
+
+Production build, TypeScript, 13 Markdown round-trip samples, type scale, Daily Papers SQLite/API checks, production HTTP checks and a fresh privacy review passed. Targeted ESLint reported no errors and two existing-style image warnings. Native Windows/Linux desktop installation and the full harness suite were not run.
 
 ## Limits
 
