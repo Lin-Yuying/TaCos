@@ -229,6 +229,11 @@
     <style>
       details { margin-top: 12px; }
       summary { font-size: 12.5px; color: var(--faint); cursor: pointer; }
+      [hidden] { display: none !important; }
+      .connection-modes { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 16px 0; }
+      .connection-modes button { width: 100%; margin: 0; background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+      .connection-modes button:hover:not(:disabled), .connection-modes button[aria-pressed="true"] { background: var(--elevated); border-color: var(--border-strong); }
+      .connection-modes button:focus-visible { outline: 2px solid var(--border-strong); outline-offset: 2px; }
       #ssh-form { margin-top: 8px; }
       #ssh-form input { width: 100%; box-sizing: border-box; margin-bottom: 10px; }
       #ssh-form button { margin-right: 8px; margin-top: 4px; }
@@ -258,8 +263,14 @@
         <div class="logo"><img src="assets/otter-line.png" alt="" /></div>
         <span>TaCos</span>
       </div>
-      <h1>Connect to your server</h1>
-      <form id="form" novalidate>
+      <h1>How do you want to use TaCos?</h1>
+      <div class="connection-modes" role="group" aria-label="Connection options">
+        <button id="local-choice" type="button" hidden>Use locally</button>
+        <button id="join-choice" type="button" aria-controls="form" aria-pressed="false">Join a server</button>
+        <button id="ssh-choice" type="button" aria-controls="ssh-form" aria-pressed="false">Connect via SSH</button>
+      </div>
+      <div class="error" id="local-error" role="alert"></div>
+      <form id="form" novalidate hidden>
         <label for="server">Server address</label>
         <div class="field">
           <input
@@ -284,12 +295,10 @@
         <div class="error" id="error" role="alert"></div>
         <button id="submit" type="submit">Connect</button>
       </form>
-      <details>
-      <summary>Connect to a team server over SSH</summary>
-      <form id="ssh-form" novalidate>
+      <form id="ssh-form" novalidate hidden>
         <label for="ssh-target">SSH address</label>
         <input id="ssh-target" type="text" spellcheck="false" autocomplete="off" placeholder="tacos@203.0.113.7" />
-        <label for="ssh-port">Port on the server</label>
+        <label for="ssh-port">TaCos port on the server (not the SSH port)</label>
         <input id="ssh-port" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" value="3200" />
         <div id="ssh-recent" hidden>
           <div class="ssh-history-heading">
@@ -303,13 +312,7 @@
         <button id="ssh-key" type="button">Show my SSH key for the admin</button>
         <textarea id="ssh-key-text" rows="3" readonly hidden></textarea>
       </form>
-      </details>
-      <div class="hint">
-        <b>Running TaCos on this computer?</b> Start it with <code>npm start</code>, then use
-        <code>http://localhost:3000</code>.<br />
-        <b>Joining a teammate?</b> Use the LAN address they shared, e.g.
-        <code>http://192.168.1.20:3000</code>.
-      </div>
+      <div class="hint">Joining a team? Use the server address or SSH details provided by your admin.</div>
     </div>
     <script src="./setup.js"></script>
   </body>

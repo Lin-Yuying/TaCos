@@ -4,8 +4,9 @@ import { useDraft } from "@/lib/ui/draft-store";
 import { useCallback,useEffect, useMemo,useRef, useState } from "react";
 import { VirtualStack,type VirtualStackHandle } from "./ui/virtual-stack";
 import { loadPageCommentBodiesAction } from "@/app/pages-actions";
+import { InlineCommentCard, InlineCommentLine } from "@/components/ui/inline-comment-card";
 import { SidePanel } from "@/components/ui/side-panel";
-import { editPageCommentAction, restorePageCommentAction } from "@/app/pages-actions";
+import { editPageCommentAction, removePageCommentAction, restorePageCommentAction } from "@/app/pages-actions";
 import { Check, MessageSquare, RotateCcw, Trash2, X, RefreshCw } from "lucide-react";
 import { Markdown } from "@/components/markdown";
 import { AssigneeAvatar } from "@/components/issue-table";
@@ -41,7 +42,11 @@ export function DocCommentsPanel({
   onClose,
   page,
   onShare,
+  inline = false,
+  onSent,
 }: {
+  inline?: boolean;
+  onSent?: () => void;
   workspaceId:string;
   onChanged:(comments:PageComment[],bodyOnly?:boolean)=>void;
   onReload:()=>void;
@@ -66,12 +71,16 @@ export function DocCommentsPanel({
   onRemove: (id: string) => void;
   onSelect: (id: string) => void;
   onClearDraft: () => void;
-  onClose: () => void;
+  onClose: (reason?: "outside") => void;
 }) {
   const t = useT();
   const locale = useLocale();
-  const [draft,setDraft]=useDraft<{body:string;parentId:string|null}>("document-comment-v2",`${pageId}.${draftAnchor?.quote??"document"}`,{body:"",parentId:null});
+  const draftKey = inline
+    ? `${pageId}.${draftAnchor ? JSON.stringify([draftAnchor.prefix, draftAnchor.quote, draftAnchor.suffix]) : active ?? "thread"}`
+    : `${pageId}.${draftAnchor?.quote ?? "document"}`;
+  const [draft,setDraft]=useDraft<{body:string;parentId:string|null}>(inline ? "inline-document-comment" : "document-comment-v2",draftKey,{body:"",parentId:null});
   const body=draft.body,replyTo=draft.parentId;
+  const [inlineReply, setInlineReply] = useState(false);
   const setBody=(body:string)=>setDraft(old=>({...old,body}));
   const setReplyTo=(parentId:string|null)=>setDraft(old=>({...old,parentId}));
   const [editDraft,setEditDraft]=useDraft<{id:string|null;body:string}>("document-comment-edit-v2",pageId,{id:null,body:""});
@@ -82,7 +91,7 @@ export function DocCommentsPanel({
   const list=useRef<HTMLDivElement>(null),virtual=useRef<VirtualStackHandle>(null),loadingIds=useRef(new Set<string>());
   const loadBodies=useCallback((rows:PageComment[])=>{const ids=rows.filter(row=>!row.bodyLoaded&&!loadingIds.current.has(row.id)).map(row=>row.id).slice(0,100);if(!ids.length)return;for(const id of ids)loadingIds.current.add(id);void loadPageCommentBodiesAction(workspaceId,pageId,ids).then(result=>{if(result.ok)onChanged(result.data,true);else setActionError(result.error);}).catch(()=>setActionError("Could not load comments. Retry.")).finally(()=>{for(const id of ids)loadingIds.current.delete(id);});},[workspaceId,pageId,onChanged]);
 
-  async function change(work:()=>Promise<{ok:boolean;data?:PageComment[];error?:string}>){if(pending)return;setPending(true);try{const result=await work();if(!result.ok){setActionError(result.error??"Could not save. Retry.");return;}if(result.data)onChanged(result.data);setEditId(null);setActionError(null);}catch{setActionError("Could not save. Retry.");}finally{setPending(false);}}
+  async function change(work:()=>Promise<{ok:boolean;data?:PageComment[];error?:string}>){if(pending)return false;setPending(true);try{const result=await work();if(!result.ok){setActionError(result.error??"Could not save. Retry.");return false;}if(result.data)onChanged(result.data);setEditId(null);setActionError(null);return true;}catch{setActionError("Could not save. Retry.");return false;}finally{setPending(false);}}
   const [showResolved, setShowResolved] = useState(false);
   const resolvedVisible=showResolved||comments.some(comment=>comment.id===active&&comment.resolvedAt);
   const open = useMemo(()=>comments.filter(comment=>!comment.resolvedAt),[comments]);
@@ -92,7 +101,7 @@ export function DocCommentsPanel({
 
 
   async function submit() {
-    if (await onAdd(body,replyTo??undefined)) {setBody("");setReplyTo(null);}
+    if (await onAdd(body, replyTo ?? (inline && !draftAnchor ? active ?? undefined : undefined))) {setBody("");setReplyTo(null);setInlineReply(false);onSent?.();}
   }
 
   function row(comment: PageComment) {
@@ -157,8 +166,32 @@ export function DocCommentsPanel({
     );
   }
 
-  return (
-    <SidePanel name="document-discussion" compact={compact}><aside
+  if (inline) {
+    const composing = canComment && (Boolean(draftAnchor) || inlineReply || Boolean(body));
+    return <div data-doc-comments="inline">
+      <InlineCommentCard error={actionError ?? loadError} onClose={onClose}
+        onReply={!draftAnchor && canComment && active ? () => setInlineReply(true) : undefined}
+        composer={composing ? <fieldset disabled={busy}>
+          <MentionBox value={body} members={members} busy={busy} onChange={setBody}
+            onSubmit={() => void submit()} focusOn={composing} page={page} isOwner={isOwner} onShare={onShare}
+            placeholder={draftAnchor ? undefined : t("Reply…")} />
+        </fieldset> : undefined}>
+        {visible.length ? <InlineThreadRows rows={visible} onLoad={loadBodies} render={(comment) => (
+          <InlineCommentLine key={comment.id} author={comment.author?.displayName}
+            createdAt={comment.createdAt} body={comment.body}
+            onDelete={!comment.deletedAt && (isOwner || comment.author?.id === userId)
+              ? () => change(() => removePageCommentAction(workspaceId, pageId, comment.id)) : undefined}
+            onEdit={canComment && comment.author?.id === userId && !comment.deletedAt && comment.bodyLoaded
+              ? (body) => change(() => editPageCommentAction(workspaceId, pageId, comment.id, body)) : undefined}>
+            {comment.deletedAt ? t("Deleted comment") : comment.bodyLoaded ? <Markdown source={comment.body} /> : t("Loading…")}
+          </InlineCommentLine>
+        )} /> : undefined}
+      </InlineCommentCard>
+    </div>;
+  }
+
+  const content = (
+    <aside
       data-doc-comments
       className={`flex min-h-0 flex-col border-l border-border bg-bg ${
         compact ? "w-full border-l-0" : "w-full shrink-0"
@@ -180,7 +213,7 @@ export function DocCommentsPanel({
         </button>
         <button
           type="button"
-          onClick={onClose}
+          onClick={() => onClose()}
           aria-label={t("Close comments")}
           title={t("Close comments")}
           className="rounded p-1 text-muted hover:bg-elevated hover:text-text"
@@ -223,6 +256,16 @@ export function DocCommentsPanel({
           placeholder={draftAnchor||replyTo?undefined:t("Comment on the whole document. Type @ to mention a member")}
         /></fieldset>
       </div>}
-    </aside></SidePanel>
+    </aside>
   );
+  return <SidePanel name="document-discussion" compact={compact}>{content}</SidePanel>;
+}
+
+function InlineThreadRows({ rows, onLoad, render }: {
+  rows: PageComment[];
+  onLoad: (rows: PageComment[]) => void;
+  render: (row: PageComment) => React.ReactNode;
+}) {
+  useEffect(() => { onLoad(rows); }, [onLoad, rows]);
+  return rows.map(render);
 }

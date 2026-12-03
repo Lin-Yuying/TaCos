@@ -4,14 +4,12 @@ import { DebouncedInput } from "./ui/debounced-input";
 import { Menu, MenuItem } from "@/components/menu";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Filter, Plus, Search, X } from "lucide-react";
-import { useUI } from "@/components/ui-context";
-import { LayoutToggle } from "@/components/issue-layout";
+import { ChevronDown, Search, X } from "lucide-react";
+import { LayoutToggle, useTaskResultCount } from "@/components/issue-layout";
 import { STATUS_META } from "@/lib/constants";
 import type { Status } from "@/lib/constants";
 import { useT } from "@/components/i18n-context";
-import { SAVE_VIEW_EVENT } from "@/components/task-views";
-import { BTN_PRIMARY, CHIP, KBD, PAGE_INSET, SEARCH_FIELD, vtab } from "@/lib/page-chrome";
+import { KBD, SEARCH_FIELD } from "@/lib/page-chrome";
 
 type View = "all" | "active" | "open" | "agent" | "delegated" | Status;
 
@@ -31,61 +29,45 @@ for (const status of ["in_progress", "todo", "done", "canceled"] as const) {
 const QUICK_VIEWS: {
   key: "all" | "active" | "unassigned" | "agent" | "delegated";
   label: string;
+  group?: "agent";
   overrides: Record<string, string | undefined>;
 }[] = [
   { key: "all", label: "All Tasks", overrides: { view: undefined, assignee: undefined } },
   { key: "active", label: "Active", overrides: { view: "active", assignee: undefined } },
   { key: "unassigned", label: "Unassigned", overrides: { view: undefined, assignee: "none" } },
-  { key: "agent", label: "Agent tasks", overrides: { view: "agent", assignee: undefined } },
-  { key: "delegated", label: "Delegated tasks", overrides: { view: "delegated", assignee: undefined } },
+  { key: "agent", label: "Agent tasks", group: "agent", overrides: { view: "agent", assignee: undefined } },
+  { key: "delegated", label: "Delegated tasks", group: "agent", overrides: { view: "delegated", assignee: undefined } },
 ];
 
-export function ListHeader({
+function buildUrl(over: Record<string, string | undefined>) {
+    // Update only the requested filters. The saved view and any open task
+    // panel are independent state in the same URL.
+    const url = new URL(window.location.href);
+    for (const [key, val] of Object.entries(over)) {
+      if (val) url.searchParams.set(key, val);
+      else url.searchParams.delete(key);
+    }
+    return `${url.pathname}${url.search}${url.hash}`;
+}
+
+export function TaskListHeading({
   view,
-  q,
   label,
   count,
-  projectParam,
   projectName,
   assigneeParam,
   assigneeName,
 }: {
   view: View | string;
-  q: string;
   label: string;
   count: number;
-  projectParam?: string;
   projectName?: string;
   assigneeParam?: string;
   assigneeName?: string;
 }) {
   const t = useT();
   const router = useRouter();
-  const { phoneTaskToolsOpen: toolsOpen, setPhoneTaskToolsOpen, setComposerOpen } = useUI();
-  const [value, setValue] = useState(q);
-
-  const [seenQ, setSeenQ] = useState(q);
-  if (q !== seenQ) {
-    setSeenQ(q);
-    setValue(q);
-  }
-
-  const buildUrl = (over: Record<string, string | undefined>) => {
-    const sp = new URLSearchParams();
-    const merged = {
-      view: view === "all" ? undefined : view,
-      q: q || undefined,
-      label: label || undefined,
-      project: projectParam || undefined,
-      assignee: assigneeParam || undefined,
-      ...over,
-    };
-    for (const [key, val] of Object.entries(merged)) {
-      if (val) sp.set(key, val);
-    }
-    return `?${sp.toString()}`;
-  };
-
+  const matchingCount = useTaskResultCount(count);
   // Filtering by a person is what the header is actually about, so it replaces the
   // generic "All Issues" title instead of adding a second chip next to it.
   const heading =
@@ -99,76 +81,43 @@ export function ListHeader({
             : t("All Tasks")
       : t(TITLES[view] ?? "Tasks");
   const quickViewActive: Record<(typeof QUICK_VIEWS)[number]["key"], boolean> = {
-    all: !["active", "agent", "delegated"].includes(view) && !assigneeParam,
+    all: view === "all" && !assigneeParam,
     active: view === "active",
     unassigned: view === "all" && assigneeParam === "none",
     agent: view === "agent",
     delegated: view === "delegated",
   };
 
+  const renderScope = (item: (typeof QUICK_VIEWS)[number], close: () => void) => (
+    <MenuItem key={item.key} active={quickViewActive[item.key]} onSelect={() => {
+      close();
+      router.replace(buildUrl({ delegated: undefined, ...item.overrides }), { scroll: false });
+    }}>{t(item.label)}</MenuItem>
+  );
+
   return (
-    <header className={`flex min-h-[52px] shrink-0 items-center gap-2 overflow-hidden border-b border-border ${PAGE_INSET} max-[600px]:min-h-11 max-[600px]:flex-wrap max-[600px]:py-2 max-[600px]:pl-3 max-[600px]:pr-3`}>
-      {/* Shrinks last: the person's name and the count stay readable while the search
-          field gives up width as the detail panel eats into the list. */}
-      <h1 className="min-w-[72px] shrink-[0.25] truncate text-lead font-semibold max-[600px]:flex-1">{heading}</h1>
-      <button
-        type="button"
-        onClick={() => setPhoneTaskToolsOpen(!toolsOpen)}
-        aria-label={t("Filter")}
-        aria-expanded={toolsOpen}
-        title={t("Filter")}
-        className={`hidden size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-elevated hover:text-text max-[600px]:flex ${toolsOpen ? "bg-elevated text-text" : "text-muted"}`}
-      >
-        <Filter size={15} />
-      </button>
-      {toolsOpen && <span aria-hidden="true" className="order-1 hidden basis-full max-[600px]:block" />}
-      <span className="shrink-0 text-small text-faint max-[600px]:hidden">
-        {count}
-      </span>
-      <div
-        data-task-quick-views
-        className="ml-1.5 hidden shrink-0 items-center gap-0.5 @min-[860px]:flex"
-      >
-        {QUICK_VIEWS.map((item) => {
-          const on = quickViewActive[item.key];
-          return (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => router.replace(buildUrl(item.overrides), { scroll: false })}
-              aria-pressed={on}
-              className={vtab(on)}
-            >
-              {t(item.label)}
-            </button>
-          );
-        })}
-        <button type="button" aria-label={t("Save view")} title={t("Save view")} onClick={() => window.dispatchEvent(new Event(SAVE_VIEW_EVENT))} className="flex size-[26px] items-center justify-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-text"><Plus size={14} /></button>
-      </div>
-      <div className={`shrink-0 @min-[860px]:hidden ${toolsOpen ? "max-[600px]:order-2" : "max-[600px]:hidden"}`}>
+    <div className="mr-1.5 flex min-w-0 max-w-full items-center gap-2">
+      <h1 data-task-quick-views className="min-w-0 max-w-[220px] text-lead font-semibold">
         <Menu
-          width={200}
-          trigger={<span className="text-small">{t("Views")}</span>}
-          triggerClassName={CHIP}
+          width={204}
+          ariaLabel={`${t("Task scope")}: ${heading}`}
+          className="block min-w-0"
+          triggerClassName="flex min-h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md text-left text-lead font-semibold text-text hover:bg-elevated focus-visible:outline-2 focus-visible:outline-accent"
+          trigger={<><span className="min-w-0 truncate" title={t("Task scope")}>{heading}</span><ChevronDown size={14} aria-hidden className="shrink-0 text-faint" /></>}
         >
           {(close) => (
             <>
-              {QUICK_VIEWS.map((item) => (
-                <MenuItem
-                  key={item.key}
-                  active={quickViewActive[item.key]}
-                  onSelect={() => {
-                    close();
-                    router.replace(buildUrl(item.overrides), { scroll: false });
-                  }}
-                >
-                  {t(item.label)}
-                </MenuItem>
-              ))}
+              {QUICK_VIEWS.filter((item) => !item.group).map((item) => renderScope(item, close))}
+              <div role="separator" className="my-1 border-t border-border" />
+              <div role="group" aria-label={t("Agent")}>
+                <div aria-hidden className="px-2 py-1 text-caption text-faint">{t("Agent")}</div>
+                {QUICK_VIEWS.filter((item) => item.group === "agent").map((item) => renderScope(item, close))}
+              </div>
             </>
           )}
         </Menu>
-      </div>
+      </h1>
+      <span data-task-result-count className="shrink-0 text-small text-faint">{matchingCount}</span>
       {projectName && (
         <span className="hidden max-w-[140px] shrink-0 truncate rounded-[5px] bg-elevated px-1.5 py-0.5 text-caption text-muted @min-[420px]:inline">
           {projectName}
@@ -183,8 +132,22 @@ export function ListHeader({
           {t("label: {label}", { label })} <X size={11} className="shrink-0" />
         </button>
       )}
-      <div className={`ml-auto flex min-w-0 shrink items-center gap-2 ${toolsOpen ? "max-[600px]:order-2" : "max-[600px]:hidden"}`}>
-        <div data-task-search className={`${SEARCH_FIELD} w-[190px] min-w-[56px] shrink ${value || toolsOpen ? "" : "max-[600px]:hidden"}`}>
+    </div>
+  );
+}
+
+export function TaskListTools({ q }: { q: string }) {
+  const t = useT();
+  const router = useRouter();
+  const [value, setValue] = useState(q);
+  const [seenQ, setSeenQ] = useState(q);
+  if (q !== seenQ) {
+    setSeenQ(q);
+    setValue(q);
+  }
+  return (
+    <div className="flex min-w-0 max-w-full items-center gap-2">
+      <div data-task-search className={`${SEARCH_FIELD} w-[clamp(118px,23cqw,190px)]`}>
           <Search size={14} className="shrink-0" />
           <DebouncedInput
             value={value}
@@ -207,10 +170,6 @@ export function ListHeader({
           {!value && <kbd className={KBD}>/</kbd>}
         </div>
         <LayoutToggle />
-        <button type="button" onClick={() => setComposerOpen(true)} className={`${BTN_PRIMARY} max-[600px]:hidden`}>
-          <Plus size={14} /> {t("New task")}
-        </button>
-      </div>
-    </header>
+    </div>
   );
 }

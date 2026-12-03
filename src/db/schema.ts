@@ -46,10 +46,11 @@ export const sessions = sqliteTable(
 export const deviceAccounts = sqliteTable(
   "device_accounts",
   {
-    // random id kept in an httpOnly cookie; proves this browser signed into the account before
+    // Browser id kept in an HttpOnly cookie. Only credential login/registration sets verifiedAt.
     deviceId: text("device_id").notNull(),
     userId: text("user_id").notNull(),
     createdAt: text("created_at").notNull(),
+    verifiedAt: text("verified_at"),
   },
   (t) => [primaryKey({ columns: [t.deviceId, t.userId] })]
 );
@@ -668,7 +669,9 @@ export const notifications = sqliteTable(
     state: text("state").notNull().default("unread"),
     // Snoozed rows are hidden until this time; the unread badge ignores them.
     snoozedUntil: text("snoozed_until"),
-    // Soft delete: clearing the inbox keeps an undo window instead of dropping rows.
+    // Opaque bulk archive receipt with the pre-archive read state.
+    archiveReceipt: text("archive_receipt"),
+    // Soft delete is separate from archive. Archived notices remain searchable.
     deletedAt: text("deleted_at"),
     readAt: text("read_at"),
     createdAt: text("created_at").notNull(),

@@ -1,28 +1,16 @@
 "use client";
 
-import { CHIP } from "@/lib/page-chrome";
-import { SlidersHorizontal } from "lucide-react";
-import { Menu } from "@/components/menu";
 import { useT } from "@/components/i18n-context";
 import {
   VIEW_GROUPINGS,
-  VIEW_LAYOUTS,
   VIEW_ORDERINGS,
   VIEW_PROPERTIES,
   type TaskViewDisplay,
   type ViewGrouping,
-  type ViewLayout,
   type ViewOrdering,
   type ViewProperty,
 } from "@/lib/task-view";
 import type { TaskViewSummary } from "@/lib/task-views";
-
-const LAYOUT_LABEL: Record<ViewLayout, string> = {
-  list: "List",
-  board: "Board",
-  table: "Table",
-  calendar: "Calendar",
-};
 
 const GROUPING_LABEL: Record<ViewGrouping, string> = {
   status: "Status",
@@ -54,16 +42,13 @@ const PROPERTY_LABEL: Record<ViewProperty, string> = {
 };
 
 /**
- * Display options for the current list: layout, grouping, ordering, sub-issues,
+ * Display options for the current list: grouping, ordering, sub-issues,
  * empty groups and visible properties. Opened by the toolbar button or Shift V.
  */
-export function DisplayMenu({
-  open,
-  onOpenChange,
+export function DisplayOptions({
   display,
+  hideProject = false,
   onChange,
-  layout,
-  onLayoutChange,
   activeView,
   onSaveForEveryone,
   onSavePersonal,
@@ -71,12 +56,9 @@ export function DisplayMenu({
   saving,
   error,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   display: TaskViewDisplay;
+  hideProject?: boolean;
   onChange: (next: TaskViewDisplay) => void;
-  layout: ViewLayout;
-  onLayoutChange: (next: ViewLayout) => void;
   activeView: TaskViewSummary | null;
   onSaveForEveryone: () => Promise<void>;
   onSavePersonal: () => Promise<void>;
@@ -93,41 +75,7 @@ export function DisplayMenu({
         : [...display.properties, property],
     });
   return (
-    <Menu
-      width={340}
-      open={open}
-      onOpenChange={onOpenChange}
-      triggerClassName={CHIP}
-      trigger={
-        <>
-          <SlidersHorizontal size={14} />
-          {t("Display")}
-        </>
-      }
-    >
-      {() => (
         <div data-task-display className="space-y-2.5 p-2 text-small">
-          <div>
-            <div className="pb-1 text-caption uppercase tracking-wide text-faint">{t("Layout")}</div>
-            <div className="flex gap-0.5 rounded-lg bg-elevated p-0.5">
-              {VIEW_LAYOUTS.map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  data-display-layout={value}
-                  aria-pressed={layout === value}
-                  onClick={() => onLayoutChange(value)}
-                  className={`flex-1 rounded-md px-1.5 py-0.5 text-small transition-colors ${
-                    layout === value
-                      ? "bg-bg font-medium text-text shadow-sm"
-                      : "text-muted hover:text-text"
-                  }`}
-                >
-                  {t(LAYOUT_LABEL[value])}
-                </button>
-              ))}
-            </div>
-          </div>
           <label className="flex items-center justify-between gap-2">
             <span className="shrink-0 text-small text-muted">{t("Grouping")}</span>
             <select
@@ -185,7 +133,7 @@ export function DisplayMenu({
               {t("Properties")}
             </div>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-              {VIEW_PROPERTIES.map((property) => (
+              {VIEW_PROPERTIES.filter((property) => !hideProject || property !== "project").map((property) => (
                 <label key={property} className="flex items-center gap-1.5 text-muted">
                   <input
                     data-display-property={property}
@@ -253,7 +201,5 @@ export function DisplayMenu({
             {t("opens this menu")}
           </div>
         </div>
-      )}
-    </Menu>
   );
 }

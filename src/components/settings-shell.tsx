@@ -37,14 +37,27 @@ function subscribeHash(listener: () => void) {
   // Next.js moves between hashes with pushState, which fires no hashchange.
   const navigation = (window as unknown as { navigation?: EventTarget }).navigation;
   const stopPolling = navigation ? undefined : pollHash(listener);
-  window.addEventListener("hashchange", listener);
-  window.addEventListener("popstate", listener);
-  navigation?.addEventListener("currententrychange", listener);
+  // Chromium fires currententrychange synchronously inside Next's history write,
+  // which runs in an insertion effect. Notify React only after that commit.
+  let pending = false;
+  let subscribed = true;
+  const notify = () => {
+    if (pending) return;
+    pending = true;
+    queueMicrotask(() => {
+      pending = false;
+      if (subscribed) listener();
+    });
+  };
+  window.addEventListener("hashchange", notify);
+  window.addEventListener("popstate", notify);
+  navigation?.addEventListener("currententrychange", notify);
   return () => {
+    subscribed = false;
     stopPolling?.();
-    window.removeEventListener("hashchange", listener);
-    window.removeEventListener("popstate", listener);
-    navigation?.removeEventListener("currententrychange", listener);
+    window.removeEventListener("hashchange", notify);
+    window.removeEventListener("popstate", notify);
+    navigation?.removeEventListener("currententrychange", notify);
   };
 }
 

@@ -1,32 +1,37 @@
 "use client";
 
-import { Repeat } from "lucide-react";
-import { RECURRENCE_META, RECURRENCES, type Recurrence } from "@/lib/constants";
+import { ChevronDown, Repeat } from "lucide-react";
+import { Menu, MenuItem } from "@/components/menu";
+import { RECURRENCE_META, RECURRENCES } from "@/lib/constants";
 import type { FlatDetail, IssueUpdate } from "./types";
 import { useT } from "@/components/i18n-context";
 
 export function RecurrenceRow({ detail, onUpdate }: { detail: FlatDetail; onUpdate: IssueUpdate }) {
   const t = useT();
+  const cadence = detail.recurrence;
+  const label = cadence ? t(RECURRENCE_META[cadence].label) : t("No recurrence");
+  const title = `${t("Recurrence")}: ${label}`;
   return (
-    <label className="flex items-center gap-2 text-small text-muted">
-      <Repeat size={14} className="text-faint" />
-      <span>{t("Recurrence")}</span>
-      <select
-        data-testid="recurrence"
-        aria-label={t("Recurrence")}
-        value={detail.recurrence ?? ""}
-        onChange={(event) =>
-          void onUpdate({ recurrence: event.target.value ? (event.target.value as Recurrence) : null })
-        }
-        className="bg-transparent text-small text-text"
-      >
-        <option value="">{t("No recurrence")}</option>
+    <Menu align="right" width={164} className="shrink-0"
+      triggerClassName={`inline-flex h-[30px] items-center justify-center whitespace-nowrap rounded-md text-small text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent ${cadence ? "px-2" : "w-[30px]"}`}
+      trigger={<span data-testid="recurrence" title={title} className="inline-flex items-center gap-1.5">
+        <Repeat size={13} aria-hidden className="shrink-0 text-faint" />
+        <span className={cadence ? undefined : "sr-only"}>
+          {cadence ? <><span className="sr-only">{t("Recurrence")}: </span>{label}</> : title}
+        </span>
+        {cadence && <ChevronDown size={12} className="text-faint" aria-hidden />}
+      </span>}
+    >
+      {(close) => <>
+        <MenuItem active={!detail.recurrence} onSelect={() => { close(); void onUpdate({ recurrence: null }); }}>
+          {t("No recurrence")}
+        </MenuItem>
         {RECURRENCES.map((cadence) => (
-          <option key={cadence} value={cadence}>
+          <MenuItem key={cadence} active={detail.recurrence === cadence} onSelect={() => { close(); void onUpdate({ recurrence: cadence }); }}>
             {t(RECURRENCE_META[cadence].label)}
-          </option>
+          </MenuItem>
         ))}
-      </select>
-    </label>
+      </>}
+    </Menu>
   );
 }

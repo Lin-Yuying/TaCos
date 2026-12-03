@@ -11,6 +11,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
+    agentUpgrade: "security",
     // A long imported reference table is one server action's payload when the editor
     // saves it; the 1 MB default would let it in through Import but not out again.
     // Keep this above MAX_DOC_CHARS in src/lib/pages.ts (1M characters ≈ 3 MB of UTF-8).

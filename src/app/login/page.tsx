@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { getSessionUser, landingWorkspaceId, listUserWorkspaces } from "@/lib/auth";
+import { accountLanding } from "@/lib/account-landing-route";
 import { AuthForm } from "@/components/auth-form";
 import { I18nProvider } from "@/components/i18n-context";
 import { resolveLocale } from "@/lib/locale";
@@ -24,10 +25,19 @@ async function LoginView({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await connection();
-  const raw = (await searchParams).invite;
+  const params = await searchParams;
+  const raw = params.invite;
   const invite = typeof raw === "string" && /^[A-Za-z0-9-]{4,40}$/.test(raw) ? raw : undefined;
   const user = await getSessionUser();
   if (user && invite) redirect(`/join/${invite}`);
+  if (user && params.add_account === "1") {
+    const backHref = await accountLanding(user);
+    return (
+      <I18nProvider locale={await resolveLocale(user)}>
+        <AuthForm mode="login" addAccountBackHref={backHref} />
+      </I18nProvider>
+    );
+  }
   if (user) {
     const workspaces = await listUserWorkspaces(user.id);
     const landing = landingWorkspaceId(user.id, workspaces, user.lastWorkspaceId);

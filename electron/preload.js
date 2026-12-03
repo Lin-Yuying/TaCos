@@ -15,6 +15,8 @@ window.addEventListener("load", () => {
 });
 
 contextBridge.exposeInMainWorld("tacosDesktop", {
+  hasLocalServer: () => ipcRenderer.invoke("tacos:has-local-server"),
+  useLocalServer: () => ipcRenderer.invoke("tacos:use-local-server"),
   getServerUrl: () => ipcRenderer.invoke("tacos:get-server-url"),
   getServerHistory: () => ipcRenderer.invoke("tacos:get-server-history"),
   connect: (url) => ipcRenderer.invoke("tacos:connect", url),

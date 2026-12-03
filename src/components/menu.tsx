@@ -1,31 +1,103 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type PointerEvent, type ReactNode, type Ref } from "react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 
-export function Menu({ trigger, children, align = "left", width = 200, offset = 0, triggerClassName, className, onOpenChange, open: controlledOpen }: {
+type MenuHover = { enter: (event: PointerEvent) => void; leave: (event: PointerEvent) => void };
+const MenuHoverContext = createContext<MenuHover | null>(null);
+
+export function Menu({ trigger, children, align = "left", width = 200, offset = 0, triggerClassName, className, onOpenChange, open: controlledOpen, ariaLabel, triggerRef, openOnHover = false, menuPage }: {
   trigger: ReactNode | ((open: boolean) => ReactNode);
   children: (close: () => void) => ReactNode;
   align?: "left" | "right"; width?: number; offset?: number;
   triggerClassName?: string | ((open: boolean) => string); className?: string; onOpenChange?: (open: boolean) => void;
   // Controlled by a caller that also opens the menu from a keyboard shortcut.
   open?: boolean;
+  ariaLabel?: string;
+  triggerRef?: Ref<HTMLButtonElement>;
+  openOnHover?: boolean;
+  menuPage?: string | null;
 }) {
   const [uncontrolled, setUncontrolled] = useState(false);
   const open = controlledOpen ?? uncontrolled;
-  const setOpen = (next: boolean) => { setUncontrolled(next); onOpenChange?.(next); };
-  return <Dropdown.Root open={open} onOpenChange={setOpen} modal={false}>
-    <span className={className}>
-      <Dropdown.Trigger asChild><button type="button" className={(typeof triggerClassName === "function" ? triggerClassName(open) : triggerClassName) ?? "flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-body text-muted hover:border-border-strong hover:text-text"}>
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const openedByPointer = useRef(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const wrapper = useRef<HTMLSpanElement>(null);
+  function cancelTimer() { clearTimeout(hoverTimer.current); hoverTimer.current = undefined; }
+  useEffect(() => cancelTimer, []);
+  function setOpen(next: boolean, hover = false) {
+    cancelTimer();
+    if (next) openedByPointer.current = hover;
+    setUncontrolled(next);
+    onOpenChange?.(next);
+  }
+  useEffect(() => {
+    if (!menuPage) return;
+    const frame = requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])')?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [menuPage]);
+
+  function enter(event: PointerEvent) {
+    if (event.pointerType !== "mouse") return;
+    cancelTimer();
+    if (!open) hoverTimer.current = setTimeout(() => setOpen(true, true), 130);
+  }
+  function leave(event: PointerEvent) {
+    if (event.pointerType !== "mouse") return;
+    cancelTimer();
+    if (open && openedByPointer.current) hoverTimer.current = setTimeout(() => {
+      if (!panel.current?.contains(document.activeElement)) setOpen(false);
+    }, 210);
+  }
+  const focusOptions = openOnHover ? {
+    onOpenAutoFocus(event: Event) { if (openedByPointer.current) event.preventDefault(); },
+    onCloseAutoFocus(event: Event) {
+      if (openedByPointer.current && !panel.current?.contains(document.activeElement) && document.activeElement !== document.body)
+        event.preventDefault();
+    },
+  } : {};
+  return <Dropdown.Root open={open} onOpenChange={(next) => setOpen(next)} modal={false}>
+    <span ref={wrapper} className={className} onPointerEnter={openOnHover ? enter : undefined} onPointerLeave={openOnHover ? leave : undefined}>
+      <Dropdown.Trigger asChild><button ref={triggerRef} type="button" aria-label={ariaLabel}
+        onPointerDown={openOnHover ? (event) => {
+          if (event.button === 0 && open && openedByPointer.current) {
+            event.preventDefault();
+            openedByPointer.current = false;
+            cancelTimer();
+            panel.current?.focus({ preventScroll: true });
+          }
+        } : undefined} className={(typeof triggerClassName === "function" ? triggerClassName(open) : triggerClassName) ?? "flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-body text-muted hover:border-border-strong hover:text-text"}>
         {typeof trigger === "function" ? trigger(open) : trigger}
       </button></Dropdown.Trigger>
     </span>
-    <Dropdown.Portal><Dropdown.Content align={align === "left" ? "start" : "end"} alignOffset={offset} sideOffset={6} collisionPadding={8}
-      onKeyDown={(e)=>{if(e.key!=="Escape"&&(e.target as HTMLElement).closest("input,textarea,[contenteditable=true]"))e.stopPropagation();}}
+    <Dropdown.Portal><Dropdown.Content {...focusOptions} ref={panel}
+      onPointerEnter={openOnHover ? enter : undefined} onPointerLeave={openOnHover ? leave : undefined}
+      onInteractOutside={openOnHover ? (event) => {
+        if (event.target instanceof Node && wrapper.current?.contains(event.target)) event.preventDefault();
+      } : undefined}
+      align={align === "left" ? "start" : "end"} alignOffset={offset} sideOffset={6} collisionPadding={8}
+      onKeyDown={(event) => {
+        if (menuPage && event.key === "Tab") {
+          event.preventDefault();
+          event.stopPropagation();
+          const controls = Array.from(panel.current?.querySelectorAll<HTMLElement>(
+            'input:not(:disabled),select:not(:disabled),textarea:not(:disabled),button:not(:disabled),[role="menuitem"]:not([data-disabled])'
+          ) ?? []);
+          const index = controls.indexOf(document.activeElement as HTMLElement);
+          const next = controls[index + (event.shiftKey ? -1 : 1)];
+          if (next) next.focus();
+          else setOpen(false);
+        } else if (event.key !== "Escape" && (event.target as HTMLElement).closest("input,textarea,select,[contenteditable=true]")) {
+          event.stopPropagation();
+        }
+      }}
       onEscapeKeyDown={(e) => e.stopPropagation()}
       style={{ width, maxWidth: "min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width))", maxHeight: "var(--radix-dropdown-menu-content-available-height)" }}
       className="z-[80] overflow-y-auto rounded-lg border border-border bg-overlay p-1 text-body shadow-xl">
-      {children(() => setOpen(false))}
+      <MenuHoverContext.Provider value={openOnHover ? { enter, leave } : null}>
+        {children(() => setOpen(false))}
+      </MenuHoverContext.Provider>
     </Dropdown.Content></Dropdown.Portal>
   </Dropdown.Root>;
 }
@@ -37,4 +109,31 @@ export function MenuItem({ children, onSelect, active, danger, disabled }: {
     className={`flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-body outline-none data-[highlighted]:bg-elevated data-[disabled]:text-faint ${danger ? "text-danger" : "text-text"}`}>
     {children}{active && <span className="ml-auto text-accent">✓</span>}
   </Dropdown.Item>;
+}
+
+export function MenuSub({ trigger, children, open, onOpenChange, onClick, disabled, ariaLabel }: {
+  trigger: ReactNode;
+  children: ReactNode;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onClick?: () => void;
+  disabled?: boolean;
+  ariaLabel?: string;
+}) {
+  const hover = useContext(MenuHoverContext);
+  return (
+    <Dropdown.Sub open={open} onOpenChange={onOpenChange}>
+      <Dropdown.SubTrigger disabled={disabled} onClick={onClick} aria-label={ariaLabel}
+        className="flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-body outline-none data-[highlighted]:bg-elevated data-[state=open]:bg-elevated data-[disabled]:text-faint">
+        {trigger}
+      </Dropdown.SubTrigger>
+      <Dropdown.Portal>
+        <Dropdown.SubContent data-menu-subcontent sideOffset={3} alignOffset={-4} collisionPadding={8}
+          onPointerEnter={hover?.enter} onPointerLeave={hover?.leave}
+          className="z-[81] min-w-32 max-w-[calc(100vw-16px)] rounded-lg border border-border bg-overlay p-1 text-body shadow-xl">
+          {children}
+        </Dropdown.SubContent>
+      </Dropdown.Portal>
+    </Dropdown.Sub>
+  );
 }

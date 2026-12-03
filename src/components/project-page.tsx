@@ -1,3 +1,4 @@
+import { publicEntityOrigin } from "@/lib/public-entity-origin";
 import { queryTaskView } from "@/lib/task-query";
 import { EMPTY_VIEW, type FieldValues } from "@/lib/task-view";
 import { connection } from "next/server";
@@ -31,9 +32,11 @@ import {
 } from "@/lib/pages";
 import type { PageContext } from "@/components/markdown";
 import { listProjectResources, type ProjectResource } from "@/lib/resources";
-import { listFieldValues, listTaskFields } from "@/lib/task-fields";
+import { listTaskFields } from "@/lib/task-fields";
 import type { ProjectTab } from "@/components/project-header";
 import { defaultTaskView, getTaskView, type TaskViewSummary } from "@/lib/task-views";
+import { readProjectOverviewDetails } from "@/lib/project-overview-store";
+import { EMPTY_PROJECT_PROPERTIES } from "@/lib/project-overview-details";
 import { listProjectMilestones, type Milestone } from "@/lib/planning/milestones";
 
 // Both the project route and its legacy /issues sub-route render this, so the
@@ -84,7 +87,8 @@ export async function ProjectPage({
         display: activeView.definition.display,
       }
     : EMPTY_VIEW;
-  const taskPage=initialTab==="issues"?await queryTaskView(workspaceId,user.id,taskQuery,viewDefinition):undefined;
+  // Pills switch locally, so every tab's data is ready before the first click.
+  const taskPage=await queryTaskView(workspaceId,user.id,taskQuery,viewDefinition);
   // When the owner turns off workspace-wide task visibility, a member outside this
   // project cannot open it — the same check the sidebar and lists use.
   const [visible, counts, members, projectMembers, issues, favorite, documents] =
@@ -93,7 +97,7 @@ export async function ProjectPage({
       countIssuesByStatus(workspaceId, project.id, user.id),
       listMembers(workspaceId),
       listProjectMembers(workspaceId, project.id),
-      initialTab==="overview" ? listIssues(workspaceId, { projectId: project.id, viewerId: user.id,summary:true }) : initialTab==="timeline" ? listIssues(workspaceId, { projectId: project.id, viewerId: user.id, status: "all", summary: true, limit: 500 }) : Promise.resolve(taskPage?.items??[]),
+      listIssues(workspaceId, { projectId: project.id, viewerId: user.id, status: "all", summary: true, limit: 500 }),
       isFavoriteProject(workspaceId, user.id, project.id),
       listProjectPageTree(workspaceId, project.id, user.id),
     ]);
@@ -102,9 +106,9 @@ export async function ProjectPage({
   }
 
   const [fields, fieldValues, milestones]: [Awaited<ReturnType<typeof listTaskFields>>, FieldValues, Milestone[]] = await Promise.all([
-    initialTab==="issues" ? listTaskFields(workspaceId) : Promise.resolve([]),
-    Promise.resolve(taskPage?.values??{}),
-    initialTab==="timeline" ? listProjectMilestones(workspaceId, project.id) : Promise.resolve([]),
+    listTaskFields(workspaceId),
+    Promise.resolve(taskPage.values),
+    listProjectMilestones(workspaceId, project.id),
   ]);
 
   const [grants, comments, edits, unseenDocEdits, resources, trashedTitles, pageRefs, embeds]: [
@@ -116,7 +120,7 @@ export async function ProjectPage({
     Record<string, string>,
     Awaited<ReturnType<typeof listPageRefs>>,
     Record<string, string>,
-  ] = access.canView && initialTab==="overview"
+  ] = access.canView
     ? await Promise.all([
         listOverviewGrants(workspaceId, project.id),
         listOverviewComments(workspaceId, project.id),
@@ -130,6 +134,8 @@ export async function ProjectPage({
         pageEmbedSources(workspaceId, user.id, project.doc),
       ])
     : [[], [], [], 0, [], {}, [], {}];
+  const overviewDetails = access.canView ? await readProjectOverviewDetails(workspaceId, project.id, user.id)
+    : { properties: EMPTY_PROJECT_PROPERTIES, latest: null, cover: null, spacing: {} };
   const pages: PageContext = {
     lookup: pageLookup(pageRefs),
     base: `/${workspaceId}/docs/`,
@@ -155,6 +161,8 @@ export async function ProjectPage({
       documents={documents}
       pages={pages}
       currentUserId={user.id}
+      shareOrigin={publicEntityOrigin()}
+      projectLinks={visible.map(({ id, name, icon, color }) => ({ id, name, icon, color }))}
       initialTab={access.canView ? initialTab : "issues"}
       initialFavorite={favorite}
       access={access}
@@ -163,6 +171,7 @@ export async function ProjectPage({
       edits={edits}
       unseenDocEdits={unseenDocEdits}
       resources={resources}
+      overviewDetails={overviewDetails}
       trashedTitles={trashedTitles}
       milestones={milestones}
     />

@@ -11,7 +11,7 @@ import { WorkspaceAdminConsole } from "@/components/workspace-admin-console";
 import { I18nProvider } from "@/components/i18n-context";
 import { resolveLocale } from "@/lib/locale";
 
-// Same blocking gate as /admin: non-members and plain members leave before HTML ships.
+// Only the workspace creator and their appointed co-admins enter this console.
 export const instant = false;
 
 export default function WorkspaceAdminPage({
@@ -58,7 +58,7 @@ async function WorkspaceAdminView({
   return (
     <I18nProvider locale={await resolveLocale(user)}>
       <WorkspaceAdminConsole
-        workspace={{ id: active.id, name: active.name, icon: active.icon }}
+        workspace={{ id: active.id, name: active.name, icon: active.icon, createdBy: active.createdBy }}
         currentUser={{ id: user.id, displayName: user.displayName }}
         members={members}
         joinCode={joinCode}

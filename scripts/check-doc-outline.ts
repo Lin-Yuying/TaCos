@@ -58,13 +58,11 @@ async function main() {
   assert(outline.every((heading) => encodeURIComponent(heading.id).length > 0), "every id can be put in a link");
   assert(!outline.some((heading) => heading.text.includes("Not a heading")), "a fenced heading is code, not an outline row");
 
-  // The editor draws the same ids as decorations and offers a copy link per heading.
+  // The editor keeps the scroll target but does not insert a visible heading marker.
   const editor = read("src/components/document-editor.tsx");
   assert(editor.includes("outlineHeadings"), "the editor derives ids with the shared helper");
   assert(editor.includes("data-doc-heading"), "headings carry a scrollable anchor");
-  assert(editor.includes("doc-heading-anchor") && editor.includes("headingAnchor"), "headings get a copy-link anchor");
-  assert(editor.includes("?heading="), "the copied link names the heading");
-  assert(editor.includes("headingBase"), "the link points at the document's canonical path");
+  assert(!editor.includes("doc-heading-anchor") && !editor.includes("headingAnchor("), "headings do not render a gutter marker");
 
   // The reader panel and the deep link live on the document page.
   const page = read("src/components/doc-page.tsx");
@@ -74,7 +72,7 @@ async function main() {
   assert(page.includes("requestedHeading") && page.includes("scrollToHeading"), "a copied heading link scrolls the reader");
   const panel = read("src/components/doc-outline.tsx");
   assert(panel.includes("data-outline-item") && panel.includes("data-outline-copy"), "outline rows and copy buttons are addressable");
-  assert(read("src/app/globals.css").includes(".doc-heading-anchor"), "the heading anchor has print-safe positioning styles");
+  assert(panel.includes("?heading="), "the outline copies a link that names the heading");
 
   console.log("check-doc-outline: ok");
 }

@@ -75,6 +75,7 @@ export function DocUpdatesPanel({
   beforeRestore,
   onRestored,
   onPreview,
+  onViewed,
   onClose,
 }: {
   workspaceId: string;
@@ -86,6 +87,7 @@ export function DocUpdatesPanel({
   onRestored: (page: DocPage) => void;
   // Beside a document the chosen version's changes show in the document's place.
   onPreview?: (change: PageVersionChange | null) => void;
+  onViewed?: (versions: PageVersion[]) => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -104,7 +106,7 @@ export function DocUpdatesPanel({
 
   async function load() {
     const result = await listPageVersionsAction(workspaceId, pageId);
-    if (result.ok) setVersions(result.data);
+    if (result.ok) { setVersions(result.data); onViewed?.(result.data); }
     else setError(result.error);
   }
 
@@ -114,6 +116,7 @@ export function DocUpdatesPanel({
       if (!live) return;
       if (result.ok) {
         setVersions(result.data);
+        onViewed?.(result.data);
         const first = groupDocUpdates(result.data)[0];
         const newest = first?.versions[0];
         if (!compact && first && newest) void open(newest.id, (first.versions[first.versions.length - 1] ?? newest).id);
@@ -122,7 +125,7 @@ export function DocUpdatesPanel({
     return () => {
       live = false;
     };
-  }, [workspaceId, pageId]);
+  }, [workspaceId, pageId, onViewed]);
 
   async function open(newestId: string, oldestId: string) {
     selectedRef.current = newestId;

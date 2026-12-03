@@ -202,6 +202,11 @@ async function main() {
   });
   assert(emptyPatch.status === 400, `an empty patch is 400: ${emptyPatch.status}`);
 
+  const forbiddenRename = await call(patchProjectRoute, memberKey.key, "/api/v1/projects/PA", {
+    method: "PATCH", body: { name: "Not allowed" }, ctx: { id: "p-a" },
+  });
+  assert(forbiddenRename.status === 403, "project visibility does not grant metadata-edit permission");
+
   // 6. Membership: add by username, list, refuse the lead removal, remove a member.
   const membersBefore = await call(listMembersRoute, fullKey.key, "/api/v1/projects/PA/members", {
     ctx: { id: "p-a" },
@@ -219,6 +224,14 @@ async function main() {
   });
   const roster = arrayBody<{ id: string; role: string; username: string }>(membersAfter.body);
   assert(roster.length === 2 && roster.some((m) => m.id === "member"), "the roster lists the new member");
+  const forbiddenAdd = await call(addMemberRoute, memberKey.key, "/api/v1/projects/PA/members", {
+    method: "POST", body: { username: "member" }, ctx: { id: "p-a" },
+  });
+  assert(forbiddenAdd.status === 403, "project visibility and a writable key do not grant membership management");
+  const forbiddenRemove = await call(removeMemberRoute, memberKey.key, "/api/v1/projects/PA/members/member", {
+    method: "DELETE", ctx: { id: "p-a", userId: "member" },
+  });
+  assert(forbiddenRemove.status === 403, "ordinary project member cannot change the roster");
   const unknownMember = await call(addMemberRoute, fullKey.key, "/api/v1/projects/PA/members", {
     method: "POST",
     body: { username: "ghost" },

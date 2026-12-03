@@ -79,6 +79,11 @@ const SAMPLES: [string, string][] = [
     `Paragraph above the subpage.\n\n[[Child page|page-child]]\n\nParagraph below the subpage.`,
   ],
 ];
+for (const separator of [2, 3, 4, 5, 6]) {
+  const gap = "\n".repeat(separator);
+  SAMPLES.push([`blank lines (${separator} separators)`, `## Before${gap}After${gap}`]);
+}
+SAMPLES.push(["blank lines in fences", "Before\n\n\n```text\nline 1\n\n\nline 2\n```\n\n\nAfter"]);
 for (const file of ["README.md", "AGENTS.md", "docs/harness-contracts.md", "docs/windows-signing.md", "docs/plans/team-2.2.md"]) {
   SAMPLES.push([file, readFileSync(file, "utf8")]);
 }

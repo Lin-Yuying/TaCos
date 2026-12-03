@@ -1,17 +1,18 @@
 "use client";
-import { usePrimaryModifier } from "@/lib/ui/platform";
-
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { ReactNode } from "react";
-import { Bot, Box, FileText, List, Plus, Search } from "lucide-react";
-import { BOX, BTN, KBD, LINE, LINE_SUB, NARROW_PAGE, SEC, SEC_TITLE } from "@/lib/page-chrome";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Bot, Box, FileText, List, Plus } from "lucide-react";
+import { BOX, LINE, LINE_SUB, NARROW_PAGE, SEC, SEC_TITLE } from "@/lib/page-chrome";
 import { useUI } from "@/components/ui-context";
 import { ProjectIcon } from "@/components/icons";
-import { friendlyDate } from "@/lib/format";
 import type { Project } from "@/lib/issues";
-import type { PageSummary } from "@/lib/pages";
-import { useLocale, useT } from "@/components/i18n-context";
+import { useT } from "@/components/i18n-context";
+import { resolveRecentWorkAction } from "@/app/recent-work-actions";
+import { closedTabStorageKey, recentWorkHrefs, recentWorkStorageKey } from "@/lib/ui/recent-work";
+import { useStoredJson } from "@/lib/use-stored-json";
+
+const EMPTY_HISTORY: string[] = [];
 
 function ActionRow({
   icon,
@@ -58,21 +59,31 @@ function JumpRow({
 export function StartScreen({
   workspaceId,
   projects,
-  pages,
 }: {
   workspaceId: string;
   projects: Project[];
-  pages: PageSummary[];
 }) {
   const t = useT();
-  const locale = useLocale();
-  const modifier=usePrimaryModifier();
   const router = useRouter();
-  const { setComposerOpen, setProjectComposerOpen, setPaletteOpen } = useUI();
-  // `listPageTree` is already ordered like the sidebar; recency is what belongs here.
-  const recentPages = [...pages]
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, 4);
+  const { setComposerOpen, setProjectComposerOpen, scope } = useUI();
+  const [recent] = useStoredJson<string[]>(recentWorkStorageKey(scope), EMPTY_HISTORY);
+  const [closedTabs] = useStoredJson<string[]>(closedTabStorageKey(scope), EMPTY_HISTORY);
+  const pending = useMemo(() => recentWorkHrefs(workspaceId, [
+    ...(Array.isArray(recent) ? recent : []),
+    ...(Array.isArray(closedTabs) ? closedTabs : []),
+  ]), [recent, closedTabs, workspaceId]);
+  const [resolved, setResolved] = useState<{
+    list: typeof pending; rows: Awaited<ReturnType<typeof resolveRecentWorkAction>>;
+  } | null>(null);
+  useEffect(() => {
+    if (!pending.length) return;
+    let canceled = false;
+    void resolveRecentWorkAction(workspaceId, pending).then((rows) => {
+      if (!canceled) setResolved({ list: pending, rows: rows.slice(0, 5) });
+    }).catch(() => { /* The default Start actions are still available. */ });
+    return () => { canceled = true; };
+  }, [workspaceId, pending]);
+  const recentRows = resolved?.list === pending ? resolved.rows : [];
   const recentProjects = projects.slice(0, 5);
 
   return (
@@ -81,6 +92,21 @@ export function StartScreen({
         <p className="text-body text-muted">
           {t("Nothing is open. Start something, or pick up where you left off.")}
         </p>
+
+        {recentRows.length > 0 && (
+          <section className={SEC}>
+            <h2 className={SEC_TITLE}>{t("Continue working")}</h2>
+            <div className={BOX}>
+              {recentRows.map((row) => (
+                <JumpRow key={row.href} href={row.href}
+                  icon={row.kind === "task" ? <List size={14} /> : row.icon
+                    ? <span className="text-small leading-none" aria-hidden>{row.icon}</span>
+                    : <FileText size={14} />}
+                  title={row.title} meta={row.caption ?? t("Document")} />
+              ))}
+            </div>
+          </section>
+        )}
 
         <div className={BOX}>
           <ActionRow
@@ -130,41 +156,6 @@ export function StartScreen({
             </div>
           </section>
         )}
-
-        {recentPages.length > 0 && (
-          <section className={SEC}>
-            <h2 className={SEC_TITLE}>{t("Recent documents")}</h2>
-            <div className={BOX}>
-              {recentPages.map((page) => (
-                <JumpRow
-                  key={page.id}
-                  href={`/${workspaceId}/docs/${page.id}`}
-                  icon={
-                    page.icon ? (
-                      <span className="text-body leading-none">{page.icon}</span>
-                    ) : (
-                      <FileText size={14} />
-                    )
-                  }
-                  title={page.title}
-                  meta={friendlyDate(page.updatedAt, locale)}
-                />
-              ))}
-            </div>
-          </section>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setPaletteOpen(true)}
-          className={`${BTN} group self-start`}
-        >
-          <Search size={13} />
-          {t("Jump anywhere")}
-          <kbd className={`${KBD} opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100`}>
-            {modifier}K
-          </kbd>
-        </button>
       </div>
     </div>
   );

@@ -1,16 +1,26 @@
 "use client";
 
 import { SuggestionMenu } from "./ui/suggestion-menu";
+import { SelectionFormatActions, SelectionTool, SELECTION_TOOLBAR_CLASS } from "./ui/selection-format";
+import { AiEditPanel } from "./ai-assist";
+import { useUIActions } from "./ui-context";
+import { blockBoundaryAtY, blockDropLeftInset } from "@/lib/editor/block-drop";
+import { entityHref } from "@/lib/ui/entity-actions";
+import type { OverviewBlockTurn } from "./markdown-editor";
+import { BlockActions, type BlockActionsMode } from "./ui/block-actions";
+import { BASIC_EDITOR_COMMANDS, EDITOR_GUTTER_BUTTON, EditorCommandMenu, filterEditorCommands, type BasicEditorCommand, type EditorCommand } from "./ui/editor-command-menu";
 import { Fragment, forwardRef, type RefObject, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor, type Range } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
 import { DragHandle } from "@tiptap/extension-drag-handle-react";
+import { offset } from "@floating-ui/dom";
+import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import * as Context from "@radix-ui/react-context-menu";
 import type { EditorState } from "@tiptap/pm/state";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { Extension } from "@tiptap/core";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { AllSelection, Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import Collaboration from "@tiptap/extension-collaboration";
@@ -18,82 +28,73 @@ import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import Placeholder from "@tiptap/extension-placeholder";
 import Suggestion, { type SuggestionProps } from "@tiptap/suggestion";
 import {
-  Bold,
-  CheckSquare,
   ChevronRight,
-  Code,
   FileText,
   GripVertical,
   Info,
-  Heading1,
-  Heading2,
-  Heading3,
   Image as ImageIcon,
-  Italic,
   Link as LinkIcon,
-  List,
-  ListOrdered,
   MessageSquare,
   MessageSquarePlus,
-  Minus,
-  Quote,
+  MousePointer2,
+  SquareArrowOutUpRight,
+  Plus,
   Strikethrough,
   Table as TableIcon,
-  Type,
-  Check,
-  MoreHorizontal,
   X,
 } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { DocMention, PageEmbed, PageRef, documentExtensions } from "@/lib/editor/extensions";
 import { embedPreview } from "@/lib/editor/page-embed";
 import { Markdown, type PageContext, type PageRefEntry } from "@/components/markdown";
-import { documentColor, documentLinkHref } from "@/lib/markdown";
+import { documentColor, documentLinkHref, type PassageStyle } from "@/lib/markdown";
 import type { Member } from "@/lib/issues";
-import { BLOCK_TURNS, canTurnBlock, turnBlock } from "@/lib/editor/block-turn";
+import { canTurnBlock, turnBlock, type BlockTurn } from "@/lib/editor/block-turn";
 import { incrementalMarkdown } from "@/lib/editor/incremental-markdown";
 import { documentMarkdown, markdownToDocument } from "@/lib/editor/document-markdown";
 import { outlineHeadings } from "@/lib/doc-outline";
 import { anchorFromSelection, anchorRanges } from "@/lib/editor/anchors";
 import type { DocAnchor } from "@/lib/doc-anchor";
+import { entityLinkMarkView } from "@/lib/editor/task-link";
+import { resolveEntityHref } from "@/lib/editor/entity-link";
+import { useEntityLinks } from "@/components/ui/use-entity-links";
 import { insertStandalonePageRef } from "@/lib/editor/page-ref";
 import type { DocCollab } from "@/components/use-doc-collab";
-import { CodeLanguageMenu, setLineNumbers, useLineNumbers } from "@/components/code-block-controls";
+import { useLineNumbers } from "@/components/code-block-controls";
+import { DocumentCodeBlock } from "@/components/document-code-block";
 import { CodeView, codeViewKey } from "@/lib/editor/code-view";
 import { useT } from "@/components/i18n-context";
 
-type SlashCommand = {
-  label: string;
-  hint: string;
-  keywords: string;
-  icon: React.ComponentType<{ size?: number | string }>;
-  run: (editor: Editor, range: Range) => void;
-};
+type SlashCommand = EditorCommand & { run: (editor: Editor, range: Range) => void };
 
 const uploadMarkersKey=new PluginKey<DecorationSet>("uploadMarkers");
 const UploadMarkers=Extension.create({name:"uploadMarkers",addProseMirrorPlugins(){return [new Plugin<DecorationSet>({key:uploadMarkersKey,state:{init:()=>DecorationSet.empty,apply(tr,old){let next=old.map(tr.mapping,tr.doc);const meta=tr.getMeta(uploadMarkersKey) as {add?:{id:string;pos:number;name:string};remove?:string}|undefined;if(meta?.remove)next=next.remove(next.find(undefined,undefined,spec=>spec.id===meta.remove));if(meta?.add){const {id,pos,name}=meta.add;next=next.add(tr.doc,[Decoration.widget(pos,()=>{const span=document.createElement("span");span.className="rounded bg-elevated px-1 text-small text-muted";span.textContent=`[${name}]`;return span;},{id,side:1})]);}return next;}},props:{decorations:state=>uploadMarkersKey.getState(state)}})];}});
 type UploadItem={id:string;file:File;progress:number;status:"queued"|"uploading"|"failed"|"done"|"cancelled";controller:AbortController;error?:string;url?:string};
 
 const PICK_FILE_EVENT = "tacos:pick-file";
+const documentSelectionMenu = new PluginKey("documentSelectionMenu");
 
+const BASIC_RUN: Record<BasicEditorCommand, SlashCommand["run"]> = {
+  paragraph: (e, r) => e.chain().focus().deleteRange(r).setParagraph().run(),
+  "heading-1": (e, r) => e.chain().focus().deleteRange(r).setHeading({ level: 1 }).run(),
+  "heading-2": (e, r) => e.chain().focus().deleteRange(r).setHeading({ level: 2 }).run(),
+  "heading-3": (e, r) => e.chain().focus().deleteRange(r).setHeading({ level: 3 }).run(),
+  bullet: (e, r) => { const chain = e.chain().focus().deleteRange(r); if (!e.isActive("bulletList")) chain.toggleBulletList(); chain.run(); },
+  ordered: (e, r) => { const chain = e.chain().focus().deleteRange(r); if (!e.isActive("orderedList")) chain.toggleOrderedList(); chain.run(); },
+  task: (e, r) => { const chain = e.chain().focus().deleteRange(r); if (!e.isActive("taskList")) chain.toggleTaskList(); chain.run(); },
+  quote: (e, r) => e.chain().focus().deleteRange(r).setBlockquote().run(),
+  code: (e, r) => e.chain().focus().deleteRange(r).setCodeBlock().run(),
+  divider: (e, r) => e.chain().focus().deleteRange(r).setHorizontalRule().run(),
+};
 const COMMANDS: SlashCommand[] = [
-  { label: "Text", hint: "Plain paragraph", keywords: "plain body p 正文 段落 文本", icon: Type, run: (e, r) => e.chain().focus().deleteRange(r).setParagraph().run() },
-  { label: "Heading 1", hint: "Large section title", keywords: "h1 title 一级 标题", icon: Heading1, run: (e, r) => e.chain().focus().deleteRange(r).setHeading({ level: 1 }).run() },
-  { label: "Heading 2", hint: "Medium section title", keywords: "h2 subtitle 二级 标题", icon: Heading2, run: (e, r) => e.chain().focus().deleteRange(r).setHeading({ level: 2 }).run() },
-  { label: "Heading 3", hint: "Small section title", keywords: "h3 三级 标题", icon: Heading3, run: (e, r) => e.chain().focus().deleteRange(r).setHeading({ level: 3 }).run() },
-  { label: "Bulleted list", hint: "Unordered items", keywords: "bullet ul dash list 无序 列表", icon: List, run: (e, r) => e.chain().focus().deleteRange(r).toggleBulletList().run() },
-  { label: "Numbered list", hint: "Ordered items", keywords: "ordered ol number list 有序 编号 列表", icon: ListOrdered, run: (e, r) => e.chain().focus().deleteRange(r).toggleOrderedList().run() },
-  { label: "To-do list", hint: "Checkable items", keywords: "todo task checkbox check 待办 任务 清单", icon: CheckSquare, run: (e, r) => e.chain().focus().deleteRange(r).toggleTaskList().run() },
-  { label: "Quote", hint: "Set text apart", keywords: "blockquote citation 引用", icon: Quote, run: (e, r) => e.chain().focus().deleteRange(r).toggleBlockquote().run() },
-  { label: "Toggle", hint: "A section that opens", keywords: "toggle details collapse disclosure", icon: ChevronRight, run: (e, r) => e.chain().focus().deleteRange(r).setDetails().run() },
-  { label: "Callout", hint: "Set a note apart", keywords: "callout note aside banner", icon: Info, run: (e, r) => e.chain().focus().insertContentAt(r, { type: "callout", content: [{ type: "paragraph" }] }).run() },
-  { label: "Code", hint: "Fenced block", keywords: "code block pre 代码", icon: Code, run: (e, r) => e.chain().focus().deleteRange(r).toggleCodeBlock().run() },
-  { label: "Table", hint: "Rows and columns", keywords: "table grid 表格", icon: TableIcon, run: (e, r) => e.chain().focus().deleteRange(r).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
-  { label: "Image or file", hint: "Upload to this document", keywords: "image picture photo attachment upload file 图片 文件 附件 上传", icon: ImageIcon, run: (e, r) => {
+  ...BASIC_EDITOR_COMMANDS.map((entry) => ({ ...entry, run: BASIC_RUN[entry.id] })),
+  { id: "toggle", label: "Toggle", hint: "A section that opens", keywords: "toggle details collapse disclosure", icon: ChevronRight, run: (e, r) => e.chain().focus().deleteRange(r).setDetails().run() },
+  { id: "callout", label: "Callout", hint: "Set a note apart", keywords: "callout note aside banner", icon: Info, run: (e, r) => e.chain().focus().insertContentAt(r, { type: "callout", content: [{ type: "paragraph" }] }).run() },
+  { id: "table", label: "Table", hint: "Rows and columns", keywords: "table grid 表格", icon: TableIcon, run: (e, r) => e.chain().focus().deleteRange(r).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+  { id: "image", label: "Image or file", hint: "Upload to this document", keywords: "image picture photo attachment upload file 图片 文件 附件 上传", icon: ImageIcon, run: (e, r) => {
     e.chain().focus().deleteRange(r).run();
     e.view.dom.dispatchEvent(new CustomEvent(PICK_FILE_EVENT));
   } },
-  { label: "Divider", hint: "Visual break", keywords: "hr line rule separator 分割线", icon: Minus, run: (e, r) => e.chain().focus().deleteRange(r).setHorizontalRule().run() },
 ];
 
 function ContextItem({ children, onSelect, disabled }: { children: React.ReactNode; onSelect: () => void; disabled?: boolean }) {
@@ -112,11 +113,6 @@ function Shortcut({ keys }: { keys: string }) {
   return <span className="ml-auto pl-4 text-caption text-faint">{keys}</span>;
 }
 
-function matchCommands(query: string): SlashCommand[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return COMMANDS;
-  return COMMANDS.filter((c) => `${c.label} ${c.keywords}`.toLowerCase().includes(needle));
-}
 
 type MenuState<T = SlashCommand> = { items: T[]; selected: number; x: number; y: number; rect:()=>DOMRect|null; pick: (item: T) => void };
 
@@ -192,82 +188,6 @@ function TableEditButtons({ editor, vertical = false }: { editor: Editor; vertic
 }
 
 
-/** The caret's code block: a language chip and ⋯, which opens the block's actions in place. */
-function CodeBlockMenu({ editor }: { editor: Editor }) {
-  const t = useT();
-  // The menu belongs to one block: moving the caret to another block closes it.
-  const [openAt, setOpenAt] = useState<number | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [, redraw] = useState(0);
-  const view = codeViewKey.getState(editor.state);
-  const showNumbers = useLineNumbers();
-  const caretBlock = () => (editor.state.selection.$from.depth > 0 ? editor.state.selection.$from.before() : -1);
-  const blockPos = caretBlock();
-  const open = openAt === blockPos;
-  const language = (
-    <CodeLanguageMenu
-      lang={String(editor.getAttributes("codeBlock").language ?? "")}
-      onChange={(lang) =>
-        editor.chain().focus().updateAttributes("codeBlock", { language: lang || null }).run()
-      }
-    />
-  );
-  const toggleCollapsed = () => {
-    editor.view.dispatch(editor.state.tr.setMeta(codeViewKey, { toggle: caretBlock() }));
-    redraw((value) => value + 1);
-  };
-  const item = "flex w-full rounded px-2 py-1 text-left text-body text-text hover:bg-elevated";
-  if (!open)
-    return (
-      <div className="flex items-center gap-0.5">
-        {language}
-        <button
-          type="button"
-          aria-label={t("Code block")}
-          title={t("Code block")}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => setOpenAt(caretBlock())}
-          className="rounded p-1 text-muted hover:bg-elevated hover:text-text"
-        >
-          <MoreHorizontal size={14} />
-        </button>
-      </div>
-    );
-  return (
-    <div role="menu" aria-label={t("Code block")} className="w-[220px] p-0.5" onMouseDown={(event) => event.preventDefault()}>
-      <div className="flex items-center justify-between px-2 pb-1 pt-0.5 text-caption text-faint">
-        {t("Code block")}
-        <button type="button" aria-label={t("Close")} onClick={() => setOpenAt(null)} className="rounded p-0.5 text-muted hover:bg-elevated hover:text-text"><X size={12} /></button>
-      </div>
-      <button
-        type="button"
-        role="menuitem"
-        className={item}
-        onClick={() => {
-          const text = editor.state.selection.$from.parent.textContent;
-          void navigator.clipboard?.writeText(text).then(() => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1200);
-          }).catch(() => {});
-        }}
-      >
-        {t(copied ? "Copied" : "Copy code")}
-      </button>
-      <button type="button" role="menuitem" className={item} onClick={toggleCollapsed}>
-        {t(view?.collapsed.includes(blockPos) ? "Expand code" : "Collapse code")}
-      </button>
-      <div className="flex items-center justify-between gap-2 px-2 py-0.5 text-body text-text">
-        {t("Change language")}
-        {language}
-      </div>
-      <button type="button" role="menuitemcheckbox" aria-checked={showNumbers} className={`${item} items-center justify-between`} onClick={() => setLineNumbers(!showNumbers)}>
-        {t("Show line numbers")}
-        {showNumbers && <Check size={13} />}
-      </button>
-    </div>
-  );
-}
-
 const TEXT_COLORS = [
   ["Red", "#b42318"],
   ["Orange", "#b54708"],
@@ -275,6 +195,20 @@ const TEXT_COLORS = [
   ["Blue", "#175cd3"],
   ["Purple", "#6941c6"],
 ] as const;
+
+function TextColorIcon({ color }: { color?: string | null }) {
+  return <span aria-hidden="true" className="inline-flex w-3.5 flex-col items-center text-small font-semibold leading-none">
+    A<span className="mt-0.5 h-0.5 w-full rounded bg-current" style={color ? { backgroundColor: color } : undefined} />
+  </span>;
+}
+
+function setSelectionColor(editor: Editor, color: string | null) {
+  const chain = editor.chain().focus();
+  return (color ? chain.setColor(color) : chain.unsetColor()).run();
+}
+
+const COLOR_OPTIONS = [["Default color", null], ...TEXT_COLORS] as const;
+const COLOR_ITEM = "flex cursor-default items-center gap-2 rounded px-2 py-1.5 outline-none data-[highlighted]:bg-elevated";
 
 function SelectionStyleButtons({ editor }: { editor: Editor }) {
   const t = useT();
@@ -290,8 +224,8 @@ function SelectionStyleButtons({ editor }: { editor: Editor }) {
     <>
       <button
         type="button"
-        title={t("Link")}
-        aria-label={t("Link")}
+        title={t("Add link")}
+        aria-label={t("Add link")}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
           const href = editor.getAttributes("link").href;
@@ -303,28 +237,26 @@ function SelectionStyleButtons({ editor }: { editor: Editor }) {
       >
         <LinkIcon size={14} />
       </button>
-      {TEXT_COLORS.map(([label, color]) => (
-        <button
-          key={color}
-          type="button"
-          title={t(label)}
-          aria-label={t(label)}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => editor.chain().focus().setColor(color).run()}
-          className={`h-4 w-4 rounded-full border ${current === color ? "border-text" : "border-border"}`}
-          style={{ backgroundColor: color }}
-        />
-      ))}
-      <button
-        type="button"
-        title={t("Remove color")}
-        aria-label={t("Remove color")}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => editor.chain().focus().unsetColor().run()}
-        className="rounded p-1 text-small text-muted line-through transition-colors hover:bg-elevated hover:text-text"
-      >
-        A
-      </button>
+      <Dropdown.Root modal={false}>
+        <Dropdown.Trigger asChild>
+          <button type="button" aria-label={t("Text color")} title={t("Text color")}
+            className="inline-flex items-center gap-0.5 rounded p-1 text-muted hover:bg-elevated hover:text-text">
+            <TextColorIcon color={current} /><ChevronRight className="rotate-90" size={10} />
+          </button>
+        </Dropdown.Trigger>
+        <Dropdown.Content align="start" collisionPadding={8} sideOffset={6}
+          onCloseAutoFocus={(event) => { event.preventDefault(); editor.view.focus(); }}
+          className="z-[91] min-w-36 rounded-lg border border-border bg-overlay p-1 text-body shadow-xl">
+          <Dropdown.RadioGroup value={current ?? ""} onValueChange={(value) => setSelectionColor(editor, value || null)}>
+            {COLOR_OPTIONS.map(([label, color]) => (
+              <Dropdown.RadioItem className={COLOR_ITEM} key={label} value={color ?? ""}>
+                <TextColorIcon color={color} />{t(label)}
+                <Dropdown.ItemIndicator className="ml-auto" aria-hidden>✓</Dropdown.ItemIndicator>
+              </Dropdown.RadioItem>
+            ))}
+          </Dropdown.RadioGroup>
+        </Dropdown.Content>
+      </Dropdown.Root>
       {linkDraft !== null && (
         <form
           className="order-last flex basis-full items-center gap-1 px-1 py-1"
@@ -469,34 +401,6 @@ export type EditorAnchor = DocAnchor & { id: string };
 
 const headingsKey = new PluginKey<DecorationSet>("documentHeadings");
 
-// The `#` in a heading's left margin. It is a widget, not document content: copying the
-// link never changes the Markdown and collaboration never sees it.
-function headingAnchor(id: string, copyLabel: string, base: string): HTMLElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.contentEditable = "false";
-  button.dataset.headingAnchor = id;
-  button.className = "doc-heading-anchor";
-  button.textContent = "#";
-  button.title = copyLabel;
-  button.setAttribute("aria-label", copyLabel);
-  button.addEventListener("mousedown", (event) => event.preventDefault());
-  button.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const href = `${window.location.origin}${base || window.location.pathname}?heading=${encodeURIComponent(id)}`;
-    void navigator.clipboard?.writeText(href).then(() => {
-      button.dataset.copied = "true";
-      button.textContent = "✓";
-      window.setTimeout(() => {
-        delete button.dataset.copied;
-        button.textContent = "#";
-      }, 1200);
-    }).catch(() => {});
-  });
-  return button;
-}
-
 // The same text the Markdown outline reads. Atom nodes (a page reference, a task or a
 // mention) have no text content of their own, so their visible label fills in.
 function headingText(node: PMNode): string {
@@ -512,7 +416,7 @@ function headingText(node: PMNode): string {
   return out;
 }
 
-function headingDecorations(doc: PMNode, copyLabel: string, base: string): DecorationSet {
+function headingDecorations(doc: PMNode): DecorationSet {
   const headings: { level: number; text: string }[] = [];
   doc.descendants((node) => {
     if (node.type.name === "heading") {
@@ -532,9 +436,6 @@ function headingDecorations(doc: PMNode, copyLabel: string, base: string): Decor
         id: heading.id,
         "data-doc-heading": heading.id,
       })
-    );
-    decorations.push(
-      Decoration.widget(pos + 1, () => headingAnchor(heading.id, copyLabel, base), { side: -10 })
     );
   });
   return DecorationSet.create(doc, decorations);
@@ -610,12 +511,30 @@ const CommentAnchors = Extension.create<{ store: AnchorStore }>({
   },
 });
 
+export type DocCommentPlacement = { rect: () => DOMRect | null; context: HTMLElement };
+
+function commentPlacement(editor: Editor, pos: () => number | undefined): DocCommentPlacement {
+  return {
+    context: editor.view.dom,
+    rect: () => {
+      const at = pos();
+      if (editor.isDestroyed || at === undefined || at > editor.state.doc.content.size) return null;
+      const box = editor.view.coordsAtPos(at, -1);
+      return new DOMRect(box.left, box.top, Math.max(1, box.right - box.left), box.bottom - box.top);
+    },
+  };
+}
+
 export type DocumentEditorHandle = {
   insertPageRef: (reference: Pick<PageRefEntry, "id" | "title">) => boolean;
 };
 
 export const DocumentEditor = forwardRef<DocumentEditorHandle, {
   value: string;
+  workspaceId?: string;
+  projectId?: string | null;
+  aiReady?: boolean;
+  onOpenTask?: (id: string) => void;
   onChange: (next: string) => void;
   placeholder?: string;
   pages?: PageContext;
@@ -628,8 +547,8 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
   members?: Member[];
   viewerId?: string | null;
   activeAnchor?: string | null;
-  onComment?: (anchor: DocAnchor) => void;
-  onAnchorClick?: (id: string) => void;
+  onComment?: (anchor: DocAnchor, placement: DocCommentPlacement) => void;
+  onAnchorClick?: (id: string, placement: DocCommentPlacement) => void;
   onAnchorsLocated?: (ids: Set<string>) => void;
   // Sends a pasted, dropped or picked file and returns its address, or null when it failed.
   onUpload?: (file: File,controls?:{signal?:AbortSignal;onProgress?:(progress:number)=>void}) => Promise<string | null>;
@@ -639,10 +558,12 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
   onEditorReady?: (editor: Editor | null) => void;
   // Filled with the call that puts outside text into the editor and so into a shared document.
   outsideEditRef?: RefObject<((edit: OutsideEdit) => void) | null>;
-  // Canonical path of this document ("/<workspace>/docs/<page>"); heading links point here.
-  headingBase?: string;
 }>(function DocumentEditor({
   value,
+  workspaceId,
+  projectId,
+  aiReady,
+  onOpenTask,
   onChange,
   placeholder,
   pages,
@@ -660,18 +581,48 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
   editorRef,
   onEditorReady,
   outsideEditRef,
-  headingBase = "",
 }, ref) {
   const t = useT();
+  const { setComposerOpen, toast } = useUIActions();
+  const [selectionAi, setSelectionAi] = useState<{ from: number; to: number; text: string; snapshot: PMNode; x: number; y: number } | null>(null);
   const router = useRouter();
   const markdown = useMemo(() => documentMarkdown(), []);
   const serialize=useMemo(()=>incrementalMarkdown(markdown),[markdown]);
   const emitted = useRef(value);
   const onChangeRef = useRef(onChange);
   const pagesRef = useRef(pages);
+  const entityLinks = useEntityLinks(workspaceId);
+  const openTaskRef = useRef(onOpenTask);
+  useEffect(() => { openTaskRef.current = onOpenTask; }, [onOpenTask]);
+  const linkMark = useMemo(() => entityLinks ? entityLinkMarkView({
+    ...entityLinks, open: (target) => {
+      if (target.kind === "task" && openTaskRef.current) openTaskRef.current(target.id);
+      else if (target.kind === "document" && pagesRef.current?.onOpen) pagesRef.current.onOpen(target.id);
+      else entityLinks.open(target);
+    },
+  }) : undefined, [entityLinks]);
+
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const translateCommands = useRef(t);
+  useEffect(() => { translateCommands.current = t; }, [t]);
   const [handleBlock, setHandleBlock] = useState<{ pos: number; name: string } | null>(null);
-  const [turnMenu, setTurnMenu] = useState<{ x: number; y: number; pos: number } | null>(null);
+  const handleTextElement = useRef<HTMLElement | null>(null);
+  const handlePosition = useMemo(() => ({
+    middleware: [offset(({ elements, rects }) => {
+      const element = handleTextElement.current;
+      if (!element) return 0;
+      const toolbar = element.querySelector(":scope > [data-document-code] > [data-code-card-toolbar]");
+      if (toolbar) {
+        const box = toolbar.getBoundingClientRect();
+        return { crossAxis: box.top - elements.reference.getBoundingClientRect().top + (box.height - rects.floating.height) / 2 };
+      }
+      const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
+      if (!Number.isFinite(lineHeight)) return 0;
+      // Align to line one, even when the paragraph wraps onto several lines.
+      return { crossAxis: (Math.min(lineHeight, rects.reference.height) - rects.floating.height) / 2 };
+    })],
+  }), []);
+  const [turnMenu, setTurnMenu] = useState<{ anchor: HTMLElement; pos: number; mode: BlockActionsMode } | null>(null);
   const menuRef = useRef<MenuState | null>(null);
   const [mentionMenu, setMentionMenu] = useState<MenuState<Member> | null>(null);
   const mentionMenuRef = useRef<MenuState<Member> | null>(null);
@@ -681,6 +632,11 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
   // The text block under the pointer, for the comment button in the right margin.
   const [hovered, setHovered] = useState<{ from: number; to: number; top: number; block: number } | null>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  const docDropLeft = useRef(0);
+  const docBlockDrag = useRef<{ from: number; source: PMNode } | null>(null);
+  const [docBlockDragging, setDocBlockDragging] = useState(false);
+  const [docDropLine, setDocDropLine] = useState<{ y: number; left: number; right: number } | null>(null);
+
   const [marginCounts, setMarginCounts] = useState<{ from: number; top: number; count: number; ids: string[] }[]>([]);
   const [anchorStore] = useState(() => new AnchorStore());
   const [embedPages] = useState(() => new EmbedPages());
@@ -689,6 +645,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
   const uploadRef = useRef(onUpload);
   const [uploads,setUploads]=useState<UploadItem[]>([]);
   // What the right-click landed on: an image to download, a table to edit, a selection to cut.
+  const skipMenuRestore = useRef(false);
   const [contextAt,setContextAt]=useState<{image:string|null;table:boolean;range:boolean}|null>(null);
   const uploadsRef=useRef<UploadItem[]>([]);
   const uploadRuns=useRef(new Map<string,AbortController>());
@@ -736,14 +693,21 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
             Suggestion<SlashCommand>({
               editor: this.editor,
               char: "/",
-              startOfLine: false,
-              items: ({ query }) => matchCommands(query),
+              startOfLine: true,
+              allow: ({ state }) => !state.selection.$from.parent.type.spec.code,
+              items: ({ query }) => filterEditorCommands(COMMANDS, query, translateCommands.current),
               command: ({ editor, range, props }) => props.run(editor, range),
               render: () => ({
                 onStart: (props) => show(props, 0),
                 onUpdate: (props) => show(props, 0),
                 onExit: () => setMenu(null),
-                onKeyDown: ({ event }) => menuKey(event, menuRef.current, setMenu),
+                onKeyDown: ({ event }) => {
+                  if (event.key === "Tab" && menuRef.current?.items.length && !event.isComposing) {
+                    menuRef.current.pick(menuRef.current.items[menuRef.current.selected]);
+                    return true;
+                  }
+                  return menuKey(event, menuRef.current, setMenu);
+                },
               }),
             }),
           ];
@@ -899,7 +863,6 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
   );
 
   const headings = useMemo(() => {
-    const copyLabel = t("Copy link to heading");
     return Extension.create({
       name: "documentHeadings",
       addProseMirrorPlugins() {
@@ -907,9 +870,9 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
           new Plugin<DecorationSet>({
             key: headingsKey,
             state: {
-              init: (_, state) => headingDecorations(state.doc, copyLabel, headingBase),
+              init: (_, state) => headingDecorations(state.doc),
               apply: (tr, set) =>
-                tr.docChanged ? headingDecorations(tr.doc, copyLabel, headingBase) : set,
+                tr.docChanged ? headingDecorations(tr.doc) : set,
             },
             props: {
               decorations: (state) => headingsKey.getState(state),
@@ -918,7 +881,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
         ];
       },
     });
-  }, [headingBase, t]);
+  }, []);
 
   const insertRef = useRef<(files: File[], at?: number) => void>(() => {});
   const dropFiles = (files: FileList | undefined | null, at?: number) => {
@@ -927,11 +890,12 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
     return true;
   };
 
+  const selectionPointerDown = useRef(false);
   const showCodeNumbers = useLineNumbers();
   const editor = useEditor({
     immediatelyRender: false,
     extensions: [
-      ...documentExtensions({ sharedHistory: Boolean(collab), mention, embed, pageRef }),
+      ...documentExtensions({ sharedHistory: Boolean(collab), mention, embed, pageRef, codeBlock: DocumentCodeBlock }),
       Placeholder.configure({ placeholder: placeholder ?? "" }), UploadMarkers, CodeView, slash, pageLink, headings, CommentAnchors.configure({ store: anchorStore }),
       ...(collab
         ? [
@@ -943,7 +907,42 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
     ...(collab ? {} : { content: markdownToDocument(markdown, value) }),
     editable,
     editorProps: {
-      handlePaste: (_view, event) => dropFiles(event.clipboardData?.files),
+      handleKeyDown: (view, event) => {
+        if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
+            event.isComposing || event.key.toLowerCase() !== "a") return false;
+        if ((event.target as Element | null)?.closest("input,textarea,select,button,[contenteditable=false]")) return false;
+        if (!(view.state.selection instanceof AllSelection)) {
+          view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
+        }
+        return true;
+      },
+      handleDOMEvents: {
+        mousedown: (view, event) => {
+          if (event.button !== 0) return false;
+          if (event.target !== view.dom) {
+            if (!(event.target as Element | null)?.closest("input,textarea,select,button,[contenteditable=false]")) {
+              selectionPointerDown.current = true;
+              view.dispatch(view.state.tr.setMeta(documentSelectionMenu, "hide"));
+            }
+            return false;
+          }
+          const tail = view.dom.lastElementChild;
+          if (!tail || event.clientY <= tail.getBoundingClientRect().bottom) return false;
+          // The padding after the document is not a block or a focus target.
+          event.preventDefault();
+          return true;
+        },
+      },
+      markViews: linkMark ? { link: linkMark } : undefined,
+      handlePaste: (view, event) => {
+        if (dropFiles(event.clipboardData?.files)) return true;
+        const href = event.clipboardData?.getData("text/plain").trim() ?? "";
+        if (!href || !entityLinks || view.state.selection.$from.parent.type.spec.code ||
+          !resolveEntityHref(href, entityLinks, view.dom.ownerDocument.location.origin)) return false;
+        const mark = view.state.schema.marks.link.create({ href });
+        view.dispatch(view.state.tr.replaceSelectionWith(view.state.schema.text(href, [mark]), false).scrollIntoView());
+        return true;
+      },
       handleDrop: (view, event) =>
         dropFiles(
           (event as DragEvent).dataTransfer?.files,
@@ -966,6 +965,30 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
       onChangeRef.current(next);
     },
   });
+
+  useEffect(() => {
+    if (!editor) return;
+    let frame = 0;
+    function finish() {
+      if (!selectionPointerDown.current) return;
+      selectionPointerDown.current = false;
+      frame = requestAnimationFrame(() => {
+        if (selectionPointerDown.current || !editor || editor.isDestroyed || contextAt ||
+            editor.state.selection.empty || !editor.view.hasFocus() ||
+            editor.isActive("codeBlock") || editor.isActive("image")) return;
+        editor.view.dispatch(editor.state.tr.setMeta(documentSelectionMenu, "show"));
+        editor.view.dispatch(editor.state.tr.setMeta(documentSelectionMenu, "updatePosition"));
+      });
+    }
+    window.addEventListener("mouseup", finish);
+    window.addEventListener("blur", finish);
+    return () => {
+      window.removeEventListener("mouseup", finish);
+      window.removeEventListener("blur", finish);
+      cancelAnimationFrame(frame);
+    };
+  }, [editor, contextAt]);
+
   // The block's numbers follow the same remembered choice as code in Markdown.
   useEffect(() => {
     if (editor && !editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(codeViewKey, { lineNumbers: showCodeNumbers }));
@@ -1057,7 +1080,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
   // New comments, or a comment picked in the panel: repaint, and bring the passage into view.
   useEffect(() => {
     if (!editor) return;
-    anchorStore.update(anchors, activeAnchor, (id) => anchorClickRef.current?.(id));
+    anchorStore.update(anchors, activeAnchor, (id) => anchorClickRef.current?.(id, threadPlacement(editor, id)));
     editor.view.dispatch(editor.state.tr.setMeta(anchorsKey, true));
     const ranges = anchorsKey.getState(editor.state)?.find().map(mark=>({id:String(mark.spec.id),from:mark.from,to:mark.to}))??[];
     locatedRef.current?.(new Set(ranges.map((range) => range.id)));
@@ -1083,12 +1106,102 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
     if(active){locatedSelection.current.done=true;const {node}=editor.view.domAtPos(active.from);(node instanceof Element?node:node.parentElement)?.scrollIntoView({block:"center",behavior:"smooth"});}
   },[editor,activeAnchor,anchorStore,anchors,value]);
 
-  const marks = [
-    { label: "Bold", icon: Bold, name: "bold", run: (e: Editor) => e.chain().focus().toggleBold().run() },
-    { label: "Italic", icon: Italic, name: "italic", run: (e: Editor) => e.chain().focus().toggleItalic().run() },
-    { label: "Strikethrough", icon: Strikethrough, name: "strike", run: (e: Editor) => e.chain().focus().toggleStrike().run() },
-    { label: "Code", icon: Code, name: "code", run: (e: Editor) => e.chain().focus().toggleCode().run() },
-  ];
+  function changeDocumentBlock(current: Editor, pos: number, action: BlockTurn | "duplicate" | "delete", mode: BlockActionsMode) {
+    const { doc, schema } = current.state;
+    const block = doc.nodeAt(pos);
+    if (!block || doc.resolve(pos).depth !== 0) return;
+    if (mode === "actions" && action !== "duplicate" && action !== "delete") {
+      const next = turnBlock(current.state, pos, action);
+      if (next) dispatchTurn(current, next);
+      return;
+    }
+
+    const tr = current.state.tr;
+    const after = pos + block.nodeSize;
+    if (action === "duplicate") tr.insert(after, block);
+    else if (action === "delete") tr.delete(pos, after);
+    else {
+      const nodes = schema.nodes;
+      const paragraph = nodes.paragraph.create();
+      let next = paragraph;
+      switch (action) {
+        case "heading-1": case "heading-2": case "heading-3":
+          next = nodes.heading.create({ level: Number(action.at(-1)) }); break;
+        case "bullet": next = nodes.bulletList.create(null, nodes.listItem.create(null, paragraph)); break;
+        case "ordered": next = nodes.orderedList.create(null, nodes.listItem.create(null, paragraph)); break;
+        case "task": next = nodes.taskList.create(null, nodes.taskItem.create({ checked: false }, paragraph)); break;
+        case "quote": next = nodes.blockquote.create(null, paragraph); break;
+        case "code": next = nodes.codeBlock.create(); break;
+      }
+      tr.insert(after, next);
+      tr.setSelection(Selection.near(tr.doc.resolve(Math.min(after + 1, tr.doc.content.size))));
+    }
+    if (!tr.docChanged) return;
+    current.view.dispatch(tr.scrollIntoView());
+    current.view.focus();
+  }
+
+  function threadPlacement(current: Editor, id: string) {
+    return commentPlacement(current, () => anchorsKey.getState(current.state)?.find(undefined, undefined, spec => spec.id === id)[0]?.to);
+  }
+
+  function commentOn(current: Editor, from: number, to: number) {
+    const anchor = anchorFromSelection(current.state.doc, from, to);
+    if (anchor) onComment?.(anchor, commentPlacement(current, () => to));
+    return Boolean(anchor);
+  }
+
+  function formatSelection(current: Editor, style: PassageStyle) {
+    const chain = current.chain().focus();
+    switch (style) {
+      case "bold": return chain.toggleBold().run();
+      case "italic": return chain.toggleItalic().run();
+      case "strike": return chain.toggleStrike().run();
+      case "underline": return chain.toggleUnderline().run();
+      case "code": return chain.toggleCode().run();
+    }
+  }
+
+  function turnSelection(current: Editor, turn: OverviewBlockTurn) {
+    const chain = current.chain().focus();
+    switch (turn) {
+      case "heading-1": return chain.setHeading({ level: 1 }).run();
+      case "heading-2": return chain.setHeading({ level: 2 }).run();
+      case "heading-3": return chain.setHeading({ level: 3 }).run();
+      case "heading-4": return chain.setHeading({ level: 4 }).run();
+      case "bullet": return chain.toggleBulletList().run();
+      case "ordered": return chain.toggleOrderedList().run();
+      case "task": return chain.toggleTaskList().run();
+      case "quote": return chain.toggleBlockquote().run();
+      case "code": return chain.toggleCodeBlock().run();
+      case "toggle": return current.isActive("details") ? chain.unsetDetails().run() : chain.setDetails().run();
+      default: return chain.setParagraph().run();
+    }
+  }
+
+  function chosenPassage(current: Editor) {
+    const { from, to } = current.state.selection;
+    const snapshot = current.state.doc;
+    const text = snapshot.textBetween(from, to, "\n", " ").trim();
+    if (!text) return null;
+    const rect = current.view.coordsAtPos(from);
+    return { from, to, text, snapshot, x: Math.max(8, rect.left), y: Math.max(8, rect.top - 39) };
+  }
+
+  function taskFromDocument(current: Editor, workspace: string) {
+    const passage = chosenPassage(current);
+    if (!passage) return;
+    const title = passage.text.replace(/\s+/g, " ");
+    const short = title.length > 120 ? title.slice(0,119) + "…" : title;
+    setComposerOpen(true, null, { title: short, description: short === passage.text ? "" : passage.text,
+      projectId: projectId ?? undefined, preferDocked: true, onCreated: (task) => {
+        if (current.isDestroyed || !current.isEditable || !current.state.doc.eq(passage.snapshot)) return;
+        const href = new URL(entityHref(workspace, { kind: "task", id: task.id }), location.origin).href;
+        current.commands.insertContentAt({ from: passage.from, to: passage.to },
+          { type: "text", text: href, marks: [{ type: "link", attrs: { href } }] });
+      },
+    });
+  }
 
   // Finds the text block level with the pointer, wherever across the row the pointer is.
   const trackBlock = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -1112,6 +1225,34 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
     );
   };
 
+  function finishDocumentBlockDrag() {
+    docBlockDrag.current = null;
+    setDocBlockDragging(false);
+    setDocDropLine(null);
+  }
+
+  function documentBlockDestination(y: number) {
+    const frame = frameRef.current;
+    if (!editor || !frame || !docBlockDrag.current || !editor.state.doc.eq(docBlockDrag.current.source)) return null;
+    const view = editor.view;
+    const topLevel: Array<{ pos: number; element: Element }> = [];
+    view.state.doc.forEach((_node, pos) => {
+      const element = view.nodeDOM(pos);
+      if (element instanceof Element) topLevel.push({ pos, element });
+    });
+    if (!topLevel.length || topLevel.length !== view.state.doc.childCount) return null;
+    const boundary = blockBoundaryAtY(y, topLevel.length, i => topLevel[i].element.getBoundingClientRect());
+    const next = topLevel[boundary];
+    const last = topLevel[topLevel.length - 1];
+    const marker = (next ?? last).element.getBoundingClientRect();
+    const box = frame.getBoundingClientRect();
+    const target = view.dom.getBoundingClientRect();
+    return {
+      pos: next?.pos ?? view.state.doc.content.size,
+      line: { y: (next ? marker.top : marker.bottom) - box.top, left: target.left + 8 - box.left, right: box.right - target.right + 8 },
+    };
+  }
+
   return (
     <div
       ref={frameRef}
@@ -1122,95 +1263,117 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
       {editor && editable && (
         <DragHandle
           editor={editor}
-          className="drag-handle"
-          onNodeChange={({ node, pos }) => {
+          className="drag-handle flex items-center"
+          computePositionConfig={handlePosition}
+          onNodeChange={({ editor: handleEditor, node, pos }) => {
+            const element = node?.isTextblock ? handleEditor.view.nodeDOM(pos) : null;
+            handleTextElement.current = element instanceof HTMLElement ? element : null;
             setHandleBlock(node ? { pos, name: node.type.name } : null);
-            if (!node) setTurnMenu(null);
+
           }}
-          onElementDragStart={() => setTurnMenu(null)}
+          onElementDragStart={(event) => {
+            setTurnMenu(null);
+            if (!(event.target instanceof Element) || !event.target.closest("[data-testid=doc-block-handle], .drag-handle")) return;
+            const from = handleBlock?.pos;
+            if (from === undefined || from < 0) return;
+            const { doc, selection } = editor.state;
+            const node = doc.nodeAt(from);
+            if (!node || doc.resolve(from).depth !== 0) return;
+            // Whole-block moves use the gutter; leave multi-block and text drags to ProseMirror.
+            if (!selection.empty && (selection.from < from || selection.to > from + node.nodeSize)) return;
+            docBlockDrag.current = { from, source: doc };
+            if (frameRef.current) docDropLeft.current = blockDropLeftInset(frameRef.current);
+            setDocBlockDragging(true);
+          }}
+          onElementDragEnd={finishDocumentBlockDrag}
         >
-          <button
-            type="button"
-            data-testid="doc-block-handle"
-            title={t(handleBlock && canTurnBlock(handleBlock.name) ? "Drag to move. Click to turn into." : "Drag to move.")}
-            aria-label={t(handleBlock && canTurnBlock(handleBlock.name) ? "Drag to move. Click to turn into." : "Drag to move.")}
+          <button type="button" aria-label={t("Insert block")} title={t("Insert block")} data-testid="doc-add-block"
+            onDragStart={(event) => { event.preventDefault(); event.stopPropagation(); }}
             onClick={(event) => {
-              if (!handleBlock || !canTurnBlock(handleBlock.name)) return;
-              const rect = event.currentTarget.getBoundingClientRect();
-              setTurnMenu({ x: rect.right + 4, y: rect.top, pos: handleBlock.pos });
+              if (handleBlock) setTurnMenu({ anchor: event.currentTarget, pos: handleBlock.pos, mode: "insert" });
             }}
-            className="cursor-grab rounded p-0.5 text-faint hover:bg-elevated hover:text-text active:cursor-grabbing"
-          >
-            <GripVertical size={14} />
+            className={`size-4 ${EDITOR_GUTTER_BUTTON}`}>
+            <Plus size={14} aria-hidden />
+          </button>
+          <button type="button" data-testid="doc-block-handle"
+            title={t("Drag to move. Click for actions.")} aria-label={t("Block actions")}
+            onClick={(event) => {
+              if (handleBlock) setTurnMenu({ anchor: event.currentTarget, pos: handleBlock.pos, mode: "actions" });
+            }}
+            className={`relative size-5 cursor-grab active:cursor-grabbing ${EDITOR_GUTTER_BUTTON} md-block-grab-target`}>
+            <GripVertical size={14} aria-hidden />
           </button>
         </DragHandle>
       )}
+      {docBlockDragging && <div
+        aria-hidden
+        data-document-block-drop-zone
+        className="absolute -inset-y-1 right-0 z-20"
+        style={{ left: docDropLeft.current }}
+        onDragOver={(event) => {
+          const dest = documentBlockDestination(event.clientY);
+          if (!dest) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          setDocDropLine(previous => previous && previous.y === dest.line.y &&
+            previous.left === dest.line.left && previous.right === dest.line.right ? previous : dest.line);
+        }}
+        onDragLeave={() => setDocDropLine(null)}
+        onDrop={(event) => {
+          const started = docBlockDrag.current;
+          const dest = documentBlockDestination(event.clientY);
+          event.preventDefault();
+          event.stopPropagation();
+          finishDocumentBlockDrag();
+          if (!editor || !started || !dest) return;
+          const { doc, tr } = editor.state;
+          const node = doc.nodeAt(started.from);
+          if (!node || dest.pos === started.from || dest.pos === started.from + node.nodeSize) return;
+          tr.delete(started.from, started.from + node.nodeSize);
+          tr.insert(tr.mapping.map(dest.pos), node);
+          editor.view.dispatch(tr);
+        }}
+      />}
+      {docDropLine && <div aria-hidden data-document-block-drop-indicator
+        className="pointer-events-none absolute z-30 h-0.5 -translate-y-1/2 rounded bg-accent"
+        style={{ top: docDropLine.y, left: docDropLine.left, right: docDropLine.right }} />}
       {editor && turnMenu && (
-        <div
-          role="menu"
-          data-testid="doc-turn-into"
-          style={{ position: "fixed", left: turnMenu.x, top: turnMenu.y }}
-          className="z-50 max-h-72 w-48 overflow-y-auto rounded-md border border-border bg-overlay p-1 shadow-md"
-        >
-          {BLOCK_TURNS.map((item) => (
-            <button
-              key={item.turn}
-              type="button"
-              role="menuitem"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                const next = turnBlock(editor.state, turnMenu.pos, item.turn);
-                if (next) dispatchTurn(editor, next);
-                setTurnMenu(null);
-              }}
-              className="flex w-full rounded px-2 py-1 text-left text-body text-muted hover:bg-elevated hover:text-text"
-            >
-              {t(item.label)}
-            </button>
-          ))}
-        </div>
+        <BlockActions key={`${turnMenu.mode}:${turnMenu.pos}`} anchor={turnMenu.anchor} mode={turnMenu.mode}
+          onClose={() => setTurnMenu(null)} testId="doc-turn-into"
+          onType={turnMenu.mode === "insert" || canTurnBlock(editor.state.doc.nodeAt(turnMenu.pos)?.type.name ?? "")
+            ? (turn) => changeDocumentBlock(editor, turnMenu.pos, turn, turnMenu.mode) : undefined}
+          onDuplicate={() => changeDocumentBlock(editor, turnMenu.pos, "duplicate", "actions")}
+          onDelete={() => changeDocumentBlock(editor, turnMenu.pos, "delete", "actions")} />
       )}
       {editor && (
         <BubbleMenu
           editor={editor}
+          pluginKey={documentSelectionMenu}
           shouldShow={({ editor: current, state, view, element }) =>
+            !selectionPointerDown.current && !contextAt &&
             !state.selection.empty &&
             !current.isActive("codeBlock") &&
             !current.isActive("image") &&
             (view.hasFocus() || element.contains(document.activeElement))
           }
-          className="flex max-w-[360px] flex-wrap items-center gap-0.5 rounded-md border border-border bg-overlay p-0.5 shadow-md"
+          className={`max-w-[calc(100vw-16px)] ${SELECTION_TOOLBAR_CLASS}`}
+          data-doc-selection-toolbar role="toolbar" aria-label={t("Selection formatting")}
+          style={contextAt ? { display: "none" } : undefined}
         >
-          {editable && marks.map((mark) => (
-            <button
-              key={mark.name}
-              type="button"
-              title={t(mark.label)}
-              aria-label={t(mark.label)}
-              onClick={() => mark.run(editor)}
-              className={`rounded p-1 transition-colors hover:bg-elevated ${
-                editor.isActive(mark.name) ? "text-text" : "text-muted"
-              }`}
-            >
-              <mark.icon size={14} />
-            </button>
-          ))}
-          {editable && <SelectionStyleButtons editor={editor} />}
-          {onComment && (
-            <button
-              type="button"
-              title={t("Comment")}
-              aria-label={t("Comment")}
-              onClick={() => {
-                const { from, to } = editor.state.selection;
-                const anchor = anchorFromSelection(editor.state.doc, from, to);
-                if (anchor) onComment(anchor);
-              }}
-              className="rounded p-1 text-muted transition-colors hover:bg-elevated"
-            >
-              <MessageSquare size={14} />
-            </button>
-          )}
+          {editable && <SelectionFormatActions onFormat={(style) => formatSelection(editor, style)}
+            active={(style) => editor.isActive(style)} onTurn={(turn) => turnSelection(editor, turn)}
+            linkControl={<SelectionStyleButtons editor={editor} />} />}
+          {(editable || onComment) && <span className="mx-0.5 h-3.5 w-px bg-border" aria-hidden />}
+          {editable && workspaceId && <SelectionTool label={t("Create task from selection")} onClick={() => taskFromDocument(editor, workspaceId)}>
+            <SquareArrowOutUpRight size={14} />
+          </SelectionTool>}
+          {editable && workspaceId && aiReady && <SelectionTool label={t("Edit with AI")} onClick={() => setSelectionAi(chosenPassage(editor))}>
+            <MousePointer2 size={14} />
+          </SelectionTool>}
+          {onComment && <SelectionTool label={t("Comment on selection")} onClick={() => {
+            const { from, to } = editor.state.selection;
+            commentOn(editor, from, to);
+          }}><MessageSquare size={14} /></SelectionTool>}
           {editable && editor.isActive("table") && (
             <>
               <span className="mx-0.5 h-4 w-px bg-border" />
@@ -1232,19 +1395,18 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
           <TableEditButtons editor={editor} vertical />
         </BubbleMenu>
       )}
-      {editor && editable && (
-        <BubbleMenu
-          editor={editor}
-          pluginKey="docCodeMenu"
-          shouldShow={({ editor: current, view, element }) =>
-            current.isActive("codeBlock") && (view.hasFocus() || element.contains(document.activeElement))
+      {selectionAi && workspaceId && editor && <AiEditPanel workspaceId={workspaceId} x={selectionAi.x} y={selectionAi.y}
+        target={{mode:"selection",text:selectionAi.text,context:selectionAi.snapshot.textContent,
+          allowTasks:false,allowContinue:false,acceptLabel:t("Replace")}}
+        onClose={() => setSelectionAi(null)}
+        onAccept={(text) => {
+          if (editor.isDestroyed || !editor.isEditable || !editor.state.doc.eq(selectionAi.snapshot)) {
+            toast(t("The document changed. Generate the edit again before replacing it."));
+            return;
           }
-          className="rounded-md border border-border bg-overlay p-0.5 shadow-md"
-          data-testid="doc-code-menu"
-        >
-          <CodeBlockMenu editor={editor} />
-        </BubbleMenu>
-      )}
+          editor.commands.insertContentAt({ from:selectionAi.from,to:selectionAi.to }, { type:"text",text });
+          setSelectionAi(null);
+        }} />}
       <input
         ref={fileInputRef}
         type="file"
@@ -1271,6 +1433,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
             const at=view.posAtCoords({left:event.clientX,top:event.clientY});
             const {from,to}=editor.state.selection;
             if(at&&(from===to||at.pos<from||at.pos>to))editor.commands.setTextSelection(at.pos);
+            skipMenuRestore.current = false;
             setContextAt({image,table:editor.isActive("table"),range:!editor.state.selection.empty});
           }}>
             <EditorContent editor={editor} />
@@ -1278,17 +1441,43 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
         </Context.Trigger>
         {editor&&contextAt&&(
           <Context.Portal>
-            <Context.Content collisionPadding={8} onCloseAutoFocus={(event)=>{event.preventDefault();editor.view.focus();}} className="z-[90] max-h-[80dvh] min-w-52 overflow-y-auto rounded-lg border border-border bg-overlay p-1 text-body shadow-xl" data-testid="doc-context-menu">
+            <Context.Content collisionPadding={8} onCloseAutoFocus={(event)=>{event.preventDefault();if(!skipMenuRestore.current)editor.view.focus();skipMenuRestore.current=false;}} className="z-[90] max-h-[80dvh] min-w-52 overflow-y-auto rounded-lg border border-border bg-overlay p-1 text-body shadow-xl" data-testid="doc-context-menu">
               <ContextItem disabled={!contextAt.range} onSelect={()=>{editor.view.focus();document.execCommand("cut");}}>{t("Cut")}<Shortcut keys="⌘X"/></ContextItem>
               <ContextItem disabled={!contextAt.range} onSelect={()=>{editor.view.focus();document.execCommand("copy");}}>{t("Copy")}<Shortcut keys="⌘C"/></ContextItem>
               <ContextItem onSelect={()=>void navigator.clipboard.readText().then(text=>{if(text)editor.chain().focus().insertContent(text).run();}).catch(()=>undefined)}>{t("Paste as plain text")}<Shortcut keys="⌘⇧V"/></ContextItem>
+              {contextAt.range && !editor.isActive("codeBlock") && !contextAt.image && (
+                <>
+                  <Context.Separator className="my-1 h-px bg-border"/>
+                  <ContextItem onSelect={() => editor.chain().focus().toggleStrike().run()}>
+                    <Strikethrough size={14} />{t("Strikethrough")}
+                  </ContextItem>
+                  <Context.Sub>
+                    <Context.SubTrigger className={`${COLOR_ITEM} data-[state=open]:bg-elevated`}>
+                      <TextColorIcon color={documentColor(String(editor.getAttributes("textStyle").color ?? ""))} />
+                      {t("Text color")}<ChevronRight size={13} className="ml-auto text-faint" />
+                    </Context.SubTrigger>
+                    <Context.Portal>
+                      <Context.SubContent collisionPadding={8} className="z-[91] min-w-36 rounded-lg border border-border bg-overlay p-1 text-body shadow-xl">
+                        <Context.RadioGroup value={documentColor(String(editor.getAttributes("textStyle").color ?? "")) ?? ""}
+                          onValueChange={(value) => setSelectionColor(editor, value || null)}>
+                          {COLOR_OPTIONS.map(([label, color]) => (
+                            <Context.RadioItem className={COLOR_ITEM} key={label} value={color ?? ""}>
+                              <TextColorIcon color={color} />{t(label)}
+                              <Context.ItemIndicator className="ml-auto" aria-hidden>✓</Context.ItemIndicator>
+                            </Context.RadioItem>
+                          ))}
+                        </Context.RadioGroup>
+                      </Context.SubContent>
+                    </Context.Portal>
+                  </Context.Sub>
+                </>
+              )}
               {onComment&&(
                 <>
                   <Context.Separator className="my-1 h-px bg-border"/>
                   <ContextItem onSelect={()=>{
                     const {$from,from,to,empty}=editor.state.selection;
-                    const anchor=empty?anchorFromSelection(editor.state.doc,$from.start(),$from.end()):anchorFromSelection(editor.state.doc,from,to);
-                    if(anchor)onComment(anchor);
+                    skipMenuRestore.current = commentOn(editor, empty ? $from.start() : from, empty ? $from.end() : to);
                   }}>{t("Comment")}</ContextItem>
                 </>
               )}
@@ -1336,7 +1525,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
           aria-label={t(group.count === 1 ? "{count} comment" : "{count} comments", { count: group.count })}
           style={{ top: group.top }}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onAnchorClick?.(group.ids[0])}
+          onClick={() => editor && onAnchorClick?.(group.ids[0], threadPlacement(editor, group.ids[0]))}
           className={`absolute right-0 flex h-6 min-w-6 items-center justify-center rounded px-1 text-small tabular-nums ${
             group.ids.includes(activeAnchor ?? "") ? "bg-elevated text-text" : "text-muted hover:bg-elevated hover:text-text"
           }`}
@@ -1354,8 +1543,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             const end = Math.min(hovered.to, editor.state.doc.content.size);
-            const anchor = anchorFromSelection(editor.state.doc, hovered.from, end);
-            if (anchor) onComment(anchor);
+            commentOn(editor, hovered.from, end);
           }}
           className="absolute right-0 flex h-6 w-6 items-center justify-center rounded text-faint transition-colors hover:bg-elevated hover:text-text"
         >
@@ -1421,28 +1609,9 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
         </SuggestionMenu>
       )}
       {menu && menu.items.length > 0 && (
-        <SuggestionMenu rect={menu.rect} context={editor?.view.dom}>
-          <div className="px-2 pb-1 pt-1 text-caption text-faint">{t("Insert")}</div>
-          {menu.items.map((command, index) => (
-            <button
-              key={command.label}
-              type="button"
-              role="option"
-              aria-selected={index === menu.selected}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                menu.pick(command);
-              }}
-              className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-body ${
-                index === menu.selected ? "bg-elevated text-text" : "text-muted"
-              }`}
-            >
-              <command.icon size={14} />
-              <span className="min-w-0 flex-1 truncate">{t(command.label)}</span>
-              <span className="truncate text-small text-faint">{t(command.hint)}</span>
-            </button>
-          ))}
-        </SuggestionMenu>
+        <EditorCommandMenu items={menu.items} selected={menu.selected} rect={menu.rect}
+          context={editor?.view.dom} onPick={menu.pick}
+          onHover={(index) => setMenu((current) => current ? { ...current, selected: index } : current)} />
       )}
     </div>
   );

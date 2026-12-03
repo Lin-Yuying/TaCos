@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ArrowLeft, LogOut, ShieldCheck } from "lucide-react";
+import { useRef, useState } from "react";
+import { ArrowLeft, LogOut, ShieldCheck, UserPlus } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { Menu, MenuItem } from "@/components/menu";
 import { listSwitchableUsersAction, switchUserAction, type SwitchUser } from "@/app/admin-actions";
-import { logoutAction } from "@/app/auth-actions";
-import { desktopRunner } from "@/components/runner-bridge";
+import { beginAddAccountAction, signOutAction } from "@/app/auth-actions";
+import { stopUserRunner } from "@/components/runner-bridge";
 import { useT } from "@/components/i18n-context";
 
 export type UserInfo = {
@@ -17,7 +17,7 @@ export type UserInfo = {
   siteRole: "admin" | "member";
 };
 
-const AVATAR_BUTTON = "flex size-7 items-center justify-center rounded-full";
+const AVATAR_BUTTON = "flex size-7 items-center justify-center rounded-full [box-shadow:0_2px_6px_rgba(0,0,0,0.18)]";
 
 export function UserMenu({
   user,
@@ -36,31 +36,52 @@ export function UserMenu({
   const [error, setError] = useState<string | null>(null);
   const [switching, setSwitching] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    void listSwitchableUsersAction().then(
-      (result) => {
-        if (!active) return;
-        if (result.ok) setPeople(result.data.users);
-        else setError(result.error);
-      },
-      () => {
-        if (active) setError("Could not reach the server. Reload the page and try again.");
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, []);
+  const [adding, setAdding] = useState(false);
+  const refreshId = useRef(0);
+
+  async function loadPeople() {
+    // Another window may have signed in or out since the avatar menu was last opened.
+    const id = ++refreshId.current;
+    try {
+      const result = await listSwitchableUsersAction();
+      if (id !== refreshId.current) return;
+      if (result.ok) setPeople(result.data.users);
+      else {
+        setPeople([]);
+        setError(result.error);
+      }
+    } catch {
+      if (id === refreshId.current) setError("Could not reach the server. Reload the page and try again.");
+    }
+  }
+
+  async function addAccount() {
+    if (switching || adding) return;
+    setAdding(true);
+    setError(null);
+    try {
+      const { pathname, search } = window.location;
+      const result = await beginAddAccountAction(pathname + search);
+      if (result.ok) {
+        window.location.assign(result.data.next);
+        return;
+      }
+      setError(result.error);
+    } catch {
+      setError("Could not open sign in. Reload the page and try again.");
+    }
+    setAdding(false);
+  }
 
   async function switchTo(id: string) {
-    if (switching) return;
+    if (switching || adding) return;
     setSwitching(id);
     setError(null);
     try {
-      const result = await switchUserAction(id);
+      const { pathname, search } = window.location;
+      const result = await switchUserAction(id, pathname + search);
       if (result.ok) {
-        window.location.assign(result.data.url);
+        window.location.replace(result.data.url);
         return;
       }
       setError(result.error);
@@ -76,6 +97,7 @@ export function UserMenu({
     <Menu
       width={224}
       align="right"
+      onOpenChange={(open) => { if (open) void loadPeople(); }}
       triggerClassName={AVATAR_BUTTON}
       trigger={
         <>
@@ -141,6 +163,10 @@ export function UserMenu({
             </>
           )}
 
+          <MenuItem onSelect={() => void addAccount()}>
+            <UserPlus size={13} /> {t("Add account")}
+          </MenuItem>
+
           {adminUrl && (
             <>
               <div className="my-1 border-t border-border" />
@@ -161,10 +187,19 @@ export function UserMenu({
               close();
               // Wait for the session to be deleted before leaving the page; navigating
               // immediately can cancel the request and land back as the old account.
+              if (switching || adding) return;
+              setSwitching(user.id);
+              setError(null);
               void (async () => {
-                await desktopRunner()?.stop();
-                await logoutAction();
-                window.location.href = "/login";
+                try {
+                  const { pathname, search } = window.location;
+                  await stopUserRunner(user.id);
+                  const result = await signOutAction(pathname + search);
+                  window.location.replace(result.next);
+                } catch {
+                  setError("Could not sign out. Reload the page and try again.");
+                  setSwitching(null);
+                }
               })();
             }}
           >

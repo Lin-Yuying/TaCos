@@ -84,7 +84,7 @@ export function TrashView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className={`${PAGE_HEADER} ${PAGE_LEFT} ${PAGE_RIGHT}`}>
+      <header className={`${PAGE_HEADER}`}>
         <h1 className={PAGE_TITLE}>{t("Trash")}</h1>
         <span className="text-small tabular-nums text-faint">{projects.length + issues.length + docs.length}</span>
         <nav aria-label={t("Type")} className="ml-1.5 flex items-center gap-0.5">

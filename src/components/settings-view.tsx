@@ -161,7 +161,7 @@ export function SettingsView({
   cycleSettings,
   cycles,
 }: {
-  workspace: { id: string; name: string; key: string; icon: string | null };
+  workspace: { id: string; name: string; key: string; icon: string | null; createdBy: string | null };
   role: string;
   currentUser: { id: string; username: string; displayName: string; avatar: string | null };
   members: Member[];
@@ -783,17 +783,22 @@ export function SettingsView({
                   </div>
                   <div className="text-caption text-faint">@{member.username}</div>
                 </div>
-                {isAdmin && member.id !== currentUser.id ? (
-                  <>
+                {isOwner && isAdmin && member.id !== currentUser.id ? (
                     <select
                       value={member.role}
                       disabled={memberBusy.includes(member.id)}
                       onChange={(e) => {const role=e.target.value as "admin"|"member";void memberChange(member.id,()=>setMemberRoleAction(workspace.id,member.id,role));}}
                       className="h-[26px] rounded-[7px] px-2 ml-auto border border-border bg-elevated text-small text-muted"
                     >
-                      <option value="admin">{t("Admin")}</option>
+                      <option value="admin">{t("Co-admin")}</option>
                       <option value="member">{t("Member")}</option>
                     </select>
+                ) : (
+                  <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap ml-auto bg-elevated text-caption text-muted">
+                    {member.id === workspace.createdBy ? t("Owner") : member.role === "admin" ? t("Co-admin") : t("Member")}
+                  </span>
+                )}
+                {isAdmin && member.id !== currentUser.id && member.id !== workspace.createdBy && (isOwner || member.role !== "admin") && (
                     <button
                       type="button"
                       disabled={memberBusy.includes(member.id)}
@@ -807,11 +812,6 @@ export function SettingsView({
                     >
                       {t("Remove")}
                     </button>
-                  </>
-                ) : (
-                  <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap ml-auto bg-elevated text-caption text-muted">
-                    {member.role === "admin" ? t("Admin") : t("Member")}
-                  </span>
                 )}
                 {memberErrors[member.id]&&<p role="alert" className="w-full text-small text-danger">{t(memberErrors[member.id])}</p>}
               </div>

@@ -1,3 +1,4 @@
+import { PAGE_INSET } from "@/lib/page-chrome";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { Suspense } from "react";
 import Link from "next/link";
@@ -21,7 +22,7 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
     await requireTransferRole(workspaceId);
   } catch {
     return (
-      <div className="min-w-0 flex-1 overflow-auto p-6">
+      <div className={`min-w-0 flex-1 overflow-auto py-6 ${PAGE_INSET}`}>
         <div className="mx-auto max-w-4xl space-y-3" data-testid="import-page">
           <h1 className="text-heading font-semibold">{t("Import workspace")}</h1>
           <p className="text-body text-muted">

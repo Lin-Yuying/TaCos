@@ -1,10 +1,9 @@
 "use client";
 
-import { BTN, BTN_PRIMARY, CHIP, ICON_BTN } from "@/lib/page-chrome";
-import { MODAL_BODY, MODAL_FOOT, MODAL_HEAD, MODAL_TITLE, Modal } from "@/components/ui/modal";
-import { useEffect, useMemo, useState } from "react";
+import { ICON_BTN } from "@/lib/page-chrome";
+import { MODAL_HEAD, MODAL_TITLE, Modal } from "@/components/ui/modal";
+import { useEffect, useMemo, useState, type RefObject } from "react";
 import { Bell, BellOff, Copy, MoreHorizontal, Pencil, Star, Trash2, X } from "lucide-react";
-import { Menu } from "@/components/menu";
 import { useT } from "@/components/i18n-context";
 import { useUI } from "@/components/ui-context";
 import {
@@ -27,10 +26,6 @@ import {
   updateTaskViewSubscriptionAction,
 } from "@/app/task-view-subscription-actions";
 
-const triggerClass = CHIP;
-
-export const SAVE_VIEW_EVENT = "tacos:save-view";
-
 /**
  * Saved views for the current list: shared workspace/project views first, then the
  * member's private views for this URL context. The menu is the place to open, save,
@@ -44,6 +39,9 @@ export function TaskViews({
   definition,
   active,
   onSelect,
+  open,
+  onOpenChange: setOpen,
+  returnFocusRef,
 }: {
   workspaceId: string;
   scope: ViewScope;
@@ -53,6 +51,9 @@ export function TaskViews({
   definition: TaskViewDefinition;
   active: TaskViewSummary | null;
   onSelect: (view: TaskViewSummary | null) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  returnFocusRef: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useT();
   const { confirm } = useUI();
@@ -62,8 +63,6 @@ export function TaskViews({
   const [shared, setShared] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameName, setRenameName] = useState("");
@@ -72,12 +71,6 @@ export function TaskViews({
     () => ({ scope, projectId: projectId ?? null, context }),
     [scope, projectId, context]
   );
-
-  useEffect(() => {
-    const openSave = () => setSaving(true);
-    window.addEventListener(SAVE_VIEW_EVENT, openSave);
-    return () => window.removeEventListener(SAVE_VIEW_EVENT, openSave);
-  }, []);
 
   async function refresh() {
     const [result, subscriptionResult] = await Promise.all([
@@ -158,7 +151,6 @@ export function TaskViews({
         await refresh();
         onSelect(result.data);
         setOpen(false);
-        setSaving(false);
       } else setError(result.error);
     } catch {
       setError(t("Could not save. Retry."));
@@ -197,51 +189,28 @@ export function TaskViews({
   ].filter((group) => group.views.length > 0);
 
   return (
-    <>
-    <Modal open={saving} bare onClose={() => setSaving(false)} title={t("Save view")} className="max-w-[420px]">
-      <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
-        <div className={MODAL_HEAD}>
-          <h2 className={MODAL_TITLE}>{t("Save view")}</h2>
-          <button type="button" onClick={() => setSaving(false)} aria-label={t("Close")} className={`${ICON_BTN} !size-[26px]`}><X size={14} /></button>
-        </div>
-        <div className={MODAL_BODY}>
-          <label className="flex flex-col gap-1 text-small font-medium">
-            {t("View name")}
-            <input autoFocus disabled={busy} value={name} onChange={(event) => setName(event.target.value)} className="h-[34px] rounded-lg border border-border-strong bg-bg px-2.5 text-body font-normal" />
-          </label>
-          <p className="text-small text-muted">{t("Save the current filters and display as a view.")}</p>
-          <label className="flex items-center gap-1.5 text-small text-muted">
-            <input type="checkbox" checked={shared} onChange={(event) => setShared(event.target.checked)} />
-            {t("Share with everyone")}
-          </label>
-          {error ? <p role="alert" className="text-small text-danger">{t(error)}</p> : null}
-        </div>
-        <div className={MODAL_FOOT}>
-          <button type="button" onClick={() => setSaving(false)} className={BTN}>{t("Cancel")}</button>
-          <button type="submit" disabled={busy || !name.trim()} className={BTN_PRIMARY}>{t("Save")}</button>
-        </div>
-      </form>
-    </Modal>
-    <Menu
-      width={400}
+    <Modal
       open={open}
-      onOpenChange={setOpen}
-      triggerClassName={triggerClass}
-      trigger={
-        <>
-          <span className="font-medium">{t("Views")}</span>
-          {active ? <span className="max-w-[120px] truncate text-faint">{active.name}</span> : null}
-        </>
-      }
+      bare
+      onClose={() => setOpen(false)}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        returnFocusRef.current?.focus();
+      }}
+      title={t("Saved views")}
+      className="max-w-[440px]"
     >
-      {(close) => (
-        <div data-task-views className="space-y-2 p-2 text-small">
+      <div className={MODAL_HEAD}>
+        <h2 className={MODAL_TITLE}>{t("Saved views")}</h2>
+        <button type="button" onClick={() => setOpen(false)} aria-label={t("Close")} className={ICON_BTN}><X size={14} /></button>
+      </div>
+        <div data-task-views className="space-y-2 px-4 pb-4 text-small">
           <button
             type="button"
             data-view-clear
             onClick={() => {
               onSelect(null);
-              close();
+              setOpen(false);
             }}
             aria-pressed={!active}
             className={`w-full rounded px-2 py-1 text-left hover:bg-elevated ${
@@ -268,7 +237,7 @@ export function TaskViews({
                       }`}
                       onClick={() => {
                         onSelect(view);
-                        close();
+                        setOpen(false);
                       }}
                     >
                       {view.name}
@@ -522,8 +491,6 @@ export function TaskViews({
             </p>
           ) : null}
         </div>
-      )}
-    </Menu>
-    </>
+    </Modal>
   );
 }

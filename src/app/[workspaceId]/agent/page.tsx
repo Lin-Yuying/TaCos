@@ -6,24 +6,22 @@ import { redirect } from "next/navigation";
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import { getAiSettingsView, listAgentHarnessOptions } from "@/lib/ai";
 import { getWorkspaceHarnessGate } from "@/lib/harness";
-import { harnessViewFor, modelAccessFor } from "@/lib/model-keys";
+import { harnessViewFor } from "@/lib/model-keys";
 import { agentApiModels } from "@/lib/agent-api-config";
 import { runnerViewFor } from "@/lib/runner/hub";
 import { isServerMode } from "@/lib/server-mode";
 import { listProjects } from "@/lib/issues";
 import {
-  AGENT_HARNESS_IDS,
+  AGENT_ENGINE_IDS,
   ENGINE_COOKIE,
   type AgentEngineId,
   type AgentHarnessOption,
   type CodexModel,
 } from "@/lib/ai-constants";
-import { codexDefaults, listCodexSkills } from "@/lib/cli-agents";
-import { listComposerModels } from "@/lib/harness/models";
+import { codexDefaults } from "@/lib/cli-agents";
 import {
   getAgentThreadPage,
   listAgentThreads,
-  type AgentThreadDetail,
 } from "@/lib/agent-threads";
 import { AgentWorkspace } from "@/components/agent-chat";
 
@@ -63,27 +61,21 @@ async function AgentContent({
   // Agent reopens on the harness the user picked last. Default to Codex when it is ready.
   const settingsPreferred = ai.engine === "api" ? undefined : usable(ai.engine);
   const defaultEngine: AgentEngineId =
-    usable(saved) ?? settingsPreferred ?? usable("codex") ?? engines[0]?.id ?? "codex";
+    (saved && (AGENT_ENGINE_IDS as readonly string[]).includes(saved) ? saved as AgentEngineId : undefined) ?? settingsPreferred ?? usable("codex") ?? engines[0]?.id ?? "codex";
 
   // On a server these belong to this person's computer, which reported them.
   const computer = isServerMode() ? (await runnerViewFor(user.id)).capabilities : undefined;
   const sp = await searchParams;
   const threadId = typeof sp.thread === "string" ? sp.thread : "";
-  const [projects, threads, skills, harnessModels, apiModels] = await Promise.all([
+  const [projects, threads, apiModels, active] = await Promise.all([
     listProjects(workspaceId, user.id),
     listAgentThreads(workspaceId, user.id),
-    isServerMode() ? (computer?.skills ?? []) : listCodexSkills(),
-    isServerMode()
-      ? (computer?.models ?? {})
-      : listComposerModels(
-          engines
-            .filter((engine) => engine.available && engine.id !== "api")
-            .map((engine) => engine.id as (typeof AGENT_HARNESS_IDS)[number]),
-          await modelAccessFor(user.id)
-        ),
     agentApiModels(user.id),
+    threadId ? getAgentThreadPage(workspaceId, user.id, threadId).catch(() => null) : null,
   ]);
-  const modelsByEngine: Partial<Record<AgentEngineId, CodexModel[]>> = { ...harnessModels };
+  // The viewer's own API settings are local data. Harness catalogues are fetched
+  // by engine after navigation; none of their CLI probes gates reading a thread.
+  const modelsByEngine: Partial<Record<AgentEngineId, CodexModel[]>> = {};
   if (engines.some((engine) => engine.id === "api")) {
     modelsByEngine.api = apiModels.map((model, index) => ({
       slug: model.id,
@@ -97,14 +89,7 @@ async function AgentContent({
   }
   // Agent opens when Settings has at least one enabled+ready harness (H-P3-16), when the
   // viewer has a model API for the built-in agent (#79), or when there is a chat to read.
-  const ready = gate.agentAllowed || engines.some((engine) => engine.id === "api") || threads.length > 0;
-  // A thread the viewer cannot read is treated like a missing one: the Agent tab opens on
-  // the start panel instead of leaking whether that id exists.
-  let active: AgentThreadDetail | null = null;
-  if (threadId) {
-    active = await getAgentThreadPage(workspaceId, user.id, threadId).catch(() => null);
-  }
-
+  const ready = gate.agentAllowed || engines.some((engine) => engine.id === "api") || threads.length > 0 || Boolean(active);
   return (
     <AgentWorkspace
       workspaceId={workspaceId}
@@ -113,7 +98,8 @@ async function AgentContent({
       engines={engines}
       defaultEngine={defaultEngine}
       modelsByEngine={modelsByEngine}
-      skills={skills}
+      skills={computer?.skills ?? []}
+      loadLocalSkills={!isServerMode()}
       canManageSkills={role === "admin" && !isServerMode()}
       codexDefault={isServerMode() ? (computer?.codexDefaults ?? { model: "", effort: "" }) : codexDefaults()}
       projects={projects.map((project) => ({

@@ -66,12 +66,14 @@ export function ProjectTimeline({
   project,
   milestones,
   issues,
+  latestUpdate,
 }: {
   workspaceId: string;
   projectId: string;
   project: { name: string; color: string; icon: string | null };
   milestones: Milestone[];
   issues: IssueWithLabels[];
+  latestUpdate?: import("react").ReactNode;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -202,6 +204,7 @@ export function ProjectTimeline({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="project-timeline">
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className={`space-y-4 py-4 ${PAGE_INSET}`}>
+          {latestUpdate}
           <div className="flex flex-wrap items-center gap-2">
             <span className="flex items-center gap-1.5 text-body font-medium text-muted">
               <CalendarDays size={14} />

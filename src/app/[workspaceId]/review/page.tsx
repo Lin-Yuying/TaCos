@@ -1,5 +1,5 @@
 import { ListSkeleton } from "@/components/ui/skeleton";
-import { PAGE_HEADER, PAGE_INSET, PAGE_TITLE } from "@/lib/page-chrome";
+import { PAGE_HEADER, PAGE_TITLE } from "@/lib/page-chrome";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
@@ -30,7 +30,7 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
   const issues = await listPendingReview(workspaceId);
   return (
     <>
-      <header className={`${PAGE_HEADER} ${PAGE_INSET}`}>
+      <header className={`${PAGE_HEADER}`}>
         <h1 className={PAGE_TITLE}>{translator(await resolveLocale(user))("Review")}</h1>
         <span className="text-small text-faint">{issues.length}</span>
       </header>

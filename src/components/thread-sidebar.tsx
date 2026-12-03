@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { PanelLeftClose, Plus } from "lucide-react";
+import { PanelLeftClose, Plus, Search } from "lucide-react";
 import { ThreadMenu } from "@/components/thread-menu";
 import { useUI } from "@/components/ui-context";
 import { useT } from "@/components/i18n-context";
@@ -192,16 +192,20 @@ export function ThreadSidebar({
           <PanelLeftClose size={15} />
         </button>
       </div>
-      <input
-        aria-label={t("Search conversations")}
-        placeholder={t("Search titles and messages")}
-        value={query}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setError(null);
-        }}
-        className="h-[34px] rounded-lg px-2.5 mx-2 mb-1 border border-border-strong bg-bg placeholder:text-faint text-body"
-      />
+      <label className="mx-2 mb-1 flex h-[30px] shrink-0 cursor-text items-center gap-[9px] rounded-[7px] px-2 text-small text-[#2b2b2b] transition-colors hover:bg-elevated focus-within:bg-elevated focus-within:ring-1 focus-within:ring-accent/40 focus-within:ring-inset">
+        <Search size={16} className="shrink-0 text-muted" aria-hidden="true" />
+        <input
+          data-testid="agent-conversation-search"
+          aria-label={t("Search conversations")}
+          placeholder={t("Search titles and messages")}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setError(null);
+          }}
+          className="h-full w-full min-w-0 flex-1 border-0 bg-transparent p-0 text-inherit placeholder:text-current placeholder:opacity-80 focus:outline-none"
+        />
+      </label>
       <nav className="min-h-0 flex-1 overflow-auto px-2 pb-3">
         {error && (
           <p role="alert" className="text-small text-danger">

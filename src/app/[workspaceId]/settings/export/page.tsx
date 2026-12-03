@@ -1,3 +1,4 @@
+import { PAGE_INSET } from "@/lib/page-chrome";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { Suspense } from "react";
 import Link from "next/link";
@@ -23,7 +24,7 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
     workspaceName = context.workspace.name;
   } catch {
     return (
-      <div className="min-w-0 flex-1 overflow-auto p-6">
+      <div className={`min-w-0 flex-1 overflow-auto py-6 ${PAGE_INSET}`}>
         <div className="mx-auto max-w-3xl space-y-3" data-testid="export-page">
           <h1 className="text-heading font-semibold">{t("Export workspace")}</h1>
           <p className="text-body text-muted">

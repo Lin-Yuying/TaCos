@@ -30,6 +30,9 @@ async function main() {
   const qa = seen.messages.find((m) => m.content === "Add a QA step");
   assert(qa?.authorName === mate.displayName, "the owner must see who wrote the message");
 
+  const readyRevision = await threads.getAgentThreadRevision(ws, mate.id, t.id);
+  assert(await threads.getAgentThreadRevision(ws, mate.id, t.id) === readyRevision, "a stable thread does not need another message snapshot");
+
   const turn = await threads.loadThreadForTurn(ws, mate.id, t.id);
   assert(turn.approval === "ask", "a collaborator turn must ask for every write");
   assert(turn.messages.some((m) => m.content.startsWith(`${mate.displayName}:`)), "the model must know who wrote each message");
@@ -44,18 +47,40 @@ async function main() {
     hidden = true;
   }
   assert(hidden, "a private chat must refuse other members");
+  try {
+    await threads.getAgentThreadRevision(ws, mate.id, t.id);
+    throw new Error("Private revision was revealed");
+  } catch (err) {
+    assert(err instanceof TacosError && err.status === 404, "the lightweight watcher must enforce the same visibility");
+  }
+
+  await threads.claimChatTurn(t.id, owner.id);
+  let privateRefused = false;
+  try {
+    await threads.claimChatTurn(t.id, mate.id);
+  } catch (err) {
+    privateRefused = err instanceof TacosError && err.status === 409;
+  }
+  assert(privateRefused, "a private chat must also refuse a concurrent turn");
+  await threads.releaseChatTurn(t.id, owner.id);
+  await threads.claimChatTurn(t.id, owner.id);
+  await threads.releaseChatTurn(t.id, owner.id);
 
   await threads.setAgentThreadVisibility(ws, owner.id, t.id, "shared");
 
-  await threads.claimSharedChatTurn(t.id, owner.id);
+  const unlockedRevision = await threads.getAgentThreadRevision(ws, mate.id, t.id);
+  await threads.claimChatTurn(t.id, owner.id);
+  const runningRevision = await threads.getAgentThreadRevision(ws, mate.id, t.id);
+  assert(runningRevision !== unlockedRevision, "acquiring the lock changes the observer revision");
   let refused = false;
   try {
-    await threads.claimSharedChatTurn(t.id, mate.id);
+    await threads.claimChatTurn(t.id, mate.id);
   } catch (err) {
     refused = err instanceof TacosError && err.status === 409;
   }
   assert(refused, "second sender refused while a turn runs");
-  await threads.releaseSharedChatTurn(t.id, owner.id);
+  await threads.releaseChatTurn(t.id, owner.id);
+  assert(await threads.getAgentThreadRevision(ws, mate.id, t.id) !== runningRevision, "releasing the lock changes the observer revision");
 
   const sourceBefore = await threads.getAgentThread(ws, owner.id, t.id);
   const forkAt = sourceBefore.messages.find((message) => message.role === "assistant")!.id;

@@ -1,36 +1,56 @@
 "use client";
 
+import type { ProjectLinkEntry } from "@/lib/ui/entity-actions";
+import { READING_PAGE_STYLE } from "@/lib/page-chrome";
+import { indexAt, normalizeWithMap } from "@/lib/ui/markdown-text-map";
+
+
 import {
   useCallback,
   useEffect,
+  useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type ComponentType,
+  useSyncExternalStore,
+  type Ref,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { FadedPreview } from "./ui/faded-preview";
 import { FloatingPanel } from "./ui/suggestion-menu";
+import { saveProjectOverviewSpacing } from "@/app/project-overview-actions";
+import { isParagraphSpacing, OVERVIEW_LINE_HEIGHTS, type OverviewSpacing, type ParagraphSpacing } from "@/lib/overview-paragraph-spacing";
+import { MarkdownSelectionToolbar } from "./ui/markdown-selection-toolbar";
+import { SelectionFormatActions, SelectionTool, SELECTION_TOOLBAR_CLASS } from "./ui/selection-format";
+import { OverviewOutline } from "./overview-outline";
+import { HistoryUpdatesBadge } from "@/components/ui/history-updates-badge";
+import { historyWatermarks } from "@/lib/ui/use-history-unread";
+import { INLINE_COMMENT_FRAME, InlineCommentCard, InlineCommentLine } from "./ui/inline-comment-card";
 import { useRouter } from "next/navigation";
+import { useEntityLinks } from "@/components/ui/use-entity-links";
 import {
-  Bold,
-  Code,
+  ChevronDown,
+  ChevronRight,
+  MousePointer2,
   History,
-  Italic,
   MessageSquare,
   RotateCcw,
   Sparkles,
   SquareArrowOutUpRight,
-  Strikethrough,
   X,
 } from "lucide-react";
 import {
   addOverviewCommentAction,
+  editOverviewCommentAction,
   markDocEditsSeenAction,
   removeOverviewCommentAction,
   restoreDocEditAction,
   updateProjectAction,
 } from "@/app/actions";
+import { useDetailSource } from "@/components/detail-navigation";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { AiEditPanel, AiTaskDialog } from "@/components/ai-assist";
 import {
@@ -39,14 +59,17 @@ import {
   type IssueRefEntry,
   type PageContext,
 } from "@/components/markdown";
-import { MarkdownEditor, type MarkdownEditorHandle } from "@/components/markdown-editor";
+import { MarkdownEditor, type MarkdownEditorHandle, type OverviewBlockTurn, shortcutStyle } from "@/components/markdown-editor";
 import { ISSUE_DELETED, useUI, type DeletedIssue } from "@/components/ui-context";
 import { timeAgo } from "@/lib/format";
 import {
   formatPassage,
+  documentLinkHref,
+  linkPassage,
   issueReference,
   referencedIssueLabels,
   replaceIssueReference,
+  visiblePassage,
   replacePassage,
   type BlockSpan,
   type PassageStyle,
@@ -60,104 +83,19 @@ import type {
   Project,
 } from "@/lib/issues";
 import { useLocale, useT } from "@/components/i18n-context";
-import { PAGE_INSET } from "@/lib/page-chrome";
 
 type ProjectDetail = Project & { doc: string; createdBy: string | null };
 type CommentAnchor = { quote: string; occurrence: number };
-type TextChar = { node: Text; offset: number };
+
 type CommentThread = { anchor: CommentAnchor; comments: OverviewComment[] };
 // A comment marker parked at the top-right corner of a highlighted passage. Coordinates
 // are relative to the editor wrapper so they scroll with the document.
 type CommentPin = { key: string; anchor: CommentAnchor; top: number; left: number };
 
-type FormatButton = {
-  style: PassageStyle;
-  label: string;
-  Icon: ComponentType<{ size?: number | string; className?: string }>;
-};
-
-// Linear's floating toolbar, minus what Markdown cannot express (underline).
-const FORMAT_BUTTONS: FormatButton[] = [
-  { style: "bold", label: "Bold", Icon: Bold },
-  { style: "italic", label: "Italic", Icon: Italic },
-  { style: "strike", label: "Strikethrough", Icon: Strikethrough },
-  { style: "code", label: "Inline code", Icon: Code },
-];
-
 // Comments are pinned to a passage the way Google Docs pins them: the quote plus which
 // occurrence of it. Offsets would drift on the next edit; text that no longer exists
 // simply stops being highlighted.
 const HEADER_TOOL = "flex h-7 min-w-7 items-center justify-center gap-1 rounded-md px-1 text-muted transition-colors hover:bg-elevated hover:text-text";
-
-function normalizeWithMap(root: HTMLElement): {
-  text: string;
-  chars: TextChar[];
-  // Where a glyph-only node (bullet, tick) sat in the text, so a selection that starts
-  // or ends on it still maps to the nearest real character.
-  glyphs: Map<Text, number>;
-} {
-  const chars: TextChar[] = [];
-  const glyphs = new Map<Text, number>();
-  let text = "";
-  let atSpace = false;
-  // Blocks and lines are joined by a space in the stored Markdown (a line break reads as
-  // one), but the editor renders them as separate elements with no whitespace between.
-  let lastLine: Element | null = null;
-  const spacer = (node: Text) => {
-    if (atSpace || text.length === 0) return;
-    text += " ";
-    chars.push({ node, offset: 0 });
-    atSpace = true;
-  };
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    // List bullets and checkbox ticks are chrome, not text: the stored Markdown has no
-    // character for them, so counting them here would misalign every passage after.
-    if (node.parentElement?.closest("[data-md-glyph]")) {
-      glyphs.set(node, text.length);
-      continue;
-    }
-    const line = node.parentElement?.closest("[data-block-index], p, li") ?? null;
-    if (lastLine && line !== lastLine) spacer(node);
-    lastLine = line;
-    for (let offset = 0; offset < node.data.length; offset++) {
-      const char = node.data[offset];
-      if (/\s/.test(char)) {
-        if (!atSpace && text.length > 0) {
-          text += " ";
-          chars.push({ node, offset });
-          atSpace = true;
-        }
-      } else {
-        text += char;
-        chars.push({ node, offset });
-        atSpace = false;
-      }
-    }
-  }
-  return { text, chars, glyphs };
-}
-
-// Index in the normalized text of the first character at or after a DOM boundary —
-// which is the start for a selection and the exclusive end for the same selection.
-// A selection that ends exactly at the end of a text node has no char at that offset,
-// so fall through to the position right after the node's last character. A boundary
-// inside a glyph node (the bullet a drag starts on) lands where that node sits.
-function indexAt(
-  chars: TextChar[],
-  glyphs: Map<Text, number>,
-  container: Node,
-  offset: number
-): number | null {
-  let last = -1;
-  for (let i = 0; i < chars.length; i++) {
-    if (chars[i].node !== container) continue;
-    if (chars[i].offset >= offset) return i;
-    last = i;
-  }
-  if (last >= 0) return last + 1;
-  return glyphs.get(container as Text) ?? null;
-}
 
 function nthIndexOf(text: string, quote: string, occurrence: number): number {
   if (!quote) return -1;
@@ -195,6 +133,7 @@ function stylesAt(node: Node): PassageStyle[] {
   if (element.closest("strong")) styles.push("bold");
   if (element.closest("em")) styles.push("italic");
   if (element.closest("s")) styles.push("strike");
+  if (element.closest("u")) styles.push("underline");
   if (element.closest("code")) styles.push("code");
   return styles;
 }
@@ -261,37 +200,79 @@ function CommentComposer({
   );
 }
 
+const subscribeToOrigin = () => () => {};
+const readOrigin = () => location.origin;
+const serverOrigin = () => null;
+
+const OVERVIEW_CAPTION = "text-small font-normal text-muted";
+
+export type ProjectOverviewControls = { openComments: () => void; showComments: (rows: OverviewComment[]) => void };
+
 export function ProjectOverview({
   workspaceId,
   project,
+  projectLinks,
+  shareOrigin,
   issues,
   pages,
   access,
   comments,
+  targetCommentId,
   edits,
   unseenDocEdits,
   currentUserId,
-  onPanelChange,
+  metadata,
+  cover,
+  latestUpdate,
+  controlsRef,
   trashedTitles,
+  savedParagraphSpacing,
 }: {
   workspaceId: string;
   project: ProjectDetail;
+  projectLinks: ProjectLinkEntry[];
+  shareOrigin?: string;
   issues: IssueWithLabels[];
   pages: PageContext;
   access: OverviewAccess;
   comments: OverviewComment[];
+  targetCommentId?: string | null;
   edits: OverviewDocEdit[];
   unseenDocEdits: number;
   currentUserId: string;
-  // A comments or history panel takes the place of the properties column.
-  onPanelChange?: (open: boolean) => void;
+  metadata?: ReactNode;
+  cover?: ReactNode;
+  latestUpdate?: ReactNode;
+  controlsRef?: Ref<ProjectOverviewControls>;
   trashedTitles: Record<string, string>;
+  savedParagraphSpacing: OverviewSpacing;
 }) {
   const t = useT();
   const locale = useLocale();
   const router = useRouter();
   const { setComposerOpen, openIssue, openPage, aiReady } = useUI();
+  const descriptionId = useId();
+  const [descriptionFolded, setDescriptionFolded] = useState(false);
+  const [foldedScrollFloor, setFoldedScrollFloor] = useState<number | undefined>();
+  const toggleScrollTop = useRef<number | null>(null);
   const [doc, setDoc] = useState(project.doc);
+  const [paragraphSpacing, setParagraphSpacing] = useState(savedParagraphSpacing);
+  const [spacingMenu, setSpacingMenu] = useState<{ keys: string[]; value: ParagraphSpacing } | null>(null);
+  const [spacingSaving, setSpacingSaving] = useState(false);
+  const [spacingError, setSpacingError] = useState(false);
+  useEffect(() => setParagraphSpacing(savedParagraphSpacing), [savedParagraphSpacing]);
+  async function applySpacing(value: ParagraphSpacing | null) {
+    if (!spacingMenu || spacingSaving || (value && !isParagraphSpacing(value))) return;
+    setSpacingSaving(true);
+    setSpacingError(false);
+    try {
+      const result = await saveProjectOverviewSpacing(workspaceId, project.id, spacingMenu.keys, value);
+      if (!result.ok) { setSpacingError(true); return; }
+      setParagraphSpacing(result.data);
+      setSpacingMenu(null);
+    } catch { setSpacingError(true); }
+    finally { setSpacingSaving(false); }
+  }
   // Document history for ⌘Z / ⌘⇧Z. Snapshots are whole strings: the document is small,
   // and a string cannot drift the way per-keystroke operation records can.
   const historyPast = useRef<string[]>([]);
@@ -305,12 +286,28 @@ export function ProjectOverview({
   // after the server re-render, so the reference would keep drawing a live chip until
   // then; these titles let it read as the words it replaced immediately.
   const [deletedNow, setDeletedNow] = useState<Record<string, string>>({});
+  useDetailSource("document", [], [project.name]);
+  useDetailSource(
+    "task",
+    [...issues.map((issue) => issue.id), ...Object.keys(createdIssues).filter((id) => !(id in deletedNow))],
+    [project.name, t("Overview")]
+  );
   const [error, setError] = useState<string | null>(null);
   const [thread, setThread] = useState(comments);
+  const openedNotice = useRef<string | null>(null);
+  const targetCommentRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    // Server refreshes also bring in another collaborator's new comments.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setThread(comments);
+  }, [comments]);
   const [draft, setDraft] = useState("");
   const [posting, setPosting] = useState(false);
   // A selection offers t("Comment"); the marker sits at the corner of the highlighted text
   // and clicking it opens that thread in a small card. Nothing lives in a side panel.
+  const [selectionLink, setSelectionLink] = useState<{ anchor: CommentAnchor; source: string; x: number; y: number } | null>(null);
+  const [linkAddress, setLinkAddress] = useState("");
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [selection, setSelection] = useState<{
     anchor: CommentAnchor;
     x: number;
@@ -341,7 +338,8 @@ export function ProjectOverview({
     x: number;
     y: number;
   } | null>(null);
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [inlineCommentError, setInlineCommentError] = useState<string | null>(null);
+  const [inlineThread, setInlineThread] = useState<{ key: string; trigger: HTMLButtonElement } | null>(null);
   const [replyKey, setReplyKey] = useState<string | null>(null);
   // Anthropic-style fallback: threads whose quoted text was edited away have no marker
   // on the page, so the count next to t("Description") opens them.
@@ -352,7 +350,16 @@ export function ProjectOverview({
   // Anchors whose quoted passage no longer exists in the document.
   const [missing, setMissing] = useState<Set<string>>(new Set());
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [unseen, setUnseen] = useState(unseenDocEdits);
+  const [localHistorySeenAt, setLocalHistorySeenAt] = useState(0);
+  const historyRows = [
+    ...edits.map((edit) => ({ kind: "edit" as const, entry: edit })),
+    ...thread.filter((comment) => comment.quote).map((comment) => ({ kind: "comment" as const, entry: comment })),
+  ].sort((a, b) => b.entry.createdAt.localeCompare(a.entry.createdAt));
+  const otherHistory = historyWatermarks(historyRows.map(({ entry }) => ({ actorId: entry.author?.id, at: entry.createdAt })), currentUserId);
+  const [historyJump, setHistoryJump] = useState<
+    { kind: "comment"; entry: OverviewComment } | { kind: "edit"; entry: OverviewDocEdit } | null
+  >(null);
+  const unseen = localHistorySeenAt ? otherHistory.filter((at) => at > localHistorySeenAt).length : unseenDocEdits;
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -427,7 +434,14 @@ export function ProjectOverview({
     return () => window.removeEventListener(ISSUE_DELETED, onDeleted);
   }, []);
 
+  const origin = useSyncExternalStore(subscribeToOrigin, readOrigin, serverOrigin);
+  const linkedProjects = useMemo(() => ({
+    workspaceId, origin, shareOrigin,
+    lookup: new Map(projectLinks.map((entry) => [entry.id, entry.id === project.id ? { ...entry, icon: project.icon } : entry])),
+  }), [projectLinks, workspaceId, origin, shareOrigin, project.id, project.icon]);
+
   // Task references read their priority and title live from the project's task list.
+  const entityLinks = useEntityLinks(workspaceId);
   const issueContext: IssueContext = useMemo(() => {
     const lookup: Record<string, IssueRefEntry> = {};
     for (const issue of issues) {
@@ -448,8 +462,8 @@ export function ProjectOverview({
     for (const [id, label] of Object.entries(referencedIssueLabels(doc))) {
       if (!(id in resolved) && !(id in gone)) gone[id] = label;
     }
-    return { lookup: resolved, deleted: gone, onOpen: openIssue };
-  }, [issues, createdIssues, openIssue, trashedTitles, doc, deletedNow]);
+    return { lookup: resolved, deleted: gone, onOpen: (id) => openIssue(id, undefined, { preferDocked: true }), draggableChips: access.canEdit, projectLinks: linkedProjects, entityLinks };
+  }, [issues, createdIssues, openIssue, trashedTitles, doc, deletedNow, access.canEdit, linkedProjects, entityLinks]);
 
   // A page referenced from the Overview opens beside it, the same way a task does,
   // instead of replacing the tab you were reading.
@@ -529,14 +543,17 @@ export function ProjectOverview({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      if (event.key.toLowerCase() !== "z") return;
+      const key = event.key.toLowerCase();
+      const redo = (key === "z" && event.shiftKey) || (key === "y" && event.ctrlKey && !event.metaKey);
+      if (key !== "z" && !redo) return;
       const target = event.target as HTMLElement | null;
       // Inputs keep the browser's own undo; the editor hands control back when its
       // draft has nothing left, so ⌘Z reaches the document from there too.
       if (target?.closest("textarea, input, [contenteditable='true']")) return;
-      event.preventDefault();
-      if (event.shiftKey) historyActions.current.redo();
-      else historyActions.current.undo();
+      const root = descRef.current;
+      const anchor = window.getSelection()?.anchorNode;
+      if (!root || (!root.contains(target) && (!anchor || !root.contains(anchor)))) return;
+      if (redo ? historyActions.current.redo() : historyActions.current.undo()) event.preventDefault();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -556,7 +573,7 @@ export function ProjectOverview({
   );
 
   function closePopovers() {
-    setOpenKey(null);
+    setInlineThread(null);
     setReplyKey(null);
     setComposer(null);
   }
@@ -564,6 +581,7 @@ export function ProjectOverview({
   function openComposer(anchor: CommentAnchor, x: number, y: number) {
     closePopovers();
     setDraft("");
+    setInlineCommentError(null);
     setComposer({
       anchor,
       x: Math.min(Math.max(8, x), Math.max(8, window.innerWidth - 336)),
@@ -585,6 +603,8 @@ export function ProjectOverview({
     setSelection(null);
     window.getSelection()?.removeAllRanges();
     setComposerOpen(true, null, {
+      projectId: project.id,
+      preferDocked: true,
       title,
       description: text === title ? "" : text,
       onCreated: (issue) => {
@@ -679,8 +699,15 @@ export function ProjectOverview({
     setSelection(null);
   }
 
+  useLayoutEffect(() => {
+    if (toggleScrollTop.current === null || !scrollRef.current) return;
+    scrollRef.current.scrollTop = toggleScrollTop.current;
+    toggleScrollTop.current = null;
+  }, [descriptionFolded]);
+
   function openAiForDocument(origin: HTMLElement) {
     if (!aiReady || !access.canEdit) return;
+    setDescriptionFolded(false);
     const rect = origin.getBoundingClientRect();
     // The button sits in the bottom-right corner, so the panel opens above it rather than
     // growing past the window edge.
@@ -730,6 +757,55 @@ export function ProjectOverview({
     });
     window.getSelection()?.removeAllRanges();
   }
+
+  function turnOverviewSelection(turn: OverviewBlockTurn) {
+    if (!access.canEdit) return;
+    if (!editorRef.current?.turnSelectionBlocks(turn, (selection?.parts ?? []).map((part) => part.block))) return;
+    window.getSelection()?.removeAllRanges();
+    setSelection(null);
+    setDraftSelection(null);
+  }
+
+  function openSelectionLink() {
+    if (!access.canEdit || (!selection && !draftSelection)) return;
+    const spot = selection ?? draftSelection!;
+    const picked = draftSelection ? editorRef.current?.takeDraftSelection() : selection ? { source: docRef.current, anchor: selection.anchor } : null;
+    if (!picked) return;
+    setSelectionLink({ ...picked, x: spot.x, y: spot.y });
+    setLinkAddress("");
+    setLinkError(null);
+    setSelection(null);
+    setDraftSelection(null);
+    window.getSelection()?.removeAllRanges();
+  }
+
+  function saveSelectionLink() {
+    if (!selectionLink || !access.canEdit) return;
+    const href = documentLinkHref(linkAddress);
+    if (!href) { setLinkError("Enter an http, https, or mailto link."); return; }
+    if (docRef.current !== selectionLink.source) {
+      setLinkError("This selection cannot be linked. Select the text again.");
+      return;
+    }
+    const next = linkPassage(selectionLink.source, selectionLink.anchor, href);
+    if (next === null) { setLinkError("This selection cannot be linked. Select the text again."); return; }
+    editDoc(next);
+    setSelectionLink(null);
+  }
+
+  useEffect(() => {
+    if (!access.canEdit || (!selection && !draftSelection)) return;
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
+      if (selection?.multiLine) return;
+      if (!descRef.current?.contains(event.target as Node) && !descRef.current?.contains(window.getSelection()?.anchorNode ?? null)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openSelectionLink();
+    };
+    document.addEventListener("keydown", shortcut, true);
+    return () => document.removeEventListener("keydown", shortcut, true);
+  });
 
   // The toolbar acts on the stored Markdown, not on the highlighted DOM. A passage that
   // sits in known blocks is edited through its block-local offsets; the anchor fallback
@@ -882,6 +958,101 @@ export function ProjectOverview({
     });
   }, [composer]);
 
+  // Rendered text is not contenteditable: keyboard deletions and clipboard edits
+  // must replace the matching Markdown, not just the selected DOM text.
+  function editRenderedSelection(event: ClipboardEvent | KeyboardEvent, copiedForKeyboard = false) {
+    if (!access.canEdit || (event.defaultPrevented && !copiedForKeyboard)) return;
+    const keyboard = event instanceof KeyboardEvent;
+    const modifier = keyboard && (event.metaKey || event.ctrlKey) && !event.altKey;
+    const selectAll = modifier && event.key.toLowerCase() === "a";
+    const cutWithKeyboard = modifier && !event.shiftKey && event.key.toLowerCase() === "x";
+    if (keyboard && !selectAll && !cutWithKeyboard && (event.key !== "Backspace" && event.key !== "Delete" || event.metaKey || event.ctrlKey || event.altKey)) return;
+    if (!keyboard && !event.clipboardData) return;
+    if ((event.target as HTMLElement | null)?.closest("textarea,input,[contenteditable]")) return;
+    const native = window.getSelection();
+    const anchor = native?.anchorNode;
+    const focus = native?.focusNode;
+    const root = descRef.current;
+    if (!native || native.type !== "Range" || !anchor || !focus || !root?.contains(anchor) || !root.contains(focus)) return;
+    if (selectAll) {
+      if (!editorRef.current) return;
+      event.preventDefault();
+      editorRef.current.selectAllBlocks();
+      setSelection(null);
+      return;
+    }
+    const range = native.getRangeAt(0);
+    if ([anchor, focus].some((node) => (node instanceof Element ? node : node.parentElement)?.closest("[data-page-embed]"))) return;
+    if (cutWithKeyboard && !copiedForKeyboard) {
+      if (!navigator.clipboard) return; // Native clipboard event may still be available.
+      const text = native.toString();
+      const snapshot = docRef.current;
+      const from = range.startOffset;
+      const to = range.endOffset;
+      const startNode = range.startContainer;
+      const endNode = range.endContainer;
+      event.preventDefault();
+      void navigator.clipboard.writeText(text).then(() => {
+        const selected = window.getSelection();
+        const current = selected?.rangeCount ? selected.getRangeAt(0) : null;
+        if (docRef.current === snapshot && selected?.toString() === text &&
+            current?.startContainer === startNode && current.startOffset === from &&
+            current.endContainer === endNode && current.endOffset === to) editRenderedSelection(event, true);
+      }).catch(() => {});
+      return;
+    }
+    const map = normalizeWithMap(root);
+    const start = indexAt(map.chars, map.glyphs, range.startContainer, range.startOffset);
+    const end = indexAt(map.chars, map.glyphs, range.endContainer, range.endOffset);
+    if (start === null || end === null || start >= end) return;
+    const selected = map.text.slice(start, end);
+    if (!selected.trim()) return;
+    const cut = !keyboard && event.type === "cut";
+    const pasted = keyboard || cut ? "" : event.clipboardData?.getData("text/plain") ?? "";
+    if (!keyboard && !cut && !pasted) return;
+    const copied = cut ? native.toString() : "";
+    const blockOf = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>("[data-block-index]");
+    const block = blockOf(anchor);
+    if (block && block === blockOf(focus)) {
+      const local = normalizeWithMap(block);
+      const from = indexAt(local.chars, local.glyphs, range.startContainer, range.startOffset);
+      if (from === null) return;
+      const blockIndex = Number(block.dataset.blockIndex);
+      if (!pasted && local.text.trim() === selected.trim()) {
+        if (!editorRef.current?.deleteWholeBlock(blockIndex)) return;
+      } else if (!editorRef.current?.replaceRenderedBlock(blockIndex, local.text, {
+        quote: selected,
+        occurrence: countBefore(local.text, selected, from) + 1,
+      }, pasted)) return;
+    } else {
+      if (visiblePassage(docRef.current).trim() !== map.text.trim()) return;
+      const next = replacePassage(docRef.current, {
+        quote: selected,
+        occurrence: countBefore(map.text, selected, start) + 1,
+      }, pasted, true);
+      if (next === null || next === docRef.current) return;
+      editDoc(next);
+      root.querySelector<HTMLElement>("[data-markdown-editor]")?.focus({ preventScroll: true });
+    }
+    if (!keyboard && cut) event.clipboardData?.setData("text/plain", copied);
+    event.preventDefault();
+    native.removeAllRanges();
+    setSelection(null);
+  }
+
+  useEffect(() => {
+    const clipboard = (event: ClipboardEvent) => editRenderedSelection(event);
+    const keydown = (event: KeyboardEvent) => editRenderedSelection(event);
+    document.addEventListener("cut", clipboard);
+    document.addEventListener("paste", clipboard);
+    document.addEventListener("keydown", keydown);
+    return () => {
+      document.removeEventListener("cut", clipboard);
+      document.removeEventListener("paste", clipboard);
+      document.removeEventListener("keydown", keydown);
+    };
+  });
+
   // Release outside the editor still counts: dragging past the last word (or off the
   // wrapping div) is how people select a trailing line. Listening on the document also
   // catches releases over the toolbar or a pin, which must not reset the passage.
@@ -892,7 +1063,7 @@ export function ProjectOverview({
         return;
       }
       if (!target?.closest("textarea[data-md-draft]")) setDraftSelection(null);
-      pickSelection();
+        pickSelection();
     };
     document.addEventListener("mouseup", onUp);
     return () => document.removeEventListener("mouseup", onUp);
@@ -911,29 +1082,18 @@ export function ProjectOverview({
   useEffect(() => {
     if (!selection) return;
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      const key = event.key.toLowerCase();
-      const style: PassageStyle | null =
-        key === "b" && !event.shiftKey
-          ? "bold"
-          : key === "i" && !event.shiftKey
-            ? "italic"
-            : key === "e" && !event.shiftKey
-              ? "code"
-              : key === "x" && event.shiftKey
-                ? "strike"
-                : null;
-      if (!style) return;
+      if (event.defaultPrevented || !access.canEdit) return;
+      const style = shortcutStyle(event);
       const target = event.target as Element | null;
-      if (target?.closest("input, textarea, [contenteditable='true'], [data-md-draft], [data-block-index]")) {
-        return;
-      }
+      const selected = window.getSelection();
+      if (!style || target?.closest("input,textarea,[contenteditable='true']") ||
+          selected?.isCollapsed !== false || !descRef.current?.contains(selected.anchorNode)) return;
       event.preventDefault();
       formatAction.current(style);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [selection]);
+  }, [selection, access.canEdit]);
 
   // Paint existing annotations with the CSS Custom Highlight API: the markdown tree is
   // React-managed (and editable), so wrapping the text in <mark> elements would fight
@@ -1021,91 +1181,173 @@ export function ProjectOverview({
     };
   }, [thread]);
 
-  // Dismiss the floating cards on an outside click or Escape, the way the rest of the
-  // app's menus behave.
-  useEffect(() => {
-    if (!composer) return;
-    const dismiss = () => setComposer(null);
-    const onDown = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (target?.closest("[data-overview-pop], [data-overview-pin]")) return;
-      dismiss();
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") dismiss();
-    };
-    document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [composer]);
-
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setToolsHost(document.getElementById("project-header-tools"));
   }, []);
 
-  useEffect(() => {
-    onPanelChange?.(commentsOpen || historyOpen);
-  }, [commentsOpen, historyOpen, onPanelChange]);
-
-  useEffect(() => {
-    if (!commentsOpen || !openKey) return;
-    document.querySelector(`[data-comment-thread="${CSS.escape(openKey)}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [commentsOpen, openKey]);
-
   async function postComment(anchor: CommentAnchor, mode: "new" | "reply") {
     const body = draft.trim();
     if (!body || posting) return;
+    const setPostError = composer || inlineThread ? setInlineCommentError : setError;
     setPosting(true);
-    setError(null);
-    const result = await addOverviewCommentAction(workspaceId, project.id, body, anchor);
-    setPosting(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
+    setPostError(null);
+    try {
+      const result = await addOverviewCommentAction(workspaceId, project.id, body, anchor, mode === "reply");
+      if (!result.ok) { setPostError(result.error); return; }
+      setThread(result.data);
+      setDraft("");
+      setReplyKey(null);
+      if (mode === "new") setComposer(null);
+      setSelection(null);
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      setPostError("Could not save. Retry.");
+    } finally {
+      setPosting(false);
     }
-    setThread(result.data);
-    setDraft("");
-    setReplyKey(null);
-    if (mode === "new") {
-      setComposer(null);
-      setOpenKey(anchorKey(anchor));
-      setCommentsOpen(true);
-      setHistoryOpen(false);
-    }
-    setSelection(null);
-    window.getSelection()?.removeAllRanges();
   }
 
-  async function deleteComment(commentId: string) {
-    setError(null);
-    const result = await removeOverviewCommentAction(workspaceId, project.id, commentId);
-    if (!result.ok) setError(result.error);
-    else setThread(result.data);
+  async function editInlineComment(commentId: string, body: string) {
+    setInlineCommentError(null);
+    try {
+      const result = await editOverviewCommentAction(workspaceId, project.id, commentId, body);
+      if (!result.ok) { setInlineCommentError(result.error); return false; }
+      setThread(result.data);
+      return true;
+    } catch {
+      setInlineCommentError("Could not save. Retry.");
+      return false;
+    }
+  }
+
+  async function deleteComment(commentId: string, inline = false) {
+    const setDeleteError = inline ? setInlineCommentError : setError;
+    setDeleteError(null);
+    try {
+      const result = await removeOverviewCommentAction(workspaceId, project.id, commentId);
+      if (!result.ok) { setDeleteError(result.error); return false; }
+      setThread(result.data);
+      if (inline && inlineThread && !result.data.some((comment) => comment.quote && anchorKey({quote: comment.quote, occurrence: comment.occurrence}) === inlineThread.key)) {
+        setInlineThread(null);
+        setReplyKey(null);
+      }
+      return true;
+    } catch {
+      setDeleteError("Could not save. Retry.");
+      return false;
+    }
+  }
+
+  // The Inbox reuses the same passage locator as History, without editing the source.
+  useEffect(() => {
+    if (!targetCommentId) { openedNotice.current = null; return; }
+    if (openedNotice.current === targetCommentId) return;
+    const entry = comments.find((comment) => comment.id === targetCommentId);
+    if (!entry) return;
+    const frame = requestAnimationFrame(() => {
+      openedNotice.current = targetCommentId;
+      if (entry.quote) {
+        setDescriptionFolded(false);
+        setHistoryJump({ kind: "comment", entry });
+      } else {
+        setCommentsOpen(true);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [targetCommentId, comments]);
+
+  useEffect(() => {
+    if (!targetCommentId || (!inlineThread && !commentsOpen)) return;
+    const frame = requestAnimationFrame(() => targetCommentRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+    return () => cancelAnimationFrame(frame);
+  }, [targetCommentId, inlineThread, commentsOpen]);
+
+  // Opening a History row reveals the source text without editing it.
+  useEffect(() => {
+    if (!historyJump || descriptionFolded) return;
+    const frame = requestAnimationFrame(() => {
+      if (historyJump.kind === "comment") {
+        const { quote, occurrence } = historyJump.entry;
+        if (!quote) return;
+        const key = anchorKey({ quote, occurrence });
+        const marker = [...(wrapRef.current?.querySelectorAll<HTMLButtonElement>("[data-overview-pin]") ?? [])]
+          .find((node) => node.dataset.overviewPinKey === encodeURIComponent(key));
+        if (!marker) return;
+        setHistoryOpen(false);
+        marker.scrollIntoView({ block: "center", inline: "nearest" });
+        marker.focus({ preventScroll: true });
+        setInlineCommentError(null);
+        setReplyKey(null);
+        setInlineThread({ key, trigger: marker });
+        setHistoryJump(null);
+      } else if (descRef.current) {
+        const editableBlocks = [...descRef.current.querySelectorAll<HTMLElement>("[data-block-index]")];
+        const blocks = editableBlocks.length ? editableBlocks
+          : Array.from(descRef.current.firstElementChild?.children ?? []).filter((node): node is HTMLElement => node instanceof HTMLElement);
+        const rendered = blocks.map((node) => ({ node, text: normalizeWithMap(node).text.trim() }));
+        let repeated = false;
+        for (const line of historyJump.entry.addedLines) {
+          const candidate = line.trim().replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|>\s*|\d+\.\s+)/, "")
+            .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*_`]/g, "").replace(/\s+/g, " ");
+          if (!candidate) continue;
+          const exact = rendered.filter(({ text }) => text === candidate);
+          const matches = exact.length ? exact : rendered.filter(({ text }) => (" " + text + " ").includes(" " + candidate + " "));
+          if (matches.length > 1) repeated = true;
+          if (matches.length !== 1) continue;
+          const block = matches[0].node;
+          setHistoryOpen(false);
+          block.scrollIntoView({ block: "center", inline: "nearest" });
+          block.animate([{ backgroundColor: "var(--color-update-bg)" }, { backgroundColor: "transparent" }], { duration: 1800 });
+          setHistoryJump(null);
+          return;
+        }
+        setHistoryJump(null);
+        setHistoryJumpError(repeated ? "The changed text appears in more than one place." : "The changed text is no longer in this version.");
+      }
+    });
+    const timeout = window.setTimeout(() => {
+      if (historyJump.kind === "comment" && historyJump.entry.id === targetCommentId) setCommentsOpen(true);
+      setHistoryJump(null);
+      setHistoryJumpError("The quoted text has changed.");
+    }, 900);
+    return () => { cancelAnimationFrame(frame); window.clearTimeout(timeout); };
+  }, [historyJump, descriptionFolded, pins, targetCommentId]);
+  const [historyJumpError, setHistoryJumpError] = useState<string | null>(null);
+  function revealHistory(entry: NonNullable<typeof historyJump>) {
+    setHistoryJumpError(null);
+    setDescriptionFolded(false);
+    setHistoryJump(entry);
   }
 
   function toggleHistory() {
     const next = !historyOpen;
     setCommentsOpen(false);
     setHistoryOpen(next);
+    setHistoryJumpError(null);
     closePopovers();
     // Opening the log is reading it: clear the badge and remember the moment, so edits
     // made after this point are the next unread ones.
     if (next && unseen > 0) {
-      setUnseen(0);
+      setLocalHistorySeenAt(Math.max(0, ...otherHistory));
       void markDocEditsSeenAction(workspaceId, project.id);
     }
   }
 
-  function toggleComments() {
-    setHistoryOpen(false);
-    setCommentsOpen((open) => !open);
-    setReplyKey(null);
-    setComposer(null);
-  }
+  useImperativeHandle(controlsRef, () => ({
+    showComments(rows) {
+      setThread(rows);
+      setHistoryOpen(false);
+      setCommentsOpen(true);
+    },
+    openComments() {
+      setHistoryOpen(false);
+      setCommentsOpen(true);
+      setInlineThread(null);
+      setReplyKey(null);
+      setComposer(null);
+    },
+  }), []);
 
   async function postGeneralComment() {
     const body = draft.trim();
@@ -1158,6 +1400,8 @@ export function ProjectOverview({
     );
   }, [thread]);
 
+  const focusedThread = inlineThread ? threads.find((group) => anchorKey(group.anchor) === inlineThread.key) : undefined;
+
   // Threads whose passage is gone (or was never anchored) have no marker on the page.
   const orphanThreads = useMemo(
     () =>
@@ -1180,7 +1424,8 @@ export function ProjectOverview({
         )}
         <ul className={`${group.anchor.quote ? "mt-2 " : ""}space-y-2.5`}>
           {group.comments.map((comment, index) => (
-            <li key={comment.id} className="flex items-start gap-2">
+            <li key={comment.id} ref={comment.id === targetCommentId ? (node) => { targetCommentRef.current = node; } : undefined}
+              className={`flex items-start gap-2 ${comment.id === targetCommentId ? "rounded bg-elevated" : ""}`}>
               <AssigneeAvatar
                 displayName={comment.author?.displayName ?? t("Unknown")}
                 avatar={comment.author?.avatar ?? null}
@@ -1244,184 +1489,218 @@ export function ProjectOverview({
     // The scroll box and the floating History/AI dock are siblings, so the dock stays in
     // the corner instead of scrolling away with the document (Linear's arrangement).
     <div className="@container relative min-h-0 min-w-0 flex-1">
-      <div ref={scrollRef} className={`h-full overflow-y-auto ${commentsOpen || historyOpen ? "@min-[800px]:pr-[420px]" : ""}`}>
-        {/* Properties and Resources live in the header now, so the document starts right
-            under it. */}
-        <div className={`w-full pb-8 pt-3 ${PAGE_INSET}`}>
-          {error && <div className="mb-2 text-small text-danger">{t(error)}</div>}
-          <div>
-            <div className="relative flex items-start gap-6">
-              <div ref={wrapRef} className="relative min-w-0 flex-1">
-                <div
-                  ref={descRef}
-                  className="min-w-0"
-                  onMouseDown={() => {
-                    restoreToken.current += 1;
+      {!descriptionFolded && <OverviewOutline content={descRef} scroll={scrollRef} dockOpen={commentsOpen || historyOpen} />}
+      <div ref={scrollRef} className={`@container h-full overflow-y-auto ${commentsOpen || historyOpen ? "@min-[800px]:pr-[420px]" : ""}`}>
+        <div data-reading-sheet="overview" className="pt-4" style={{ ...READING_PAGE_STYLE, paddingInline: "calc(var(--page-gutter, 48px) + 10px)", minHeight: descriptionFolded ? foldedScrollFloor : undefined }}>
+          {cover}
+          <header className={`mb-4 min-w-0 ${access.canEdit ? "px-2" : ""}`}>
+            <p className={`mb-1 ${OVERVIEW_CAPTION}`}>{t("Project name")}</p>
+            <h1 data-testid="project-overview-title" className="break-words text-heading font-semibold text-text">{project.name}</h1>
+          </header>
+          {metadata}
+          {latestUpdate}
+          <div data-testid="project-description-heading" className="relative">
+            {descriptionFolded && <div aria-hidden className="pointer-events-none absolute -inset-x-1 -top-1 bottom-0 rounded-lg bg-elevated/60" />}
+            <h2 className={`relative mb-2 ${OVERVIEW_CAPTION} ${access.canEdit ? "px-2" : ""}`}>
+              <button type="button" data-testid="project-description-toggle" aria-controls={descriptionId}
+                aria-expanded={!descriptionFolded} className="inline-flex items-center gap-1.5 rounded hover:text-text"
+                onClick={() => {
+                  const scroll = scrollRef.current;
+                  if (scroll) toggleScrollTop.current = scroll.scrollTop;
+                  if (!descriptionFolded) {
+                    // When a long description collapses, preserve the scroll range already
+                    // used, so the browser cannot clamp the header to a different screen position.
+                    setFoldedScrollFloor(scroll && scroll.scrollTop > 0 ? scroll.scrollTop + scroll.clientHeight : undefined);
+                    editorRef.current?.flush();
+                    window.getSelection()?.removeAllRanges();
                     setSelection(null);
                     setDraftSelection(null);
-                  }}
-                >
-                  {access.canEdit ? (
-                    <MarkdownEditor
-                      ref={editorRef}
-                      value={doc}
-                      onChange={editDoc}
-                      onTextSelection={setDraftSelection}
-                      onBlockSelection={setRangeSelection}
-                      onUndo={undoDoc}
-                      onRedo={redoDoc}
-                      placeholder={t("Write down whatever's on your mind…")}
-                      issues={issueContext}
-                      pages={pageContext}
-                    />
-                  ) : doc.trim() ? (
-                    <Markdown
-                      source={doc}
-                      issues={issueContext}
-                      pages={pageContext}
-                      storageId={`project:${project.id}`}
-                    />
-                  ) : (
-                    <p className="text-body text-faint">{t("Nothing has been written here yet.")}</p>
-                  )}
-                </div>
-
-                {pins.map((pin) => {
-                  const count = threads.find((group) => anchorKey(group.anchor) === pin.key)
-                    ?.comments.length ?? 0;
-                  return (
-                    <button
-                      key={pin.key}
-                      type="button"
-                      data-overview-pin
-                      aria-label={t("Open comments")}
-                      title={t(count === 1 ? "{count} comment" : "{count} comments", { count })}
-                      onClick={() => {
-                        setOpenKey(pin.key);
-                        setCommentsOpen(true);
-                        setHistoryOpen(false);
-                        setReplyKey(null);
-                        setDraft("");
-                        setComposer(null);
+                    setRangeSelection(null);
+                  }
+                  setDescriptionFolded(!descriptionFolded);
+                }}>
+                {t("Description")}{descriptionFolded ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
+              </button>
+            </h2>
+            {error && <div className="relative mb-2 text-small text-danger">{t(error)}</div>}
+            <div id={descriptionId} className="relative">
+              {/* The preview clips the same body instead of re-rendering it with
+                  the standalone reader's different block spacing. */}
+              <FadedPreview folded={descriptionFolded} height={104}>
+                <div className="relative flex items-start gap-6">
+                  <div ref={wrapRef} className="relative min-w-0 flex-1">
+                    <div
+                      ref={descRef}
+                      data-overview-typography
+                      data-overview-selection={selection || draftSelection || rangeSelection ? "" : undefined}
+                      className="min-w-0"
+                      onMouseDown={() => {
+                        restoreToken.current += 1;
+                        setSelection(null);
+                        setDraftSelection(null);
+                        setSpacingMenu(null);
                       }}
-                      style={{ top: pin.top, left: pin.left }}
-                      className="absolute z-20 flex h-[22px] min-w-[22px] items-center justify-center gap-0.5 rounded-full border border-[#ecd28a] bg-[#fdf3c7] px-1 text-caption font-medium text-[#8a6d1a] shadow-[0_1px_2px_rgba(0,0,0,0.08)] transition-colors hover:border-[#d9b64e] hover:bg-[#fbeaa9]"
                     >
-                      <MessageSquare size={11} />
-                      {count > 1 && <span>{count}</span>}
-                    </button>
-                  );
-                })}
+                      {access.canEdit ? (
+                        <MarkdownEditor
+                          ref={editorRef}
+                          value={doc}
+                          reserveTrailingSpace={!descriptionFolded}
+                          overviewSpacing={paragraphSpacing}
+                          allowStandaloneBulletIndent
+                          onChange={editDoc}
+                          onTextSelection={setDraftSelection}
+                          onBlockSelection={setRangeSelection}
+                          onUndo={undoDoc}
+                          onRedo={redoDoc}
+                          placeholder=""
+                          inputLabel={t("Description")}
+                          issues={issueContext}
+                          pages={pageContext}
+                        />
+                      ) : doc.trim() ? (
+                        <Markdown
+                          source={doc}
+                          issues={issueContext}
+                          pages={pageContext}
+                          storageId={`project:${project.id}`}
+                          preserveStandaloneBulletShape
+                          overviewSpacing={paragraphSpacing}
+                        />
+                      ) : (
+                        <p className="text-body text-faint">{t("Nothing has been written here yet.")}</p>
+                      )}
+                    </div>
 
-              </div>
+                    {!descriptionFolded && pins.map((pin) => {
+                      const count = threads.find((group) => anchorKey(group.anchor) === pin.key)
+                        ?.comments.length ?? 0;
+                      return (
+                        <button
+                          key={pin.key}
+                          type="button"
+                          data-overview-pin
+                          data-overview-pin-key={encodeURIComponent(pin.key)}
+                          aria-label={t("Open comments")}
+                          title={t(count === 1 ? "{count} comment" : "{count} comments", { count })}
+                          onClick={(event) => {
+                            const trigger = event.currentTarget;
+                            setInlineCommentError(null);
+                            setInlineThread((current) => current?.key === pin.key ? null : { key: pin.key, trigger });
+                            setCommentsOpen(false);
+                            setHistoryOpen(false);
+                            setReplyKey(null);
+                            setDraft("");
+                            setComposer(null);
+                          }}
+                          style={{ top: pin.top, left: pin.left }}
+                          className="absolute z-20 flex h-[22px] min-w-[22px] items-center justify-center gap-0.5 rounded-full border border-[#ecd28a] bg-[#fdf3c7] px-1 text-caption font-medium text-[#8a6d1a] shadow-[0_1px_2px_rgba(0,0,0,0.08)] transition-colors hover:border-[#d9b64e] hover:bg-[#fbeaa9]"
+                        >
+                          <MessageSquare size={11} />
+                          {count > 1 && <span>{count}</span>}
+                        </button>
+                      );
+                    })}
 
+                  </div>
+
+                </div>
+              </FadedPreview>
+              {!descriptionFolded && aiPanel && aiPanel.kind === "document" && (
+                <AiEditPanel
+                  inline
+                  placeholder={t("Edit this document with AI")}
+                  workspaceId={workspaceId}
+                  x={aiPanel.x}
+                  y={aiPanel.y}
+                  target={{
+                    mode: "document",
+                    text: aiPanel.text,
+                    context: aiPanel.context,
+                    allowTasks: false,
+                    allowContinue: true,
+                    acceptLabel: t("Replace document"),
+                  }}
+                  onClose={() => setAiPanel(null)}
+                  onAccept={acceptAi}
+                />
+              )}
             </div>
-            {aiPanel && aiPanel.kind === "document" && (
-              <AiEditPanel
-                inline
-                placeholder={t("Edit this document with AI")}
-                workspaceId={workspaceId}
-                x={aiPanel.x}
-                y={aiPanel.y}
-                target={{
-                  mode: "document",
-                  text: aiPanel.text,
-                  context: aiPanel.context,
-                  allowTasks: false,
-                  allowContinue: true,
-                  acceptLabel: t("Replace document"),
-                }}
-                onClose={() => setAiPanel(null)}
-                onAccept={acceptAi}
-              />
-            )}
-          </div>
 
-          {(selection || draftSelection || rangeSelection) && (
-            <div
-              data-overview-toolbar
-              style={{
-                left: selection?.x ?? draftSelection?.x ?? rangeSelection?.x ?? 0,
-                top: selection?.y ?? draftSelection?.y ?? rangeSelection?.y ?? 0,
+          </div>
+          {(selection || draftSelection || rangeSelection || spacingMenu) && (
+            <MarkdownSelectionToolbar editorRoot={descRef} keepAnchor={!!spacingMenu} selectionKey={draftSelection ?? rangeSelection ?? selection}
+              data-overview-toolbar role="toolbar" aria-label={t("Selection formatting")}
+              onMouseDown={(event) => {
+                if (!(event.target as HTMLElement).closest("input,select")) event.preventDefault();
               }}
-              className="fixed z-40 flex items-center gap-0.5 whitespace-nowrap rounded-md border border-border bg-overlay p-0.5 text-text shadow-[0_4px_14px_rgba(0,0,0,0.2)]"
+              className={`fixed z-40 ${SELECTION_TOOLBAR_CLASS}`}
             >
               {access.canEdit && (
                 <>
-                  {FORMAT_BUTTONS.map(({ style, label, Icon }) => {
-                    const active = selection?.active?.includes(style) ?? false;
-                    return (
-                      <button
-                        key={style}
-                        type="button"
-                        title={t(label)}
-                        aria-label={t(label)}
-                        aria-pressed={active}
-                        onMouseDown={(event) => {
-                          // Keep the browser's selection while the click lands.
-                          event.preventDefault();
-                          applyFormat(style);
-                        }}
-                        className={`flex h-6 w-6 items-center justify-center rounded transition-colors hover:bg-elevated ${
-                          active ? "bg-elevated text-text" : ""
-                        }`}
-                      >
-                        <Icon size={12} />
-                      </button>
-                    );
-                  })}
-                  {aiReady && (
-                    <button
-                      type="button"
-                      title={t("Edit with AI")}
-                      aria-label={t("Edit with AI")}
-                      onMouseDown={(event) => {
-                        event.preventDefault();
-                        openAiForSelection();
-                      }}
-                      className="flex h-6 items-center gap-1 rounded px-1.5 text-small transition-colors hover:bg-elevated"
-                    >
-                      <Sparkles size={12} /> {t("Edit with AI")}
-                    </button>
-                  )}
-                  {!(selection?.multiLine || rangeSelection) && (
-                    <span className="mx-0.5 h-3.5 w-px bg-border" aria-hidden />
-                  )}
+                  <SelectionFormatActions onFormat={applyFormat} onTurn={turnOverviewSelection}
+                    onLink={!rangeSelection && !selection?.multiLine ? openSelectionLink : undefined}
+                    active={(style) => selection?.active?.includes(style) ?? false} />
+                  <SelectionTool label={locale === "zh" ? "行距与段距" : "Line and paragraph spacing"} expanded={!!spacingMenu} onClick={() => {
+                    if (spacingMenu) { setSpacingMenu(null); return; }
+                    const keys = editorRef.current?.paragraphSpacingKeys(selection?.parts?.map((p) => p.block)) ?? [];
+                    if (keys.length) {
+                      setSpacingError(false);
+                      setSpacingMenu({ keys, value: paragraphSpacing[keys[0]] ?? { line: 1.5, before: 0, after: 0 } });
+                    }
+                  }}><span aria-hidden>↕</span></SelectionTool>
+                  <span className="mx-0.5 h-3.5 w-px bg-border" aria-hidden />
                 </>
               )}
               {!(selection?.multiLine || rangeSelection) && (
-                <button
-                  type="button"
-                  title={t("Create task from selection")}
-                  aria-label={t("Create task from selection")}
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    if (selection) taskFromSelection(selection.anchor, doc, selection.refId);
-                    else taskFromDraft();
-                  }}
-                  className="flex h-6 items-center gap-1 rounded px-1.5 text-small transition-colors hover:bg-elevated"
-                >
-                  <SquareArrowOutUpRight size={13} /> {t("Create task from selection")}
-                </button>
+                <SelectionTool label={t("Create task from selection")} onClick={() => {
+                  if (selection) taskFromSelection(selection.anchor, doc, selection.refId);
+                  else taskFromDraft();
+                }}><SquareArrowOutUpRight size={14} /></SelectionTool>
               )}
+              {access.canEdit && aiReady && <SelectionTool label={t("Edit with AI")} onClick={openAiForSelection}><MousePointer2 size={14} /></SelectionTool>}
               {access.canComment && !(selection?.multiLine || rangeSelection) && (
-                <button
-                  type="button"
-                  title={t("Comment on selection")}
-                  aria-label={t("Comment on selection")}
-                  onMouseDown={(event) => {
-                    // Keep the selection alive long enough to record it, then open the
-                    // comment box right where the passage is.
-                    event.preventDefault();
-                    if (selection) openComposer(selection.anchor, selection.x, selection.y);
-                    else commentOnDraft();
-                  }}
-                  className="flex h-6 items-center gap-1 rounded px-1.5 text-small transition-colors hover:bg-elevated"
-                >
-                  <MessageSquare size={12} /> {t("Comment on selection")}
-                </button>
+                <SelectionTool label={t("Comment on selection")} onClick={() => {
+                  if (selection) openComposer(selection.anchor, selection.x, selection.y);
+                  else commentOnDraft();
+                }}><MessageSquare size={14} /></SelectionTool>
               )}
-            </div>
+              {spacingMenu && <form className="flex w-full flex-wrap items-end gap-2 border-t border-border p-1.5"
+                onSubmit={(event) => { event.preventDefault(); void applySpacing(spacingMenu.value); }}
+                onKeyDown={(event) => { if (event.key === "Escape") setSpacingMenu(null); }}>
+                <label className="grid gap-0.5 text-small">
+                  {locale === "zh" ? "行距" : "Line spacing"}
+                  <select className="rounded border border-border bg-surface px-1" value={spacingMenu.value.line}
+                    onChange={(event) => setSpacingMenu({ ...spacingMenu, value: { ...spacingMenu.value, line: Number(event.target.value) } })}>
+                    {OVERVIEW_LINE_HEIGHTS.map((n) => <option key={n} value={n}>{n}×</option>)}
+                  </select>
+                </label>
+                {(["before", "after"] as const).map((side) => <label key={side} className="grid gap-0.5 text-small">
+                  {locale === "zh" ? (side === "before" ? "段前 (pt)" : "段后 (pt)") : (side === "before" ? "Before (pt)" : "After (pt)")}
+                  <input type="number" min={0} max={48} step={0.5} className="w-16 rounded border border-border bg-surface px-1"
+                    value={spacingMenu.value[side]} onChange={(event) => setSpacingMenu({ ...spacingMenu, value: { ...spacingMenu.value, [side]: Number(event.target.value) } })} />
+                </label>)}
+                <button disabled={spacingSaving} className="rounded px-2 py-0.5 text-small hover:bg-elevated" type="submit">{t("Apply")}</button>
+                <button disabled={spacingSaving} className="rounded px-2 py-0.5 text-small hover:bg-elevated" type="button" onClick={() => void applySpacing(null)}>{t("Reset")}</button>
+                {spacingError && <span role="alert" className="text-small">{locale === "zh" ? "未能保存间距，请重试。" : "Could not save spacing. Retry."}</span>}
+              </form>}
+            </MarkdownSelectionToolbar>
+          )}
+
+          {selectionLink && (
+            <form data-overview-pop role="dialog" aria-label={t("Add link")}
+              onSubmit={(event) => { event.preventDefault(); saveSelectionLink(); }}
+              onKeyDown={(event) => { if (event.key === "Escape") setSelectionLink(null); }}
+              style={{ left: Math.min(selectionLink.x, Math.max(8, window.innerWidth - 320)), top: selectionLink.y }}
+              className="fixed z-50 w-[310px] max-w-[calc(100vw-16px)] rounded-lg border border-border bg-overlay p-2 shadow-xl">
+              <div className="flex items-center gap-1">
+                <input type="text" autoFocus value={linkAddress} onChange={(event) => { setLinkAddress(event.target.value); setLinkError(null); }}
+                  placeholder="https://" aria-label={t("Link")} className="min-w-0 flex-1 rounded border border-border px-2 py-1 text-small outline-none" />
+                <button type="submit" className="rounded bg-elevated px-2 py-1 text-small hover:bg-active">{t("Apply")}</button>
+                <SelectionTool label={t("Close")} onClick={() => setSelectionLink(null)}><X size={14} /></SelectionTool>
+              </div>
+              {linkError && <p role="alert" className="mt-1 text-caption text-danger">{t(linkError)}</p>}
+            </form>
           )}
 
           {aiPanel && aiPanel.kind === "selection" && (
@@ -1453,19 +1732,41 @@ export function ProjectOverview({
             />
           )}
 
+          {inlineThread && focusedThread && (
+            <FloatingPanel rect={() => inlineThread.trigger.getBoundingClientRect()}
+              context={inlineThread.trigger} testId="overview-inline-comment"
+              className={INLINE_COMMENT_FRAME}>
+              <InlineCommentCard error={inlineCommentError} onClose={() => { setInlineThread(null); setReplyKey(null); }}
+                onReply={access.canComment ? () => { setReplyKey(inlineThread.key); setDraft(""); } : undefined}
+                composer={access.canComment && replyKey === inlineThread.key ? <CommentComposer
+                  draft={draft} posting={posting} placeholder={t("Reply…")} onDraft={setDraft}
+                  onPost={() => void postComment(focusedThread.anchor, "reply")}
+                /> : undefined}>
+                {focusedThread.comments.map((comment) => <div key={comment.id}
+                  ref={comment.id === targetCommentId ? (node) => { targetCommentRef.current = node; } : undefined}
+                  className={comment.id === targetCommentId ? "rounded bg-elevated" : undefined}>
+                  <InlineCommentLine author={comment.author?.displayName}
+                  createdAt={comment.createdAt} body={comment.body}
+                  onDelete={access.manage || comment.author?.id === currentUserId ? () => deleteComment(comment.id, true) : undefined}
+                  onEdit={access.canComment && comment.author?.id === currentUserId
+                    ? (body) => editInlineComment(comment.id, body) : undefined}>
+                  <p className="whitespace-pre-wrap">{comment.body}</p>
+                </InlineCommentLine></div>)}
+              </InlineCommentCard>
+            </FloatingPanel>
+          )}
+
           {composer && access.canComment && (
             <FloatingPanel rect={()=>new DOMRect(composer.x,composer.y,0,0)}
-              className="fixed z-40 w-[320px] max-w-[min(100%,calc(100vw-24px))] max-h-[min(70vh,560px)] overflow-auto rounded-xl border border-border bg-bg p-2.5 shadow-[0_10px_36px_rgba(0,0,0,0.16)]"
-            >
-              <p className="mb-1.5 line-clamp-2 px-0.5 text-small font-medium text-text">
-                “{composer.anchor.quote}”
-              </p>
-              <CommentComposer
-                draft={draft}
-                posting={posting}
-                placeholder={t("Leave a comment…")}
-                onDraft={setDraft}
-                onPost={() => void postComment(composer.anchor, "new")}
+              className={INLINE_COMMENT_FRAME} initialFocus="textarea" testId="overview-inline-comment">
+              <InlineCommentCard error={inlineCommentError} onClose={() => setComposer(null)}
+                composer={<CommentComposer
+                  draft={draft}
+                  posting={posting}
+                  placeholder={t("Leave a comment…")}
+                  onDraft={setDraft}
+                  onPost={() => void postComment(composer.anchor, "new")}
+                />}
               />
             </FloatingPanel>
           )}
@@ -1477,7 +1778,7 @@ export function ProjectOverview({
           <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
             <h2 className="text-body font-semibold text-text">{t("Document history")}</h2>
             <span className="text-caption text-faint">
-              {t(edits.length === 1 ? "{count} change" : "{count} changes", { count: edits.length })}
+              {t(historyRows.length === 1 ? "{count} change" : "{count} changes", { count: historyRows.length })}
             </span>
             <button
               type="button"
@@ -1489,13 +1790,31 @@ export function ProjectOverview({
             </button>
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {edits.length === 0 ? (
+            {historyJumpError && <p role="status" className="mb-2 text-small text-faint">{t(historyJumpError)}</p>}
+            {historyRows.length === 0 ? (
               <p className="text-small text-faint">
                 {t("No changes yet. Edits to this document will show up here.")}
               </p>
             ) : (
               <ul className="space-y-3">
-                {edits.map((edit) => (
+                {historyRows.map((item) => {
+                  if (item.kind === "comment") {
+                    const comment = item.entry;
+                    return <li key={comment.id} className="rounded-lg border border-border">
+                      <button type="button" data-history-source-comment={comment.id} onClick={() => revealHistory(item)}
+                        className="block w-full rounded-lg px-2.5 py-2 text-left hover:bg-elevated">
+                        <span className="flex items-center gap-1.5 text-small text-text">
+                          <MessageSquare size={13} aria-hidden />
+                          <span className="font-medium">{comment.author?.displayName ?? t("Unknown")}</span>
+                          <span className="text-caption text-faint">{timeAgo(comment.createdAt, locale)}</span>
+                        </span>
+                        <span className="mt-1 block truncate border-l-2 border-border-strong pl-2 text-caption text-muted">{comment.quote}</span>
+                        <span className="mt-1 block whitespace-pre-wrap break-words text-small text-text">{comment.body}</span>
+                      </button>
+                    </li>;
+                  }
+                  const edit = item.entry;
+                  return (
                   <li key={edit.id} className={`rounded-lg border border-border px-2.5 py-2 ${confirmRestore === edit.id ? "bg-elevated" : ""}`}>
                     <div className="flex items-start gap-2">
                       <AssigneeAvatar
@@ -1560,6 +1879,10 @@ export function ProjectOverview({
                           </div>
                         )}
 
+                        {edit.addedLines.length > 0 && <button type="button" data-history-source-edit={edit.id}
+                          onClick={() => revealHistory(item)} className="mt-1.5 rounded px-1.5 py-0.5 text-caption text-muted hover:bg-elevated hover:text-text">
+                          {t("Go to change")}
+                        </button>}
                         {access.canEdit && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-2">
                             {confirmRestore === edit.id ? (
@@ -1598,7 +1921,8 @@ export function ProjectOverview({
                       </div>
                     </div>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -1623,7 +1947,7 @@ export function ProjectOverview({
               <div
                 key={anchorKey(group.anchor)}
                 data-comment-thread={anchorKey(group.anchor)}
-                className={`rounded-lg border p-2.5 ${openKey === anchorKey(group.anchor) ? "border-border-strong" : "border-border"}`}
+                className="rounded-lg border border-border p-2.5"
               >
                 {threadBody(group)}
               </div>
@@ -1633,7 +1957,7 @@ export function ProjectOverview({
               <div
                 key={anchorKey(group.anchor)}
                 data-comment-thread={anchorKey(group.anchor)}
-                className={`rounded-lg border p-2.5 ${openKey === anchorKey(group.anchor) ? "border-border-strong" : "border-border"}`}
+                className="rounded-lg border border-border p-2.5"
               >
                 {threadBody(group)}
               </div>
@@ -1656,30 +1980,15 @@ export function ProjectOverview({
         <>
           <button
             type="button"
-            onClick={toggleComments}
-            aria-label={t("Open comments")}
-            aria-pressed={commentsOpen}
-            title={t("Open comments")}
-            data-overview-pin
-            className={`${HEADER_TOOL} ${commentsOpen ? "bg-elevated text-text" : ""}`}
-          >
-            <MessageSquare size={15} />
-            {thread.length > 0 && <span className="text-caption tabular-nums">{thread.length}</span>}
-          </button>
-          <button
-            type="button"
             onClick={toggleHistory}
             aria-label={t("Document history")}
+            aria-description={unseen && !historyOpen ? t("{count} unread updates", { count: unseen }) : undefined}
             aria-pressed={historyOpen}
             title={t("Document history")}
             className={`relative ${HEADER_TOOL} ${historyOpen ? "bg-elevated text-text" : ""}`}
           >
             <History size={15} />
-            {unseen > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-accent px-0.5 text-caption text-white tabular-nums">
-                {unseen > 9 ? "9+" : unseen}
-              </span>
-            )}
+            <HistoryUpdatesBadge count={historyOpen ? 0 : unseen} />
           </button>
           {aiReady && access.canEdit && (
             <button

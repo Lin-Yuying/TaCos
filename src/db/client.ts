@@ -259,6 +259,7 @@ CREATE TABLE IF NOT EXISTS device_accounts (
   device_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  verified_at TEXT,
   PRIMARY KEY (device_id, user_id)
 );
 
@@ -1667,6 +1668,8 @@ function bootstrap(sqlite: Database.Database) {
   addColumnIfMissing(sqlite, "users", "role", "TEXT NOT NULL DEFAULT 'member'");
   addColumnIfMissing(sqlite, "users", "last_workspace_id", "TEXT");
   addColumnIfMissing(sqlite, "users", "locale", "TEXT");
+  // Legacy links have no credential provenance; require one fresh sign-in for auto-resume.
+  addColumnIfMissing(sqlite, "device_accounts", "verified_at", "TEXT");
   // Scoped API keys. A database from before scopes keeps working: every new column is
   // nullable, and null scopes/project_ids/expires_at mean full workspace access forever.
   addColumnIfMissing(sqlite, "api_keys", "scopes", "TEXT");
@@ -1769,6 +1772,7 @@ function bootstrap(sqlite: Database.Database) {
   addColumnIfMissing(sqlite, "notifications", "state", "TEXT NOT NULL DEFAULT 'unread'");
   addColumnIfMissing(sqlite, "notifications", "snoozed_until", "TEXT");
   addColumnIfMissing(sqlite, "notifications", "deleted_at", "TEXT");
+  addColumnIfMissing(sqlite, "notifications", "archive_receipt", "TEXT");
   // U-11: task comments gain threading, edit/delete, resolve and a review marker.
   // Old rows stay valid: every field is nullable except via, which defaults to the UI.
   for (const column of ["parent_id", "edited_at", "deleted_at", "resolved_at", "review_state"]) {
@@ -2027,11 +2031,19 @@ export function closeDb(): string | null {
   return null;
 }
 
+const inboxArchiveReady = new WeakSet<TacosDb>();
+
 export function getDb(): TacosDb {
   const maintenance = globalDb.__tacosDbMaintenance;
   if (maintenance) {
     throw new TacosError(maintenance, 503, "Try again when the restore finishes.");
   }
-  if (!globalDb.__tacosDb) globalDb.__tacosDb = createDb();
-  return globalDb.__tacosDb;
+  const cached = globalDb.__tacosDb;
+  const db = cached ?? (globalDb.__tacosDb = createDb());
+  // In development the module can refresh while the SQLite handle survives.
+  if (!inboxArchiveReady.has(db)) {
+    if (cached) addColumnIfMissing(db.$client, "notifications", "archive_receipt", "TEXT");
+    inboxArchiveReady.add(db);
+  }
+  return db;
 }

@@ -1,13 +1,12 @@
 "use client";
 
 import { useDetailSource } from "@/components/detail-navigation";
-import { TaskViews } from "@/components/task-views";
 import { TaskBulkBar } from "@/components/task-bulk-bar";
-import { BTN_PRIMARY, SEGMENTED, PAGE_INSET, segment } from "@/lib/page-chrome";
-import { DisplayMenu } from "@/components/display-menu";
+import { BTN_PRIMARY, CHIP, SEGMENTED, PAGE_INSET, segment } from "@/lib/page-chrome";
+import { DisplayOptions } from "@/components/display-menu";
 import { BatchSelection } from "@/components/ui/batch-selection";
 import dynamic from "next/dynamic";
-import { useCallback,useEffect,useMemo,useRef,useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { taskViewPageAction,taskViewCandidatesAction,taskViewExportAction,taskViewChoicesAction } from "@/app/task-query-actions";
 import {
   resetTaskViewOverrideAction,
@@ -15,14 +14,16 @@ import {
 } from "@/app/task-view-actions";
 import type { TaskQuery,queryTaskView } from "@/lib/task-query";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
-import { CalendarDays, CheckSquare, Columns3, Filter, List, Plus, Table2 } from "lucide-react";
+import { CalendarDays, ChevronDown, Columns3, Filter, List, Plus, Table2 } from "lucide-react";
+import { Menu, MenuItem } from "@/components/menu";
+import { useDetailVisibleWidth } from "@/components/ui/detail-layout";
 import { IssueBoard } from "@/components/issue-board";
 import { IssueTable } from "@/components/issue-table";
 import { useUI, type IssueLayout as Layout, type TaskSelection } from "@/components/ui-context";
 import { TaskGrid } from "@/components/task-grid";
-import { TaskViewBar, filterSummary } from "@/components/task-view-bar";
+import { TaskViewBar, filterSummary, type TaskToolbarMenu } from "@/components/task-view-bar";
 import type { IssueWithLabels } from "@/lib/issues";
-import { BOARD_STATUS_ORDER, STATUS_ORDER } from "@/lib/constants";
+import { BOARD_STATUS_ORDER, STATUS_META, STATUS_ORDER } from "@/lib/constants";
 import {
   EMPTY_VIEW,
   applyView,
@@ -39,6 +40,12 @@ import { interpolate, useT } from "@/components/i18n-context";
 import { EmptyState } from "@/components/ui/empty-state";
 import type { TaskViewDefinition, TaskViewSummary, ViewScope } from "@/lib/task-views";
 
+const TaskResultCount = createContext<number | null>(null);
+
+export function useTaskResultCount(fallback: number): number {
+  return useContext(TaskResultCount) ?? fallback;
+}
+
 const TaskCalendar = dynamic(() => import("@/components/task-calendar"), { ssr: false });
 
 const NO_FIELDS: TaskField[] = [];
@@ -54,6 +61,45 @@ const LAYOUTS: { key: Layout; label: string; icon: typeof List }[] = [
 export function LayoutToggle() {
   const t = useT();
   const { layout, setLayout } = useUI();
+  const visibleWidth = useDetailVisibleWidth();
+  const current = LAYOUTS.find((item) => item.key === layout) ?? LAYOUTS[0];
+  if (visibleWidth !== null && visibleWidth < 760) {
+    const CurrentIcon = current.icon;
+    return (
+      <Menu
+        width={180}
+        align="right"
+        className="min-w-0 shrink-0"
+        triggerClassName={CHIP}
+        trigger={
+          <>
+            <CurrentIcon size={14} aria-hidden />
+            <span aria-hidden="true" className="max-w-[96px] truncate">{t(current.label)}</span>
+            <ChevronDown size={12} aria-hidden />
+            <span className="sr-only">{t("Layout")}: {t(current.label)}</span>
+          </>
+        }
+      >
+        {(close) => (
+          <>
+            {LAYOUTS.map(({ key, label, icon: Icon }) => (
+              <MenuItem
+                key={key}
+                active={layout === key}
+                onSelect={() => {
+                  setLayout(key);
+                  close();
+                }}
+              >
+                <Icon size={14} />
+                {t(label)}
+              </MenuItem>
+            ))}
+          </>
+        )}
+      </Menu>
+    );
+  }
   return (
     <div role="group" aria-label={t("Layout")} className={SEGMENTED}>
       {LAYOUTS.map(({ key, label, icon: Icon }) => (
@@ -123,6 +169,8 @@ export function IssueLayout({
   projectId = null,
   initialView = null,
   phoneToolsCollapsed = false,
+  toolbarStart, toolbarEnd, newTaskInMenu = false, inlineViewTools = false,
+  sourceLabels,
 }: {
   issues: IssueWithLabels[];
   workspaceId: string;
@@ -138,24 +186,33 @@ export function IssueLayout({
   initialView?: TaskViewSummary | null;
   // The task list has a filter button in its phone header; other lists keep the bar open.
   phoneToolsCollapsed?: boolean;
+  toolbarStart?: ReactNode;
+  toolbarEnd?: ReactNode;
+  newTaskInMenu?: boolean;
+  inlineViewTools?: boolean;
+  sourceLabels?: string[];
 }) {
   const t = useT();
   const router = useRouter();
-  const { layout, scope: userScope, pins, setLayout } = useUI();
+  const { layout, scope: userScope, pins, rememberLayoutDefault, setComposerOpen } = useUI();
   const pathname=usePathname(),params=useSearchParams();
   const viewScope=`${pathname}?view=${params.get("view")??"all"}&assignee=${params.get("assignee")??""}`;
   const [scratch, setScratch] = useStoredJson<TaskView>(`tacos.tasks.view.${userScope}.${viewScope}`, EMPTY_VIEW);
-  const [scratchDisplay, setScratchDisplay] = useStoredJson<TaskViewDisplay>(`tacos.tasks.display.${userScope}.${viewScope}`, DEFAULT_DISPLAY);
-  const [view, setViewState] = useState<TaskView>(
-    initialView
-      ? { filters: initialView.definition.filters, sort: initialView.definition.sort }
-      : scratch
+  const [collapsedStatuses, setCollapsedStatuses] = useStoredJson<string[]>(
+    `tacos.tasks.collapsed-statuses.${userScope}.${viewScope}`, []
   );
-  const [display, setDisplayState] = useState<TaskViewDisplay>(
-    initialView?.definition.display ?? scratchDisplay
-  );
+  const [localDisplay, setLocalDisplay] = useStoredJson<TaskViewDisplay | null>(`tacos.tasks.display.${userScope}.${viewScope}`, null);
   const [active, setActive] = useState<TaskViewSummary | null>(initialView);
-  const [displayOpen, setDisplayOpen] = useState(false);
+  const [savedViewDraft, setSavedViewDraft] = useState<TaskView | null>(null);
+  const view = useMemo<TaskView>(() => active
+    ? savedViewDraft ?? { filters: active.definition.filters, sort: active.definition.sort }
+    : scratch, [active, savedViewDraft, scratch]);
+  const display = localDisplay ?? active?.definition.display ?? DEFAULT_DISPLAY;
+  // A single-project list already states its project in the header. Hide the
+  // redundant field without rewriting a saved workspace view definition.
+  const hideProject = scope === "project";
+  const visibleProperties = hideProject ? display.properties.filter((property) => property !== "project") : display.properties;
+  const [toolbarMenu, setToolbarMenu] = useState<TaskToolbarMenu>(null);
   const [savingDisplay, setSavingDisplay] = useState(false);
   const [displayError, setDisplayError] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
@@ -166,24 +223,24 @@ export function IssueLayout({
 
   const setView = useCallback(
     (next: TaskView) => {
-      setViewState(next);
-      if (!active) setScratch(next);
+      if (active) setSavedViewDraft(next);
+      else setScratch(next);
     },
     [active, setScratch]
   );
 
-  // The saved view owns its layout; the UI layout switch still works while browsing.
+  // A saved view supplies the first default, never overwriting the last layout used.
+  const defaultLayout = initialView?.definition.layout;
   useEffect(() => {
-    if (initialView) setLayout(initialView.definition.layout);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialView?.id]);
+    if (defaultLayout) rememberLayoutDefault(defaultLayout);
+  }, [defaultLayout, rememberLayoutDefault]);
 
   const effectiveView = useMemo<TaskView>(
     () => ({ ...view, display }),
     [view, display]
   );
   const queryKey=JSON.stringify(serverQuery),viewKey=JSON.stringify(effectiveView);
-  useEffect(()=>{if(!serverQuery)return;let live=true;const generation=++requestGeneration.current;Promise.resolve().then(()=>{if(live)setPending(true);});void taskViewPageAction(workspaceId,serverQuery,effectiveView,0).then(result=>{if(!live||generation!==requestGeneration.current)return;if(result.ok){setRemote(result.data);setFailure(null);}else setFailure(result.error);setPending(false);}).catch(error=>{if(live&&generation===requestGeneration.current){setFailure(error instanceof Error?error.message:"Could not load tasks. Retry.");setPending(false);}});return()=>{live=false;requestGeneration.current++;};},[workspaceId,queryKey,viewKey,initialPage,pins]);
+  useEffect(()=>{if(!serverQuery)return;let live=true;const generation=++requestGeneration.current;void taskViewPageAction(workspaceId,serverQuery,effectiveView,0).then(result=>{if(!live||generation!==requestGeneration.current)return;if(result.ok){setRemote(result.data);setFailure(null);}else setFailure(result.error);}).catch(error=>{if(live&&generation===requestGeneration.current){setFailure(error instanceof Error?error.message:"Could not load tasks. Retry.");}});return()=>{live=false;requestGeneration.current++;};},[workspaceId,queryKey,viewKey,initialPage,pins]);
   useEffect(()=>{void taskViewChoicesAction(workspaceId).then(result=>{if(result.ok)setChoices(result.data);}).catch(()=>{});},[workspaceId]);
   async function changePage(page:number,reset=false){if(!serverQuery||!remote)return;const generation=++requestGeneration.current;setPending(true);try{const result=await taskViewPageAction(workspaceId,serverQuery,effectiveView,page,reset?undefined:remote.revision);if(generation!==requestGeneration.current)return;if(result.ok){setRemote(result.data);setFailure(null);}else setFailure(result.error);}catch(error){if(generation===requestGeneration.current)setFailure(error instanceof Error?error.message:"Could not load tasks. Retry.");}finally{if(generation===requestGeneration.current)setPending(false);}}
   async function exportView(){if(!serverQuery)return;setPending(true);try{const result=await taskViewExportAction(workspaceId,serverQuery,effectiveView);if(!result.ok){setFailure(result.error);return;}const url=URL.createObjectURL(new Blob([JSON.stringify(result.data,null,2)],{type:"application/json"})),link=document.createElement("a");link.href=url;link.download="tasks.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){setFailure(error instanceof Error?error.message:"Could not export tasks. Retry.");}finally{setPending(false);}}
@@ -231,28 +288,35 @@ export function IssueLayout({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout, grouping, shown, choices, display.showEmptyGroups]);
 
-  useDetailSource("task",(layout==="list"?[...shown.filter(issue=>pinnedIds.has(issue.id)),...shown.filter(issue=>!pinnedIds.has(issue.id))]:shown).map(issue=>issue.id));
+  const sourceView = params.get("view") ?? "all";
+  const sourceAssignee = params.get("assignee");
+  const sourceTitle = sourceAssignee === "me"
+    ? t("My Tasks")
+    : sourceAssignee === "none"
+      ? t("Unassigned")
+      : sourceAssignee
+        ? choices?.members.find((member) => member.id === sourceAssignee)?.displayName ?? t("Tasks")
+        : sourceView === "active"
+          ? t("Active")
+          : sourceView === "open"
+            ? t("Open Tasks")
+            : sourceView === "agent"
+              ? t("Agent tasks")
+              : sourceView === "delegated"
+                ? t("Delegated tasks")
+                : sourceView in STATUS_META
+                  ? t(STATUS_META[sourceView as keyof typeof STATUS_META].label)
+                  : t("All Tasks");
+  const breadcrumb = sourceLabels ?? (params.get("viewId") && active ? [active.name] : [sourceTitle]);
 
-  function selectView(next: TaskViewSummary | null) {
-    setActive(next);
-    if (next) {
-      setViewState({ filters: next.definition.filters, sort: next.definition.sort });
-      setDisplayState(next.definition.display);
-      setLayout(next.definition.layout);
-    } else {
-      setViewState(scratch);
-      setDisplayState(scratchDisplay);
-    }
-    setDisplayError(null);
-    const url = new URL(window.location.href);
-    if (next) url.searchParams.set("viewId", next.id);
-    else url.searchParams.delete("viewId");
-    router.replace(`${url.pathname}${url.search}`, { scroll: false });
-  }
+  const visibleListTasks = layout === "list" ? [
+    ...shown.filter((issue) => pinnedIds.has(issue.id)),
+    ...groups.filter((group) => !collapsedStatuses.includes(group.key)).flatMap((group) => group.tasks.filter((issue) => !pinnedIds.has(issue.id))),
+  ] : shown;
+  useDetailSource("task", visibleListTasks.map((issue) => issue.id), breadcrumb);
 
   function changeDisplay(next: TaskViewDisplay) {
-    setDisplayState(next);
-    if (!active) setScratchDisplay(next);
+    setLocalDisplay(next);
     setDisplayError(null);
   }
 
@@ -266,8 +330,8 @@ export function IssueLayout({
       const result = await saveTaskViewDefinitionAction(workspaceId, active.id, currentDefinition);
       if (result.ok) {
         setActive(result.data);
-        setViewState({ filters: result.data.definition.filters, sort: result.data.definition.sort });
-        setDisplayState(result.data.definition.display);
+        setSavedViewDraft(null);
+        setLocalDisplay(result.data.definition.display);
       } else setDisplayError(result.error);
     } catch {
       setDisplayError(t("Could not save. Retry."));
@@ -284,8 +348,8 @@ export function IssueLayout({
       const result = await resetTaskViewOverrideAction(workspaceId, active.id);
       if (result.ok) {
         setActive(result.data);
-        setViewState({ filters: result.data.definition.filters, sort: result.data.definition.sort });
-        setDisplayState(result.data.definition.display);
+        setSavedViewDraft(null);
+        setLocalDisplay(null);
       } else setDisplayError(result.error);
     } catch {
       setDisplayError(t("Could not save. Retry."));
@@ -303,13 +367,13 @@ export function IssueLayout({
       if (target && (target.closest("input,textarea,select,[contenteditable=true]"))) return;
       if (document.querySelector('[role="dialog"]')) return;
       event.preventDefault();
-      setDisplayOpen((open) => !open);
+      setToolbarMenu((current) => current === "display" ? null : "display");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  if (!serverQuery&&issues.length === 0) return <Empty />;
+  if (!serverQuery && issues.length === 0 && !toolbarStart) return <Empty />;
   return (
     <>
       {selecting ? (
@@ -327,6 +391,13 @@ export function IssueLayout({
       ) : null}
       <TaskViewBar
         phoneCollapsed={phoneToolsCollapsed}
+        headerStart={toolbarStart ? <TaskResultCount.Provider value={serverQuery
+          ? remote?.total ?? initialPage?.total ?? shown.length
+          : shown.length}>{toolbarStart}</TaskResultCount.Provider> : undefined}
+        projectInset={scope === "project"}
+        headerEnd={toolbarEnd}
+        inlineViewTools={inlineViewTools}
+        onNewTask={newTaskInMenu ? () => setComposerOpen(true, null, projectId ? { projectId } : null) : undefined}
         workspaceId={workspaceId}
         view={view}
         onChange={setView}
@@ -335,54 +406,35 @@ export function IssueLayout({
         issues={pageIssues}
         manageFields={manageFields}
         onFieldsChanged={() => router.refresh()}
-        leading={<>
-        <DisplayMenu
-          open={displayOpen}
-          onOpenChange={setDisplayOpen}
+        menu={toolbarMenu}
+        onMenuChange={setToolbarMenu}
+        displayOptions={<DisplayOptions
           display={display}
+          hideProject={hideProject}
           onChange={changeDisplay}
-          layout={layout}
-          onLayoutChange={setLayout}
           activeView={active}
           onSaveForEveryone={saveDisplay}
           onSavePersonal={saveDisplay}
           onResetPersonal={resetDisplay}
           saving={savingDisplay}
           error={displayError}
-        />
-          {layout === "table" && <span ref={setColumnsSlot} className="contents" />}
-        <TaskViews
-          workspaceId={workspaceId}
-          scope={scope}
-          projectId={projectId}
-          context={viewScope}
-          definition={currentDefinition}
-          active={active}
-          onSelect={selectView}
-        />
-        </>}
+        />}
+        leading={layout === "table" ? <span ref={setColumnsSlot} className="contents" /> : undefined}
         trailing={<>
           {!serverQuery && shown.length !== issues.length && <span className="text-small tabular-nums text-faint">{`${shown.length} / ${issues.length}`}</span>}
           {selecting && <BatchSelection key={queryKey+viewKey} workspaceId={workspaceId} kind="task" items={shown} loadItems={serverQuery?()=>taskViewCandidatesAction(workspaceId,serverQuery,effectiveView):undefined}/>}
-        <button
-          type="button"
-          data-bulk-select
-          aria-pressed={selecting}
-          onClick={() => {
-            setSelecting((mode) => !mode);
-            setSelected([]);
-          }}
-          className={`inline-flex h-[26px] items-center gap-1.5 rounded-lg px-2.5 text-small transition-colors ${
-            selecting ? "bg-elevated font-medium text-text" : "text-muted hover:bg-elevated hover:text-text"
-          }`}
-        >
-          <CheckSquare size={14} /> {t("Pick tasks")}
-        </button>
         </>}
         onExport={serverQuery ? () => void exportView() : undefined}
         exportDisabled={pending}
+        selecting={selecting}
+        onToggleSelection={() => {
+          setSelecting((mode) => !mode);
+          setSelected([]);
+        }}
       />
-      {shown.length === 0 ? (
+      {layout === "calendar" ? (
+        <TaskCalendar workspaceId={workspaceId} issues={shown} />
+      ) : shown.length === 0 ? (
         <EmptyState
           icon={<Filter size={16} />}
           title={t("No tasks match this filter")}
@@ -399,7 +451,7 @@ export function IssueLayout({
           )}
         </EmptyState>
       ) : layout === "board" ? (
-        <IssueBoard issues={shown} workspaceId={workspaceId} currentUserId={currentUserId} manualOrder={isManualOrder(effectiveView)} groups={groups} grouping={grouping} properties={display.properties} selection={selection} />
+        <IssueBoard issues={shown} workspaceId={workspaceId} currentUserId={currentUserId} manualOrder={isManualOrder(effectiveView)} groups={groups} grouping={grouping} properties={visibleProperties} selection={selection} />
       ) : layout === "table" ? (
         <TaskGrid currentUserId={currentUserId}
           workspaceId={workspaceId}
@@ -408,14 +460,15 @@ export function IssueLayout({
           values={pageValues}
           view={view}
           onViewChange={setView}
-          properties={display.properties}
+          properties={visibleProperties}
           selection={selection}
           columnsSlot={columnsSlot}
         />
-      ) : layout === "calendar" ? (
-        <TaskCalendar workspaceId={workspaceId} issues={shown} />
       ) : (
-        <IssueTable issues={shown} groups={groups} properties={display.properties} selection={selection} />
+        <IssueTable issues={shown} groups={groups} properties={visibleProperties} selection={selection}
+          collapsedStatuses={collapsedStatuses}
+          onToggleStatus={(key) => setCollapsedStatuses((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key])}
+        />
       )}
       {serverQuery && (pending || failure || (remote?.total ?? 0) > 100 || (remote?.page ?? 0) > 0) && (
         <div className={`flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-t border-border py-1 text-small text-muted ${PAGE_INSET}`}>

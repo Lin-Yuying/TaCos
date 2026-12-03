@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { sniffImage } from "../image-sniff";
-import type { TurnImage } from "./types";
+import type { TurnImage, TurnPrompt } from "./types";
 
 export type TurnFile = { name: string; path: string };
 
@@ -23,9 +23,9 @@ function readableText(bytes: Buffer): string | null {
 /** Images go to the harness's own image input, text goes into the prompt, the rest is named. */
 export function attachTurnFiles(
   harness: string,
-  prompt: { system: string; body: string },
+  prompt: TurnPrompt,
   files: TurnFile[]
-): { prompt: { system: string; body: string }; images: TurnImage[] } {
+): { prompt: TurnPrompt; images: TurnImage[] } {
   const images: TurnImage[] = [];
   const parts: string[] = [];
   for (const file of files) {
@@ -48,5 +48,13 @@ export function attachTurnFiles(
     }
   }
   if (!parts.length) return { prompt, images };
-  return { prompt: { ...prompt, body: `${prompt.body}\n\n${parts.join("\n\n")}` }, images };
+  const suffix = `\n\n${parts.join("\n\n")}`;
+  return {
+    prompt: {
+      ...prompt,
+      body: prompt.body + suffix,
+      ...(prompt.resumeBody === undefined ? {} : { resumeBody: prompt.resumeBody + suffix }),
+    },
+    images,
+  };
 }

@@ -1,8 +1,9 @@
 "use server";
 import { invalidatePath as revalidatePath,withInvalidationBatch } from "@/lib/revalidation";
 import { requireWorkspace } from "@/lib/auth";
-import { inspectEntity, listPersonalPins, setPersonalPin } from "@/lib/personal-entities";
+import { inspectEntity, listPersonalPins, setPersonalPin, setPersonalTaskFavorite } from "@/lib/personal-entities";
 import { changeIssueCollection, updateIssue, updateProject, TacosError } from "@/lib/issues";
+import { duplicateProjectSetup } from "@/lib/project-overview-store";
 import { updatePage } from "@/lib/pages";
 import type { EntityKind } from "@/lib/ui/entity-actions";
 import type { ActionResult } from "./actions";
@@ -14,6 +15,12 @@ export async function inspectEntityAction(ws: string, kind: EntityKind, id: stri
 }
 export async function listPinsAction(ws: string) {
   return run(async () => { const { user } = await requireWorkspace(ws); return listPersonalPins(ws, user.id); });
+}
+export async function setTaskFavoriteAction(ws: string, id: string, favorite: boolean) {
+  return run(async () => {
+    const { user } = await requireWorkspace(ws);
+    return setPersonalTaskFavorite(ws, user.id, id, favorite);
+  });
 }
 export async function setPinAction(ws: string, kind: EntityKind, id: string, pinned: boolean) {
   return run(async () => { const { user } = await requireWorkspace(ws); await setPersonalPin(ws, user.id, kind, id, pinned); return listPersonalPins(ws, user.id); });
@@ -28,6 +35,15 @@ export async function renameEntityAction(ws: string, kind: EntityKind, id: strin
     if (kind === "project") return (await updateProject(ws, id, {name: title}, user.id)).name;
     return (await updateIssue(ws, id, {title}, {kind:"user", userId:user.id, displayName:user.displayName})).issue.title;
   }).then((result) => { if (result.ok) revalidatePath(`/${ws}`, "layout"); return result; });
+}
+
+export async function duplicateProjectSetupAction(ws: string, id: string) {
+  return run(async () => {
+    const { user } = await requireWorkspace(ws);
+    const copy = await duplicateProjectSetup(ws, id, user.id);
+    revalidatePath(`/${ws}`, "layout");
+    return copy;
+  });
 }
 
 export async function batchEntityAction(ws:string,kind:EntityKind,ids:string[],operation:string,value?:string) {

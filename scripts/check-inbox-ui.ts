@@ -19,7 +19,7 @@ function main() {
     "data-inbox-snooze",
     "data-inbox-undo",
     "Mark all read",
-    "Clear all",
+    "Archive matches",
     "Snooze…",
     "Mute this task",
     "Mute this document",

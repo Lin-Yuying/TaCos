@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import { HelpContents } from "@/components/help-contents";
+import { PAGE_INSET } from "@/lib/page-chrome";
 import { Markdown } from "@/components/markdown";
 import { translator } from "@/lib/i18n";
 import { resolveLocale } from "@/lib/locale";
@@ -212,7 +213,7 @@ async function HelpContent({ params }: { params: Promise<{ workspaceId: string }
       >
         <HelpContents titles={parts.slice(1).map((part) => part.slice(3, part.indexOf("\n")))} />
       </nav>
-      <article data-help-article className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 pb-8 pt-6">
+      <article data-help-article className={`min-h-0 min-w-0 flex-1 overflow-y-auto pb-8 pt-6 ${PAGE_INSET}`}>
         <div className="max-w-[720px]">
           {parts.slice(1).map((part, index) => (
             <section

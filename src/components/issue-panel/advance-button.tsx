@@ -57,7 +57,7 @@ export function AdvanceButton({
       disabled={busy}
       onClick={open}
       data-testid="advance-button"
-      className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small w-fit border border-border transition-colors disabled:opacity-50 bg-bg text-text hover:bg-active"
+      className="inline-flex h-[30px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-small w-fit border border-border transition-colors disabled:opacity-50 bg-bg text-text hover:bg-active"
     >
       <Bot size={13} />
       {busy ? t("Opening chat…") : t("Work on it in chat")}

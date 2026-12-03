@@ -15,6 +15,7 @@ import { FileText, History, Search, User, Users, X } from "lucide-react";
 import { useT, useLocale } from "@/components/i18n-context";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useUI } from "@/components/ui-context";
+import { useDetailSource } from "@/components/detail-navigation";
 import { SearchHitLabel, SearchKindIcon } from "@/components/search-result";
 import { useSearchRecents, type RecentItem, type RecentSearch } from "@/lib/search-recents";
 import {
@@ -88,10 +89,14 @@ export function SearchPageView({
   const [created, setCreated] = useState(initial.created);
   const [updated, setUpdated] = useState(initial.updated);
   const [page, setPage] = useState(initial.page);
-  const [result, setResult] = useState<SearchResult | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [response, setResponse] = useState<{ key: string; result: SearchResult } | null>(null);
+  // A result from an older query/filter/page can never be a detail navigation source,
+  // including during the debounce before its replacement fetch starts.
+  const requestKey = JSON.stringify([workspaceId, query.trim(), kind, sort, project, assignee, status, created, updated, page, attempt]);
+  const result = response?.key === requestKey ? response.result : null;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const { searches, items, rememberSearch, rememberItem, clearSearches, clearItems } =
     useSearchRecents(scope);
 
@@ -125,9 +130,10 @@ export function SearchPageView({
     [project, assignee, status, created, updated]
   );
 
+  const hasSearch = Boolean(query.trim() || assignee || status);
   useEffect(() => {
     const text = query.trim();
-    if (!text) return;
+    if (!hasSearch) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoading(true);
@@ -160,7 +166,8 @@ export function SearchPageView({
         if (!data || typeof data !== "object" || !Array.isArray((data as SearchResult).hits)) {
           throw new Error(t("Unexpected response. Retry."));
         }
-        setResult(data as SearchResult);
+        if (controller.signal.aborted) return;
+        setResponse({ key: requestKey, result: data as SearchResult });
         setError(null);
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -173,7 +180,7 @@ export function SearchPageView({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [workspaceId, query, kind, sort, filters, page, attempt, t]);
+  }, [workspaceId, query, kind, sort, filters, page, requestKey, hasSearch, t]);
 
   const commit = useCallback(() => {
     rememberSearch(query, kind);
@@ -221,6 +228,9 @@ export function SearchPageView({
       hits: result.hits.filter((hit) => kindsForGroup(group).includes(hit.kind)),
     })).filter((entry) => entry.hits.length > 0);
   }, [result]);
+
+  const taskSourceIds = grouped.find((entry) => entry.group === "task")?.hits.map((hit) => hit.openId) ?? [];
+  useDetailSource("task", taskSourceIds, [t("Search")]);
 
   const onSearchKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -311,7 +321,7 @@ export function SearchPageView({
           )}
         </div>
 
-        {query.trim() && (<>
+        {hasSearch && (<>
         <div
           data-testid="search-tabs"
           role="tablist"
@@ -451,7 +461,7 @@ export function SearchPageView({
         </>)}
 
         <div className="mt-3">
-          {error && query.trim() && (
+          {error && hasSearch && (
             <div
               data-testid="search-error"
               role="alert"
@@ -469,7 +479,7 @@ export function SearchPageView({
             </div>
           )}
 
-          {!query.trim() ? (
+          {!hasSearch ? (
             <SearchIdle
               searches={searches}
               items={items}
@@ -488,7 +498,7 @@ export function SearchPageView({
             <div data-testid="search-empty">
               <EmptyState
                 icon={<Search size={16} />}
-                title={t("No results for “{query}”", { query: query.trim() })}
+                title={query.trim() ? t("No results for “{query}”", { query: query.trim() }) : t("No tasks match this filter")}
                 hint={hasFilters
                   ? t("Clear filters or try a different term.")
                   : t("Try a shorter term, or check the spelling.")}
@@ -538,6 +548,8 @@ export function SearchPageView({
                             hit={hit}
                             query={query}
                             showKind={false}
+                            // Task bylines come from created_by, not the assignee filter.
+                            showByline={hit.kind !== "task"}
                             trailing={
                               <span
                                 suppressHydrationWarning

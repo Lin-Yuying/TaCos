@@ -24,6 +24,13 @@ export function desktopRunner(): DesktopRunner | undefined {
   return (window as unknown as { tacosDesktop?: { runner?: DesktopRunner } }).tacosDesktop?.runner;
 }
 
+export async function stopUserRunner(userId: string) {
+  const runner = desktopRunner();
+  if (!runner) return;
+  const status = await runner.status().catch(() => null);
+  if (status?.running && status.userId === userId) await runner.stop().catch(() => {});
+}
+
 const CHECK_MS = 5 * 60_000;
 
 // Connected to a server, the desktop app is what runs this person's Agent. A browser has nothing

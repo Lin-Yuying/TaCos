@@ -1,20 +1,42 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { usePathname } from "next/navigation";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import { useUI } from "@/components/ui-context";
 import { useStoredJson } from "@/lib/use-stored-json";
 import { useT } from "@/components/i18n-context";
 
+const DetailVisibleWidthContext = createContext<number | null>(null);
+const LIST_MIN = 360;
+const DETAIL_MIN = 320;
+const DETAIL_MAX = 800;
+const SEPARATOR_WIDTH = 4;
+const SPLIT_MIN = LIST_MIN + DETAIL_MIN + SEPARATOR_WIDTH + 32;
+const DEFAULT_DETAIL_WIDTH = 520;
+
+export function useDetailVisibleWidth() {
+  return useContext(DetailVisibleWidthContext);
+}
+
 export function DetailLayout({ children, detail }: { children: ReactNode; detail: ReactNode }) {
   const { scope, openIssueId, openPageId, panelExpanded } = useUI();
   const t = useT();
+  const path = usePathname();
+  const projectPath = /^\/[^/]+\/projects\/[^/]+(?:\/issues)?\/?$/.test(path);
+  // Task details always split the workspace content area in half, including
+  // task links opened from a project Overview. The global sidebar is outside it.
+  const equalTaskSplit = Boolean(openIssueId);
+  const balancedProjectSplit = projectPath && Boolean(openPageId);
+  const defaultHalf = equalTaskSplit || balancedProjectSplit;
   const root = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const panel = usePanelRef();
   const active = !!(openIssueId || openPageId);
   const [rootWidth, setRootWidth] = useState(1280);
-  // The detail renders into one detached node that moves between the panel and the overlay,
-  // so crossing the breakpoint keeps its drafts and does not fetch again.
+  const [listWidth, setListWidth] = useState<number | null>(null);
+  // Move only the detail's host. Both the list and the open detail keep their
+  // state and scroll position when the viewport crosses a breakpoint.
   const [host] = useState(() => {
     if (typeof document === "undefined") return null;
     const node = document.createElement("div");
@@ -23,39 +45,67 @@ export function DetailLayout({ children, detail }: { children: ReactNode; detail
   });
   const panelSlot = useRef<HTMLDivElement>(null);
   const overlaySlot = useRef<HTMLDivElement>(null);
-  // Below this the panel floats over the list; on a phone it fills the screen.
-  const narrow = rootWidth < 760, phone = rootWidth <= 600;
-  const [width, remember] = useStoredJson(`tacos.panel.width.v2.${scope}.${openIssueId ? "task" : "document"}`, 520);
-  const widthRef = useRef(width); useEffect(()=>{widthRef.current=width;},[width]);
+  const split = active && rootWidth >= (defaultHalf ? Math.max(SPLIT_MIN, LIST_MIN * 2 + SEPARATOR_WIDTH) : SPLIT_MIN) && !panelExpanded;
+  const sheet = active && !split;
+  const detailKind = openIssueId ? "task" : "document";
+  const [width, remember] = useStoredJson(`tacos.panel.width.v2.${scope}.${detailKind}`, DEFAULT_DETAIL_WIDTH);
+
   useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => setRootWidth(entry.contentRect.width));
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === root.current) setRootWidth(entry.contentRect.width);
+        if (entry.target === list.current) setListWidth(entry.contentRect.width);
+      }
+    });
     if (root.current) observer.observe(root.current);
+    if (list.current) observer.observe(list.current);
     return () => observer.disconnect();
   }, []);
+
   useLayoutEffect(() => {
-    const slot = narrow ? overlaySlot.current : panelSlot.current;
+    const slot = split ? panelSlot.current : overlaySlot.current;
     if (host && slot && host.parentElement !== slot) slot.appendChild(host);
   });
+
   useEffect(() => {
-    if (!active || narrow) panel.current?.collapse();
-    else panel.current?.resize(panelExpanded ? "100%" : Math.max(320, Math.min(800, widthRef.current)));
-  }, [active, panelExpanded, narrow, panel, openIssueId ? "task" : "document"]);
-  function reset() { remember(520); panel.current?.resize(520); }
-  return <div ref={root} className="relative flex min-h-0 min-w-0 flex-1">
-    <Group orientation="horizontal" className="min-h-0 flex-1" onLayoutChanged={() => {
+    if (!split || !balancedProjectSplit) return;
+    // The splitter registers the new panel and its constraints after mount.
+    const frame = requestAnimationFrame(() => panel.current?.resize("50%"));
+    return () => cancelAnimationFrame(frame);
+  }, [split, balancedProjectSplit, openIssueId, openPageId, panel]);
+
+  function reset() {
+    if (balancedProjectSplit) panel.current?.resize("50%");
+    else { remember(DEFAULT_DETAIL_WIDTH); panel.current?.resize(DEFAULT_DETAIL_WIDTH); }
+  }
+
+  return <div ref={root} data-detail-layout={split ? "split" : sheet ? "sheet" : "list"} className={`relative flex min-h-0 min-w-0 flex-1 ${split ? "bg-surface" : ""}`}>
+    <Group orientation="horizontal" className="min-h-0 min-w-0 flex-1" onLayoutChanged={(_layout, meta) => {
+      if (!split || defaultHalf || !meta.isUserInteraction) return;
       const size = panel.current?.getSize().inPixels;
-      if (active && !narrow && !panelExpanded && size && size >= 320) remember(Math.round(size));
+      if (size && size >= DETAIL_MIN) remember(Math.round(size));
     }}>
-      <Panel id="workspace-list" minSize={active && !narrow && !panelExpanded ? 360 : 0} collapsible defaultSize="100%">
-        <div inert={active && (phone || panelExpanded)} className="@container flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border max-[600px]:rounded-none max-[600px]:border-0 bg-bg">{children}</div>
+      <Panel id="workspace-list" minSize={split ? (equalTaskSplit ? "50%" : LIST_MIN) : 0} defaultSize="100%">
+        <DetailVisibleWidthContext.Provider value={listWidth}>
+          <div ref={list} data-detail-list inert={sheet} className={`@container flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg ${split ? "rounded-xl border border-border" : ""}`}>
+            {children}
+          </div>
+        </DetailVisibleWidthContext.Provider>
       </Panel>
-      <Separator disabled={!active || narrow || panelExpanded} onDoubleClick={reset} onKeyDown={(e) => { if (e.key === "Home") reset(); }} aria-label={t("Resize detail panel")} className={active && !narrow && !panelExpanded ? "w-2 shrink-0 rounded hover:bg-accent/20 focus-visible:bg-accent/20" : "w-0"} />
-      <Panel id="workspace-detail" panelRef={panel} defaultSize={0} minSize={active && !narrow ? 320 : 0} maxSize={panelExpanded ? "100%" : 800} collapsible>
-        <div ref={panelSlot} className="flex h-full min-h-0 flex-col" />
-      </Panel>
+      {/* Remove the sizing track itself when no split is visible. A collapsed panel
+          can retain its previous allocation; the sole list track must fill the group. */}
+      {split && <Separator disabled={equalTaskSplit} onDoubleClick={equalTaskSplit ? undefined : reset} onKeyDown={(e) => { if (!equalTaskSplit && e.key === "Home") reset(); }}
+        aria-label={t("Resize detail panel")}
+        style={{ width: SEPARATOR_WIDTH }}
+        className={`shrink-0 rounded ${equalTaskSplit ? "" : "hover:bg-accent/20 focus-visible:bg-accent/20"}`} />}
+      {split && <Panel key={equalTaskSplit ? "equal-task" : balancedProjectSplit ? `balanced-${detailKind}` : detailKind} id="workspace-detail" panelRef={panel}
+        defaultSize={defaultHalf ? "50%" : Math.max(DETAIL_MIN, Math.min(DETAIL_MAX, width))}
+        minSize={equalTaskSplit ? "50%" : DETAIL_MIN} maxSize={equalTaskSplit ? "50%" : balancedProjectSplit ? "100%" : DETAIL_MAX}>
+        <div ref={panelSlot} data-detail-column className="flex h-full min-h-0 min-w-0 flex-col" />
+      </Panel>}
     </Group>
-    {narrow && active && <div ref={overlaySlot} className={`absolute inset-y-0 right-0 z-30 flex min-h-0 flex-col shadow-[-8px_0_24px_rgba(0,0,0,0.1)] ${panelExpanded || phone ? "w-full" : "w-[min(420px,90%)]"}`} />}
+    {sheet && <div ref={overlaySlot} className="absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col" />}
     {host && createPortal(detail, host)}
-    {active && !narrow && !panelExpanded && <button type="button" onClick={reset} aria-label={t("Reset panel width")} title={t("Reset panel width")} className="absolute bottom-1 right-2 rounded bg-bg px-1 text-small text-faint">↔</button>}
+    {split && !equalTaskSplit && <button type="button" onClick={reset} aria-label={t("Reset panel width")} title={t("Reset panel width")} className="absolute bottom-1 right-2 z-40 rounded bg-bg px-1 text-small text-faint">↔</button>}
   </div>;
 }

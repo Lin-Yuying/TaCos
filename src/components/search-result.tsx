@@ -76,17 +76,19 @@ export function SearchHitLabel({
   query,
   trailing,
   showKind = true,
+  showByline = true,
 }: {
   hit: SearchHit;
   query: string;
   trailing?: ReactNode;
   showKind?: boolean;
+  showByline?: boolean;
 }) {
   const t = useT();
   const meta = [
     showKind ? t(GROUP_LABELS[KIND_GROUP[hit.kind]]) : null,
     hit.context,
-    hit.byline,
+    showByline ? hit.byline : null,
   ].filter(Boolean);
   return (
     <>

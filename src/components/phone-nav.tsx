@@ -1,12 +1,11 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { Bot, CircleUser, Inbox, Menu as MenuIcon, Plus, Search } from "lucide-react";
+import { Bot, CircleUser, Inbox, Menu as MenuIcon, Search } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { useT } from "@/components/i18n-context";
-import { useUI } from "@/components/ui-context";
 
 const TAB = "relative flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-caption";
 
@@ -29,7 +28,6 @@ export function PhoneNav({ workspaceId, workspaceName, switcher, projects, accou
   const t = useT();
   const pathname = usePathname();
   const params = useSearchParams();
-  const { setComposerOpen, openIssueId } = useUI();
   const [drawer, setDrawer] = useState(false);
   const base = `/${workspaceId}`;
   const onTasks = pathname === base;
@@ -38,6 +36,7 @@ export function PhoneNav({ workspaceId, workspaceName, switcher, projects, accou
     { key: "tasks", href: `${base}?view=all`, label: t("All Tasks") },
     { key: "open", href: `${base}?view=open`, label: t("Open Tasks") },
     { key: "review", href: `${base}/review`, label: t("Review") },
+    { key: "all-projects", href: `${base}/projects`, label: t("All projects") },
     ...projects.map((project) => ({ key: project.id, href: `${base}/projects/${project.id}`, label: project.name })),
     { key: "docs", href: `${base}/docs`, label: t("Documents") },
     { key: "planning", href: `${base}/planning`, label: t("Planning") },
@@ -49,16 +48,6 @@ export function PhoneNav({ workspaceId, workspaceName, switcher, projects, accou
   ].filter((entry) => !hidden.includes(entry.key));
   return (
     <>
-      {onTasks && !openIssueId && (
-        <button
-          type="button"
-          aria-label={t("New task")}
-          onClick={() => setComposerOpen(true)}
-          className="fixed bottom-[72px] right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-accent text-white shadow-lg min-[601px]:hidden"
-        >
-          <Plus size={20} />
-        </button>
-      )}
       <nav aria-label={t("Main navigation")} data-phone-nav hidden={/\/docs\/[^/]+$/.test(pathname)} className="flex shrink-0 border-t border-border bg-bg pb-[env(safe-area-inset-bottom)] min-[601px]:hidden">
         <PhoneTab href={`${base}/notifications`} active={pathname.endsWith("/notifications")} badge={unread} icon={<Inbox size={18} />}>{t("Inbox")}</PhoneTab>
         <PhoneTab href={`${base}?view=all&assignee=me`} active={mine} icon={<CircleUser size={18} />}>{t("My Tasks")}</PhoneTab>

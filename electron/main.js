@@ -10,6 +10,7 @@ const {
   utilityProcess,
 } = require("electron");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { createLogStream } = require("./log-stream.mjs");
 const fs = require("node:fs");
 const nodeNet = require("node:net");
@@ -26,6 +27,7 @@ let mainWindow = null;
 let serverUrl = null;
 let connecting = false;
 let localServer = null;
+let localServerUrl = null;
 // SIGTERM on the way out makes the child exit 143; that is not a crash worth a page.
 let quitting = false;
 
@@ -216,21 +218,26 @@ async function startLocalServer(dir) {
   child.once("exit",()=>log.end());
   child.on("exit", (code) => {
     logLine(`local server exited code=${code}`);
-    if (localServer === child) localServer = null;
-    if (!quitting && mainWindow && !mainWindow.isDestroyed() && serverUrl) {
-      showErrorPage(mainWindow, serverUrl, `The local TaCos server stopped (code ${code}).`);
+    if (localServer !== child) return;
+    const activeLocalUrl = localServerUrl;
+    localServer = null;
+    localServerUrl = null;
+    if (!quitting && mainWindow && !mainWindow.isDestroyed() && activeLocalUrl && serverUrl === activeLocalUrl) {
+      showErrorPage(mainWindow, activeLocalUrl, `The local TaCos server stopped (code ${code}).`);
     }
   });
 
   localServer = child;
   await waitForLocalServer(`http://127.0.0.1:${port}`, 60000, child);
-  return `http://127.0.0.1:${port}`;
+  localServerUrl = `http://127.0.0.1:${port}`;
+  return localServerUrl;
 }
 
 function stopLocalServer() {
   if (!localServer) return;
   const child = localServer;
   localServer = null;
+  localServerUrl = null;
   logLine("stopping local server");
   child.kill();
 }
@@ -246,6 +253,7 @@ function stopLocalServer() {
  * ------------------------------------------------------------------------- */
 
 let devServer = null;
+let managedDevPort = null;
 let devServerStart = null;
 // A dev server can wedge so that every HMR connect triggers a rebuild, the page reloads,
 // and the window flashes ~4 times a second. Reloads of one URL are counted here so the
@@ -349,12 +357,16 @@ async function startDevServer(root, port) {
   child.stderr.pipe(log);
   child.on("exit", (code) => {
     logLine(`local dev server exited code=${code}`);
-    if (devServer === child) devServer = null;
+    if (devServer === child) {
+      devServer = null;
+      managedDevPort = null;
+    }
     if (!quitting && code !== 0 && mainWindow && !mainWindow.isDestroyed() && serverUrl) {
       showErrorPage(mainWindow, serverUrl, `The local TaCos server stopped (code ${code}).`);
     }
   });
   devServer = child;
+  managedDevPort = port;
   const base = `http://127.0.0.1:${port}`;
   await waitForLocalServer(base, 120000, child);
   return base;
@@ -364,6 +376,7 @@ function stopDevServer() {
   if (!devServer) return;
   const child = devServer;
   devServer = null;
+  managedDevPort = null;
   logLine("stopping local dev server");
   // Windows has no process-group kill: next dev leaves loader processes behind unless the
   // whole tree goes down, and the next launch would find the port taken.
@@ -503,6 +516,19 @@ function createWindow() {
   });
 
   mainWindow = win;
+  // A desktop-owned Next dev server is also used as a regular app. Hot module
+  // reloads can reload its entire tab repeatedly while files change. Only block
+  // that one socket on this window and port; app live updates are independent.
+  const ownContentsId = win.webContents.id;
+  win.webContents.session.webRequest.onBeforeRequest({ urls: ["ws://*/*", "wss://*/*"] }, (details, callback) => {
+    const endpoint = new URL(details.url);
+    const cancel = !!devServer && process.env.TACOS_ENABLE_DEV_HMR !== "1"
+      && details.webContentsId === ownContentsId && details.resourceType === "webSocket"
+      && ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname)
+      && Number(endpoint.port || (endpoint.protocol === "wss:" ? 443 : 80)) === managedDevPort
+      && (endpoint.pathname === "/_next/hmr" || endpoint.pathname === "/_next/webpack-hmr");
+    callback({ cancel });
+  });
   // The traffic-light inset styles only apply to the Mac window.
   if (isMac) tagWhenReady(win);
 
@@ -564,6 +590,35 @@ async function showSetup() {
   logLine("showing server setup");
   await win.loadFile(path.join(__dirname, "setup.html")).catch(() => {});
 }
+
+// The exposed preload also runs on a connected server. Do not let remote pages
+// directly start the bundled server or switch this computer into local mode.
+function fromSetup(event) {
+  const contents = mainWindow?.webContents;
+  return !!contents && event.sender === contents && event.senderFrame === contents.mainFrame
+    && event.senderFrame.url === pathToFileURL(path.join(__dirname, "setup.html")).href;
+}
+
+ipcMain.handle("tacos:has-local-server", (event) => fromSetup(event) && !!localServerDir());
+ipcMain.handle("tacos:use-local-server", async (event) => {
+  if (!fromSetup(event)) return { ok: false, error: "Open TaCos Server to choose how to connect." };
+  if (connecting) return { ok: false, error: "Already connecting — one moment." };
+  const bundled = localServerDir();
+  if (!bundled) return { ok: false, error: "This copy of TaCos does not include a local server." };
+  connecting = true;
+  try {
+    const url = localServer && localServerUrl ? localServerUrl : await startLocalServer(bundled);
+    stopTunnel();
+    writeSettings({ connectionMode: "local", sshTunnel: null, serverUrl: null });
+    await openServer(url);
+    return { ok: true };
+  } catch (error) {
+    stopLocalServer();
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    connecting = false;
+  }
+});
 
 function dispatchShortcut(key) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -763,6 +818,7 @@ ipcMain.handle("tacos:connect-ssh", async (_event, raw) => {
     }
     const settings = readSettings();
     writeSettings({
+      connectionMode: "remote",
       sshTunnel: config,
       serverUrl: url,
       sshHistory: rememberSshConnection(settings, config),
@@ -882,8 +938,6 @@ ipcMain.handle("tacos:connect", async (_event, raw) => {
   logLine(`connect requested: ${normalized}`);
   connecting = true;
   try {
-    stopTunnel();
-    writeSettings({ sshTunnel: null });
     let probe = await probeServer(normalized);
     // The address may be this checkout: boot its server instead of asking people to.
     if (!probe.ok && probe.offline) {
@@ -891,7 +945,8 @@ ipcMain.handle("tacos:connect", async (_event, raw) => {
       if (base) probe = { ok: true };
     }
     if (!probe.ok) return probe;
-    writeSettings({ serverUrl: normalized });
+    stopTunnel();
+    writeSettings({ connectionMode: "remote", serverUrl: normalized, sshTunnel: null });
     rememberServer(normalized);
     await openServer(normalized);
     return { ok: true };
@@ -1072,7 +1127,8 @@ if (!app.requestSingleInstanceLock()) {
     // Open the server the user last chose before falling back to the copy inside the
     // installer. Booting the bundled server first made every launch flash through
     // Starting → bundled app → connect page → the server they actually use.
-    const saved = readSettings().serverUrl;
+    const startupSettings = readSettings();
+    const saved = startupSettings.serverUrl;
     if (saved) {
       if (!isLoopbackAddress(saved)) {
         logLine(`opening saved server ${saved}`);
@@ -1095,6 +1151,14 @@ if (!app.requestSingleInstanceLock()) {
 
     const bundled = localServerDir();
     if (bundled) {
+      // Existing installs created a database before they had a local-mode preference.
+      // Keep opening it automatically; only a fresh Windows profile needs a choice.
+      const hasLocalData = fs.existsSync(path.join(app.getPath("userData"), "data", "tacos.db"));
+      if (app.isPackaged && process.platform === "win32" && !saved
+          && startupSettings.connectionMode !== "local" && !hasLocalData) {
+        await showSetup();
+        return;
+      }
       // Show a window before booting the server: on a slow Windows machine the first
       // launch can take a while, and a silent double-click looks like a crash.
       await showStarting();

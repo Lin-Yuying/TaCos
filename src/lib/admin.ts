@@ -6,6 +6,7 @@ import {
   deviceAccounts,
   issueAssignees,
   issues,
+  loginAttempts,
   notifications,
   retiredUsernames,
   runnerTokens,
@@ -56,12 +57,18 @@ export async function listSiteMembers(): Promise<SiteMember[]> {
 
 export async function requireSiteMember(userId: string) {
   const [row] = await getDb()
-    .select({ id: users.id, username: users.username, displayName: users.displayName })
+    .select({
+      id: users.id,
+      username: users.username,
+      displayName: users.displayName,
+      siteRole: users.role,
+      lastWorkspaceId: users.lastWorkspaceId,
+    })
     .from(users)
     .where(eq(users.id, userId))
     .limit(1);
   if (!row) throw new TacosError("Member not found", 404);
-  return row;
+  return { ...row, siteRole: row.siteRole === "admin" ? "admin" as const : "member" as const };
 }
 
 function assertPassword(password: string) {
@@ -108,16 +115,19 @@ export async function createSiteMember(input: {
 }
 
 export async function setMemberPassword(userId: string, password: string) {
-  await requireSiteMember(userId);
   assertPassword(password);
-  await getDb()
-    .update(users)
-    .set({ passwordHash: hashPassword(password) })
-    .where(eq(users.id, userId));
-  // A reset password has to lock out whoever had the old one.
-  await getDb().delete(sessions).where(eq(sessions.userId, userId));
-  await getDb().delete(deviceAccounts).where(eq(deviceAccounts.userId, userId));
-  await getDb().delete(runnerTokens).where(eq(runnerTokens.userId, userId));
+  const passwordHash = hashPassword(password);
+  getDb().transaction((tx) => {
+    const member = tx.update(users).set({ passwordHash }).where(eq(users.id, userId))
+      .returning({ username: users.username }).get();
+    if (!member) throw new TacosError("Member not found", 404);
+    // Commit the credential and every auth revocation together.
+    tx.delete(sessions).where(eq(sessions.userId, userId)).run();
+    tx.delete(deviceAccounts).where(eq(deviceAccounts.userId, userId)).run();
+    tx.delete(runnerTokens).where(eq(runnerTokens.userId, userId)).run();
+    // A verified admin reset should work even if old failed attempts hit the lockout.
+    tx.delete(loginAttempts).where(eq(loginAttempts.username, normalizeUsername(member.username))).run();
+  }, { behavior: "immediate" });
 }
 
 export async function setMemberDisplayName(userId: string, displayName: string) {

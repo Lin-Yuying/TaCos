@@ -159,24 +159,27 @@ export function OnboardingForm({
                 placeholder={t("e.g. Acme Inc")}
               />
             </label>
-            <label className="block">
-              <span className="mb-1 block text-small font-medium text-muted">
-                {t("Workspace key (issue prefix)")}
-              </span>
-              <input
-                value={wsKey}
-                onChange={(e) => setWsKey(e.target.value.toUpperCase())}
-                className={`${GATE_INPUT} font-mono`}
-                placeholder={t("e.g. ACME")}
-              />
-              <span className="mt-1 block text-caption text-faint">
-                {t("2-10 letters or digits. Projects get their own prefixes; this reserves the workspace default.")}
-              </span>
-            </label>
+            <details className="text-small text-muted">
+              <summary className="w-fit cursor-pointer rounded-sm hover:text-text focus-visible:outline-2 focus-visible:outline-accent">
+                {wsKey.trim() ? t("Task prefix: {prefix}", { prefix: wsKey.trim() }) : t("Customize task prefix")}
+              </summary>
+              <label className="mt-2 block">
+                <span className="mb-1 block font-medium">{t("Workspace key (issue prefix)")}</span>
+                <input
+                  value={wsKey}
+                  onChange={(e) => setWsKey(e.target.value.toUpperCase())}
+                  className={`${GATE_INPUT} font-mono`}
+                  placeholder={t("e.g. ACME")}
+                />
+                <span className="mt-1 block text-caption text-faint">
+                  {t("Leave blank to generate a prefix. Custom prefixes use 2–10 letters or digits and start with a letter.")}
+                </span>
+              </label>
+            </details>
             {error && <div className="text-small text-danger">{t(error)}</div>}
             <button
               type="submit"
-              disabled={busy || !wsName.trim() || !wsKey.trim()}
+              disabled={busy || !wsName.trim()}
               className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small w-full bg-accent font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
             >
               {t("Create workspace")}

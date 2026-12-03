@@ -87,7 +87,7 @@ export function PlanningView({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="planning-page">
       <header
-        className={`${PAGE_HEADER} ${PAGE_INSET}`}
+        className={`${PAGE_HEADER}`}
       >
         <h1 className={PAGE_TITLE}>{t("Planning")}</h1>
         <nav aria-label={t("Planning sections")} className="ml-auto flex flex-wrap items-center gap-0.5">

@@ -19,6 +19,8 @@ import {
 import type { DelegationPanel } from "@/lib/agent-delegation";
 import { AGENT_APPROVALS } from "@/lib/ai-constants";
 import { useT } from "@/components/i18n-context";
+import { Menu } from "@/components/menu";
+import { AdvanceButton } from "./advance-button";
 import type { FlatDetail } from "./types";
 
 const POLL_MS = 3000;
@@ -118,10 +120,14 @@ function shownStateOf(panel: DelegationPanel): ShownState {
 export function DelegationRow({
   workspaceId,
   detail,
+  currentUserId,
+  onClaimed,
   onFinished,
 }: {
   workspaceId: string;
   detail: FlatDetail;
+  currentUserId: string;
+  onClaimed: () => void;
   onFinished: () => void;
 }) {
   const t = useT();
@@ -201,12 +207,13 @@ export function DelegationRow({
     } else setError(result.error);
   }
 
-  if (!panel) return null;
-  if (!panel.run && !panel.canDelegate && !panel.agent) return null;
   const closed = detail.status === "done" || detail.status === "canceled";
-  const picked = agentId || panel.agents.find((agent) => agent.available)?.id || panel.agents[0]?.id || "";
-  const current = panel.agents.find((agent) => agent.id === picked);
-  const run = panel.run;
+  const canChat = !closed && (!detail.claimedBy || detail.claimedBy === currentUserId);
+  if (!canChat && !panel?.run && !panel?.canDelegate && !panel?.agent) return null;
+  const canDelegate = Boolean(panel?.canDelegate && !closed);
+  const picked = agentId || panel?.agents.find((agent) => agent.available)?.id || panel?.agents[0]?.id || "";
+  const current = panel?.agents.find((agent) => agent.id === picked);
+  const run = panel?.run;
   const usage = run?.usage;
   const cancel = () => void act(() => cancelDelegationAction(workspaceId, issueId));
 
@@ -274,7 +281,7 @@ export function DelegationRow({
           {t("Retry")}
         </button>
       )}
-      {state === "cancelled" && panel.canDelegate && !closed && (
+      {state === "cancelled" && canDelegate && (
         <button
           type="button"
           onClick={() => setForm(true)}
@@ -350,161 +357,195 @@ export function DelegationRow({
     </>
   );
 
+  const needsAttention = state === "review" || state === "failed" || (run?.pending.length ?? 0) > 0;
+
   return (
-    <div className="flex flex-col gap-1.5 text-small" data-testid="delegation-row">
-      {panel.agent ? (
-        <div className="overflow-hidden rounded-lg border border-border">
-          <div className="flex items-center gap-2.5 px-3 py-2">
-            <span
-              className={PILL}
-              style={STATE_TONE[state]}
-              data-delegation-status={state === "idle" ? "idle" : state}
-            >
-              {t(STATE_PILL[state])}
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-body leading-snug text-text">{phrase}</p>
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-faint">
-                <span className="inline-flex min-w-0 items-center gap-1">
-                  <Bot size={11} className="shrink-0" />
-                  <span className="truncate text-muted" data-testid="delegation-agent">
-                    {panel.agent.name}
-                  </span>
-                </span>
-                {run?.source && (
-                  <span className={TAG} data-testid="delegation-source">
-                    {run.source === "api" ? t("Built-in API agent") : t("Desktop runner")}
-                    {run.fallback ? ` · ${t("fallback from runner")}` : ""}
-                  </span>
-                )}
-                {run?.subscription && (
-                  <span className={TAG} data-testid="delegation-subscription">
-                    {run.subscription.windows[0]
-                      ? t("{percent}% plan left", {
-                          percent: String(Math.round(run.subscription.windows[0].remainingPercent)),
-                        })
-                      : t("Plan: not reported")}
-                  </span>
-                )}
-                {run?.model && <span className="font-mono">{run.model}</span>}
-                {usage && usage.totalTokens > 0 && (
-                  <span className="font-variant-numeric tabular-nums" data-testid="delegation-tokens">
-                    {t("{count} tokens", { count: usage.totalTokens.toLocaleString() })}
-                  </span>
-                )}
-                {run?.threadId && state !== "running" && (
-                  <Link
-                    href={`/${workspaceId}/agent?thread=${run.threadId}`}
-                    className="underline-offset-2 hover:text-text hover:underline"
-                  >
-                    {t("Open conversation")}
-                  </Link>
-                )}
-              </div>
-            </div>
-            {rowActions && <div className="flex shrink-0 items-center gap-1.5">{rowActions}</div>}
-          </div>
-          {(run?.pending.length ?? 0) > 0 || run?.error || (changes && review) ? (
-            <div className="flex flex-col gap-2 border-t border-border px-3 py-2">{extras}</div>
-          ) : null}
-        </div>
-      ) : (
-        extras
-      )}
-
-      {panel.agent?.source === "harness" && !panel.online && (
-        <p className="rounded-lg border border-border px-3 py-2 text-small text-muted">
-          {t(
-            "The runner is offline. This agent falls back to the built-in API agent when you have a model API."
+    <Menu
+      width={400}
+      align="right"
+      className="absolute bottom-4 right-[var(--task-panel-gutter)] z-10"
+      onOpenChange={(isOpen) => {
+        if (!isOpen && !busy) setForm(false);
+      }}
+      triggerClassName="relative flex size-10 items-center justify-center rounded-full border border-border bg-bg text-accent shadow-md transition-colors hover:bg-elevated focus-visible:outline-2 focus-visible:outline-accent"
+      trigger={
+        <span data-testid="task-agent-fab" title={t("Agent")} className="flex items-center">
+          <Bot size={19} aria-hidden />
+          <span className="sr-only">{t("Agent")}{panel?.agent ? ` · ${t(STATE_PILL[state])}` : ""}</span>
+          {(needsAttention || open) && (
+            <span aria-hidden className={`absolute right-0.5 top-0.5 size-2.5 rounded-full border-2 border-bg ${needsAttention ? "bg-danger" : "bg-accent"}`} />
           )}
-        </p>
-      )}
-
-      {!panel.agent && failedOrChanges && !review && (
-        <button
-          type="button"
-          disabled={busy}
-          data-delegation-retry-failed
-          onClick={() => act(() => reviewDelegationAction(workspaceId, issueId, "retry", note))}
-          className={buttonClass}
-        >
-          <RotateCcw size={13} />
-          {t("Retry")}
-        </button>
-      )}
-
-      {panel.canDelegate && !closed && !form && !panel.run && (
-        <button type="button" onClick={() => setForm(true)} data-delegation-open className="flex w-fit items-center gap-1.5 text-small text-muted transition-colors hover:text-text">
-          <Bot size={13} />
-          {t(panel.agent ? "Delegate again" : "Delegate to an agent")}
-        </button>
-      )}
-
-      {panel.canDelegate && !closed && form && (
-        <div className="flex flex-col gap-1.5 rounded-lg border border-border p-2" data-delegation-form>
+        </span>
+      }
+    >
+      {() => (
+        <div className="flex flex-col gap-2 p-1 text-small">
           <div className="flex flex-wrap items-center gap-1.5">
-            <select
-              value={picked}
-              onChange={(event) => setAgentId(event.target.value)}
-              aria-label={t("Agent")}
-              className={selectClass}
-              data-delegation-agent-select
-            >
-              {panel.agents.map((agent) => (
-                <option key={agent.id} value={agent.id} disabled={!agent.available}>
-                  {agent.name}
-                  {agent.available ? "" : ` — ${t("not available")}`}
-                </option>
-              ))}
-            </select>
-            <select
-              value={approval}
-              onChange={(event) => setApproval(event.target.value)}
-              aria-label={t("Approval")}
-              className={selectClass}
-              data-delegation-approval
-            >
-              {AGENT_APPROVALS.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {t(entry.label)}
-                </option>
-              ))}
-            </select>
-            {panel.online ? null : <span className="text-caption text-faint">{t("Desktop runner offline")}</span>}
+            {canChat && <AdvanceButton
+              workspaceId={workspaceId}
+              detail={detail}
+              currentUserId={currentUserId}
+              onClaimed={onClaimed}
+              onError={setError}
+            />}
+            {canDelegate && !form && !run && (
+              <button type="button" onClick={() => setForm(true)} data-delegation-open className={OUTLINE_BTN}>
+                {t("Delegate to an agent")}
+              </button>
+            )}
           </div>
-          {current?.hint && !current.available && <p className="text-caption text-faint">{t(current.hint)}</p>}
-          {current?.source === "api" && <p className="text-caption text-faint">{t("Runs on the server; no desktop app needed.")}</p>}
-          {current?.source === "harness" && !panel.online && (
-            <p className="text-caption text-faint">
-              {t("The runner is offline. This agent falls back to the built-in API agent when you have a model API.")}
+          {panel?.agent ? (
+            <div className="overflow-hidden rounded-lg border border-border">
+              <div className="flex flex-wrap items-center gap-2.5 px-3 py-2">
+                <span
+                  className={PILL}
+                  style={STATE_TONE[state]}
+                  data-delegation-status={state === "idle" ? "idle" : state}
+                >
+                  {t(STATE_PILL[state])}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-body leading-snug text-text">{phrase}</p>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-faint">
+                    <span className="inline-flex min-w-0 items-center gap-1">
+                      <Bot size={11} className="shrink-0" />
+                      <span className="truncate text-muted" data-testid="delegation-agent">
+                        {panel.agent.name}
+                      </span>
+                    </span>
+                    {run?.source && (
+                      <span className={TAG} data-testid="delegation-source">
+                        {run.source === "api" ? t("Built-in API agent") : t("Desktop runner")}
+                        {run.fallback ? ` · ${t("fallback from runner")}` : ""}
+                      </span>
+                    )}
+                    {run?.subscription && (
+                      <span className={TAG} data-testid="delegation-subscription">
+                        {run.subscription.windows[0]
+                          ? t("{percent}% plan left", {
+                              percent: String(Math.round(run.subscription.windows[0].remainingPercent)),
+                            })
+                          : t("Plan: not reported")}
+                      </span>
+                    )}
+                    {run?.model && <span className="font-mono">{run.model}</span>}
+                    {usage && usage.totalTokens > 0 && (
+                      <span className="font-variant-numeric tabular-nums" data-testid="delegation-tokens">
+                        {t("{count} tokens", { count: usage.totalTokens.toLocaleString() })}
+                      </span>
+                    )}
+                    {run?.threadId && state !== "running" && (
+                      <Link
+                        href={`/${workspaceId}/agent?thread=${run.threadId}`}
+                        className="underline-offset-2 hover:text-text hover:underline"
+                      >
+                        {t("Open conversation")}
+                      </Link>
+                    )}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">{rowActions}</div>
+              </div>
+              {(run?.pending.length ?? 0) > 0 || run?.error || (changes && review) ? (
+                <div className="flex flex-col gap-2 border-t border-border px-3 py-2">{extras}</div>
+              ) : null}
+            </div>
+          ) : (
+            extras
+          )}
+
+          {panel?.agent?.source === "harness" && !panel.online && (
+            <p className="rounded-lg border border-border px-3 py-2 text-small text-muted">
+              {t(
+                "The runner is offline. This agent falls back to the built-in API agent when you have a model API."
+              )}
             </p>
           )}
-          <textarea
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            rows={2}
-            aria-label={t("Anything the agent should know (optional)")}
-            placeholder={t("Anything the agent should know (optional)")}
-            className="resize-y rounded-lg border border-border-strong bg-bg px-2 py-1 text-small text-text"
-          />
-          <div className="flex gap-1.5">
+
+          {!panel?.agent && failedOrChanges && !review && (
             <button
               type="button"
-              disabled={busy || !picked || !current?.available}
-              data-delegation-submit
-              onClick={() => act(() => delegateTaskAction(workspaceId, issueId, { agentId: picked, approval, note }))}
+              disabled={busy}
+              data-delegation-retry-failed
+              onClick={() => act(() => reviewDelegationAction(workspaceId, issueId, "retry", note))}
               className={buttonClass}
             >
-              {t("Delegate")}
+              <RotateCcw size={13} />
+              {t("Retry")}
             </button>
-            <button type="button" onClick={() => setForm(false)} className={buttonClass}>
-              {t("Cancel")}
-            </button>
-          </div>
+          )}
+
+          {panel && canDelegate && form && (
+            <div className="flex flex-col gap-1.5 rounded-lg border border-border p-2" data-delegation-form>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  value={picked}
+                  onChange={(event) => setAgentId(event.target.value)}
+                  aria-label={t("Agent")}
+                  className={selectClass}
+                  data-delegation-agent-select
+                >
+                  {panel.agents.map((agent) => (
+                    <option key={agent.id} value={agent.id} disabled={!agent.available}>
+                      {agent.name}
+                      {agent.available ? "" : ` — ${t("not available")}`}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={approval}
+                  onChange={(event) => setApproval(event.target.value)}
+                  aria-label={t("Approval")}
+                  className={selectClass}
+                  data-delegation-approval
+                >
+                  {AGENT_APPROVALS.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {t(entry.label)}
+                    </option>
+                  ))}
+                </select>
+                {panel.online ? null : <span className="text-caption text-faint">{t("Desktop runner offline")}</span>}
+              </div>
+              {current?.hint && !current.available && <p className="text-caption text-faint">{t(current.hint)}</p>}
+              {current?.source === "api" && <p className="text-caption text-faint">{t("Runs on the server; no desktop app needed.")}</p>}
+              {current?.source === "harness" && !panel.online && (
+                <p className="text-caption text-faint">
+                  {t("The runner is offline. This agent falls back to the built-in API agent when you have a model API.")}
+                </p>
+              )}
+              <textarea
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                rows={2}
+                aria-label={t("Anything the agent should know (optional)")}
+                placeholder={t("Anything the agent should know (optional)")}
+                className="resize-y rounded-lg border border-border-strong bg-bg px-2 py-1 text-small text-text"
+              />
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  disabled={busy || !picked || !current?.available}
+                  data-delegation-submit
+                  onClick={() => act(() => delegateTaskAction(workspaceId, issueId, { agentId: picked, approval, note }))}
+                  className={buttonClass}
+                >
+                  {t("Delegate")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm(false)}
+                  className={buttonClass}
+                >
+                  {t("Cancel")}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {error && <span role="alert" className="text-danger">{error}</span>}
         </div>
       )}
-
-      {error && <span className="text-danger">{error}</span>}
-    </div>
+    </Menu>
   );
 }

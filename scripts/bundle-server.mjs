@@ -81,6 +81,19 @@ function dereference(dir) {
 // Standalone traces the server files but not the client assets or static public files.
 cpSync(standaloneDir, outDir, { recursive: true });
 dereference(outDir);
+// Next's Turbopack trace can omit production wrappers required dynamically by
+// instrumentation and route handlers. Ship the production runtimes from the
+// exact Next version that compiled this payload, not dev code or source maps.
+const nextRuntime = "node_modules/next/dist/compiled/next-server";
+const productionRuntimes = readdirSync(path.join(root, nextRuntime))
+  .filter((name) => name.endsWith(".runtime.prod.js"));
+if (!productionRuntimes.includes("app-route-turbo.runtime.prod.js")) {
+  throw new Error("[bundle-server] Expected Next's Turbopack production route runtime.");
+}
+mkdirSync(path.join(outDir, nextRuntime), { recursive: true });
+for (const name of productionRuntimes) {
+  copyFileSync(path.join(root, nextRuntime, name), path.join(outDir, nextRuntime, name));
+}
 cpSync(path.join(nextDir, "static"), path.join(outDir, ".next", "static"), { recursive: true });
 // U-12: the installer and /api/health compare this version with the running one.
 copyFileSync(path.join(root, "package.json"), path.join(outDir, "package.json"));

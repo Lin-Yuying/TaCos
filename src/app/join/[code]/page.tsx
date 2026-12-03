@@ -29,7 +29,7 @@ async function JoinView({ params }: { params: Promise<{ code: string }> }) {
   }
   return (
     <I18nProvider locale={await resolveLocale(user)}>
-      <JoinInvite code={code} workspace={invite} displayName={user.displayName} />
+      <JoinInvite code={code} workspace={invite} displayName={user.displayName} userId={user.id} />
     </I18nProvider>
   );
 }

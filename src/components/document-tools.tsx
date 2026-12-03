@@ -13,6 +13,7 @@ const READING_WIDTHS = [
   { label: "Medium", width: 880 },
   { label: "Wide", width: 1120 },
 ] as const;
+const FULL_WIDTH = { label: "Full width", width: null } as const;
 
 /** The floating find bar over a document. */
 export function DocFindBar({ editor, onClose }: { editor: Editor | null; onClose: () => void }) {
@@ -97,8 +98,8 @@ export function DocumentTools({
   title: string;
   doc: string;
   editor: Editor | null;
-  width: number;
-  onWidth: (width: number) => void;
+  width: number | null;
+  onWidth: (width: number | null) => void;
   onOutline: () => void;
   onLinks: () => void;
   onFind: () => void;
@@ -182,7 +183,8 @@ export function DocumentTools({
     frame.contentWindow?.print();
     setTimeout(() => frame.remove(), 60000);
   }
-  const nearest = READING_WIDTHS.reduce((best, option) => (Math.abs(option.width - width) < Math.abs(best.width - width) ? option : best));
+  const nearest = width === null ? FULL_WIDTH : READING_WIDTHS.reduce((best, option) =>
+    Math.abs(option.width - width) < Math.abs(best.width - width) ? option : best);
   return (
     <Menu
       width={230}
@@ -250,7 +252,7 @@ export function DocumentTools({
           <div className="my-1 h-px bg-border" />
           <div className="px-2 pb-1 pt-1 text-caption text-faint">{t("Reading width")}</div>
           <div role="group" aria-label={t("Reading width")} className="mx-2 mb-1.5 flex rounded-md border border-border p-0.5">
-            {READING_WIDTHS.map((option) => (
+            {[...READING_WIDTHS, FULL_WIDTH].map((option) => (
               <button
                 key={option.label}
                 type="button"

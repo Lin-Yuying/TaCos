@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { PAGE_HEADER, PAGE_INSET, PAGE_TITLE } from "@/lib/page-chrome";
+import { PAGE_HEADER, PAGE_INSET, PAGE_TITLE, SEARCH_FIELD } from "@/lib/page-chrome";
 import Link from "next/link";
 import { ArrowUpRight, FileText, Lock, Search, Users, X } from "lucide-react";
 import { IssueLayout, LayoutToggle } from "@/components/issue-layout";
@@ -57,7 +57,7 @@ export function PersonPage({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className={`${PAGE_HEADER} ${PAGE_INSET}`}>
+      <header className={`${PAGE_HEADER}`}>
         <div className="flex min-w-0 items-center gap-2.5">
           <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={26} />
           <h1 className={PAGE_TITLE}>
@@ -168,37 +168,25 @@ export function PersonPage({
           </div>
         </div>
       ) : (
-        <>
-          <header className={`flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-border py-1.5 ${PAGE_INSET}`}>
-            <span className="text-body font-medium text-muted">{t("Tasks")}</span>
-            <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap bg-elevated text-caption text-muted">
-              {shown.length}
-            </span>
-            <div className="ml-auto flex items-center gap-2">
-              <div className="flex w-60 items-center gap-2 rounded-md border border-border bg-elevated/50 px-2 py-1.5 focus-within:border-border-strong">
-                <Search size={13} className="shrink-0 text-faint" />
-                <input
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  placeholder={t("Search tasks…")}
-                  className="w-full bg-transparent text-body text-text placeholder:text-faint"
-                />
-                {q && (
-                  <button
-                    type="button"
-                    onClick={() => setQ("")}
-                    aria-label={t("Clear search")}
-                    className="text-faint hover:text-muted"
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
+        <IssueLayout issues={shown} workspaceId={workspaceId} currentUserId={currentUserId} sourceLabels={[t("My Tasks")]} newTaskInMenu
+          toolbarStart={
+            <div className="mr-1.5 flex shrink-0 items-center gap-2">
+              <span className="text-body font-medium text-muted">{t("Tasks")}</span>
+              <span className="rounded-[5px] bg-elevated px-1.5 text-caption text-muted">{shown.length}</span>
+            </div>
+          }
+          toolbarEnd={
+            <div className="flex min-w-0 max-w-full items-center gap-2">
+              <label data-task-search className={`${SEARCH_FIELD} w-[clamp(118px,23cqw,190px)]`}>
+                <Search size={13} className="shrink-0 text-faint" aria-hidden />
+                <input value={q} onChange={(event) => setQ(event.target.value)} placeholder={t("Search tasks…")}
+                  className="min-w-0 flex-1 bg-transparent text-small text-text placeholder:text-muted" />
+                {q && <button type="button" onClick={() => setQ("")} aria-label={t("Clear search")} className="shrink-0 text-faint hover:text-muted"><X size={12} /></button>}
+              </label>
               <LayoutToggle />
             </div>
-          </header>
-          <IssueLayout issues={shown} workspaceId={workspaceId} currentUserId={currentUserId} />
-        </>
+          }
+        />
       )}
     </div>
   );

@@ -7,7 +7,7 @@ import { removeWorkspaceAttachments } from "./attachments";
 import crypto from "node:crypto";
 import { mentionText, parseMentions } from "./mentions";
 import { parseNotificationData, type NotificationData } from "./notification-data";
-import { NOTIFICATION_EVENT_GROUPS, prefGroupForType } from "./notification-constants";
+import { NOTIFICATION_EVENT_GROUPS, REVIEW_NOTIFICATION_TYPES, prefGroupForType } from "./notification-constants";
 import {
   and,
   asc,
@@ -86,6 +86,7 @@ import {
   followIssueCreator,
   followObjectCreator,
   watcherIds,
+  watchState,
 } from "./watchers";
 import { recordActivity } from "./activity";
 
@@ -270,40 +271,45 @@ export function normalizeKey(input: string): string | null {
 
 export async function createWorkspace(input: {
   name: string;
-  key: string;
+  key?: string;
   adminUserId: string;
 }): Promise<{ id: string; name: string; key: string; joinCode: string }> {
   const name = input.name.trim();
   if (!name) throw new TacosError("Workspace name is required");
-  const key = normalizeKey(input.key);
-  if (!key) {
+  const custom = input.key?.trim();
+  const explicit = custom ? normalizeKey(custom) : null;
+  if (custom && !explicit) {
     throw new TacosError(
       `Invalid workspace key "${input.key}"`,
       400,
       "Use 2-10 letters/digits, e.g. ACME — issues will be numbered ACME-1"
     );
   }
-  const db = getDb();
-  const existing = await db.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.key, key)).limit(1);
-  if (existing.length > 0) throw new TacosError(`Workspace key "${key}" is already taken`, 409);
   const id = crypto.randomUUID();
   const now = nowIso();
-  await db.insert(workspaces).values({ id, name, key, createdBy: input.adminUserId, createdAt: now });
-  await db.insert(workspaceMembers).values({
-    workspaceId: id,
-    userId: input.adminUserId,
-    role: "admin",
-    createdAt: now,
-  });
-  const joinCode = generateJoinCode();
-  await db.insert(joinCodes).values({
-    id: crypto.randomUUID(),
-    workspaceId: id,
-    code: joinCode,
-    createdBy: input.adminUserId,
-    createdAt: now,
-  });
-  return { id, name, key, joinCode };
+  return getDb().transaction((tx) => {
+    const taken = (key: string) => Boolean(tx.select({ id: workspaces.id }).from(workspaces)
+      .where(eq(workspaces.key, key)).limit(1).get());
+    const nameKey = name.normalize("NFKD").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^[0-9]+/, "").slice(0, 10);
+    const base = nameKey.length >= 2 ? nameKey : "WS";
+    let key = explicit ?? base;
+    if (explicit && taken(explicit)) throw new TacosError(`Workspace key "${explicit}" is already taken`, 409);
+    if (!explicit) {
+      for (let suffix = 2; taken(key); suffix += 1) {
+        const tail = String(suffix);
+        key = base.slice(0, Math.max(1, 10 - tail.length)) + tail;
+      }
+    }
+    tx.insert(workspaces).values({ id, name, key, createdBy: input.adminUserId, createdAt: now }).run();
+    tx.insert(workspaceMembers).values({
+      workspaceId: id, userId: input.adminUserId, role: "admin", createdAt: now,
+    }).run();
+    const joinCode = generateJoinCode();
+    tx.insert(joinCodes).values({
+      id: crypto.randomUUID(), workspaceId: id, code: joinCode, createdBy: input.adminUserId, createdAt: now,
+    }).run();
+    return { id, name, key, joinCode };
+  }, { behavior: "immediate" });
 }
 
 export function generateJoinCode(): string {
@@ -429,22 +435,26 @@ export async function resolveAssigneeIds(workspaceId: string, values: string[]):
   return ids;
 }
 
-export async function setMemberRole(workspaceId: string, userId: string, role: "admin" | "member") {
+export async function setMemberRole(
+  workspaceId: string, userId: string, role: "admin" | "member", actorId: string
+) {
   const db = getDb();
-  const [workspace] = await db
-    .select({ createdBy: workspaces.createdBy })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId));
-  if (workspace?.createdBy === userId && role !== "admin") {
-    throw new TacosError("The workspace owner cannot be demoted", 403);
-  }
-  if (role === "member") {
-    await assertNotLastAdmin(db, workspaceId, userId);
-  }
-  await db
-    .update(workspaceMembers)
-    .set({ role })
-    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)));
+  if (role !== "admin" && role !== "member") throw new TacosError("Unknown permission");
+  db.transaction((tx) => {
+    const workspace = tx.select({ createdBy: workspaces.createdBy })
+      .from(workspaces).where(and(eq(workspaces.id, workspaceId), isNull(workspaces.deletedAt))).get();
+    const actor = tx.select({ role: workspaceMembers.role }).from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, actorId))).get();
+    if (!workspace || workspace.createdBy !== actorId || actor?.role !== "admin") {
+      throw new TacosError("Only the workspace owner can change member roles", 403);
+    }
+    if (workspace.createdBy === userId && role !== "admin") {
+      throw new TacosError("The workspace owner cannot be demoted", 403);
+    }
+    tx.update(workspaceMembers).set({ role }).where(and(
+      eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)
+    )).run();
+  });
 }
 
 async function clearAssignmentsInWorkspace(
@@ -460,20 +470,35 @@ async function clearAssignmentsInWorkspace(
   );
 }
 
-export async function removeMember(workspaceId: string, userId: string) {
+export async function removeMember(workspaceId: string, userId: string, actorId: string) {
   const db = getDb();
-  const [workspace] = await db
-    .select({ createdBy: workspaces.createdBy })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId));
-  if (workspace?.createdBy === userId) {
-    throw new TacosError("The workspace owner cannot be demoted", 403);
-  }
-  await assertNotLastAdmin(db, workspaceId, userId);
-  await clearAssignmentsInWorkspace(db, workspaceId, userId);
-  await db
-    .delete(workspaceMembers)
-    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)));
+  // Check the actor's current workspace role in the same transaction that
+  // changes membership and assignments. Site-level roles are not workspace grants.
+  db.transaction((tx) => {
+    const workspace = tx.select({ createdBy: workspaces.createdBy })
+      .from(workspaces).where(and(eq(workspaces.id, workspaceId), isNull(workspaces.deletedAt))).get();
+    const admins = tx.select({ userId: workspaceMembers.userId }).from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.role, "admin"))).all();
+    if (!workspace || !admins.some((admin) => admin.userId === actorId)) {
+      throw new TacosError("Only workspace admins can do that", 403);
+    }
+    if (userId === actorId) {
+      throw new TacosError("You cannot remove yourself from the workspace", 400);
+    }
+    if (workspace.createdBy === userId) {
+      throw new TacosError("The workspace owner cannot be removed", 403);
+    }
+    if (admins.some((admin) => admin.userId === userId) && workspace.createdBy !== actorId) {
+      throw new TacosError("Only the workspace owner can remove a co-admin", 403);
+    }
+    tx.delete(issueAssignees).where(and(
+      eq(issueAssignees.userId, userId),
+      sql`EXISTS (SELECT 1 FROM issues WHERE issues.id = ${issueAssignees.issueId} AND issues.workspace_id = ${workspaceId})`
+    )).run();
+    tx.delete(workspaceMembers).where(and(
+      eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)
+    )).run();
+  });
 }
 
 // Walking away is the member's own decision: it drops their project rows and inbox
@@ -1028,7 +1053,7 @@ export async function createProject(input: {
   name: string;
   description?: string;
   createdBy: string | null;
-}): Promise<Project> {
+}, setup?: { doc: string; icon: string | null; color: string; initialize: (id: string) => void }): Promise<Project> {
   const name = input.name.trim();
   if (!name) throw new TacosError("Project name is required");
   const db = getDb();
@@ -1058,13 +1083,18 @@ export async function createProject(input: {
     workspaceId: input.workspaceId,
     name,
     key: deriveProjectKey(name, siblings.map((sibling) => sibling.key)),
-    color,
-    icon: null,
+    color: setup?.color ?? color,
+    icon: setup?.icon ?? null,
     description: (input.description ?? "").trim().slice(0, 500),
     createdBy: input.createdBy,
     createdAt: nowIso(),
   };
-  await db.insert(projects).values(record);
+  if (setup) {
+    db.transaction((tx) => {
+      tx.insert(projects).values({ ...record, doc: setup.doc }).run();
+      setup.initialize(record.id);
+    });
+  } else await db.insert(projects).values(record);
   // U-11: the project's creator follows it and its creation lands in Activity.
   if (input.createdBy) {
     await followObjectCreator(input.workspaceId, "project", record.id, input.createdBy);
@@ -1130,6 +1160,12 @@ export async function updateProject(
   viewerId?: string,
   opts?: { forceNewHistory?: boolean }
 ): Promise<Project> {
+  if (viewerId) {
+    const access = await getOverviewAccess(workspaceId, projectId, viewerId);
+    if (!access.canEdit) {
+      throw new TacosError(patch.doc !== undefined ? "You cannot edit this project overview" : "You cannot edit this project", 403);
+    }
+  }
   const next: Partial<typeof projects.$inferInsert> = {};
   let docEdit: { before: string; after: string } | null = null;
   if (patch.name != null) {
@@ -1142,12 +1178,6 @@ export async function updateProject(
     next.description = patch.description.trim().slice(0, 500);
   }
   if (patch.doc != null) {
-    // The Overview document is gated separately from the project itself: only the
-    // creator, a workspace admin, or a grant holder with "edit" may rewrite it.
-    if (viewerId) {
-      const access = await getOverviewAccess(workspaceId, projectId, viewerId);
-      if (!access.canEdit) throw new TacosError("You cannot edit this project overview", 403);
-    }
     if (patch.doc.length > 50_000) throw new TacosError("Document is too long (50k characters max)");
     const [current] = await getDb()
       .select({ doc: projects.doc })
@@ -1331,6 +1361,36 @@ export async function setOverviewGrant(
     .onConflictDoUpdate({ target: [projectGrants.projectId, projectGrants.userId], set: { role } });
 }
 
+// Membership makes the project discoverable when workspace-wide task visibility
+// is off. The grant separately controls editing the Overview. Commit both together.
+export async function setProjectCollaborator(
+  workspaceId: string, projectId: string, actorId: string, userId: string, role: OverviewRole | null
+) {
+  const access = await getOverviewAccess(workspaceId, projectId, actorId);
+  if (!access.manage) throw new TacosError("Only the project owner can change access", 403);
+  const project = await findProjectRow(workspaceId, projectId);
+  if (!project) throw new TacosError("Project not found", 404);
+  if (project.createdBy === userId) throw new TacosError("The project lead cannot be removed");
+  if (role !== null && role !== "view" && role !== "comment" && role !== "edit") {
+    throw new TacosError("Unknown permission");
+  }
+  const db = getDb();
+  db.transaction((tx) => {
+    if (role === null) {
+      tx.delete(projectGrants).where(and(eq(projectGrants.projectId, projectId), eq(projectGrants.userId, userId))).run();
+      tx.delete(projectMembers).where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId))).run();
+      return;
+    }
+    const membership = tx.select({ userId: workspaceMembers.userId }).from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId))).get();
+    if (!membership) throw new TacosError("Only workspace members can join a project");
+    const createdAt = nowIso();
+    tx.insert(projectMembers).values({ projectId, userId, createdAt }).onConflictDoNothing().run();
+    tx.insert(projectGrants).values({ projectId, userId, createdAt, role })
+      .onConflictDoUpdate({ target: [projectGrants.projectId, projectGrants.userId], set: { role } }).run();
+  });
+}
+
 export async function removeOverviewGrant(
   workspaceId: string,
   projectId: string,
@@ -1395,22 +1455,28 @@ export async function addOverviewComment(
   projectId: string,
   viewerId: string,
   body: string,
-  anchor?: { quote: string; occurrence: number }
+  anchor?: { quote: string; occurrence: number },
+  reply = false
 ): Promise<OverviewComment[]> {
   const access = await getOverviewAccess(workspaceId, projectId, viewerId);
   if (!access.canComment) throw new TacosError("You cannot comment on this overview", 403);
   const text = body.trim();
   if (!text) throw new TacosError("Comment cannot be empty");
   if (text.length > 5_000) throw new TacosError("Comment is too long (5k characters max)");
-  const quote = anchor?.quote.trim() ?? "";
+  const quote = (anchor?.quote.trim() ?? "").slice(0, 1_000);
+  const occurrence = quote ? Math.max(1, Math.floor(anchor?.occurrence ?? 1)) : 1;
+  const participants = reply === true && quote
+    ? await getDb().selectDistinct({ id: overviewComments.authorId }).from(overviewComments)
+      .where(and(eq(overviewComments.projectId, projectId), eq(overviewComments.quote, quote), eq(overviewComments.occurrence, occurrence)))
+    : [];
   const commentId = crypto.randomUUID();
   await getDb().insert(overviewComments).values({
     id: commentId,
     projectId,
     authorId: viewerId,
     body: text,
-    quote: quote ? quote.slice(0, 1_000) : null,
-    occurrence: quote ? Math.max(1, Math.floor(anchor?.occurrence ?? 1)) : 1,
+    quote: quote || null,
+    occurrence,
     createdAt: nowIso(),
   });
   // U-11: commenting on the Overview follows the project and shows in Activity.
@@ -1420,17 +1486,57 @@ export async function addOverviewComment(
     .from(projects)
     .where(eq(projects.id, projectId))
     .limit(1);
+  const actor = await userActor(viewerId);
+  if (projectRow) {
+    const targets = new Set(await watcherIds(workspaceId, "project", projectId));
+    for (const { id } of participants) {
+      if (id !== viewerId && !targets.has(id) &&
+          !(await watchState(workspaceId, id, "project", projectId)).muted) targets.add(id);
+    }
+    targets.delete(viewerId);
+    for (const userId of targets) {
+      if (!(await workspaceFacts(workspaceId, userId)).role ||
+          !(await memberSeesProject(workspaceId, projectId, userId)) ||
+          !(await getOverviewAccess(workspaceId, projectId, userId)).canView) continue;
+      await notify({
+        workspaceId, userId, issueId: "", type: "project_commented", body: "",
+        data: { actorName: actor.displayName, title: projectRow.name, projectId, commentId },
+      });
+    }
+  }
   await recordActivity({
     workspaceId,
     objectType: "project",
     objectId: projectId,
     type: "project_commented",
     data: { title: projectRow?.name ?? "", commentId, preview: text.slice(0, 160) },
-    actor: await userActor(viewerId),
+    actor,
     projectId,
     ownerId: projectRow?.createdBy ?? null,
     visibility: "project",
   });
+  return listOverviewComments(workspaceId, projectId);
+}
+
+export async function editOverviewComment(
+  workspaceId: string,
+  projectId: string,
+  viewerId: string,
+  commentId: string,
+  body: string,
+): Promise<OverviewComment[]> {
+  const access = await getOverviewAccess(workspaceId, projectId, viewerId);
+  if (!access.canComment) throw new TacosError("You cannot comment on this overview", 403);
+  const db = getDb();
+  const text = body.trim();
+  if (!text || text.length > 5_000) throw new TacosError("Enter between 1 and 5000 characters", 400);
+  const match = and(eq(overviewComments.projectId, projectId), eq(overviewComments.id, commentId));
+  const row = db.select({ author: overviewComments.authorId }).from(overviewComments).where(match).get();
+  if (!row) throw new TacosError("Comment not found", 404);
+  if (row.author !== viewerId) throw new TacosError("Only the author can edit this comment", 403);
+  // Keep the original time and anchor. This is an edit, not another post.
+  db.update(overviewComments).set({ body: text })
+    .where(and(match, eq(overviewComments.authorId, viewerId))).run();
   return listOverviewComments(workspaceId, projectId);
 }
 
@@ -1657,7 +1763,10 @@ export async function countUnseenDocEdits(projectId: string, userId: string): Pr
         view ? gt(overviewDocEdits.createdAt, view.seenAt) : undefined
       )
     );
-  return Number(row?.n ?? 0);
+  const [comments] = await db.select({ n: sql<number>`count(*)` }).from(overviewComments)
+    .where(and(eq(overviewComments.projectId, projectId), ne(overviewComments.authorId, userId),
+      isNotNull(overviewComments.quote), view ? gt(overviewComments.createdAt, view.seenAt) : undefined));
+  return Number(row?.n ?? 0) + Number(comments?.n ?? 0);
 }
 
 export type ProjectMember = {
@@ -1668,72 +1777,71 @@ export type ProjectMember = {
   role: "lead" | "member";
 };
 
-// The creator is always the lead and is listed first — the UI never offers a way to
-// drop them. Everyone else joined on purpose and can leave again.
-export async function listProjectMembers(
-  workspaceId: string,
-  projectId: string
-): Promise<ProjectMember[]> {
+// Call with projects already resolved in the viewer's workspace and visibility scope.
+export async function listProjectMemberRosters(visibleProjects: readonly Pick<Project, "id" | "createdBy">[]) {
+  const rosters = new Map<string, ProjectMember[]>();
+  if (visibleProjects.length === 0) return rosters;
   const db = getDb();
-  const project = await getProject(workspaceId, projectId);
-  const joined = await db
-    .select({
-      id: users.id,
-      username: users.username,
-      displayName: users.displayName,
-      avatar: users.avatar,
-    })
-    .from(projectMembers)
-    .innerJoin(users, eq(users.id, projectMembers.userId))
-    .where(eq(projectMembers.projectId, projectId))
-    .orderBy(projectMembers.createdAt);
-
-  const members = joined.map((row) => ({ ...row, role: "member" as const }));
-  if (!project?.createdBy) return members;
-
-  const [lead] = await db
-    .select({
-      id: users.id,
-      username: users.username,
-      displayName: users.displayName,
-      avatar: users.avatar,
-    })
-    .from(users)
-    .where(eq(users.id, project.createdBy))
-    .limit(1);
-  if (!lead) return members;
-  return [{ ...lead, role: "lead" as const }, ...members.filter((m) => m.id !== lead.id)];
+  const profile = { id: users.id, username: users.username, displayName: users.displayName, avatar: users.avatar };
+  const leadIds = [...new Set(visibleProjects.flatMap(({ createdBy }) => createdBy ? [createdBy] : []))];
+  const leads = new Map<string, Omit<ProjectMember, "role">>();
+  for (let start = 0; start < leadIds.length; start += 500) {
+    const rows = await db.select(profile).from(users).where(inArray(users.id, leadIds.slice(start, start + 500)));
+    for (const row of rows) leads.set(row.id, row);
+  }
+  const leadByProject = new Map(visibleProjects.map(({ id, createdBy }) => [id, createdBy]));
+  for (const { id, createdBy } of visibleProjects) {
+    const lead = createdBy ? leads.get(createdBy) : undefined;
+    rosters.set(id, lead ? [{ ...lead, role: "lead" }] : []);
+  }
+  const ids = [...rosters.keys()];
+  for (let start = 0; start < ids.length; start += 500) {
+    const rows = await db.select({ projectId: projectMembers.projectId, ...profile })
+      .from(projectMembers).innerJoin(users, eq(users.id, projectMembers.userId))
+      .where(inArray(projectMembers.projectId, ids.slice(start, start + 500)))
+      .orderBy(projectMembers.createdAt, users.id);
+    for (const { projectId, ...person } of rows) {
+      if (person.id !== leadByProject.get(projectId)) rosters.get(projectId)?.push({ ...person, role: "member" });
+    }
+  }
+  return rosters;
 }
 
-export async function addProjectMember(workspaceId: string, projectId: string, userId: string) {
-  const db = getDb();
+// The creator is always the lead and is listed first.
+export async function listProjectMembers(workspaceId: string, projectId: string): Promise<ProjectMember[]> {
+  const project = await getProject(workspaceId, projectId);
+  if (!project) return [];
+  return (await listProjectMemberRosters([project])).get(projectId) ?? [];
+}
+
+async function requireProjectMembershipManager(workspaceId: string, projectId: string, actorId: string) {
   const project = await getProject(workspaceId, projectId);
   if (!project) throw new TacosError("Project not found", 404);
-  const [membership] = await db
-    .select({ userId: workspaceMembers.userId })
-    .from(workspaceMembers)
-    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)))
-    .limit(1);
+  const facts = await workspaceFacts(workspaceId, actorId);
+  if (!facts.role || (project.createdBy !== actorId && facts.role !== "admin" && facts.ownerId !== actorId)) {
+    throw new TacosError("Only the project lead or a workspace admin can manage project members", 403);
+  }
+  return project;
+}
+
+export async function addProjectMember(workspaceId: string, projectId: string, userId: string, actorId: string) {
+  const db = getDb();
+  const project = await requireProjectMembershipManager(workspaceId, projectId, actorId);
+  const membership = await db.select({ userId: workspaceMembers.userId }).from(workspaceMembers)
+    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId))).get();
   if (!membership) throw new TacosError("Only workspace members can join a project");
   if (project.createdBy === userId) return;
-  await db
-    .insert(projectMembers)
-    .values({ projectId, userId, createdAt: nowIso() })
-    .onConflictDoNothing();
+  await db.insert(projectMembers).values({ projectId: project.id, userId, createdAt: nowIso() }).onConflictDoNothing();
 }
 
-export async function removeProjectMember(
-  workspaceId: string,
-  projectId: string,
-  userId: string
-) {
-  const db = getDb();
-  const project = await getProject(workspaceId, projectId);
-  if (!project) throw new TacosError("Project not found", 404);
+export async function removeProjectMember(workspaceId: string, projectId: string, userId: string, actorId: string) {
+  const project = await requireProjectMembershipManager(workspaceId, projectId, actorId);
   if (project.createdBy === userId) throw new TacosError("The project lead cannot be removed");
-  await db
-    .delete(projectMembers)
-    .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId)));
+  const db = getDb();
+  db.transaction((tx) => {
+    tx.delete(projectGrants).where(and(eq(projectGrants.projectId, project.id), eq(projectGrants.userId, userId))).run();
+    tx.delete(projectMembers).where(and(eq(projectMembers.projectId, project.id), eq(projectMembers.userId, userId))).run();
+  });
 }
 
 export async function purgeProject(workspaceId: string, projectId: string, userId: string) {
@@ -2152,6 +2260,18 @@ async function issueConditions(workspaceId: string, filters: ListFilters) {
   return and(...conditions);
 }
 
+/** Counts for the projects directory, using the same visibility as the task list. */
+export async function countVisibleTasksByProject(workspaceId: string, viewerId: string) {
+  const where = await issueConditions(workspaceId, { viewerId, status: "all" });
+  if (!where) return new Map<string, number>();
+  const rows = await getDb()
+    .select({ projectId: issues.projectId, count: sql<number>`COUNT(*)` })
+    .from(issues)
+    .where(where)
+    .groupBy(issues.projectId);
+  return new Map(rows.map((row) => [row.projectId, Number(row.count)]));
+}
+
 const issueRank = sql<number>`CASE ${issues.status} WHEN 'in_progress' THEN 0 WHEN 'todo' THEN 1 WHEN 'done' THEN 2 WHEN 'canceled' THEN 3 ELSE -1 END`;
 type IssueCursor = { rank: number; position: number; createdAt: string; id: string };
 function decodeIssueCursor(value: string): IssueCursor {
@@ -2381,9 +2501,11 @@ export type NotificationInput = {
     | "assigned"
     | "commented"
     | "mentioned"
+    | "review_request"
     | "review_decision"
     | "doc_mentioned"
     | "doc_commented"
+    | "project_commented"
     | "due_soon"
     | "handoff_done"
     | "handoff_failed"
@@ -2409,6 +2531,9 @@ async function notificationAllowed(input: NotificationInput): Promise<boolean> {
     if (types[group] === false) return false;
   }
   const scopes: { type: string; id: string }[] = [];
+  if (input.type === "project_commented" && input.data?.projectId) {
+    scopes.push({ type: "project", id: input.data.projectId });
+  }
   if (input.pageId) {
     scopes.push({ type: "page", id: input.pageId });
     const [page] = await getDb()
@@ -2927,8 +3052,8 @@ export async function createIssue(
     ? await notifyMentions(workspaceId, id, description, actor)
     : new Set<string>();
 
-  // A task waiting for review reaches its assignees when it is approved; until then it is
-  // only in the review queue, so the inbox does not remind about it a second time.
+  // A pending task notifies the person who asked the agent to create it,
+  // not the assignees. They still hear about it only after approval.
   if (reviewStatus === "approved") {
     for (const assigneeId of assigneeIds) {
       if (assigneeId !== actorUserId) {
@@ -2939,6 +3064,12 @@ export async function createIssue(
 
   const detail = await getIssueDetail(workspaceId, id, actorViewerId(actor));
   if (!detail) throw new TacosError("Failed to create issue", 500);
+  if (actor.kind === "agent" && publisherId && (await memberSeesProject(workspaceId, project.id, publisherId))) {
+    await notify({
+      workspaceId, userId: publisherId, issueId: id, type: "review_request", body: "",
+      data: { actorName: actor.label, title, task: detail.issue.identifier },
+    });
+  }
   await notifyViewSubscribers(workspaceId, detail, "added", actor);
   // #80: a rule sees the finished task, its labels and its assignees.
   await emitTaskEvent(workspaceId, detail.issue, "task.created", actor);
@@ -3970,6 +4101,12 @@ export async function listPendingReview(workspaceId: string): Promise<PendingRev
 
 export type ReviewDecision = "approve" | "reject";
 
+async function resolveReviewRequests(workspaceId: string, issueId: string) {
+  await getDb().update(notifications).set({ state: "done", archiveReceipt: null })
+    .where(and(eq(notifications.workspaceId, workspaceId), eq(notifications.issueId, issueId),
+      eq(notifications.type, "review_request"), ne(notifications.state, "done")));
+}
+
 // Only a person reviews, never an agent. One conditional UPDATE so two reviewers cannot both decide.
 // External callers review as the person their key belongs to; `actor` keeps the key in
 // the timeline while `reviewedBy` stays that person.
@@ -3993,6 +4130,7 @@ export async function reviewIssue(
   if (updated.length === 0) throw new TacosError("This task is not waiting for review", 409);
   const reviewer = actor ?? (await userActor(reviewerId));
   await recordEvent(row.id, decision === "approve" ? "review_approved" : "review_rejected", {}, reviewer);
+  await resolveReviewRequests(workspaceId, row.id);
   if (decision === "approve") await announceApprovedTask(workspaceId, row, reviewerId, reviewer);
   return { id: row.id, reviewStatus, reviewedBy: reviewerId, reviewedAt: now };
 }
@@ -4327,7 +4465,10 @@ export async function addComment(
       { commentId: id },
       actor
     );
-    if (resolvesGate) await announceApprovedTask(workspaceId, row, actorUserId, actor);
+    if (resolvesGate) {
+      await resolveReviewRequests(workspaceId, row.id);
+      await announceApprovedTask(workspaceId, row, actorUserId, actor);
+    }
   }
 
   const detail = await commentDetail(workspaceId, row.id, actorUserId ?? undefined);
@@ -4562,12 +4703,33 @@ function notificationScope(workspaceId: string, userId: string) {
     eq(notifications.userId, userId),
     // A deleted workspace cannot be opened, so its farewell notice follows the member
     // into whichever workspace they still have.
-    or(eq(notifications.workspaceId, workspaceId), eq(notifications.type, "workspace_deleted"))
+    or(eq(notifications.workspaceId, workspaceId), eq(notifications.type, "workspace_deleted")),
+    // A saved Overview notice must not outlive access to that Overview.
+    or(ne(notifications.type, "project_commented"), sql`EXISTS (
+      SELECT 1 FROM projects notice_project
+      JOIN workspaces notice_ws ON notice_ws.id = notice_project.workspace_id
+      JOIN workspace_members notice_member
+        ON notice_member.workspace_id = notice_ws.id AND notice_member.user_id = ${userId}
+      WHERE notice_project.id = CASE WHEN json_valid(${notifications.data})
+        THEN json_extract(${notifications.data}, '$.projectId') END
+        AND notice_project.workspace_id = ${workspaceId}
+        AND notice_project.deleted_at IS NULL AND notice_ws.deleted_at IS NULL
+        AND (
+          notice_project.created_by = ${userId} OR notice_ws.created_by = ${userId}
+          OR notice_member.role = 'admin'
+          OR (
+            EXISTS (SELECT 1 FROM project_grants notice_grant
+              WHERE notice_grant.project_id = notice_project.id AND notice_grant.user_id = ${userId})
+            AND (notice_ws.members_see_all_tasks = 1 OR EXISTS (
+              SELECT 1 FROM project_members notice_roster
+              WHERE notice_roster.project_id = notice_project.id AND notice_roster.user_id = ${userId}))
+          )
+        )
+    )`)
   );
 }
 
-function visibleNotification() {
-  const now = nowIso();
+function visibleNotification(now = nowIso()) {
   return and(
     isNull(notifications.deletedAt),
     ne(notifications.state, "done"),
@@ -4580,7 +4742,7 @@ function tabCondition(tab: NotificationTab) {
     return inArray(notifications.type, ["mentioned", "doc_mentioned"]);
   }
   if (tab === "assigned") return eq(notifications.type, "assigned");
-  if (tab === "reviews") return eq(notifications.type, "review_decision");
+  if (tab === "reviews") return inArray(notifications.type, REVIEW_NOTIFICATION_TYPES);
   if (tab === "all") return undefined;
   return eq(notifications.state, "unread");
 }
@@ -4605,6 +4767,82 @@ function notificationSearch(words: string[]) {
       OR ${notifications.data} LIKE ${pattern} ESCAPE '\\')`;
   });
   return and(...clauses);
+}
+
+export type NotificationArchiveFilter = Pick<NotificationOptions, "tab" | "q">;
+export type NotificationArchivePreview = { count: number; fingerprint: string };
+
+function archiveCandidates(
+  db: Pick<ReturnType<typeof getDb>, "select">,
+  workspaceId: string,
+  userId: string,
+  filter: NotificationArchiveFilter,
+  now = nowIso()
+) {
+  const words = (filter.q ?? "").trim().split(/\s+/).filter(Boolean);
+  const tab = filter.tab ?? "unread";
+  return db.select({ id: notifications.id, state: notifications.state })
+    .from(notifications)
+    .leftJoin(issues, eq(issues.id, notifications.issueId))
+    .leftJoin(pages, eq(pages.id, notifications.pageId))
+    .where(and(
+      notificationScope(workspaceId, userId),
+      visibleNotification(now),
+      inArray(notifications.state, ["read", "unread"]),
+      words.length ? notificationSearch(words) : tabCondition(tab)
+    ))
+    .orderBy(asc(notifications.id));
+}
+
+function archivePreview(rows: {id: string; state: string}[]): NotificationArchivePreview {
+  return { count: rows.length, fingerprint: crypto.createHash("sha256").update(JSON.stringify(rows)).digest("hex") };
+}
+
+export async function previewNotificationArchive(workspaceId: string, userId: string, filter: NotificationArchiveFilter) {
+  await purgeOldNotifications();
+  return archivePreview(archiveCandidates(getDb(), workspaceId, userId, filter).all());
+}
+
+export function archiveNotificationMatches(
+  workspaceId: string,
+  userId: string,
+  filter: NotificationArchiveFilter,
+  expected: NotificationArchivePreview
+) {
+  const receipt = crypto.randomUUID();
+  const updated = getDb().transaction((tx) => {
+    const matching = archiveCandidates(tx, workspaceId, userId, filter);
+    const rows = matching.all();
+    const preview = archivePreview(rows);
+    if (preview.count !== expected.count || preview.fingerprint !== expected.fingerprint) {
+      throw new TacosError("The inbox changed. Review the current results and try again.", 409);
+    }
+    if (!preview.count) return 0;
+    // Keep batches below SQLite's bind-parameter limit; the transaction makes all chunks atomic.
+    let changes = 0;
+    for (let offset = 0; offset < rows.length; offset += 400) {
+      changes += tx.update(notifications)
+        .set({ state: "done", archiveReceipt: sql`${receipt} || ':' || ${notifications.state}` })
+        .where(inArray(notifications.id, rows.slice(offset, offset + 400).map((row) => row.id)))
+        .run().changes;
+    }
+    if (changes !== preview.count) throw new TacosError("The inbox changed. Review the current results and try again.", 409);
+    return changes;
+  }, { behavior: "immediate" });
+  return { count: updated, receipt };
+}
+
+export function undoNotificationArchive(workspaceId: string, userId: string, receipt: string) {
+  if (!/^[a-f0-9-]{36}$/.test(receipt)) return 0;
+  return getDb().update(notifications).set({
+    state: sql`case when ${notifications.archiveReceipt} = ${receipt + ":unread"} then 'unread' else 'read' end`,
+    archiveReceipt: null,
+  }).where(and(
+    notificationScope(workspaceId, userId),
+    isNull(notifications.deletedAt),
+    eq(notifications.state, "done"),
+    inArray(notifications.archiveReceipt, [receipt + ":read", receipt + ":unread"])
+  )).run().changes;
 }
 
 export async function listNotificationPage(
@@ -4719,7 +4957,7 @@ export async function notificationCounts(
     countNotifications(workspaceId, userId, eq(notifications.state, "unread")),
     countNotifications(workspaceId, userId, inArray(notifications.type, ["mentioned", "doc_mentioned"])),
     countNotifications(workspaceId, userId, eq(notifications.type, "assigned")),
-    countNotifications(workspaceId, userId, eq(notifications.type, "review_decision")),
+    countNotifications(workspaceId, userId, tabCondition("reviews")),
     countNotifications(workspaceId, userId, undefined),
   ]);
   return { unread, mentions, assigned, reviews, all };
@@ -4806,7 +5044,7 @@ export async function markNotificationRead(
 export async function markNotificationUnread(userId: string, notificationId: string) {
   await getDb()
     .update(notifications)
-    .set({ readAt: null, state: "unread" })
+    .set({ readAt: null, state: "unread", archiveReceipt: null })
     .where(
       and(
         eq(notifications.userId, userId),
@@ -4825,6 +5063,7 @@ export async function setNotificationState(
     .update(notifications)
     .set({
       state,
+      archiveReceipt: null,
       readAt: state === "unread" ? null : nowIso(),
       // Returning to the inbox clears the snooze so the row shows up again.
       ...(state === "unread" ? { snoozedUntil: null } : {}),
@@ -4845,7 +5084,7 @@ export async function snoozeNotification(
 ) {
   await getDb()
     .update(notifications)
-    .set({ snoozedUntil: until })
+    .set({ snoozedUntil: until, archiveReceipt: null })
     .where(
       and(
         eq(notifications.userId, userId),
@@ -4855,19 +5094,12 @@ export async function snoozeNotification(
     );
 }
 
-// Soft delete: clearing the inbox keeps an undo window instead of dropping rows.
+// Soft delete for a single explicit notification deletion.
 export async function deleteNotification(userId: string, notificationId: string) {
   await getDb()
     .update(notifications)
-    .set({ deletedAt: nowIso() })
+    .set({ deletedAt: nowIso(), archiveReceipt: null })
     .where(and(eq(notifications.userId, userId), eq(notifications.id, notificationId)));
-}
-
-export async function clearNotifications(workspaceId: string, userId: string) {
-  await getDb()
-    .update(notifications)
-    .set({ deletedAt: nowIso() })
-    .where(and(notificationScope(workspaceId, userId), isNull(notifications.deletedAt)));
 }
 
 export async function restoreNotifications(userId: string, notificationIds: string[]) {

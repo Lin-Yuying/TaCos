@@ -91,6 +91,25 @@ export async function listPages(workspaceId: string, viewerId: string): Promise<
   return rows.map(toPage);
 }
 
+/** Do not reveal private documents even through a project-level count. */
+export async function countVisibleDocumentsByProject(workspaceId: string, viewerId: string) {
+  const rows = await getDb()
+    .select({ projectId: pages.projectId, count: sql<number>`COUNT(*)` })
+    .from(pages)
+    .where(and(
+      eq(pages.workspaceId, workspaceId),
+      isNull(pages.deletedAt),
+      isNotNull(pages.projectId),
+      or(eq(pages.shared, 1), eq(pages.createdBy, viewerId))
+    ))
+    .groupBy(pages.projectId);
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    if (row.projectId !== null) counts.set(row.projectId, Number(row.count));
+  }
+  return counts;
+}
+
 const { doc: _bodyColumn, ...metadataColumns } = getTableColumns(pages);
 export async function listPageMetadata(workspaceId: string, viewerId: string, filter: {parentId?: string;projectId?: string;id?: string} = {}): Promise<PageMetadata[]> {
   const conditions=[eq(pages.workspaceId,workspaceId),isNull(pages.deletedAt),or(eq(pages.shared,1),eq(pages.createdBy,viewerId))];
@@ -206,6 +225,18 @@ export async function pageAuthor(userId: string): Promise<PageAuthor | null> {
   return row ?? null;
 }
 
+// Only resolve owner IDs from documents the viewer is already allowed to read.
+export async function pageOwnerProfiles(visiblePages: readonly Pick<PageMetadata, "createdBy">[]) {
+  const ids = [...new Set(visiblePages.map((page) => page.createdBy))];
+  const profiles: [string, Pick<PageAuthor, "displayName" | "avatar">][] = [];
+  for (let start = 0; start < ids.length; start += 500) {
+    const rows = await getDb().select({ id: users.id, displayName: users.displayName, avatar: users.avatar }).from(users)
+      .where(inArray(users.id, ids.slice(start, start + 500)));
+    for (const { id, ...profile } of rows) profiles.push([id, profile]);
+  }
+  return Object.fromEntries(profiles);
+}
+
 export async function listChildPages(
   workspaceId: string,
   parentId: string,
@@ -225,6 +256,7 @@ export async function createPage(
     projectId?: string | null;
     title?: string;
     doc?: string;
+    icon?: string | null;
     // Where the starting text came from; recorded on the page and its first version.
     template?: { id: string; name: string };
   } = {},
@@ -275,7 +307,7 @@ export async function createPage(
     position: (last?.position ?? 0) + POSITION_STEP,
     projectId,
     title,
-    icon: null,
+    icon: input.icon ?? null,
     doc: input.doc ?? "",
     createdBy: viewerId,
     // A subpage has its parent's sharing, so a shared tree never hides a branch.
@@ -324,6 +356,21 @@ export async function createPage(
     visibility: created.shared ? "workspace" : "private",
   });
   return created;
+}
+
+export async function duplicatePage(workspaceId: string, pageId: string, viewerId: string) {
+  const source = await getPage(workspaceId, pageId, viewerId);
+  if (!source) throw new TacosError("Document not found", 404);
+  await requirePageLevel(source, viewerId, "edit");
+  const projectId = source.projectId && await getProject(workspaceId, source.projectId, viewerId)
+    ? source.projectId : null;
+  const names = new Set((await listPageMetadata(workspaceId, viewerId)).map((page) => page.title.toLocaleLowerCase()));
+  const titleWithSuffix = (suffix: string) => `${source.title.slice(0, 120 - suffix.length).trimEnd()}${suffix}`;
+  let title = titleWithSuffix(" (copy)");
+  for (let n = 2; names.has(title.toLocaleLowerCase()); n++) title = titleWithSuffix(` (copy ${n})`);
+  // A top-level copy is private by default, even if the source is a shared subpage.
+  // It copies the saved body, not shares, comments, or the source's subpage tree.
+  return createPage(workspaceId, viewerId, { projectId, title, doc: source.doc, icon: source.icon });
 }
 
 const MARKDOWN_FILE = /\.(md|markdown|mdx|txt)$/i;

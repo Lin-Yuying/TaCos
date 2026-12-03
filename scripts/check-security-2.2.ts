@@ -96,7 +96,7 @@ async function main() {
   const [revoked] = await db.select().from(apiKeys).where(eq(apiKeys.id, record.id));
   assert(revoked.revokedAt, "the owner can revoke the key");
 
-  await throws("The workspace owner cannot be demoted", () => setMemberRole(ws, ownerId, "member"));
+  await throws("The workspace owner cannot be demoted", () => setMemberRole(ws, ownerId, "member", ownerId));
   const [still] = await db
     .select({ role: workspaceMembers.role })
     .from(workspaceMembers)

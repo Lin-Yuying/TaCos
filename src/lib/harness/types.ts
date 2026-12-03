@@ -1,4 +1,5 @@
 /** Multi-harness adapter contract (H-P1-05). Authority: docs/harness-contracts.md */
+import type { CodexPhase } from "../codex-chat-timing";
 
 
 export type HarnessId = "codex" | "pi" | "opencode" | "dsh" | "codebuddy" | "acp";
@@ -48,10 +49,20 @@ export type HarnessKeys = {
 
 export type TurnImage = { name: string; path: string; mime: string };
 
+export type TurnPrompt = {
+  system: string;
+  body: string;
+  /** Latest message and refreshed context only. Use after a verified Codex resume. */
+  resumeBody?: string;
+};
+
 export type TurnInput = {
   sessionId: string;
   cwd: string;
-  prompt: { system: string; body: string };
+  prompt: TurnPrompt;
+  markCodexPhase?: (phase: CodexPhase) => void;
+  /** Local TaCos chat only: do not start desktop-only tools outside its task workspace. */
+  isolateAmbientMcp?: boolean;
   /** Attached images; each adapter hands them over in its own way. */
   images?: TurnImage[];
   model: string | null;

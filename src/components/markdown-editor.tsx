@@ -1,5 +1,8 @@
 "use client";
 
+import { blockBoundaryAtY, blockDropLeftInset } from "@/lib/editor/block-drop";
+import { resolveEntityHref } from "@/lib/editor/entity-link";
+import { resolveProjectLink } from "@/lib/ui/entity-actions";
 import {
   forwardRef,
   useEffect,
@@ -10,39 +13,37 @@ import {
   useState,
 } from "react";
 import {
-  CheckSquare,
-  Code,
   FileText,
   GripVertical,
-  Heading1,
-  Heading2,
-  Heading3,
-  List,
-  ListOrdered,
-  Minus,
-  Quote,
-  Type,
+  Plus,
 } from "lucide-react";
 import {
   MarkdownBlock,
+  IssueChip,
+  EntityReferenceLink,
+  ProjectReferenceChip,
   type IssueContext,
   type PageContext,
   type PageRefEntry,
 } from "@/components/markdown";
 import {
-  CodeCopyButton,
-  CodeLanguageMenu,
-  CodeOptionsMenu,
+  CodeCardToolbar,
   CodeTokens,
   useLineNumbers,
 } from "@/components/code-block-controls";
+import { overviewSpacingKeys, paragraphSpacingVariables, type OverviewSpacing } from "@/lib/overview-paragraph-spacing";
 import { tokenize } from "@/lib/code-highlight";
+import { indexAt, normalizeWithMap } from "@/lib/ui/markdown-text-map";
 import {
   applyInlineStyle,
+  bulletMarkerLevels,
   ESCAPABLE,
   formatBlockSpan,
+  tokenizeInline,
   INDENT,
   occurrenceAt,
+  moveInlineTask,
+  replacePassage,
   pageReferenceMarkdown,
   parseBlock,
   safeHref,
@@ -54,6 +55,9 @@ import {
   type PassageAnchor,
   type PassageStyle,
 } from "@/lib/markdown";
+import { BlockActions, type BlockActionsMode } from "./ui/block-actions";
+import { BASIC_EDITOR_COMMANDS, EDITOR_GUTTER_BUTTON, EditorCommandMenu, filterEditorCommands, type BasicEditorCommand, type EditorCommand } from "./ui/editor-command-menu";
+import type { BlockTurn } from "@/lib/editor/block-turn";
 import { useT } from "@/components/i18n-context";
 
 type Marker =
@@ -66,35 +70,14 @@ type Marker =
   | { kind: "code"; depth: number; lang: string }
   | { kind: "divider"; depth: number };
 
-type Command = {
-  label: string;
-  hint: string;
-  keywords: string;
-  insert: string;
-  icon: React.ComponentType<{ size?: number | string; className?: string }>;
-  // Some entries only open a second step (the doc picker) instead of writing a marker.
-  stage?: "pages";
+type Command = EditorCommand & { insert: string; stage?: "pages" };
+const MARKDOWN_INSERT: Record<BasicEditorCommand, string> = {
+  paragraph: "", "heading-1": "# ", "heading-2": "## ", "heading-3": "### ",
+  bullet: "- ", ordered: "1. ", task: "- [ ] ", quote: "> ", code: "```", divider: "---",
 };
-
 const COMMANDS: Command[] = [
-  { label: "Text", hint: "Plain paragraph", keywords: "plain body p", insert: "", icon: Type },
-  {
-    label: "Document",
-    hint: "Link a doc from this workspace",
-    keywords: "doc page embed link reference",
-    insert: "",
-    icon: FileText,
-    stage: "pages",
-  },
-  { label: "Heading 1", hint: "Large section title", keywords: "h1 title", insert: "# ", icon: Heading1 },
-  { label: "Heading 2", hint: "Medium section title", keywords: "h2 subtitle", insert: "## ", icon: Heading2 },
-  { label: "Heading 3", hint: "Small section title", keywords: "h3", insert: "### ", icon: Heading3 },
-  { label: "Bulleted list", hint: "Unordered items", keywords: "bullet ul dash list", insert: "- ", icon: List },
-  { label: "Numbered list", hint: "Ordered items", keywords: "ordered ol number list", insert: "1. ", icon: ListOrdered },
-  { label: "To-do list", hint: "Checkable items", keywords: "todo task checkbox check", insert: "- [ ] ", icon: CheckSquare },
-  { label: "Quote", hint: "Set text apart", keywords: "blockquote citation", insert: "> ", icon: Quote },
-  { label: "Code", hint: "Fenced block", keywords: "code block pre", insert: "```", icon: Code },
-  { label: "Divider", hint: "Visual break", keywords: "hr line rule separator", insert: "---", icon: Minus },
+  ...BASIC_EDITOR_COMMANDS.map((entry) => ({ ...entry, insert: MARKDOWN_INSERT[entry.id] })),
+  { id: "document", label: "Document", hint: "Link a doc from this workspace", keywords: "doc page embed link reference", insert: "", icon: FileText, stage: "pages" },
 ];
 
 const SLASH = /^\/([^\n]*)$/;
@@ -188,6 +171,20 @@ function joinMarker(marker: Marker, body: string): string {
     default:
       // A soft-broken paragraph keeps its extra lines flush; only the block indents.
       return body.includes("\n") ? body.split("\n").map((l, i) => (i ? l : `${pad}${l}`)).join("\n") : `${pad}${body}`;
+  }
+}
+
+function markdownTurn(turn: BlockTurn, depth = 0): Marker {
+  switch (turn) {
+    case "heading-1": return { kind: "heading", level: 1, depth };
+    case "heading-2": return { kind: "heading", level: 2, depth };
+    case "heading-3": return { kind: "heading", level: 3, depth };
+    case "bullet": return { kind: "bullet", depth };
+    case "ordered": return { kind: "ordered", depth, n: 1 };
+    case "task": return { kind: "todo", depth, checked: false };
+    case "quote": return { kind: "quote", depth };
+    case "code": return { kind: "code", depth: 0, lang: "" };
+    default: return { kind: "none", depth };
   }
 }
 
@@ -290,77 +287,37 @@ function adoptMarker(body: string): { marker: Marker; body: string } | null {
  * The caret lives in a transparent <textarea>; everything you read on screen is this
  * mirror layer painted underneath it. Because the mirror has to keep the textarea's
  * exact character advances, styles are limited to ones that do not change glyph
- * widths: faux bold is a tight text-shadow rather than a weight, italic skews each
- * word in place, and code/links only change colour and decoration. The Markdown
- * delimiters stay in the text — they are simply invisible until the caret walks near
- * them, which is how Notion lets you edit the syntax without ever hiding it from you.
+ * widths on an ordinary line; formatted text uses the reader’s typography and a
+ * mapped caret. The source is retained inside the edit buffer; every recognized
+ * delimiter has a zero-width position in the visual layer, even beside the caret.
  * ------------------------------------------------------------------ */
-
-type InlineRule = {
-  // "escape" is not a style: it is the backslash in front of a literal character,
-  // kept in the mirror so the caret still lines up with the textarea.
-  kind: "code" | "bold" | "bolditalic" | "strike" | "italic" | "link" | "escape";
-  re: RegExp;
-};
-const INLINE_RULES: InlineRule[] = [
-  { kind: "code", re: /^`([^`\n]+)`/ },
-  { kind: "bolditalic", re: /^\*\*\*([^*\n]+)\*\*\*/ },
-  { kind: "bold", re: /^\*\*([^*\n]+)\*\*/ },
-  { kind: "bolditalic", re: /^___([^_\n]+)___/ },
-  { kind: "bold", re: /^__([^_\n]+)__/ },
-  { kind: "strike", re: /^~~([^~\n]+)~~/ },
-  { kind: "italic", re: /^\*([^*\n]+)\*/ },
-  { kind: "italic", re: /^_([^_\n]+)_/ },
-  { kind: "link", re: /^\[([^\]\n]*)\]\(([^)\s]+)\)/ },
-];
 
 type GhostNode =
   | { type: "text"; text: string; start: number }
-  | { type: "styled"; kind: InlineRule["kind"]; pre: string; inner: string; post: string; start: number };
+  | { type: "styled"; kind: string; pre: string; inner: string; post: string; start: number; color?: string };
 
 function ghostNodes(src: string): GhostNode[] {
-  const nodes: GhostNode[] = [];
-  let buffer = "";
-  let bufferStart = 0;
-  let i = 0;
-  while (i < src.length) {
-    // The backslash keeps its width (hidden or faint) while the character after it is
-    // painted as plain text, so the mirror matches the parser's reading of `\*`.
-    if (src[i] === "\\" && i + 1 < src.length && ESCAPABLE.test(src[i + 1])) {
-      if (buffer) {
-        nodes.push({ type: "text", text: buffer, start: bufferStart });
-        buffer = "";
-      }
-      nodes.push({ type: "styled", kind: "escape", pre: "\\", inner: src[i + 1], post: "", start: i });
-      i += 2;
-      continue;
+  return tokenizeInline(src).flatMap<GhostNode>((token) => {
+    if (token.type !== "text") {
+      // A label-less link displays its URL, whose raw location follows the empty label.
+      const startOfText = token.type === "link" && src[token.inner] === "]" && src[token.inner + 1] === "("
+        ? token.inner + 2 : token.inner;
+      const inner = src.slice(startOfText, startOfText + token.text.length);
+      return [{ type: "styled", kind: token.type === "issue" ? "link" : token.type, start: token.start,
+        pre: src.slice(token.start, startOfText), inner, post: src.slice(startOfText + inner.length, token.end), color: token.color }];
     }
-    const rest = src.slice(i);
-    const rule = INLINE_RULES.find((candidate) => candidate.re.test(rest));
-    const match = rule ? rule.re.exec(rest) : null;
-    if (!rule || !match) {
-      if (!buffer) bufferStart = i;
-      buffer += src[i];
-      i += 1;
-      continue;
+    const parts: GhostNode[] = [];
+    let start = token.start;
+    for (let i = start; i < token.end - 1; i++) {
+      if (src[i] !== "\\" || !ESCAPABLE.test(src[i + 1])) continue;
+      if (i > start) parts.push({ type: "text", text: src.slice(start, i), start });
+      parts.push({ type: "styled", kind: "escape", pre: "\\", inner: src[i + 1], post: "", start: i });
+      start = i + 2;
+      i++;
     }
-    if (buffer) {
-      nodes.push({ type: "text", text: buffer, start: bufferStart });
-      buffer = "";
-    }
-    const innerAt = match[0].indexOf(match[1]);
-    nodes.push({
-      type: "styled",
-      kind: rule.kind,
-      pre: match[0].slice(0, innerAt),
-      inner: match[1],
-      post: match[0].slice(innerAt + match[1].length),
-      start: i,
-    });
-    i += match[0].length;
-  }
-  if (buffer) nodes.push({ type: "text", text: buffer, start: bufferStart });
-  return nodes;
+    if (start < token.end) parts.push({ type: "text", text: src.slice(start, token.end), start });
+    return parts;
+  });
 }
 
 // The open line is a transparent textarea over an inert mirror, so a link there has no
@@ -382,68 +339,79 @@ function linkHrefAt(src: string, at: number): string | null {
 
 // The text a reader can see between two textarea offsets: emphasis markers are hidden
 // by the ghost layer, so a quote taken here is the same one a rendered selection gives.
-function visibleSlice(src: string, from: number, to: number): string {
-  let visible = 0;
-  let out = "";
-  for (const node of ghostNodes(src)) {
-    const text = node.type === "text" ? node.text : node.inner;
-    const start = Math.max(0, from - visible);
-    const end = Math.min(text.length, to - visible);
-    if (end > start) out += text.slice(start, end);
-    visible += text.length;
-  }
-  return out;
+function visibleFragments(src: string, offset = 0, depth = 0): Array<{ text: string; start: number }> {
+  return ghostNodes(src).flatMap((node) => {
+    if (node.type === "text") return [{ text: node.text, start: offset + node.start }];
+    const start = offset + node.start + node.pre.length;
+    return node.kind === "color" && depth < 6 ? visibleFragments(node.inner, start, depth + 1) : [{ text: node.inner, start }];
+  });
 }
 
-// Inverse of `visibleSlice`: where a visible character sits in the textarea's raw value,
-// so a selection can be restored after the formatter rewrites its markers.
+function visibleSlice(src: string, from: number, to: number): string {
+  return visibleFragments(src).map(({ text, start }) => {
+    const low = Math.max(0, from - start), high = Math.min(text.length, to - start);
+    return high > low ? text.slice(low, high) : "";
+  }).join("");
+}
+
 function visibleToRaw(src: string, at: number): number {
   let left = at;
-  let end = src.length;
-  for (const node of ghostNodes(src)) {
-    const text = node.type === "text" ? node.text : node.inner;
-    if (left <= text.length) {
-      return node.type === "text" ? node.start + left : node.start + node.pre.length + left;
-    }
+  for (const { text, start } of visibleFragments(src)) {
+    if (left <= text.length) return start + left;
     left -= text.length;
-    end =
-      node.type === "text"
-        ? node.start + node.text.length
-        : node.start + node.pre.length + node.inner.length + node.post.length;
   }
-  return end;
+  return src.length;
 }
 
-// An inline-block span advances by the width of its untransformed text, so the caret
-// underneath stays put; splitting on spaces keeps long runs wrappable.
-function skewed(text: string) {
-  return text.split(/(\s+)/).map((part, i) =>
-    part.trim() === "" ? (
-      <span key={i}>{part}</span>
-    ) : (
-      <span key={i} className="inline-block" style={{ transform: "skewX(-9deg)" }}>
-        {part}
-      </span>
-    ),
-  );
-}
-
-function styleFor(kind: InlineRule["kind"]): React.CSSProperties {
-  switch (kind) {
-    case "bold":
-      return { textShadow: "0 0 0.4px currentColor, 0.4px 0 0.4px currentColor, -0.4px 0 0.4px currentColor" };
-    case "strike":
-      return { textDecoration: "line-through" };
-    case "code":
-      return { background: "var(--color-elevated)", borderRadius: 4, color: "var(--color-text)" };
-    case "link":
-      return { color: "var(--color-accent)", textDecoration: "underline", textUnderlineOffset: 2 };
-    default:
-      return {};
+// Close and reopen formatting across an explicit break or edit. At a hidden
+// delimiter's either edge, keep the full run on one side rather than exposing half.
+function splitFormattedDraft(src: string, from: number, to = from, depth = 0) {
+  function part(at: number, left: boolean): string {
+    const node = depth < 6 && ghostNodes(src).find((n): n is Extract<GhostNode, { type: "styled" }> =>
+      n.type === "styled" && n.start < at && at < n.start + n.pre.length + n.inner.length + n.post.length);
+    if (!node) return left ? src.slice(0, at) : src.slice(at);
+    const start = node.start;
+    const innerFrom = start + node.pre.length;
+    const innerTo = innerFrom + node.inner.length;
+    const end = innerTo + node.post.length;
+    if (node.kind === "escape" || node.kind === "page" || (!node.pre && !node.post)) {
+      const edge = at - start <= end - at ? start : end;
+      return left ? src.slice(0, edge) : src.slice(edge);
+    }
+    if (left) {
+      if (at <= innerFrom) return src.slice(0, start);
+      if (at >= innerTo) return src.slice(0, end);
+      const inside = node.kind === "color" ? splitFormattedDraft(node.inner, at - innerFrom, at - innerFrom, depth + 1).head : src.slice(innerFrom, at);
+      return src.slice(0, start) + (inside ? node.pre + inside + node.post : "");
+    }
+    if (at >= innerTo) return src.slice(end);
+    if (at <= innerFrom) return src.slice(start);
+    const inside = node.kind === "color" ? splitFormattedDraft(node.inner, at - innerFrom, at - innerFrom, depth + 1).tail : src.slice(at, innerTo);
+    return (inside ? node.pre + inside + node.post : "") + src.slice(end);
   }
+  return { head: part(from, true), tail: part(to, false) };
 }
 
-function Ghost({ src, caret, codeLang }: { src: string; caret: number; codeLang?: string }) {
+function ghostTask(node: GhostNode, issues?: IssueContext) {
+  if (!issues?.draggableChips || node.type !== "styled" || node.kind !== "link") return null;
+  const id = /^\]\(issue:([^)\s]+)\)$/.exec(node.post)?.[1];
+  return id && issues.lookup[id] ? id : null;
+}
+
+function ghostProject(node: GhostNode, issues?: IssueContext) {
+  if (node.type !== "styled" || node.kind !== "link" || !issues?.projectLinks) return undefined;
+  if (node.post && node.post !== ">" && node.post !== `](${node.inner})`) return undefined;
+  return resolveProjectLink(node.inner, issues.projectLinks);
+}
+
+function ghostEntity(node: GhostNode, issues?: IssueContext) {
+  const links = issues?.entityLinks;
+  if (!links || node.type !== "styled" || node.kind !== "link" || typeof location === "undefined") return null;
+  if (node.post && node.post !== ">" && node.post !== `](${node.inner})`) return null;
+  return resolveEntityHref(node.inner, links, location.origin);
+}
+
+function Ghost({ src, codeLang, issues, depth = 0 }: { src: string; codeLang?: string; issues?: IssueContext; depth?: number }) {
   // Code is highlighted the same way in the editor and the finished block; only colours
   // are applied, so the mirror keeps the textarea's metrics and the caret stays put.
   const tokens = useMemo(() => (codeLang === undefined ? null : tokenize(src, codeLang)), [src, codeLang]);
@@ -453,23 +421,38 @@ function Ghost({ src, caret, codeLang }: { src: string; caret: number; codeLang?
       {ghostNodes(src).map((node, i) => {
         if (node.type === "text") return <span key={i}>{node.text}</span>;
         const end = node.start + node.pre.length + node.inner.length + node.post.length;
-        const near = caret >= node.start && caret <= end;
-        const markerStyle: React.CSSProperties = near
-          ? { color: "var(--color-faint)" }
-          : { color: "transparent" };
-        return (
-          <span key={i}>
-            <span style={markerStyle}>{node.pre}</span>
-            {node.kind === "italic" || node.kind === "bolditalic" ? (
-              <span style={node.kind === "bolditalic" ? styleFor("bold") : undefined}>
-                {skewed(node.inner)}
-              </span>
-            ) : (
-              <span style={styleFor(node.kind)}>{node.inner}</span>
-            )}
-            <span style={markerStyle}>{node.post}</span>
+        const project = ghostProject(node, issues);
+        if (project && issues?.projectLinks) return (
+          <span key={i} data-draft-project={project.id} data-draft-atom-length={end - node.start}>
+            <ProjectReferenceChip project={project} workspaceId={issues.projectLinks.workspaceId} draft />
           </span>
         );
+        const taskId = ghostTask(node, issues);
+        if (taskId) return (
+          <span key={i} data-draft-task={taskId} data-draft-task-length={end - node.start} data-draft-atom-length={end - node.start}
+            data-draggable-task={taskId} draggable className="cursor-grab active:cursor-grabbing">
+            <IssueChip issueId={taskId} fallback={node.inner} ctx={issues} decoration />
+          </span>
+        );
+        if (issues?.entityLinks && ghostEntity(node, issues)) return (
+          <span key={i} data-draft-atom-length={end - node.start}>
+            <EntityReferenceLink href={node.inner} context={issues.entityLinks} fallback={node.inner} draft />
+          </span>
+        );
+        const content = node.kind === "bold" ? <strong className="font-semibold">{node.inner}</strong>
+          : node.kind === "bolditalic" ? <strong className="font-semibold"><em>{node.inner}</em></strong>
+          : node.kind === "italic" ? <em>{node.inner}</em>
+          : node.kind === "strike" ? <s>{node.inner}</s>
+          : node.kind === "underline" ? <u>{node.inner}</u>
+          : node.kind === "code" ? <code className="rounded bg-elevated px-1 py-0.5 font-mono text-small text-text">{node.inner}</code>
+          : node.kind === "color" && depth < 6 ? <span style={{ color: node.color }}><Ghost src={node.inner} issues={issues} depth={depth + 1} /></span>
+          : node.kind === "link" || node.kind === "page" ? <span className="text-accent underline decoration-accent/40 underline-offset-2">{node.inner}</span>
+          : node.inner;
+        return <span key={i}>
+          {node.pre && <span data-draft-syntax data-draft-atom-length={node.pre.length} />}
+          {content}
+          {node.post && <span data-draft-syntax data-draft-atom-length={node.post.length} />}
+        </span>;
       })}
     </>
   );
@@ -506,6 +489,75 @@ function textOffsetIn(root: HTMLElement, container: Node, offsetInNode: number):
   return null;
 }
 
+type DraftVisualPart = { node: Text | HTMLElement; from: number; to: number };
+
+function draftVisualParts(root: HTMLElement): DraftVisualPart[] {
+  let at = 0;
+  const parts: DraftVisualPart[] = [];
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+    acceptNode: (node) => {
+      if (node instanceof HTMLElement && node.hasAttribute("data-draft-atom-length")) return NodeFilter.FILTER_ACCEPT;
+      if (node instanceof Text && !node.parentElement?.closest("[data-draft-atom-length]")) return NodeFilter.FILTER_ACCEPT;
+      return NodeFilter.FILTER_SKIP;
+    },
+  });
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const count = node instanceof Text ? node.length : Number((node as HTMLElement).dataset.draftAtomLength);
+    if (count > 0) { parts.push({ node: node as Text | HTMLElement, from: at, to: at + count }); at += count; }
+  }
+  return parts;
+}
+
+function pointInTaskDraft(root: HTMLElement, x: number, y: number): number | null {
+  const point = root.ownerDocument.caretRangeFromPoint?.(x, y);
+  if (!point) return null;
+  const parts = draftVisualParts(root);
+  for (const { node, from, to } of parts) {
+    if (node instanceof Text && node === point.startContainer) return from + point.startOffset;
+    if (node instanceof HTMLElement && node.contains(point.startContainer)) {
+      const box = node.getBoundingClientRect();
+      return x < box.left + box.width / 2 ? from : to;
+    }
+  }
+  const target = root.ownerDocument.elementFromPoint(x, y)?.closest("[data-draft-atom-length]");
+  const atom = parts.find((part) => part.node === target);
+  if (atom && atom.node instanceof HTMLElement) {
+    const box = atom.node.getBoundingClientRect();
+    return x < box.left + box.width / 2 ? atom.from : atom.to;
+  }
+  return null;
+}
+
+function taskDraftRects(root: HTMLElement, from: number, to: number): DOMRect[] {
+  const parts = draftVisualParts(root);
+  if (from === to) {
+    const visible = parts.filter(({ node }) => !(node instanceof HTMLElement && node.hasAttribute("data-draft-syntax")));
+    const part = visible.find((entry) => from >= entry.from && from <= entry.to)
+      ?? visible.find((entry) => entry.from > from) ?? visible.at(-1);
+    if (!part) return [];
+    const { node } = part;
+    if (node instanceof HTMLElement) {
+      const rect = node.getBoundingClientRect();
+      return [new DOMRect(from <= part.from ? rect.left : rect.right, rect.top, 1, rect.height)];
+    }
+    const range = root.ownerDocument.createRange();
+    range.setStart(node, Math.max(0, Math.min(node.length, from - part.from)));
+    range.collapse(true);
+    const rect = range.getBoundingClientRect();
+    return rect.height > 0 ? [rect] : [];
+  }
+  return parts.flatMap(({ node, from: start, to: end }) => {
+    const low = Math.max(start, from);
+    const high = Math.min(end, to);
+    if (high <= low) return [];
+    if (node instanceof HTMLElement) return node.hasAttribute("data-draft-syntax") ? [] : [node.getBoundingClientRect()];
+    const range = root.ownerDocument.createRange();
+    range.setStart(node, low - start);
+    range.setEnd(node, high - start);
+    return [...range.getClientRects()];
+  });
+}
+
 /** The nearest ancestor that actually scrolls the page content. */
 function scrollParent(node: HTMLElement | null): HTMLElement | null {
   let el = node?.parentElement ?? null;
@@ -538,9 +590,8 @@ function caretRectIn(root: HTMLElement, offset: number): DOMRect | null {
   return rect.height > 0 ? rect : null;
 }
 
-const PLACEHOLDER: Record<Marker["kind"], string> = {
+const PLACEHOLDER: Record<Exclude<Marker["kind"], "heading">, string> = {
   none: "Type / for commands",
-  heading: "Heading",
   bullet: "List item",
   ordered: "List item",
   todo: "To-do",
@@ -552,11 +603,12 @@ const PLACEHOLDER: Record<Marker["kind"], string> = {
 // Same metrics on both layers is the whole trick: anything the textarea gets by
 // default (padding, border) has to be given to the mirror as well.
 const TEXT_BASE = "m-0 border-0 p-0";
+const BLANK_BLOCK_BOX = "my-1.5 min-h-[22px] rounded-md px-2 transition-colors";
 
 function textClass(marker: Marker): string {
   if (marker.kind === "code") return `${TEXT_BASE} font-mono text-small leading-relaxed`;
   if (marker.kind === "heading")
-    return `${TEXT_BASE} leading-[1.5] font-semibold tracking-tight ${HEADING_SIZE[marker.level - 1]}`;
+    return `${TEXT_BASE} font-semibold tracking-tight ${HEADING_SIZE[marker.level - 1]}`;
   return `${TEXT_BASE} text-body leading-relaxed`;
 }
 
@@ -566,6 +618,50 @@ function textClass(marker: Marker): string {
 // not: if the open line is a different height from the one it replaced, everything under
 // it slides on every click. A finished list row is 24px tall — a 13.5px line next to a
 // `min-h-[24px]` glyph column — so a list's editable row keeps that same `min-h`.
+function alignMarkdownGrip(row: HTMLElement) {
+  const blank = row.querySelector(":scope > [data-markdown-empty-block]");
+  if (blank) {
+    const box = blank.getBoundingClientRect();
+    row.style.setProperty("--markdown-grip-y", `${box.top + box.height / 2 - row.getBoundingClientRect().top}px`);
+    return;
+  }
+  // A code card's controls belong beside its top toolbar, not its first code line.
+  const toolbar = row.querySelector(":scope > [data-block-index] > div > [data-code-card-toolbar]");
+  if (toolbar) {
+    const box = toolbar.getBoundingClientRect();
+    row.style.setProperty("--markdown-grip-y", `${box.top + box.height / 2 - row.getBoundingClientRect().top}px`);
+    return;
+  }
+  row.style.removeProperty("--markdown-grip-y");
+  const field = row.querySelector<HTMLElement>("[data-md-draft]");
+  const mirror = field?.parentElement?.querySelector<HTMLElement>(".md-ghost");
+  const line = mirror ?? row.querySelector<HTMLElement>("h1,h2,h3,h4,h5,h6,p,li,blockquote,summary") ?? field;
+  if (!line) return;
+  // Measure the first rendered character in both modes. A list glyph has its own
+  // minimum height and isn't a text baseline; using it makes the grip jump on focus.
+  const doc = line.ownerDocument;
+  const walker = doc.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  const text = doc.createRange();
+  let center: number | undefined;
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (node.parentElement?.closest("[data-md-glyph],[data-draft-syntax],button")) continue;
+    const offset = node.data.search(/\S/);
+    if (offset < 0) continue;
+    text.setStart(node, offset);
+    text.setEnd(node, offset + 1);
+    const first = Array.from(text.getClientRects()).find((r) => r.height > 0);
+    if (!first) continue;
+    center = first.top + first.height / 2;
+    break;
+  }
+  if (center === undefined) {
+    const box = line.getBoundingClientRect();
+    const height = Number.parseFloat(getComputedStyle(field ?? line).lineHeight);
+    center = box.top + (Number.isFinite(height) ? height : box.height) / 2;
+  }
+  row.style.setProperty("--markdown-grip-y", `${center - row.getBoundingClientRect().top}px`);
+}
+
 function editRhythm(marker: Marker): string {
   if (marker.kind === "heading") return "mb-1.5";
   if (marker.kind === "bullet" || marker.kind === "ordered") return "my-1.5 min-h-[24px]";
@@ -586,14 +682,15 @@ const STYLE_SHORTCUTS: Record<string, PassageStyle> = {
   i: "italic",
   e: "code",
   x: "strike",
+  u: "underline",
 };
 
-function shortcutStyle(event: React.KeyboardEvent): PassageStyle | null {
-  if (!(event.metaKey || event.ctrlKey) || event.altKey) return null;
+export function shortcutStyle(event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "key" | "isComposing">): PassageStyle | null {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return null;
   const style = STYLE_SHORTCUTS[event.key.toLowerCase()];
   if (!style) return null;
   // Strikethrough lives on ⌘⇧X; ⌘X must stay Cut.
-  if (style === "strike" && !event.shiftKey) return null;
+  if ((style === "strike") !== event.shiftKey) return null;
   return style;
 }
 
@@ -646,6 +743,8 @@ function PagePickerMenu({
   );
 }
 
+export type OverviewBlockTurn = BlockTurn | "heading-4" | "toggle";
+
 export type MarkdownEditorHandle = {
   formatSelection: (style: PassageStyle) => void;
   // Inline style over a whole-block selection: the toolbar's Bold/Italic buttons on a
@@ -653,7 +752,8 @@ export type MarkdownEditorHandle = {
   formatRange: (style: PassageStyle) => void;
   // Style applied to passages picked in the rendered document. Each span carries its
   // block index and visible offsets inside that block, so no text search is involved.
-  formatParts: (parts: BlockSpan[], style: PassageStyle) => void;
+  formatParts: (parts: BlockSpan[], style: PassageStyle) => boolean;
+  paragraphSpacingKeys: (indices?: number[]) => string[];
   // Commit the open line and hand back the resulting document plus the visible passage
   // under the caret, so the page can create a task or a comment from uncommitted text.
   takeDraftSelection: () => { source: string; anchor: PassageAnchor } | null;
@@ -664,6 +764,10 @@ export type MarkdownEditorHandle = {
   // unmounts the editor on an outside click: without it, the line still being typed
   // never reaches onChange and is lost.
   flush: () => string;
+  deleteWholeBlock: (index: number) => boolean;
+  replaceRenderedBlock: (index: number, projection: string, anchor: PassageAnchor, replacement: string) => boolean;
+  selectAllBlocks: () => void;
+  turnSelectionBlocks: (turn: OverviewBlockTurn, indexes: number[]) => boolean;
 };
 
 export type DraftSelection = { text: string; x: number; y: number };
@@ -678,6 +782,16 @@ export const MarkdownEditor = forwardRef<
     value: string;
     onChange: (next: string) => void;
     placeholder?: string;
+    autoFocusEmpty?: boolean;
+    emptyBlockLabel?: string;
+    titleFirst?: boolean;
+    onBlockMove?: () => void;
+    inputLabel?: string;
+    reserveTrailingSpace?: boolean;
+    overviewSpacing?: OverviewSpacing;
+    allowStandaloneBulletIndent?: boolean;
+    /** Align task descriptions with their read-mode text, including a newly typed slash. */
+    alignWithReader?: boolean;
     issues?: IssueContext;
     // Docs the page may insert: `[[title|id]]` renders a link, `![[title|id]]` embeds.
     pages?: PageContext;
@@ -691,14 +805,18 @@ export const MarkdownEditor = forwardRef<
     onRedo?: () => boolean;
   }
 >(function MarkdownEditor(
-  { value, onChange, placeholder, issues, pages, onTextSelection, onBlockSelection, onUndo, onRedo },
+  { value, onChange, placeholder, autoFocusEmpty = false, emptyBlockLabel, titleFirst = false, onBlockMove, inputLabel, reserveTrailingSpace = true, alignWithReader = false, issues, pages, onTextSelection, onBlockSelection, onUndo, onRedo, overviewSpacing, allowStandaloneBulletIndent = false },
   ref
 ) {
   const t = useT();
+  const startsInEmptyBlock = autoFocusEmpty && !value.trim();
   const [blocks, setBlocks] = useState<string[]>(() => editBlocks(value));
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<number | null>(startsInEmptyBlock ? 0 : null);
   const [marker, setMarker] = useState<Marker>({ kind: "none", depth: 0 });
   const [draft, setDraft] = useState("");
+  const [openedSize, setOpenedSize] = useState<{
+    index: number; height: number; width: number; text: string; marker: Marker;
+  } | null>(null);
   const [caret, setCaret] = useState(0);
   const [menu, setMenu] = useState<{
     query: string;
@@ -708,15 +826,31 @@ export const MarkdownEditor = forwardRef<
     filterFrom?: number;
   } | null>(null);
   // Index of the block whose grip is being dragged, plus the gap it would land in.
-  const [dragBlock, setDragBlock] = useState<number | null>(null);
-  const [drop, setDrop] = useState<{ index: number; top: number } | null>(null);
+  type TaskDrop = { boundary: number; y: number } | { block: number; offset: number; x: number; y: number; height: number };
+  const taskDrag = useRef<{ block: number; issueId: string; occurrence: number; raw: string } | null>(null);
+  const [taskDrop, setTaskDrop] = useState<TaskDrop | null>(null);
+  const blockDropLeft = useRef(0);
+  const blockDrag = useRef<{ from: number; source: string } | null>(null);
+  const [blockDragging, setBlockDragging] = useState(false);
+  const [actions, setActions] = useState<{ index: number; mode: BlockActionsMode; anchor: HTMLElement } | null>(null);
+  const [dropAt, setDropAt] = useState<number | null>(null);
+  const [collapsedCode, setCollapsedCode] = useState<Set<number>>(new Set());
+  function toggleCode(index: number) {
+    setCollapsedCode((current) => {
+      const next = new Set(current);
+      if (next.has(index)) next.delete(index); else next.add(index);
+      return next;
+    });
+  }
   // Block range picked by dragging across the document, or by a second ⌘A. While it is
   // set nothing is being edited, so the keystrokes below act on whole blocks.
   const [range, setRange] = useState<{ from: number; to: number } | null>(null);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
-  // The block menu scrolls once the list is taller than the viewport allows; a new query
-  // has to start at the top again, or the first entries stay hidden above the fold.
-  const menuRef = useRef<HTMLDivElement | null>(null);
+  const draftTaskPaint = useRef<HTMLDivElement | null>(null);
+  const draftPointerStart = useRef<number | null>(null);
+  const mappedDraft = useMemo(() => marker.kind !== "code" && ghostNodes(draft).some((node) =>
+    node.type === "styled" && (!!node.pre || !!node.post || !!ghostTask(node, issues) || !!ghostProject(node, issues) || !!ghostEntity(node, issues))),
+    [draft, marker.kind, issues]);
   const ghostRef = useRef<HTMLDivElement | null>(null);
   // The line-number column drawn beside the open code block.
   const gutterRef = useRef<HTMLDivElement | null>(null);
@@ -727,12 +861,14 @@ export const MarkdownEditor = forwardRef<
   const openScroll = useRef<{ el: HTMLElement; top: number } | null>(null);
   // Same preference the finished blocks read, so numbers do not vanish on click.
   const showLineNumbers = useLineNumbers();
-  const caretRef = useRef<number | null>(null);
+  const caretRef = useRef<number | null>(startsInEmptyBlock ? 0 : null);
   // Line indentation has to keep a multi-line selection selected, so it queues the
   // replacement range the same way a keystroke queues a caret position.
   const selectRef = useRef<{ start: number; end: number } | null>(null);
   const clickPoint = useRef<{ x: number; y: number } | null>(null);
-  const drag = useRef<{ from: number; moved: boolean; selecting?: boolean } | null>(null);
+  const openedByPointer = useRef(false);
+  const drag = useRef<{ from: number; to: number; selecting: boolean } | null>(null);
+  const [rangeDragging, setRangeDragging] = useState(false);
   const suppressClick = useRef(false);
   // A drag that turns into a block selection unmounts the textarea on purpose. The blur
   // it fires on the way out must not run the normal "save this line" path again.
@@ -740,7 +876,7 @@ export const MarkdownEditor = forwardRef<
   const emitted = useRef(value);
   // What the open line showed the moment it was opened. A dead reference is spelled out
   // as plain text there, so "nothing typed" is a comparison against this, not the source.
-  const untouched = useRef<string | null>(null);
+  const untouched = useRef<string | null>(startsInEmptyBlock ? "" : null);
   // Once locally committed, `emitted` matches the value coming back from the page, so
   // this only re-seeds on a genuinely external change (undo/redo, task replacement).
   // Toolbar formatting inside the open line rewrites the textarea value programmatically,
@@ -760,28 +896,11 @@ export const MarkdownEditor = forwardRef<
     draftFuture.current = [];
   }, [value]);
 
-  useEffect(() => {
-    if (menuRef.current) menuRef.current.scrollTop = 0;
-  }, [menu?.stage, menu?.query]);
-
-  // Arrow keys can walk the list past the fold, so the highlighted entry is kept in view.
-  useEffect(() => {
-    const box = menuRef.current;
-    if (!box || menu?.stage !== "blocks") return;
-    const item = box.querySelector<HTMLElement>(`[data-command-index="${menu.selected}"]`);
-    if (!item) return;
-    const top = item.offsetTop;
-    if (top < box.scrollTop) box.scrollTop = top;
-    else if (top + item.offsetHeight > box.scrollTop + box.clientHeight) {
-      box.scrollTop = top + item.offsetHeight - box.clientHeight;
-    }
-  }, [menu?.selected, menu?.stage]);
-
   // A block range has no text selection behind it, so the page cannot see where to float
   // its toolbar. Report the top-left corner of the first selected block instead.
   useEffect(() => {
     if (!onBlockSelection) return;
-    if (!range) {
+    if (!range || rangeDragging) {
       onBlockSelection(null);
       return;
     }
@@ -792,14 +911,63 @@ export const MarkdownEditor = forwardRef<
       x: Math.min(Math.max(12, rect.left), window.innerWidth - 120),
       y: Math.max(8, rect.top - 34),
     });
-  }, [range, onBlockSelection]);
+  }, [range, rangeDragging, onBlockSelection]);
+
+  function paintTaskDraft() {
+    const area = areaRef.current;
+    const root = ghostRef.current?.querySelector<HTMLElement>("[data-draft-ghost-content]");
+    const paint = draftTaskPaint.current;
+    if (!root || !paint || !area) return;
+    paint.replaceChildren();
+    if (document.activeElement !== area) return;
+    const box = paint.getBoundingClientRect();
+    const from = area.selectionStart;
+    const to = area.selectionEnd;
+    for (const rect of taskDraftRects(root, from, to)) {
+      const mark = paint.ownerDocument.createElement("span");
+      mark.className = from === to ? "absolute bg-text" : "absolute rounded-sm md-painted-selection";
+      mark.style.cssText = `left:${rect.left - box.left}px;top:${rect.top - box.top}px;width:${Math.max(1, rect.width)}px;height:${rect.height}px`;
+      paint.appendChild(mark);
+    }
+  }
+
+  function selectInTaskDraft(from: number, to = from) {
+    const area = areaRef.current;
+    if (!area) return;
+    area.focus({ preventScroll: true });
+    area.setSelectionRange(Math.min(from, to), Math.max(from, to), to < from ? "backward" : "forward");
+    setCaret(to);
+    paintTaskDraft();
+  }
 
   useLayoutEffect(() => {
     const area = areaRef.current;
     if (!area) return;
+    const visual = mappedDraft && ghostRef.current?.querySelector<HTMLElement>("[data-draft-ghost-content]");
+    if (visual) {
+      const fit = () => { area.style.height = `${visual.getBoundingClientRect().height}px`; paintTaskDraft(); };
+      fit();
+      const observer = new ResizeObserver(fit);
+      observer.observe(visual);
+      return () => observer.disconnect();
+    }
     area.style.height = "0px";
-    area.style.height = `${area.scrollHeight}px`;
-  }, [draft, editing, marker]);
+    // scrollHeight is integer-rounded; fractional line heights would shift every block below.
+    const lineHeight = Number.parseFloat(getComputedStyle(area).lineHeight);
+    const rows = lineHeight > 0 ? Math.max(1, Math.round(area.scrollHeight / lineHeight)) : 1;
+    area.style.height = `${lineHeight > 0 ? rows * lineHeight : area.scrollHeight}px`;
+  }, [draft, editing, marker, mappedDraft, overviewSpacing]);
+
+  useLayoutEffect(() => {
+    if (!openedSize || editing !== openedSize.index) return;
+    const block = areaRef.current?.closest<HTMLElement>("[data-block-index]");
+    if (!block) return;
+    const observer = new ResizeObserver(() => {
+      if (Math.abs(block.getBoundingClientRect().width - openedSize.width) > 1) setOpenedSize(null);
+    });
+    observer.observe(block);
+    return () => observer.disconnect();
+  }, [editing, openedSize]);
 
   // The one-row first frame above clamps the page's scroll offset; put it back before
   // the click point is mapped onto the mirror layer, or the caret lands on line 1.
@@ -808,7 +976,7 @@ export const MarkdownEditor = forwardRef<
     if (!saved) return;
     openScroll.current = null;
     if (saved.el.scrollTop !== saved.top) saved.el.scrollTop = saved.top;
-  }, [editing]);
+  }, [editing, draft, marker]);
 
   // The open code block keeps the gutter the finished block has. The mirror layer
   // already lays the text out, so a line's first character says where its number goes;
@@ -935,12 +1103,14 @@ export const MarkdownEditor = forwardRef<
     // Clicks outside the mirrored text (bullet glyphs, trailing space) still land on
     // the line: left of the text is column 0, anything else is the end of the line.
     const offset =
-      offsetAtPoint(ghost, point.x, point.y) ?? (point.x <= rect.left ? 0 : draft.length);
+      (mappedDraft ? pointInTaskDraft(ghost, point.x, point.y) : offsetAtPoint(ghost, point.x, point.y)) ??
+      (point.x <= rect.left ? 0 : draft.length);
     const clamped = Math.max(0, Math.min(draft.length, offset));
     area.focus({ preventScroll: true });
     area.setSelectionRange(clamped, clamped);
     setCaret(clamped);
-  }, [editing, draft]);
+    if (mappedDraft) paintTaskDraft();
+  }, [editing, draft, mappedDraft]);
 
   // A line typed past the fold has nowhere to go on its own: the open textarea is
   // already as tall as its text, so the browser has no scrollbar of its own to move and
@@ -953,8 +1123,9 @@ export const MarkdownEditor = forwardRef<
     const scroller = scrollParent(wrapRef.current);
     if (!scroller) return;
     const view = scroller.getBoundingClientRect();
-    const box = caretRectIn(ghost, area.selectionStart ?? 0) ?? ghost.getBoundingClientRect();
-    const margin = 24;
+    const box = (mappedDraft ? taskDraftRects(ghost, area.selectionStart, area.selectionStart)[0]
+      : caretRectIn(ghost, area.selectionStart ?? 0)) ?? ghost.getBoundingClientRect();
+    const margin = 1;
     if (box.bottom > view.bottom - margin) {
       scroller.scrollTop += box.bottom - (view.bottom - margin);
     } else if (box.top < view.top + margin) {
@@ -966,6 +1137,7 @@ export const MarkdownEditor = forwardRef<
   // a click — ends here. Follow it, or a line typed past the fold keeps running out of
   // sight while the page sits still.
   useLayoutEffect(() => {
+    if (openedByPointer.current && draft === untouched.current) return;
     revealCaret();
     // A wrapped line settles a frame after its height is written; look again once it has.
     const frame = requestAnimationFrame(revealCaret);
@@ -975,14 +1147,26 @@ export const MarkdownEditor = forwardRef<
   // A drag can end outside the document, so the mouse is tracked on the window.
   useEffect(() => {
     const stop = () => {
+      const selecting = drag.current?.selecting;
       drag.current = null;
+      if (selecting) setRangeDragging(false);
     };
     window.addEventListener("mouseup", stop);
-    return () => window.removeEventListener("mouseup", stop);
+    window.addEventListener("blur", stop);
+    return () => {
+      window.removeEventListener("mouseup", stop);
+      window.removeEventListener("blur", stop);
+    };
   }, []);
 
   // Empty documents still show one line to work on.
   const doc = useMemo(() => (blocks.length > 0 ? blocks : [""]), [blocks]);
+  const hasFixedTitle = useMemo(() => {
+    if (!titleFirst) return false;
+    const lead = parseBlock(doc[0]);
+    return !doc[0].trim() || (lead.kind === "heading" && lead.level === 1) ||
+      (lead.kind === "paragraph" && lead.lines.length === 1);
+  }, [doc, titleFirst]);
   // A numbered item is drawn on its own here, so it takes its number from its place in
   // the run: the `n` stored in the source goes stale as soon as an item above is added
   // or removed, while the finished list always counts from 1.
@@ -1009,11 +1193,12 @@ export const MarkdownEditor = forwardRef<
       return;
     }
     const rect = area.getBoundingClientRect();
-    const anchor = point ?? { x: rect.left + 12, y: rect.top };
+    const projected = mappedDraft && ghostRef.current ? taskDraftRects(ghostRef.current, start, end)[0] : null;
+    const anchor = projected ? { x: projected.left, y: projected.top } : point ?? { x: rect.left + 12, y: rect.top };
     onTextSelection({
       text: text.slice(0, 1_000),
       x: Math.min(Math.max(12, anchor.x), window.innerWidth - 120),
-      y: Math.max(8, anchor.y - 34),
+      y: Math.max(8, anchor.y - 39),
     });
   }
 
@@ -1021,6 +1206,177 @@ export const MarkdownEditor = forwardRef<
     emitted.current = joinBlocks(next);
     setBlocks(next);
     onChange(emitted.current);
+  }
+
+  function closeBlockActions() { setActions(null); }
+
+  function applyBlockAction(index: number, action: BlockTurn | "duplicate" | "delete", mode: BlockActionsMode) {
+    if (hasFixedTitle && index === 0) return;
+    const next = doc.slice();
+    if (editing !== null && draft !== untouched.current) {
+      next[editing] = isBlank(marker, draft) ? "" : joinMarker(marker, draft);
+    }
+    const raw = next[index] ?? "";
+    const starting = splitMarker(raw);
+    let focus: { index: number; marker: Marker; text: string } | null = null;
+    if (action === "duplicate") next.splice(index + 1, 0, raw);
+    else if (action === "delete") next.splice(index, 1);
+    else {
+      const target = markdownTurn(action, mode === "insert" ? 0 : starting.marker.depth);
+      if (mode === "insert") {
+        next.splice(index + 1, 0, joinMarker(target, ""));
+        focus = { index: index + 1, marker: target, text: "" };
+      } else {
+        next[index] = joinMarker(target, starting.body);
+        focus = { index, marker: target, text: starting.body };
+      }
+    }
+    commit(next);
+    setCollapsedCode(new Set());
+    setRange(null);
+    setMenu(null);
+    if (focus) {
+      untouched.current = focus.text;
+      caretRef.current = focus.text.length;
+      setMarker(focus.marker);
+      setDraft(focus.text);
+      setEditing(focus.index);
+    } else setEditing(null);
+    // Existing callers persist structural changes the same way as a drag.
+    onBlockMove?.();
+  }
+
+  function finishTaskDrag() {
+    taskDrag.current = null;
+    setTaskDrop(null);
+  }
+
+  function beginTaskDrag(event: React.DragEvent<HTMLDivElement>) {
+    const chip = (event.target as Element).closest<HTMLElement>("[data-draggable-task]");
+    const row = chip?.closest<HTMLElement>("[data-markdown-block-shell]");
+    const line = chip?.closest<HTMLElement>("[data-block-index]");
+    if (!chip || !line || row?.parentElement !== event.currentTarget) return;
+    const block = Number(line.dataset.blockIndex);
+    const issueId = chip.dataset.draggableTask;
+    if (!issueId || doc[block] === undefined) return;
+    const chips = [...line.querySelectorAll<HTMLElement>("[data-draggable-task]")]
+      .filter((node) => node.dataset.draggableTask === issueId);
+    taskDrag.current = { block, issueId, occurrence: chips.indexOf(chip), raw: doc[block] };
+    drag.current = null;
+    setRange(null);
+    setMenu(null);
+    window.getSelection()?.removeAllRanges();
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("application/x-tacos-inline-task", issueId);
+  }
+
+  function locateTaskDrop(event: React.DragEvent<HTMLDivElement>): TaskDrop | null {
+    const wrap = event.currentTarget;
+    const box = wrap.getBoundingClientRect();
+    const x = event.clientX;
+    const y = event.clientY;
+    const rows = Array.from(wrap.querySelectorAll<HTMLElement>(":scope > [data-markdown-block-shell]"));
+    const edge = (boundary: number, top: number): TaskDrop => ({ boundary, y: top - box.top });
+    let row: HTMLElement | null = null;
+    for (let i = 0; i < rows.length; i++) {
+      const rect = rows[i].getBoundingClientRect();
+      if (y < rect.top + 4) return edge(i, rect.top);
+      if (y <= rect.bottom) {
+        if (y >= rect.bottom - 4) return edge(i + 1, rect.bottom);
+        row = rows[i];
+        break;
+      }
+    }
+    if (!row) return edge(doc.length, rows.at(-1)?.getBoundingClientRect().bottom ?? box.top);
+    const line = row.querySelector<HTMLElement>(":scope > [data-block-index]");
+    if (!line || line.querySelector("textarea")) return null;
+    const block = Number(line.dataset.blockIndex);
+    const raw = doc[block] ?? "";
+    const rect = line.getBoundingClientRect();
+    if (!raw.trim()) return { block, offset: 0, x: rect.left + 8 - box.left, y: rect.top - box.top, height: rect.height };
+    if (!["heading", "paragraph", "quote", "list", "todo"].includes(parseBlock(raw).kind)) {
+      const bottom = y >= rect.top + rect.height / 2;
+      return edge(block + Number(bottom), bottom ? rect.bottom : rect.top);
+    }
+    const caret = document.caretRangeFromPoint?.(x, y);
+    if (!caret || !line.contains(caret.startContainer)) return null;
+    const map = normalizeWithMap(line);
+    const visible = map.text.trimEnd();
+    // Only use a DOM projection that matches the actual Markdown (no embedded text).
+    if (visible !== visiblePassage(raw).trimEnd()) return null;
+    let offset = indexAt(map.chars, map.glyphs, caret.startContainer, caret.startOffset);
+    let at = caret.getBoundingClientRect();
+    const chip = caret.startContainer.parentElement?.closest("[data-draggable-task]");
+    if (chip && line.contains(chip)) {
+      const r = chip.getBoundingClientRect();
+      const after = x >= r.left + r.width / 2;
+      const chars = map.chars.map((char, index) => chip.contains(char.node) ? index : -1).filter((index) => index >= 0);
+      if (chars.length > 0) {
+        offset = after ? chars[chars.length - 1] + 1 : chars[0];
+        at = new DOMRect(after ? r.right : r.left, r.top, 0, r.height);
+      }
+    }
+    if (offset === null || at.height === 0) return null;
+    return { block, offset: Math.min(offset, visible.length), x: at.left - box.left, y: at.top - box.top, height: at.height };
+  }
+
+  function dropTask(event: React.DragEvent<HTMLDivElement>) {
+    const from = taskDrag.current;
+    if (!from) return;
+    event.preventDefault();
+    const to = locateTaskDrop(event);
+    finishTaskDrag();
+    if (!to || doc[from.block] !== from.raw) return;
+    const blocks = doc.slice();
+    if (editing !== null && draft !== untouched.current) blocks[editing] = joinMarker(marker, draft);
+    const moved = moveInlineTask(blocks, from, to);
+    if (!moved) return;
+    setEditing(null);
+    setRange(null);
+    onTextSelection?.(null);
+    setCollapsedCode((current) => {
+      const next = new Set<number>();
+      for (let index of current) {
+        if (moved.removedAt !== undefined && index > moved.removedAt) index -= 1;
+        if (moved.insertedAt !== undefined && index >= moved.insertedAt) index += 1;
+        next.add(index);
+      }
+      return next;
+    });
+    commit(moved.blocks);
+    onBlockMove?.();
+  }
+
+  function finishBlockDrag() {
+    blockDrag.current = null;
+    setBlockDragging(false);
+    setDropAt(null);
+  }
+
+  function blockDropBoundary(y: number) {
+    const rows = wrapRef.current?.querySelectorAll<HTMLElement>(":scope > [data-markdown-block-shell]");
+    if (!rows?.length) return null;
+    return Math.max(hasFixedTitle ? 1 : 0, blockBoundaryAtY(y, rows.length, i => rows[i].getBoundingClientRect()));
+  }
+
+  function moveBlock(from: number, boundary: number) {
+    const to = boundary - Number(from < boundary);
+    if (hasFixedTitle && (from === 0 || to === 0)) return;
+    if (from === to || from < 0 || from >= doc.length || to < 0 || to >= doc.length) return;
+    const order = doc.map((_, index) => index);
+    order.splice(from, 1);
+    order.splice(to, 0, from);
+    const next = doc.slice();
+    if (editing !== null && draft !== untouched.current) {
+      next[editing] = isBlank(marker, draft) ? "" : joinMarker(marker, draft);
+    }
+    setEditing(null);
+    setRange(null);
+    setMenu(null);
+    onTextSelection?.(null);
+    setCollapsedCode((current) => new Set(order.flatMap((old, index) => current.has(old) ? [index] : [])));
+    commit(order.map((index) => next[index]));
+    onBlockMove?.();
   }
 
   function rememberScroll() {
@@ -1031,6 +1387,7 @@ export const MarkdownEditor = forwardRef<
   function openBlock(index: number, text: string) {
     rememberScroll();
     const parsed = splitMarker(text);
+    if (titleFirst && index === 0 && !text.trim()) parsed.marker = { kind: "heading", depth: 0, level: 1 };
     // Code is shown exactly as written, even if it happens to look like a reference.
     const shown =
       parsed.marker.kind === "code" ? parsed.body : plainTrashedRefs(parsed.body, issues?.deleted);
@@ -1043,8 +1400,15 @@ export const MarkdownEditor = forwardRef<
     return { marker: parsed.marker, shown };
   }
 
-  function startEdit(index: number, text: string) {
+  function startEdit(index: number, text: string, block?: HTMLElement) {
+    // Preserve the closed block's footprint until actual input changes it.
+    const size = block?.getBoundingClientRect();
+    // Pointer focus on an empty row is deferred until its textarea is mounted.
+    // Save the previous draft explicitly rather than relying on the native blur.
+    if (editing !== null && editing !== index) commitBlock(editing);
     const { marker: opened, shown } = openBlock(index, text);
+    openedByPointer.current = Boolean(block && (clickPoint.current || !text.trim()));
+    setOpenedSize(size ? { index, height: size.height, width: size.width, text: shown, marker: opened } : null);
     setMenu(null);
     caretRef.current = opened.kind === "code" && shown === "" ? 0 : shown.length;
   }
@@ -1054,37 +1418,6 @@ export const MarkdownEditor = forwardRef<
   function holdingSelection() {
     const sel = window.getSelection();
     return !!sel && !sel.isCollapsed;
-  }
-
-  // Notion always leaves a line to write on at the end of the page, so clicking the
-  // space below the last block starts a new one instead of doing nothing.
-  function startNewBlock() {
-    rememberScroll();
-    let list = doc;
-    // The strip below the document stays clickable while a line is open, so the line
-    // being left has to be written first — starting a new one must not drop it.
-    if (editing !== null) {
-      if (draft !== untouched.current) {
-        const raw = isBlank(marker, draft) ? "" : joinMarker(marker, draft);
-        if ((list[editing] ?? "") !== raw) {
-          list = list.slice();
-          list[editing] = raw;
-        }
-      }
-      if (areaRef.current === document.activeElement) skipBlur.current = true;
-      onTextSelection?.(null);
-    }
-    const last = list.length - 1;
-    if (last < 0 || list[last].trim() !== "") list = [...list, ""];
-    if (list !== doc) commit(list);
-    setEditing(list.length - 1);
-    setMarker({ kind: "none", depth: 0 });
-    setDraft("");
-    untouched.current = "";
-    setMenu(null);
-    draftPast.current = [];
-    draftFuture.current = [];
-    caretRef.current = 0;
   }
 
   // Leaving a line without touching it leaves the document alone. Rebuilding it would
@@ -1117,6 +1450,7 @@ export const MarkdownEditor = forwardRef<
   }
 
   function closeEdit(index: number) {
+    rememberScroll();
     commitBlock(index);
     setEditing(null);
     setMenu(null);
@@ -1124,7 +1458,7 @@ export const MarkdownEditor = forwardRef<
 
   // Enter after a styled line keeps the style and starts a fresh block, which is how
   // a list grows one item at a time in Notion. Headings and quotes go back to text.
-  function continueBlock(index: number) {
+  function continueBlock(index: number, selectionStart = draft.length, selectionEnd = selectionStart) {
     const carried: Marker =
       marker.kind === "bullet"
         ? { kind: "bullet", depth: marker.depth }
@@ -1133,15 +1467,17 @@ export const MarkdownEditor = forwardRef<
           : marker.kind === "todo"
             ? { kind: "todo", depth: marker.depth, checked: false }
             : { kind: "none", depth: marker.kind === "heading" || marker.kind === "quote" ? marker.depth : 0 };
+    const { head, tail } = splitFormattedDraft(draft, selectionStart, selectionEnd);
     const next = doc.slice();
-    next[index] = joinMarker(marker, draft);
-    next.splice(index + 1, 0, joinMarker(carried, ""));
+    next[index] = joinMarker(marker, head);
+    next.splice(index + 1, 0, joinMarker(carried, tail));
+    shiftCollapsedBlocks(index + 1, 0, 1);
     commit(next);
     setEditing(index + 1);
     setMarker(carried);
-    setDraft("");
-    untouched.current = "";
-    caretRef.current = 0;
+    setDraft(tail);
+    untouched.current = tail;
+    caretRef.current = visibleToRaw(tail, 0);
   }
 
   function splitBlock(index: number) {
@@ -1172,7 +1508,9 @@ export const MarkdownEditor = forwardRef<
     }
     const raw = list[target];
     if (raw === undefined) return;
-    const { shown } = openBlock(target, raw);
+    const box = wrapRef.current?.querySelector<HTMLElement>(`[data-block-index="${target}"]`)?.getBoundingClientRect();
+    const { shown, marker: opened } = openBlock(target, raw);
+    setOpenedSize(box ? { index: target, height: box.height, width: box.width, text: shown, marker: opened } : null);
     caretRef.current = atEnd ? shown.length : 0;
   }
 
@@ -1201,7 +1539,7 @@ export const MarkdownEditor = forwardRef<
     // Inside a code block Enter is part of the code, not a new document block.
     if (marker.kind === "code") {
       const pos = area.selectionStart ?? draft.length;
-      setDraft(`${draft.slice(0, pos)}\n${draft.slice(pos)}`);
+      setDraft(`${draft.slice(0, pos)}\n${draft.slice(area.selectionEnd ?? pos)}`);
       caretRef.current = pos + 1;
       return;
     }
@@ -1236,21 +1574,24 @@ export const MarkdownEditor = forwardRef<
       return;
     }
     if (marker.kind === "bullet" || marker.kind === "ordered" || marker.kind === "todo") {
-      continueBlock(editing!);
+      continueBlock(editing!, pos, area.selectionEnd ?? pos);
       return;
     }
     if (pos < draft.length) {
       // Splitting mid-text keeps the tail in the same block.
-      const head = draft.slice(0, pos);
-      const tail = draft.slice(pos).trimStart();
+      const parts = splitFormattedDraft(draft, pos, area.selectionEnd ?? pos);
+      const head = parts.head;
+      const tail = parts.tail.trimStart();
       const next = doc.slice();
       next[editing!] = joinMarker(marker, head);
       next.splice(editing! + 1, 0, joinMarker({ kind: "none", depth: marker.depth }, tail));
+      shiftCollapsedBlocks(editing! + 1, 0, 1);
       commit(next);
       setEditing(editing! + 1);
       setMarker({ kind: "none", depth: marker.depth });
       setDraft(tail);
-      caretRef.current = 0;
+      untouched.current = tail;
+      caretRef.current = visibleToRaw(tail, 0);
       return;
     }
     if (marker.kind === "heading" || marker.kind === "quote") {
@@ -1267,6 +1608,7 @@ export const MarkdownEditor = forwardRef<
   }
 
   function updateMenu(area: HTMLTextAreaElement, text: string) {
+    if (marker.kind === "code") { setMenu(null); return; }
     const pos = area.selectionStart ?? text.length;
     const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
     // The doc picker stays open while you type: what is typed after the trigger filters it.
@@ -1289,7 +1631,7 @@ export const MarkdownEditor = forwardRef<
     }
     // `[[` opens the same page picker. It stays off inside a code block or inline code,
     // where the characters are text rather than a reference.
-    if (pages && marker.kind !== "code") {
+    if (pages) {
       const bracket = /\[\[([^\]\n|]*)$/.exec(line);
       if (bracket && !inlineCodeOpen(line, bracket.index)) {
         setMenu({
@@ -1310,16 +1652,7 @@ export const MarkdownEditor = forwardRef<
     // inside it to insert into.
     const commands =
       pages && marker.kind !== "code" ? COMMANDS : COMMANDS.filter((c) => !c.stage);
-    const query = menu.query.trim();
-    // Every block type stays in the list — an earlier 8-entry cap hid Quote, Code and
-    // Divider once the doc entry was added. The menu scrolls instead of cutting them.
-    if (!query) return commands;
-    return commands.filter(
-      (c) =>
-        c.label.toLowerCase().includes(query) ||
-        t(c.label).toLowerCase().includes(query) ||
-        c.keywords.includes(query),
-    );
+    return filterEditorCommands(commands, menu.query, t);
   }
 
   // One entry per doc: `lookup` holds each page twice (by id and by bare title).
@@ -1358,7 +1691,7 @@ export const MarkdownEditor = forwardRef<
     const end = lineEnd === -1 ? draft.length : lineEnd;
     // The slash query is only the text before the caret; the rest of the line stays, or
     // picking Quote on `/quote` in front of a sentence would delete that sentence.
-    const head = draft.slice(lineStart, pos).replace(/^\/[^\s]*$/, "");
+    const head = draft.slice(lineStart, pos).replace(SLASH, "");
     const line = `${head}${command.insert}${draft.slice(pos, end)}`;
     const body = `${draft.slice(0, lineStart)}${line}${draft.slice(end)}`;
     const parsed = splitMarker(body);
@@ -1414,36 +1747,7 @@ export const MarkdownEditor = forwardRef<
     caretRef.current = anchor;
   }
 
-  // Drop index for a pointer Y: the block whose upper half was crossed, or the end.
-  function dropAt(clientY: number): { index: number; top: number } | null {
-    const root = wrapRef.current;
-    if (!root) return null;
-    const nodes = Array.from(root.querySelectorAll<HTMLElement>("[data-block-index]"));
-    if (nodes.length === 0) return null;
-    const rootTop = root.getBoundingClientRect().top;
-    for (const node of nodes) {
-      const rect = node.getBoundingClientRect();
-      if (clientY < rect.top + rect.height / 2) {
-        return { index: Number(node.dataset.blockIndex), top: rect.top - rootTop };
-      }
-    }
-    const last = nodes[nodes.length - 1];
-    const rect = last.getBoundingClientRect();
-    return { index: Number(last.dataset.blockIndex) + 1, top: rect.bottom - rootTop };
-  }
 
-  // `to` is a gap index (0..doc.length); the block leaves its old slot first.
-  function moveBlock(from: number, to: number) {
-    const target = Math.max(0, Math.min(doc.length, to > from ? to - 1 : to));
-    if (target === from) return;
-    const list = doc.slice();
-    const [moved] = list.splice(from, 1);
-    if (moved === undefined) return;
-    list.splice(target, 0, moved);
-    commit(list);
-  }
-
-  // ⇧⌘Z / ⌘Z inside the open line: first walk back the programmatic formatting this line
   // received, then fall through to the page's document history.
   function stepDraft(redo: boolean): boolean {
     const area = areaRef.current;
@@ -1502,10 +1806,27 @@ export const MarkdownEditor = forwardRef<
     // The range stays selected, so the same button toggles the style back off.
   }
 
+  function canIndentListItem(blocks: string[], index: number, current: Marker) {
+    if (!LIST_KINDS.has(current.kind)) return true;
+    if (current.kind === "bullet" && current.depth >= 3) return false;
+    // The first unordered item may start indented in Overview and Task.
+    // This is a visual indent of that one item, not a synthetic parent.
+    if (allowStandaloneBulletIndent && current.kind === "bullet" && current.depth === 0 &&
+        (index === 0 || splitMarker(blocks[index - 1]).marker.kind !== "bullet")) return true;
+    for (let i = index - 1; i >= 0; i--) {
+      const previous = splitMarker(blocks[i]).marker;
+      if (previous.kind !== current.kind) return false;
+      if (previous.depth === current.depth) return true;
+      if (previous.depth < current.depth) return false;
+    }
+    return false;
+  }
+
   function shiftDepth(out: boolean) {
     if (marker.kind === "divider") return false;
     const depth = marker.depth + (out ? -1 : 1);
-    if (depth < 0 || depth > MAX_DEPTH) return false;
+    if (depth < 0 || depth > MAX_DEPTH || (!out && !canIndentListItem(doc, editing!, marker))) return false;
+    if (allowStandaloneBulletIndent && marker.kind === "bullet") rememberScroll();
     const next = { ...marker, depth };
     setMarker(next);
     const list = doc.slice();
@@ -1558,8 +1879,11 @@ export const MarkdownEditor = forwardRef<
   function indentRange(out: boolean) {
     if (!range) return;
     const next = doc.slice();
-    for (let i = range.from; i <= range.to; i++) next[i] = indentRaw(next[i], out);
-    commit(next);
+    for (let i = range.from; i <= range.to; i++) {
+      const parsed = splitMarker(doc[i]).marker;
+      if (out || canIndentListItem(doc, i, parsed)) next[i] = indentRaw(doc[i], out);
+    }
+    if (next.some((raw, i) => raw !== doc[i])) commit(next);
   }
 
   function selectedSource() {
@@ -1567,40 +1891,90 @@ export const MarkdownEditor = forwardRef<
     return joinBlocks(doc.slice(range.from, range.to + 1));
   }
 
-  function copySelected(cut: boolean) {
-    const text = selectedSource();
-    if (text) void navigator.clipboard?.writeText(text).catch(() => {});
-    if (cut) deleteRange();
+  function shiftCollapsedBlocks(start: number, removed: number, added: number) {
+    const end = start + removed;
+    setCollapsedCode((current) => new Set([...current].flatMap((index) =>
+      index < start ? [index] : index >= end ? [index + added - removed] : []
+    )));
   }
 
   function deleteRange() {
     if (!range) return;
     const next = doc.slice();
-    next.splice(range.from, range.to - range.from + 1, "");
+    const count = range.to - range.from + 1;
+    next.splice(range.from, count, "");
+    shiftCollapsedBlocks(range.from, count, 1);
     commit(next);
     setRange(null);
     startEdit(range.from, "");
   }
 
+  function copyBlockRange(event: React.ClipboardEvent<HTMLDivElement>, cut: boolean) {
+    if (event.defaultPrevented || !range || (event.target as HTMLElement).closest("textarea,input,[contenteditable]")) return;
+    event.clipboardData.setData("text/plain", selectedSource());
+    event.preventDefault();
+    if (cut) deleteRange();
+  }
+
+  function pasteBlocks(event: React.ClipboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || (event.target as HTMLElement).closest("textarea,input,[contenteditable]")) return;
+    // A native text selection in rendered content is handled by its owning page.
+    if (!range && window.getSelection()?.type === "Range") return;
+    const text = event.clipboardData.getData("text/plain");
+    if (!text) return;
+    const incoming = editBlocks(text.replace(/\r\n/g, "\n"));
+    if (!incoming.some((block) => block.trim())) return;
+    const focused = blockIndexAt(event.target);
+    const at = range?.from ?? (focused !== null ? focused + 1 : doc.length);
+    const replace = range ? range.to - range.from + 1 : 0;
+    const next = doc.slice();
+    next.splice(at, replace, ...incoming);
+    shiftCollapsedBlocks(at, replace, incoming.length);
+    commit(next);
+    setRange(null);
+    setMenu(null);
+    event.preventDefault();
+  }
+
+  function selectAllBlocks() {
+    if (editing !== null) {
+      rememberScroll();
+      commitBlock(editing);
+      onTextSelection?.(null);
+      if (areaRef.current === document.activeElement) skipBlur.current = true;
+      setEditing(null);
+      setMenu(null);
+    }
+    window.getSelection()?.removeAllRanges();
+    setRange({ from: 0, to: doc.length - 1 });
+    wrapRef.current?.focus({ preventScroll: true });
+  }
+
   function onRangeKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    if (!range) return;
     const key = e.key.toLowerCase();
-    if ((e.metaKey || e.ctrlKey) && key === "a") {
+    const target = e.target as HTMLElement;
+    if (e.defaultPrevented) return;
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing && key === "a" &&
+        !target.closest("textarea,input,[contenteditable]") && (range || target === e.currentTarget || blockIndexAt(target) !== null)) {
       e.preventDefault();
-      setRange({ from: 0, to: doc.length - 1 });
+      selectAllBlocks();
       return;
     }
-    if ((e.metaKey || e.ctrlKey) && key === "c") {
+    if (!range) return;
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (key === "c" || key === "x") && navigator.clipboard) {
+      const text = selectedSource();
+      if (!text) return;
       e.preventDefault();
-      copySelected(false);
+      const snapshot = emitted.current;
+      const wrap = e.currentTarget;
+      void navigator.clipboard.writeText(text).then(() => {
+        if (key === "x" && snapshot === emitted.current && document.activeElement === wrap &&
+            wrap.querySelectorAll(".md-block-selected").length === range.to - range.from + 1 &&
+            wrap.querySelector(`[data-block-index="${range.from}"].md-block-selected`)) deleteRange();
+      }).catch(() => {});
       return;
     }
-    if ((e.metaKey || e.ctrlKey) && key === "x" && !e.shiftKey) {
-      e.preventDefault();
-      copySelected(true);
-      return;
-    }
-    const style = shortcutStyle(e);
+    const style = shortcutStyle(e.nativeEvent);
     if (style) {
       // Every covered line gets its own marker pair; the range stays selected so the
       // same shortcut (or toolbar button) can take the style off again.
@@ -1658,6 +2032,7 @@ export const MarkdownEditor = forwardRef<
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     const area = e.currentTarget;
+    openedByPointer.current = false;
     const visible = visibleCommands();
 
     if (menu?.stage === "pages") {
@@ -1709,8 +2084,43 @@ export const MarkdownEditor = forwardRef<
       closeEdit(editing!);
       return;
     }
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !e.altKey) {
-      const redo = e.shiftKey;
+    if (mappedDraft && !e.nativeEvent.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey &&
+        area.selectionStart < area.selectionEnd && (e.key === "Backspace" || e.key === "Delete")) {
+      e.preventDefault();
+      rememberScroll();
+      const { head, tail } = splitFormattedDraft(draft, area.selectionStart, area.selectionEnd);
+      if (head + tail === draft) return;
+      draftPast.current.push({ value: draft, start: area.selectionStart, end: area.selectionEnd });
+      if (draftPast.current.length > 100) draftPast.current.shift();
+      draftFuture.current = [];
+      caretRef.current = head.length;
+      setDraft(head + tail);
+      return;
+    }
+    if (mappedDraft && !e.nativeEvent.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey &&
+        area.selectionStart === area.selectionEnd && ["ArrowLeft", "ArrowRight", "Backspace", "Delete"].includes(e.key)) {
+      const at = area.selectionStart;
+      const backwards = e.key === "ArrowLeft" || e.key === "Backspace";
+      const atom = ghostRef.current && draftVisualParts(ghostRef.current).find((part) =>
+        part.node instanceof HTMLElement && (backwards ? part.from < at && at <= part.to : part.from <= at && at < part.to)
+      );
+      if (atom) {
+        e.preventDefault();
+        const to = backwards ? atom.from : atom.to;
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") selectInTaskDraft(e.shiftKey ? at : to, to);
+        else if (atom.node instanceof HTMLElement && atom.node.hasAttribute("data-draft-syntax")) {
+          // Move over hidden formatting rather than leaving half a delimiter visible.
+          selectInTaskDraft(to);
+        } else {
+          caretRef.current = atom.from;
+          setDraft(draft.slice(0, atom.from) + draft.slice(atom.to));
+        }
+        return;
+      }
+    }
+    const undoKey = e.key.toLowerCase();
+    if (!e.altKey && ((e.metaKey || e.ctrlKey) && undoKey === "z" || e.ctrlKey && !e.metaKey && undoKey === "y")) {
+      const redo = e.shiftKey || undoKey === "y";
       if (stepDraft(redo)) {
         e.preventDefault();
         return;
@@ -1727,24 +2137,12 @@ export const MarkdownEditor = forwardRef<
       }
       return;
     }
-    // First ⌘A takes the block's text, the next one takes the whole document.
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing && e.key.toLowerCase() === "a") {
       e.preventDefault();
-      if ((area.selectionEnd ?? 0) > (area.selectionStart ?? 0)) {
-        const index = editing!;
-        const next = doc.slice();
-        next[index] = joinMarker(marker, draft);
-        commit(next);
-        setEditing(null);
-        setMenu(null);
-        setRange({ from: 0, to: doc.length - 1 });
-        wrapRef.current?.focus();
-      } else {
-        area.select();
-      }
+      selectAllBlocks();
       return;
     }
-    const style = shortcutStyle(e);
+    const style = shortcutStyle(e.nativeEvent);
     if (style) {
       e.preventDefault();
       applyDraftStyle(style);
@@ -1761,8 +2159,8 @@ export const MarkdownEditor = forwardRef<
     if (
       e.key === "ArrowUp" &&
       !e.nativeEvent.isComposing &&
-      (area.selectionStart ?? 0) === 0 &&
-      editing! > 0
+      ((area.selectionStart ?? 0) === 0 || mappedDraft && !visibleSlice(draft, 0, area.selectionStart)) &&
+      area.selectionStart === area.selectionEnd && editing! > 0
     ) {
       e.preventDefault();
       setRange(null);
@@ -1772,8 +2170,8 @@ export const MarkdownEditor = forwardRef<
     if (
       e.key === "ArrowDown" &&
       !e.nativeEvent.isComposing &&
-      (area.selectionStart ?? 0) === draft.length &&
-      editing! < doc.length - 1
+      ((area.selectionStart ?? 0) === draft.length || mappedDraft && !visibleSlice(draft, area.selectionStart, draft.length)) &&
+      area.selectionStart === area.selectionEnd && editing! < doc.length - 1
     ) {
       e.preventDefault();
       setRange(null);
@@ -1783,13 +2181,20 @@ export const MarkdownEditor = forwardRef<
     // Shift+Enter is only a soft line break where Markdown keeps one — a paragraph or
     // code. A single-line marker would silently drop everything after the newline.
     const softBreak = marker.kind === "none" || marker.kind === "code";
-    if (
-      e.key === "Enter" &&
-      (!e.shiftKey || !softBreak) &&
-      !e.nativeEvent.isComposing
-    ) {
-      e.preventDefault();
-      onEnter(area);
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+      rememberScroll();
+      if (!e.shiftKey || !softBreak || marker.kind === "code") {
+        e.preventDefault();
+        onEnter(area);
+      } else {
+        e.preventDefault();
+        const { head, tail } = splitFormattedDraft(draft, area.selectionStart, area.selectionEnd);
+        draftPast.current.push({ value: draft, start: area.selectionStart, end: area.selectionEnd });
+        if (draftPast.current.length > 100) draftPast.current.shift();
+        draftFuture.current = [];
+        setDraft(`${head}\n${tail}`);
+        caretRef.current = head.length + 1;
+      }
       return;
     }
     // Backspace at the very start of a plain line reaches into the block above: an empty
@@ -1903,12 +2308,22 @@ export const MarkdownEditor = forwardRef<
     // Inside a code block a newline is code, not a block break: the clipboard goes in
     // exactly as typed, the way the textarea would insert it.
     if (marker.kind === "code") return false;
+    const copied = pasted.trim();
+    if (issues?.entityLinks && resolveEntityHref(copied, issues.entityLinks, location.origin)) {
+      const href = new URL(copied, location.origin).href;
+      const from = area.selectionStart ?? draft.length;
+      const to = area.selectionEnd ?? from;
+      const link = `<${href}>`;
+      caretRef.current = from + link.length;
+      setDraft(draft.slice(0, from) + link + draft.slice(to));
+      return true;
+    }
     const text = pasted.replace(/\r\n/g, "\n").replace(/\t/g, INDENT);
     if (!text.includes("\n")) return false;
     // Multi-line Markdown lands as real blocks instead of one paragraph with newlines.
     const pos = area.selectionStart ?? draft.length;
     const head = draft.slice(0, pos);
-    const tail = draft.slice(pos);
+    const tail = draft.slice(area.selectionEnd ?? pos);
     const incoming = editBlocks(text);
     const out: string[] = [];
     if (head) out.push(joinMarker(marker, head));
@@ -1933,6 +2348,74 @@ export const MarkdownEditor = forwardRef<
   useImperativeHandle(
     ref,
     () => ({
+      turnSelectionBlocks(turn, indexes) {
+        const selected = editing !== null ? [editing] : range
+          ? Array.from({ length: range.to - range.from + 1 }, (_, i) => range.from + i)
+          : [...new Set(indexes)];
+        if (!selected.length) return false;
+        const next = doc.slice();
+        if (editing !== null) next[editing] = joinMarker(marker, draft);
+        let changed = false;
+        for (const index of selected) {
+          const raw = next[index];
+          if (raw === undefined || (hasFixedTitle && index === 0)) continue;
+          const kind = parseBlock(raw).kind;
+          if (!["paragraph", "heading", "list", "todo", "quote", "code", "toggle"].includes(kind)) continue;
+          if (kind === "toggle" && turn !== "toggle" && turn !== "paragraph") continue;
+          const current = splitMarker(raw);
+          let converted: string;
+          if (kind === "toggle") {
+            const [title, ...body] = raw.split("\n");
+            converted = [title.replace(/^:::toggle(?:\s+\{open\})?\s*/, ""), ...body.slice(0, -1)].filter(Boolean).join("\n");
+          } else if (turn === "toggle") {
+            const [summary, ...body] = current.body.split("\n");
+            converted = `:::toggle {open} ${summary}\n${body.join("\n")}\n:::`;
+          } else if (turn === "code") {
+            converted = current.marker.kind === "code"
+              ? current.body : joinMarker(markdownTurn("code"), current.body);
+          } else {
+            converted = current.body.split("\n").map((line, offset) => {
+              const token = turn === "heading-4" ? { kind: "heading", level: 4, depth: current.marker.depth } as const
+                : markdownTurn(turn, current.marker.depth);
+              if (token.kind === "ordered") token.n = offset + 1;
+              return joinMarker(token, line);
+            }).join("\n");
+          }
+          if (converted !== raw) { next[index] = converted; changed = true; }
+        }
+        if (!changed) return false;
+        if (areaRef.current === document.activeElement) skipBlur.current = true;
+        setEditing(null);
+        setRange(null);
+        setMenu(null);
+        setCollapsedCode((current) => new Set([...current].filter((index) => !selected.includes(index))));
+        commit(next);
+        return true;
+      },
+      selectAllBlocks,
+      replaceRenderedBlock(index, projection, anchor, replacement) {
+        const raw = doc[index];
+        if (raw === undefined || visiblePassage(raw).trim() !== projection.trim()) return false;
+        const updated = replacePassage(raw, anchor, replacement, true);
+        if (updated === null || updated === raw) return false;
+        const next = doc.slice();
+        const incoming = editBlocks(updated);
+        next.splice(index, 1, ...incoming);
+        shiftCollapsedBlocks(index, 1, incoming.length);
+        commit(next);
+        wrapRef.current?.focus({ preventScroll: true });
+        return true;
+      },
+      deleteWholeBlock(index) {
+        if (index < 0 || index >= doc.length || (hasFixedTitle && index === 0)) return false;
+        const next = doc.slice();
+        next.splice(index, 1);
+        shiftCollapsedBlocks(index, 1, 0);
+        commit(next.length ? next : [""]);
+        setRange(null);
+        wrapRef.current?.focus({ preventScroll: true });
+        return true;
+      },
       formatSelection(style: PassageStyle) {
         applyDraftStyle(style);
       },
@@ -1951,6 +2434,18 @@ export const MarkdownEditor = forwardRef<
           changed = true;
         }
         if (changed) commit(next);
+        return changed;
+      },
+      paragraphSpacingKeys(indices) {
+        const keys = overviewSpacingKeys(doc);
+        const ids = indices?.length ? indices : editing !== null && !range ? [editing] :
+          range ? Array.from({ length: range.to - range.from + 1 }, (_, n) => range.from + n) : [];
+        return ids.flatMap((index) => {
+          const raw = doc[index];
+          if (!raw || !keys[index]) return [];
+          const kind = parseBlock(raw).kind;
+          return kind === "paragraph" || kind === "list" || kind === "heading" ? [keys[index]] : [];
+        });
       },
       takeDraftSelection() {
         const area = areaRef.current;
@@ -2000,29 +2495,81 @@ export const MarkdownEditor = forwardRef<
         return emitted.current;
       },
     }),
-    [commitBlock, doc, draft, editing, marker, onTextSelection, range]
+    [commitBlock, doc, draft, editing, marker, onTextSelection, range, hasFixedTitle]
   );
 
+  // Hover may stay in the same place as a row opens or closes. Re-measure its
+  // gutter without waiting for another pointer event.
+  const previousGripEdit = useRef<number | null>(null);
+  const draftIsEmpty = !draft.trim();
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    const affected = new Set([previousGripEdit.current, editing]);
+    previousGripEdit.current = editing;
+    for (const index of affected) {
+      if (!wrap || index === null) continue;
+      const row = wrap.querySelector(`:scope > [data-markdown-block-shell] > [data-block-index="${index}"]`)?.parentElement;
+      if (row) alignMarkdownGrip(row);
+    }
+  }, [editing, marker.kind, draftIsEmpty]);
+
+  const bulletLevels = useMemo(() => allowStandaloneBulletIndent ? bulletMarkerLevels(doc.map((raw, index) => {
+    const item = index === editing ? marker : splitMarker(raw).marker;
+    return item.kind === "bullet" ? item.depth : null;
+  })) : undefined, [allowStandaloneBulletIndent, doc, editing, marker]);
+  const layoutKeys = useMemo(() => overviewSpacing ? overviewSpacingKeys(doc) : [], [doc, overviewSpacing]);
   const selected = (index: number) => !!range && index >= range.from && index <= range.to;
 
   return (
     <div
       ref={wrapRef}
+      data-markdown-editor
       tabIndex={-1}
       onKeyDown={onRangeKeyDown}
+      onCopy={(event) => copyBlockRange(event, false)}
+      onCut={(event) => copyBlockRange(event, true)}
+      onPaste={pasteBlocks}
+      onDragStart={beginTaskDrag}
+      onDragEnd={() => { if (taskDrag.current) finishTaskDrag(); }}
+      onDragOver={(event) => {
+        if (!taskDrag.current) return;
+        const target = locateTaskDrop(event);
+        setTaskDrop(target);
+        if (!target) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+      }}
+      onDragLeave={(event) => {
+        if (taskDrag.current && (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))) setTaskDrop(null);
+      }}
+      onDrop={dropTask}
       onMouseDown={(e) => {
-        const index = blockIndexAt(e.target);
-        drag.current = index === null ? null : { from: index, moved: false };
+        const target = e.target as Element;
+        const point = e.currentTarget.ownerDocument.caretRangeFromPoint?.(e.clientX, e.clientY);
+        const node = point?.startContainer;
+        let overText = false;
+        if (node instanceof Text && node.length && !node.parentElement?.closest("[data-md-glyph]") && target.contains(node)) {
+          const char = node.ownerDocument.createRange();
+          for (const offset of [point!.startOffset, point!.startOffset - 1]) {
+            if (offset < 0 || offset >= node.length) continue;
+            char.setStart(node, offset);
+            char.setEnd(node, offset + 1);
+            overText ||= Array.from(char.getClientRects()).some((r) =>
+              e.clientX >= r.left - 1 && e.clientX <= r.right + 1 && e.clientY >= r.top && e.clientY <= r.bottom);
+          }
+        }
+        const index = e.button !== 0 || overText || target.closest?.("[data-draggable-task]") ? null : blockIndexAt(target);
+        drag.current = index === null ? null : { from: index, to: index, selecting: false };
         if (range) setRange(null);
       }}
       onMouseMove={(e) => {
         if (!drag.current) return;
         const index = blockIndexAt(e.target);
-        if (index === null) return;
-        if (index !== drag.current.from) drag.current.moved = true;
-        if (!drag.current.moved) return;
+        if (index === null || index === drag.current.to) return;
+        drag.current.to = index;
         if (!drag.current.selecting) {
           drag.current.selecting = true;
+          setRangeDragging(true);
           // Leaving the open line ends its edit. Keep what was typed first: a drag that
           // becomes a selection should never swallow the last keystrokes.
           if (editing !== null) {
@@ -2039,43 +2586,10 @@ export const MarkdownEditor = forwardRef<
         suppressClick.current = true;
         setRange({ from: Math.min(drag.current.from, index), to: Math.max(drag.current.from, index) });
       }}
-      onDragStart={() => {
-        // A line still open would be re-serialized underneath the drop.
-        if (editing !== null) closeEdit(editing);
-      }}
-      onDragOver={(e) => {
-        if (dragBlock === null) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
-        const at = dropAt(e.clientY);
-        if (!at) return;
-        setDrop((current) =>
-          current && current.index === at.index && current.top === at.top ? current : at,
-        );
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-        setDrop(null);
-      }}
-      onDrop={(e) => {
-        if (dragBlock === null) return;
-        e.preventDefault();
-        const to = drop?.index ?? null;
-        setDragBlock(null);
-        setDrop(null);
-        if (to !== null) moveBlock(dragBlock, to);
-      }}
       className="relative space-y-0.5 outline-none"
     >
-      {dragBlock !== null && drop && (
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-accent"
-          style={{ top: drop.top }}
-        />
-      )}
       {doc.map((block, index) => {
+        const renderBlock = () => {
         if (editing === index) {
           const visible = visibleCommands();
           // The open line keeps the vertical rhythm of the line it replaced — even while
@@ -2083,22 +2597,65 @@ export const MarkdownEditor = forwardRef<
           // A blank line closes as a short row rather than as a paragraph with its own
           // margins, so the open line has to draw that same row: opening a blank line at
           // paragraph height shoved everything below it down a line.
-          const compactBlank = marker.kind === "none" && isBlank(marker, draft);
-          const rhythm = compactBlank ? "" : editRhythm(marker);
+          const lead = titleFirst && index === 0 && (marker.kind === "heading" && marker.level === 1 ||
+            marker.kind === "none" && !draft.includes("\n"));
+          const compactBlank = !lead && marker.kind === "none" && isBlank(marker, draft);
+          const rhythm = lead ? "mb-1.5" : compactBlank ? "" : editRhythm(marker);
+          const metrics = lead ? `${TEXT_BASE} text-display font-semibold tracking-tight`
+            : compactBlank ? `${TEXT_BASE} text-body leading-[22px]` : textClass(marker);
+          const height = openedSize?.index === index && openedSize.text === draft && openedSize.marker === marker ? openedSize.height : undefined;
           const area = (
             <div className="relative">
               <div
                 ref={ghostRef}
                 aria-hidden
-                className={`md-ghost pointer-events-none absolute inset-0 whitespace-pre-wrap [overflow-wrap:break-word] text-text ${textClass(marker)}`}
+                className={`md-ghost absolute inset-0 whitespace-pre-wrap [overflow-wrap:break-word] text-text ${mappedDraft ? "z-10 cursor-text select-none" : "pointer-events-none"} ${metrics}`}
+                onPointerDown={mappedDraft ? (event) => {
+                  if (event.button !== 0 || (event.target as Element).closest("[data-draft-atom-length]")) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const at = pointInTaskDraft(event.currentTarget, event.clientX, event.clientY) ??
+                    (event.clientX <= event.currentTarget.getBoundingClientRect().left ? 0 : draft.length);
+                  draftPointerStart.current = event.shiftKey ? areaRef.current?.selectionStart ?? at : at;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  selectInTaskDraft(draftPointerStart.current, at);
+                } : undefined}
+                onPointerMove={mappedDraft ? (event) => {
+                  if (draftPointerStart.current === null) return;
+                  const at = pointInTaskDraft(event.currentTarget, event.clientX, event.clientY);
+                  if (at === null) return;
+                  const area = areaRef.current;
+                  if (area?.selectionStart === Math.min(draftPointerStart.current, at) &&
+                      area.selectionEnd === Math.max(draftPointerStart.current, at)) return;
+                  selectInTaskDraft(draftPointerStart.current, at);
+                } : undefined}
+                onPointerUp={mappedDraft ? (event) => {
+                  if (draftPointerStart.current === null) return;
+                  draftPointerStart.current = null;
+                  if (areaRef.current) reportDraftSelection(areaRef.current, { x: event.clientX, y: event.clientY });
+                } : undefined}
+                onPointerCancel={() => { draftPointerStart.current = null; }}
+                onClick={mappedDraft ? (event) => {
+                  const task = (event.target as Element).closest<HTMLElement>("[data-draft-task]")?.dataset.draftTask;
+                  if (task) { event.stopPropagation(); issues?.onOpen?.(task); return; }
+                  if ((event.metaKey || event.ctrlKey) && areaRef.current?.selectionStart === areaRef.current?.selectionEnd) {
+                    const href = linkHrefAt(draft, areaRef.current?.selectionStart ?? 0);
+                    if (href) { event.stopPropagation(); window.open(href, "_blank", "noopener,noreferrer"); }
+                  }
+                } : undefined}
               >
-                <Ghost src={draft} caret={caret} codeLang={marker.kind === "code" ? marker.lang : undefined} />
+                {mappedDraft
+                  ? <div data-draft-ghost-content><Ghost src={draft} issues={issues} /></div>
+                  : <Ghost src={draft} codeLang={marker.kind === "code" ? marker.lang : undefined} />}
               </div>
+              {mappedDraft && <div ref={draftTaskPaint} aria-hidden className="pointer-events-none absolute inset-0 z-20" />}
+
               <textarea
                 ref={areaRef}
                 value={draft}
                 spellCheck={false}
                 data-md-draft
+                aria-label={inputLabel}
                 onChange={(e) => {
                   onInput(e.currentTarget, e.target.value);
                   updateMenu(e.currentTarget, e.target.value);
@@ -2106,6 +2663,7 @@ export const MarkdownEditor = forwardRef<
                 onSelect={(e) => {
                   setCaret(e.currentTarget.selectionStart ?? 0);
                   reportDraftSelection(e.currentTarget);
+                  if (mappedDraft) paintTaskDraft();
                 }}
                 onMouseUp={(e) => reportDraftSelection(e.currentTarget, { x: e.clientX, y: e.clientY })}
                 onPaste={(e) => {
@@ -2135,14 +2693,16 @@ export const MarkdownEditor = forwardRef<
                 placeholder={
                   // Only the opening line invites you to write; every other empty line
                   // stays quiet, the way Notion keeps placeholders out of the body.
-                  index !== 0
+                  index !== 0 || marker.kind === "code"
                     ? ""
+                    : lead ? t("Title")
+                    : marker.kind === "heading" ? ""
                     : marker.kind === "none"
                       ? (placeholder ?? t(PLACEHOLDER.none))
                       : t(PLACEHOLDER[marker.kind])
                 }
                 rows={1}
-                className={`md-ghost-input relative block w-full resize-none overflow-hidden bg-transparent text-transparent caret-text outline-none placeholder:text-faint ${textClass(marker)}`}
+                className={`md-ghost-input relative block w-full resize-none overflow-hidden bg-transparent text-transparent outline-none placeholder:text-faint ${mappedDraft ? "md-task-draft" : "caret-text"} ${metrics}`}
               />
             </div>
           );
@@ -2159,43 +2719,21 @@ export const MarkdownEditor = forwardRef<
               }
             />
           ) : menu && visible.length > 0 && (
-            <div
-              ref={menuRef}
-              className="absolute left-2 top-full z-20 mt-1 max-h-[min(70vh,540px)] w-72 max-w-[calc(100%-1rem)] overflow-y-auto rounded-lg border border-border bg-overlay shadow-lg shadow-black/10"
-            >
-              <div className="border-b border-border px-2.5 py-1.5 text-caption uppercase tracking-wide text-faint">
-                {t("Basic blocks")}
-              </div>
-              {visible.map((command, i) => (
-                <button
-                  key={command.label}
-                  type="button"
-                  data-command-index={i}
-                  // mousedown fires before the textarea's blur, which would close the editor
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    applyCommand(command);
-                  }}
-                  onMouseEnter={() => setMenu((m) => (m ? { ...m, selected: i } : m))}
-                  className={`flex w-full items-center gap-2.5 px-2.5 py-1 text-left text-body ${
-                    menu.selected === i ? "bg-elevated" : ""
-                  }`}
-                >
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border text-muted">
-                    <command.icon size={14} />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block truncate">{t(command.label)}</span>
-                    <span className="block truncate text-small text-faint">{t(command.hint)}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
+            <EditorCommandMenu items={visible} selected={menu.selected}
+              rect={() => {
+                const ghost = ghostRef.current;
+                const area = areaRef.current;
+                if (!area) return null;
+                return (ghost && (mappedDraft ? taskDraftRects(ghost, caret, caret)[0] : caretRectIn(ghost, caret))) || area.getBoundingClientRect();
+              }}
+              context={areaRef.current ?? undefined} onPick={applyCommand}
+              onHover={(i) => setMenu((m) => m ? { ...m, selected: i } : m)}
+            />
           );
 
           if (marker.kind === "divider") {
             return (
-              <div key={index} data-block-index={index} className="relative px-2 py-0.5">
+              <div key={index} data-block-index={index} style={{ height }} className="relative px-2 py-0.5">
                 <hr className="my-4 border-border" />
                 {menuNode}
               </div>
@@ -2213,17 +2751,12 @@ export const MarkdownEditor = forwardRef<
               untouched.current = draft;
             };
             return (
-              <div key={index} data-block-index={index} className="relative px-2 py-0.5">
+              <div key={index} data-block-index={index} style={{ height }} className="relative px-2 py-0.5">
                 {/* Same header and gutter the finished block draws, so opening a code
                     block neither shrinks it nor makes its line numbers vanish. */}
                 <div className="group/code my-2 rounded-lg border border-border bg-surface">
-                  <div className="flex h-7 items-center gap-1 border-b border-border/70 pl-1 pr-1">
-                    <div className="ml-auto flex items-center gap-1">
-                      <CodeLanguageMenu lang={marker.lang} onChange={setLanguage} />
-                      <CodeOptionsMenu />
-                      <CodeCopyButton code={draft} />
-                    </div>
-                  </div>
+                  <CodeCardToolbar code={draft} lang={marker.lang} collapsed={false} onLanguageChange={setLanguage}
+                    onToggle={() => { closeEdit(index); toggleCode(index); }} />
                   <div className="flex p-3">
                     {showLineNumbers && (
                       <div
@@ -2247,7 +2780,7 @@ export const MarkdownEditor = forwardRef<
           }
           if (marker.kind === "quote") {
             return (
-              <div key={index} data-block-index={index} className="relative px-2 py-0.5">
+              <div key={index} data-block-index={index} style={{ height }} className="relative px-2 py-0.5">
                 <div
                   className="my-2 border-l-2 border-border-strong pl-3"
                   style={{ marginLeft: marker.depth * INDENT_PX }}
@@ -2270,10 +2803,10 @@ export const MarkdownEditor = forwardRef<
             <div
               key={index}
               data-block-index={index}
-              className={`relative flex items-start gap-2 px-2 ${
-                compactBlank ? "my-1.5 min-h-[22px]" : "py-0.5"
-              }`}
-              style={{ marginLeft: marker.depth * INDENT_PX }}
+              data-markdown-empty-block={compactBlank ? "" : undefined}
+              data-md-edit-kind={marker.kind}
+              className={`relative flex items-start gap-2 ${compactBlank ? BLANK_BLOCK_BOX : alignWithReader ? "" : "px-2 py-0.5"}`}
+              style={{ marginLeft: marker.depth * INDENT_PX, height }}
             >
               {glyph !== null && (
                 // The dot starts on the line's own left edge (the same place the text
@@ -2286,6 +2819,8 @@ export const MarkdownEditor = forwardRef<
                 // row is finished.
                 <span
                   data-md-glyph
+                  data-md-bullet-depth={marker.kind === "bullet" ? (bulletLevels?.[index] ?? Math.min(marker.depth, 3)) : undefined}
+                  aria-hidden={marker.kind === "bullet" ? true : undefined}
                   className={`flex w-4 shrink-0 select-none text-body leading-relaxed ${
                     marker.kind === "todo" ? "pt-[9px]" : "pt-[6px]"
                   } ${marker.kind === "ordered" ? "justify-end text-muted" : "justify-start text-faint"}`}
@@ -2315,35 +2850,46 @@ export const MarkdownEditor = forwardRef<
                   )}
                 </span>
               )}
-              <div className={`min-w-0 flex-1 ${rhythm}`}>{area}</div>
+              <div data-md-edit-rhythm className={`min-w-0 flex-1 ${rhythm}`}>{area}</div>
               {menuNode}
             </div>
           );
         }
 
         if (block.trim() === "") {
+          const emptyTitle = titleFirst && index === 0;
           return (
             <div
               key={index}
               data-block-index={index}
+              data-markdown-range={selected(index) ? "" : undefined}
+              data-markdown-empty-block={emptyTitle ? undefined : ""}
               role="button"
               tabIndex={0}
-              onClick={() => {
+              onMouseDown={(event) => {
+                // Focusing the old tab stop can scroll the page before startEdit
+                // captures its position. The real input focuses with preventScroll.
+                if (event.button === 0) event.preventDefault();
+              }}
+              onClick={(e) => {
                 if (suppressClick.current) {
                   suppressClick.current = false;
                   return;
                 }
                 if (holdingSelection()) return;
-                startEdit(index, "");
+                startEdit(index, "", e.currentTarget);
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") startEdit(index, "");
+                if (e.key !== "Enter" && e.key !== " ") return;
+                e.preventDefault();
+                startEdit(index, "", e.currentTarget);
               }}
-              className={`my-1.5 w-full min-h-[22px] cursor-text rounded-md px-2 py-0.5 text-left text-body text-faint transition-colors ${
-                selected(index) ? "md-block-selected" : "hover:bg-elevated/40"
-              }`}
+              className={`w-full cursor-text text-left text-faint ${emptyTitle
+                ? "mb-1.5 min-h-[22px] rounded-md px-2 py-0.5 text-display font-semibold tracking-tight transition-colors"
+                : `${BLANK_BLOCK_BOX} text-body leading-[22px]`
+              } ${selected(index) ? "md-block-selected" : ""}`}
             >
-              {index === 0 ? (placeholder ?? t(PLACEHOLDER.none)) : ""}
+              {index === 0 ? (titleFirst ? t("Title") : emptyBlockLabel ?? placeholder ?? t(PLACEHOLDER.none)) : ""}
             </div>
           );
         }
@@ -2352,6 +2898,7 @@ export const MarkdownEditor = forwardRef<
           <div
             key={index}
             data-block-index={index}
+            data-markdown-range={selected(index) ? "" : undefined}
             role="button"
             tabIndex={0}
             onClick={(e) => {
@@ -2359,53 +2906,28 @@ export const MarkdownEditor = forwardRef<
                 suppressClick.current = false;
                 return;
               }
-              if (holdingSelection()) return;
+              if (holdingSelection() || (parseBlock(block).kind === "code" && collapsedCode.has(index))) return;
               // A link inside the finished line is a link, not a way into edit mode.
               if (e.target instanceof Element && e.target.closest("a")) return;
               clickPoint.current = { x: e.clientX, y: e.clientY };
-              startEdit(index, block);
+              startEdit(index, block, e.currentTarget);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") startEdit(index, block);
+              if (e.target === e.currentTarget && !(parseBlock(block).kind === "code" && collapsedCode.has(index)) && (e.key === "Enter" || e.key === " ")) startEdit(index, block, e.currentTarget);
             }}
-            className={`w-full cursor-text rounded-md px-2 py-0.5 text-left transition-colors ${
-              selected(index) ? "md-block-selected" : "hover:bg-elevated/40"
+            className={`w-full cursor-text rounded-md text-left transition-colors ${alignWithReader ? "flow-root" : "px-2 py-0.5"} ${
+              selected(index) ? "md-block-selected" : ""
             }`}
           >
             <MarkdownBlock
               block={parseBlock(block)}
+              leadTitle={titleFirst && index === 0}
               issues={issues}
               pages={pages}
               listStart={Math.max(0, (orderedRun[index] ?? 1) - 1)}
-              moveHandle={
-                parseBlock(block).kind === "code" ? (
-                  // Only the code card offers a grip; the rest of the document is
-                  // reordered by cutting and pasting.
-                  <span
-                    draggable
-                    role="button"
-                    tabIndex={-1}
-                    aria-label={t("Drag to move this block")}
-                    title={t("Drag to move")}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onClick={(e) => e.stopPropagation()}
-                    onDragStart={(e) => {
-                      e.dataTransfer.effectAllowed = "move";
-                      e.dataTransfer.setData("text/plain", String(index));
-                      const card = (e.currentTarget as HTMLElement).closest(".group\\/code");
-                      if (card) e.dataTransfer.setDragImage(card, 16, 16);
-                      setDragBlock(index);
-                    }}
-                    onDragEnd={() => {
-                      setDragBlock(null);
-                      setDrop(null);
-                    }}
-                    className="flex h-5 w-5 cursor-grab items-center justify-center rounded text-faint transition-colors hover:bg-elevated hover:text-text active:cursor-grabbing"
-                  >
-                    <GripVertical size={13} />
-                  </span>
-                ) : null
-              }
+              standaloneBulletLevel={bulletLevels?.[index]}
+              codeCollapsed={collapsedCode.has(index)}
+              onToggleCodeCollapsed={() => toggleCode(index)}
               onToggleTodo={(item, checked) => {
                 // Ticking a box from the finished document is one character of Markdown.
                 const next = doc.slice();
@@ -2420,17 +2942,102 @@ export const MarkdownEditor = forwardRef<
             />
           </div>
         );
+        };
+        const style = overviewSpacing?.[layoutKeys[index]];
+        return (
+          <div key={index} data-markdown-block-shell data-overview-spaced={style ? "" : undefined}
+            style={{ ...paragraphSpacingVariables(style), "--markdown-bullet-inset": alignWithReader ? "0px" : "2px" } as React.CSSProperties} data-markdown-title={hasFixedTitle && index === 0 ? "" : undefined}
+            className="group/md-row relative"
+            onPointerEnter={(event) => alignMarkdownGrip(event.currentTarget)}
+            onFocusCapture={(event) => alignMarkdownGrip(event.currentTarget)}
+            >
+            {!(hasFixedTitle && index === 0) && <>
+            <button type="button" data-markdown-add-block={index} title={t("Insert block")} aria-label={t("Insert block")}
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => { event.stopPropagation(); setActions({ index, mode: "insert", anchor: event.currentTarget }); }}
+              className={`absolute -left-8 top-[var(--markdown-grip-y,19px)] z-10 size-4 -translate-y-1/2 opacity-0 focus-visible:opacity-100 group-hover/md-row:opacity-100 ${EDITOR_GUTTER_BUTTON}`}>
+              <Plus size={14} aria-hidden />
+            </button>
+            <button type="button" draggable={doc.length > 1}
+              data-markdown-grip={index}
+              aria-label={t("Block actions")} title={t("Drag to move. Click for actions.")}
+              className={`absolute -left-4 top-[var(--markdown-grip-y,19px)] z-10 size-5 -translate-y-1/2 cursor-grab opacity-0 transition-opacity focus-visible:opacity-100 group-hover/md-row:opacity-100 active:cursor-grabbing ${EDITOR_GUTTER_BUTTON} md-block-grab-target`}
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => { event.stopPropagation(); setActions({ index, mode: "actions", anchor: event.currentTarget }); }}
+              onDragStart={(event) => {
+                setActions(null);
+                blockDrag.current = { from: index, source: emitted.current };
+                if (wrapRef.current) blockDropLeft.current = blockDropLeftInset(wrapRef.current);
+                setBlockDragging(true);
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("application/x-tacos-markdown-block", String(index));
+              }}
+              onDragEnd={finishBlockDrag}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                event.preventDefault();
+                event.stopPropagation();
+                const direction = event.key === "ArrowUp" ? -1 : 1;
+                const nextIndex = index + direction;
+                if (nextIndex < (hasFixedTitle ? 1 : 0) || nextIndex >= doc.length) return;
+                moveBlock(index, index + (direction > 0 ? 2 : -1));
+                requestAnimationFrame(() => wrapRef.current?.querySelector<HTMLElement>(`[data-markdown-grip="${nextIndex}"]`)?.focus());
+              }}>
+              <GripVertical size={14} aria-hidden />
+            </button></>}
+            {dropAt === index && <div data-markdown-drop-indicator className="pointer-events-none absolute -top-0.5 inset-x-0 z-20 h-0.5 rounded bg-accent" />}
+            {dropAt === doc.length && index === doc.length - 1 && <div data-markdown-drop-indicator className="pointer-events-none absolute -bottom-0.5 inset-x-0 z-20 h-0.5 rounded bg-accent" />}
+            {renderBlock()}
+          </div>
+        );
       })}
-      {/* Always present: this strip is what keeps everything below the document in the
-          same place whether or not a line is open. */}
-      <div
+      {blockDragging && <div
         aria-hidden
-        onMouseDown={(e) => {
-          e.preventDefault();
-          startNewBlock();
+        data-markdown-block-drop-zone
+        className="absolute -inset-y-1 right-0 z-20"
+        style={{ left: blockDropLeft.current }}
+        onDragOver={(event) => {
+          const started = blockDrag.current;
+          if (!started || started.source !== emitted.current) return;
+          const boundary = blockDropBoundary(event.clientY);
+          if (boundary === null) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          setDropAt(previous => previous === boundary ? previous : boundary);
         }}
-        className="min-h-[80px] w-full cursor-text"
-      />
+        onDragLeave={() => setDropAt(null)}
+        onDrop={(event) => {
+          const started = blockDrag.current;
+          const boundary = blockDropBoundary(event.clientY);
+          event.preventDefault();
+          event.stopPropagation();
+          finishBlockDrag();
+          if (started && started.source === emitted.current && boundary !== null) moveBlock(started.from, boundary);
+        }}
+      />}
+      {actions && <BlockActions key={`${actions.mode}:${actions.index}`} mode={actions.mode} anchor={actions.anchor} onClose={closeBlockActions}
+        testId="markdown-block-actions"
+        onType={actions.mode === "insert" || (["paragraph", "heading", "list", "todo", "quote", "code"].includes(parseBlock(doc[actions.index] ?? "").kind) &&
+          (!(doc[actions.index] ?? "").includes("\n") || splitMarker(doc[actions.index] ?? "").marker.kind === "code"))
+          ? (turn) => applyBlockAction(actions.index, turn, actions.mode) : undefined}
+        onDuplicate={() => applyBlockAction(actions.index, "duplicate", "actions")}
+        onDelete={() => applyBlockAction(actions.index, "delete", "actions")} />}
+      {taskDrop && ("boundary" in taskDrop
+        ? <div data-task-drop-guide className="pointer-events-none absolute inset-x-0 z-20 h-0.5 rounded bg-accent" style={{ top: taskDrop.y }} />
+        : <div data-task-drop-guide className="pointer-events-none absolute z-20 w-0.5 rounded bg-accent" style={{ left: taskDrop.x, top: taskDrop.y, height: taskDrop.height }} />)}
+      {/* Blank space reserves geometry without turning a click into a document edit. */}
+      {reserveTrailingSpace && (
+        <div
+          aria-hidden
+          data-markdown-trailing-space
+          onMouseDown={(event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            wrapRef.current?.focus({ preventScroll: true });
+          }}
+          className="min-h-[80px] w-full cursor-text"
+        />
+      )}
     </div>
   );
 });

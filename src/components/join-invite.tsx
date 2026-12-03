@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { joinWorkspaceAction, logoutAction } from "@/app/auth-actions";
 import { OtterMark } from "@/components/icons";
-import { desktopRunner } from "@/components/runner-bridge";
+import { stopUserRunner } from "@/components/runner-bridge";
 import { useT } from "@/components/i18n-context";
 import { GATE, GATE_CARD } from "@/lib/page-chrome";
 
@@ -12,10 +12,12 @@ export function JoinInvite({
   code,
   workspace,
   displayName,
+  userId,
 }: {
   code: string;
   workspace: { id: string; name: string } | null;
   displayName: string;
+  userId: string;
 }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
@@ -38,7 +40,7 @@ export function JoinInvite({
   async function switchAccount() {
     if (busy) return;
     setBusy(true);
-    await desktopRunner()?.stop();
+    await stopUserRunner(userId);
     await logoutAction();
     window.location.href = `/login?invite=${encodeURIComponent(code)}`;
   }

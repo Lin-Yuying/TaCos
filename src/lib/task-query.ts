@@ -14,7 +14,7 @@ export async function queryTaskView(ws:string,user:string,query:TaskQuery,view:T
  const fields=await listTaskFields(ws);
  const pins=getDb().$client.prepare("SELECT entity_id AS id FROM personal_entity_state WHERE workspace_id=? AND user_id=? AND entity_type='task' AND pinned_at IS NOT NULL ORDER BY position,entity_id").all(ws,user) as {id:string}[];
  let items:Awaited<ReturnType<typeof listIssues>>,total:number,values;
- if(!all&&!view.filters.length&&!view.sort.length&&!pins.length){
+ if(!all&&!view.filters.length&&isManualOrder(view)&&!pins.length){
   const result=await listIssuesPage(ws,{...filters,limit:100,offset:page*100});items=result.items;total=result.total;values=await listFieldValues(items.map(item=>item.id));
  }else{
   const key=JSON.stringify([ws,user,stamp,filters,view]),cached=!all?viewSnapshots.get(key):undefined;

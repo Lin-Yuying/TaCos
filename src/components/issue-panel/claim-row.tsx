@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { Hand, Search, X } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { Check, Search, X } from "lucide-react";
+import { MenuItem } from "@/components/menu";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { MODAL_BODY, MODAL_HEAD, MODAL_TITLE, Modal } from "@/components/ui/modal";
 import { claimIssueAction, releaseIssueAction, transferClaimAction } from "@/app/actions";
@@ -11,16 +12,18 @@ import { useT } from "@/components/i18n-context";
 
 type Result = { ok: true; data: IssueDetail } | { ok: false; error: string };
 
-// One row that shows who pushes the task forward. Anyone in the workspace can claim an
+// Claim actions live in the task properties menu. Anyone in the workspace can claim an
 // approved, open task. Only the claimer can release it or hand it to another member.
-export function ClaimRow({
+export function ClaimActions({
   workspaceId,
   detail,
   members,
   currentUserId,
   onDetail,
   onError,
+  children,
 }: {
+  children: (items: (close: () => void) => ReactNode) => ReactNode;
   workspaceId: string;
   detail: FlatDetail;
   members: Member[];
@@ -30,18 +33,31 @@ export function ClaimRow({
 }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const [handOverOpen, setHandOverOpen] = useState(false);
   const [memberQuery, setMemberQuery] = useState("");
   const claimer = detail.claimedBy ? members.find((m) => m.id === detail.claimedBy) : undefined;
   const mine = detail.claimedBy === currentUserId;
   const closed = detail.status === "done" || detail.status === "canceled";
 
-  async function act(call: () => Promise<Result>) {
+  async function act(call: () => Promise<Result>, onSuccess?: () => void) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
-    const result = await call();
-    setBusy(false);
-    if (result.ok) onDetail(result.data);
-    else onError(result.error);
+    try {
+      const result = await call();
+      if (result.ok) {
+        onDetail(result.data);
+        onSuccess?.();
+      } else {
+        onError(result.error);
+      }
+    } catch {
+      onError("Could not save. Retry.");
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
   }
 
   const query = memberQuery.trim().toLowerCase();
@@ -59,69 +75,59 @@ export function ClaimRow({
     setMemberQuery("");
   }
 
-  async function handOver(toUserId: string) {
-    setBusy(true);
-    const result = await transferClaimAction(workspaceId, detail.id, toUserId);
-    setBusy(false);
-    if (result.ok) {
-      onDetail(result.data);
-      closeHandOver();
-    } else onError(result.error);
+  function handOver(toUserId: string) {
+    return act(() => transferClaimAction(workspaceId, detail.id, toUserId), () => {
+      setHandOverOpen(false);
+      setMemberQuery("");
+    });
   }
 
-  const button =
-    "rounded-md border border-border px-2 py-0.5 text-small text-muted transition-colors hover:text-text disabled:opacity-50";
+  const name = claimer?.displayName ?? t("Unknown member");
+
+  function items(close: () => void) {
+    if (closed && !detail.claimedBy && detail.reviewStatus === "approved") return null;
+    return (
+      <div data-testid="claim-row" aria-busy={busy}>
+        {detail.reviewStatus !== "approved" ? (
+          <p className="px-2 py-1.5 text-small text-muted" title={t("Waiting for review — no one can claim it yet")}>
+            {t("Waiting for review")}
+          </p>
+        ) : detail.claimedBy ? (
+          mine ? (
+            <>
+              <p className="flex items-center gap-2 px-2 py-1 text-small text-muted">
+                <Check size={13} aria-hidden />{t("Claimed by you")}
+              </p>
+              {members.some((member) => member.id !== currentUserId) && (
+                <MenuItem disabled={busy} onSelect={() => { close(); setHandOverOpen(true); }}>
+                  <span data-testid="hand-over-open">{t("Hand over…")}</span>
+                </MenuItem>
+              )}
+              <MenuItem disabled={busy} onSelect={() => {
+                close();
+                void act(() => releaseIssueAction(workspaceId, detail.id));
+              }}>{t("Release")}</MenuItem>
+            </>
+          ) : (
+            <p className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-small text-muted">
+              <AssigneeAvatar displayName={name} avatar={claimer?.avatar} size={16} />
+              <span className="truncate"><span className="sr-only">{t("Claimer")}: </span>{name}</span>
+            </p>
+          )
+        ) : (
+          <MenuItem disabled={busy} onSelect={() => {
+            close();
+            void act(() => claimIssueAction(workspaceId, detail.id));
+          }}>{t("Claim")}</MenuItem>
+        )}
+        <div className="my-1 border-t border-border" />
+      </div>
+    );
+  }
 
   return (
     <>
-      <div className="flex items-center gap-2 text-body text-muted" data-testid="claim-row">
-        <Hand size={13} className="shrink-0 text-faint" />
-        {detail.reviewStatus !== "approved" ? (
-          <span>{t("Waiting for review — no one can claim it yet")}</span>
-        ) : detail.claimedBy ? (
-          <>
-            {claimer && <AssigneeAvatar displayName={claimer.displayName} avatar={claimer.avatar} size={16} />}
-            <span>
-              {mine ? t("You claimed this task") : t("{name} claimed this task", { name: claimer?.displayName ?? "?" })}
-            </span>
-            {mine && (
-              <>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={button}
-                  onClick={() => void act(() => releaseIssueAction(workspaceId, detail.id))}
-                >
-                  {t("Release")}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={button}
-                  data-testid="hand-over-open"
-                  onClick={() => setHandOverOpen(true)}
-                >
-                  {t("Hand over…")}
-                </button>
-              </>
-            )}
-          </>
-        ) : closed ? (
-          <span>{t("Closed tasks cannot be claimed")}</span>
-        ) : (
-          <>
-            <span>{t("No one has claimed this task")}</span>
-            <button
-              type="button"
-              disabled={busy}
-              className={button}
-              onClick={() => void act(() => claimIssueAction(workspaceId, detail.id))}
-            >
-              {t("Claim")}
-            </button>
-          </>
-        )}
-      </div>
+      {children(items)}
 
       <Modal
         open={handOverOpen}

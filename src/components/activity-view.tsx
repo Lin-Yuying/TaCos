@@ -277,7 +277,7 @@ export function ActivityView({
 
   return (
     <div className="flex-1 overflow-y-auto pb-10" data-testid="activity-feed">
-      <header className={`${PAGE_HEADER} ${PAGE_INSET}`}>
+      <header className={`${PAGE_HEADER}`}>
         <h1 className={PAGE_TITLE}>{t("Activity")}</h1>
         <nav aria-label={t("Activity")} className="ml-1.5 flex items-center gap-0.5">
           {SCOPES.map((option) => (
@@ -342,7 +342,7 @@ export function ActivityView({
       </div>
       <div>
         {error && (
-          <div role="alert" className="px-5 py-3 text-body text-danger">
+          <div role="alert" className={`py-3 text-body text-danger ${PAGE_INSET}`}>
             {t(error)}{" "}
             <button type="button" onClick={() => void loadFirst()} className="underline">
               {t("Retry")}
@@ -351,14 +351,14 @@ export function ActivityView({
         )}
 
         {items.length === 0 && !loading && (
-          <div className="px-5 py-6 text-body text-faint">
+          <div className={`py-6 text-body text-faint ${PAGE_INSET}`}>
             {t("No activity matches these filters.")}
           </div>
         )}
 
         {groups.map((group) => (
           <section key={group.key}>
-            <h2 className="px-5 pb-1 pt-2.5 text-small font-normal text-faint">
+            <h2 className={`pb-1 pt-2.5 text-small font-normal text-faint ${PAGE_INSET}`}>
               {dayLabel(group.items[0].createdAt, locale, t)}
             </h2>
             <div data-testid="activity-list">
@@ -374,7 +374,7 @@ export function ActivityView({
                     data-testid="activity-row"
                     data-activity-type={item.objectType}
                     data-activity-id={item.id}
-                    className={LINE}
+                    className={`${LINE} ${PAGE_INSET}`}
                   >
                     <span className="flex size-[22px] shrink-0 items-center justify-center rounded-full bg-elevated text-faint">
                       {item.actor ? (
@@ -448,7 +448,7 @@ export function ActivityView({
             </button>
           </div>
         )}
-        {loading && <p className="px-5 py-3 text-small text-faint">{t("Loading…")}</p>}
+        {loading && <p className={`py-3 text-small text-faint ${PAGE_INSET}`}>{t("Loading…")}</p>}
       </div>
     </div>
   );

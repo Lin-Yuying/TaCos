@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import { getTableColumns, sql, and, asc, desc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { issueRef } from "@/lib/format";
 import { agentHarnessSessions, agentMessages, agentSteps, agentThreadFlags, agentThreads, issues, projects, users } from "@/db/schema";
 import { claimIssue, listIssues, TacosError, type Status } from "./issues";
 
@@ -414,6 +413,18 @@ export async function getAgentThread(
   return { ...thread, messages };
 }
 
+/** Cheap per-thread polling token: appends, lock acquisition and settlement bump updatedAt. */
+export async function getAgentThreadRevision(workspaceId: string, userId: string, threadId: string): Promise<string> {
+  const row = getDb().select({
+    updatedAt: agentThreads.updatedAt,
+    turnUserId: agentThreads.turnUserId,
+  }).from(agentThreads).where(and(
+    eq(agentThreads.id, threadId), eq(agentThreads.workspaceId, workspaceId), visibleTo(userId)
+  )).get();
+  if (!row) throw new TacosError("Conversation not found", 404);
+  return JSON.stringify([row.updatedAt, row.turnUserId]);
+}
+
 export async function getAgentThreadPage(workspaceId:string,userId:string,threadId:string,before?:{createdAt:string;id:string}):Promise<AgentThreadDetail>{
  const {thread,messages}=await requireThreadRow(workspaceId,userId,threadId,41,before,true,"summary");
  const hasMore=messages.length>40;if(hasMore)messages.shift();const first=messages[0];
@@ -599,6 +610,7 @@ export type TurnThread = {
   visibility: AgentVisibility;
   createdBy: string;
   focusIssueId: string | null;
+  historyThrough: string | null;
   messages: { role: "user" | "assistant"; content: string }[];
 };
 
@@ -637,23 +649,17 @@ export async function loadThreadForTurn(
     visibility: thread.visibility,
     createdBy: thread.createdBy,
     focusIssueId: await focusIssueOf(thread.id),
+    historyThrough: messages.findLast((message) => message.content.trim())?.id ?? null,
     messages: history,
   };
 }
 
-// team-2.3: a shared chat runs one Agent turn at a time for the whole workspace.
-export async function claimSharedChatTurn(threadId: string, userId: string): Promise<void> {
+// One writer per conversation, including private chats that resume a native harness session.
+export async function claimChatTurn(threadId: string, userId: string): Promise<void> {
   const db = getDb();
   const now = new Date().toISOString();
   const staleBefore = new Date(Date.now() - STALE_SHARED_TURN_MS).toISOString();
-  const [row] = await db
-    .select({ visibility: agentThreads.visibility })
-    .from(agentThreads)
-    .where(eq(agentThreads.id, threadId))
-    .limit(1);
-  if (!row || row.visibility !== "shared") return;
 
-  // Clear a turn that stopped responding without releasing its lock.
   await db
     .update(agentThreads)
     .set({ turnUserId: null, turnStartedAt: null })
@@ -667,7 +673,6 @@ export async function claimSharedChatTurn(threadId: string, userId: string): Pro
     .where(
       and(
         eq(agentThreads.id, threadId),
-        eq(agentThreads.visibility, "shared"),
         or(isNull(agentThreads.turnUserId), lt(agentThreads.turnStartedAt, staleBefore))
       )
     );
@@ -687,10 +692,10 @@ export async function claimSharedChatTurn(threadId: string, userId: string): Pro
       .limit(1);
     if (user?.name) holder = user.name;
   }
-  throw new TacosError(`${holder} is using this shared chat`, 409, "Wait for their turn to finish, or fork from a message.");
+  throw new TacosError(`${holder} is using this conversation`, 409, "Wait for their turn to finish, or open a copy.");
 }
 
-export async function releaseSharedChatTurn(threadId: string, userId: string): Promise<void> {
+export async function releaseChatTurn(threadId: string, userId: string): Promise<void> {
   const now = new Date().toISOString();
   await getDb()
     .update(agentThreads)
@@ -698,8 +703,8 @@ export async function releaseSharedChatTurn(threadId: string, userId: string): P
     .where(and(eq(agentThreads.id, threadId), eq(agentThreads.turnUserId, userId)));
 }
 
-/** Every turn ended with the process, so no shared chat may stay locked after a restart. */
-export async function clearSharedChatTurns(): Promise<void> {
+/** Every turn ended with the process, so no conversation may stay locked after a restart. */
+export async function clearChatTurns(): Promise<void> {
   await getDb()
     .update(agentThreads)
     .set({ turnUserId: null, turnStartedAt: null })
@@ -908,25 +913,17 @@ export async function listThreadTasks(
   threadId: string,
   viewerId: string
 ): Promise<ThreadTask[]> {
-  const rows = await listIssues(workspaceId, { sourceThreadId: threadId, viewerId, status: "all", limit: 50 });
-  const out = rows.map((r) => ({ id: r.id, ref: issueRef(r), title: r.title, status: r.status }));
-  // H-COLLAB-08: a chat opened for a task also shows that task.
-  const focus = await focusIssueOf(threadId);
-  if (focus && !out.some((r) => r.id === focus)) {
-    const [row] = await getDb()
-      .select({
-        id: issues.id,
-        identifier: issues.identifier,
-        number: issues.number,
-        projectName: projects.name,
-        title: issues.title,
-        status: issues.status,
-      })
-      .from(issues)
-      .leftJoin(projects, eq(projects.id, issues.projectId))
-      .where(and(eq(issues.workspaceId, workspaceId), eq(issues.id, focus)))
-      .limit(1);
-    if (row) out.unshift({ id: row.id, ref: issueRef(row), title: row.title, status: row.status as Status });
+  const thread = await getDb().select({ focus: agentThreads.focusIssueId }).from(agentThreads)
+    .where(and(eq(agentThreads.id, threadId), eq(agentThreads.workspaceId, workspaceId), visibleTo(viewerId)))
+    .get();
+  if (!thread) throw new TacosError("Conversation not found", 404);
+  const rows = await listIssues(workspaceId, { sourceThreadId: threadId, viewerId, status: "all", summary: true });
+  const toTask = (row: (typeof rows)[number]) => ({ id: row.id, ref: row.identifier, title: row.title, status: row.status });
+  const out = rows.map(toTask);
+  // H-COLLAB-08: a chat opened for a task also shows that task, if it is still visible.
+  if (thread.focus && !out.some((row) => row.id === thread.focus)) {
+    const [focus] = await listIssues(workspaceId, { ids: [thread.focus], viewerId, status: "all", summary: true });
+    if (focus) out.unshift(toTask(focus));
   }
   return out;
 }

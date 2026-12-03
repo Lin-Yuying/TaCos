@@ -1,10 +1,14 @@
 "use client";
+import { HEADER_INSET, PAGE_INSET } from "@/lib/page-chrome";
 
 import { loadAgentHistoryAction,loadAgentStepDetailAction } from "@/app/agent-actions";
 import { ThreadSidebar } from "@/components/thread-sidebar";
 import { ThreadMenu } from "@/components/thread-menu";
 import { useStoredJson } from "@/lib/use-stored-json";
 import { useDraft } from "@/lib/ui/draft-store";
+import { readJson } from "@/lib/ui/request";
+import { useAgentModelChoices } from "@/lib/ui/agent-model-choices";
+import { LIVE_EVENT } from "@/components/live-refresh";
 
 import { createContext,useContext,useCallback,memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -46,7 +50,7 @@ import {
 import { ProjectIcon } from "@/components/icons";
 import { Menu, MenuItem } from "@/components/menu";
 import { useUI } from "@/components/ui-context";
-import { ThreadTaskChips } from "@/components/thread-task-chips";
+import { ThreadGeneratedTasks } from "@/components/thread-generated-tasks";
 import { CONTEXT_COMPACT_CHARS } from "@/lib/agent-context.shared";
 import { Markdown } from "@/components/markdown";
 import {
@@ -76,6 +80,7 @@ import {
 } from "@/app/agent-actions";
 import {
   AGENT_APPROVALS,
+  AGENT_ENGINE_IDS,
   type AgentEngineId,
   type AgentHarnessOption,
   type AgentSkill,
@@ -191,8 +196,8 @@ function TurnStatus() {
 }
 
 function translateTurnError(error: string, t: (key: string) => string): string {
-  const using = error.match(/^(.+) is using this shared chat$/);
-  if (using) return t("{name} is using this shared chat").replace("{name}", using[1]!);
+  const using = error.match(/^(.+) is using this conversation$/);
+  if (using) return t("{name} is using this conversation").replace("{name}", using[1]!);
   const hinted = error.split(" — ");
   if (hinted.length > 1) {
     const head = translateTurnError(hinted[0]!, t);
@@ -344,7 +349,7 @@ function ProjectChip({
       trigger={
         <>
           <Folder size={13} className="shrink-0" />
-          <span className="max-w-[150px] truncate">{current?.name ?? t("Don't work in a project")}</span>
+          <span className="max-w-[clamp(68px,18cqw,150px)] truncate" title={current?.name}>{current?.name ?? t("Don't work in a project")}</span>
           {!disabled && <ChevronDown size={11} className="shrink-0 text-muted" />}
         </>
       }
@@ -416,8 +421,9 @@ function modelPrefFor(
   effort: string
 ): { model: string; effort: string } {
   const picked = models.find((entry) => entry.slug === model);
-  if (!picked) return fallback;
-  return { model, effort: picked.efforts.some((level) => level.id === effort) ? effort : picked.defaultEffort };
+  // A catalogue missing or still loading is not permission to switch a saved model.
+  if (!picked) return model ? { model, effort } : fallback;
+  return { model, effort };
 }
 
 // Codex picks reasoning with a dot slider instead of a list; dragging snaps to a level.
@@ -483,7 +489,7 @@ function HarnessChip({
   disabled?: boolean;
 }) {
   const t = useT();
-  const current = options.find((option) => option.id === value) ?? options[0];
+  const current = options.find((option) => option.id === value);
   if (options.length === 0) return null;
   return (
     <Menu
@@ -495,7 +501,7 @@ function HarnessChip({
       }`}
       trigger={
         <span data-testid="composer-harness" className="flex items-center gap-1">
-          <span className="max-w-[160px] truncate">{current?.label}</span>
+          <span className="max-w-[160px] truncate">{current?.label ?? value}</span>
           <ChevronDown size={11} className="shrink-0 text-muted" />
         </span>
       }
@@ -543,40 +549,32 @@ function ModelChip({
   disabled?: boolean;
 }) {
   const t = useT();
+  const { scope } = useUI();
   const [query, setQuery] = useState("");
-  const picked = models.find((entry) => entry.slug === model) ?? models[0];
-  if (!picked) {
-    return (
-      <span
-        data-testid="composer-model"
-        title={t("Could not read this harness's model list. It runs on its own setting.")}
-        className="flex items-center rounded-full px-2 py-1 text-small text-muted"
-      >
-        {t("Default model")}
-      </span>
-    );
-  }
+  const choices = useAgentModelChoices(workspaceId, scope, engine, !disabled);
+  const sourceModels = choices.models ?? models;
+  const picked = sourceModels.find((entry) => entry.slug === model);
   const modelName = (entry: CodexModel) =>
-    // A slash marks a person's own API, whose model names are theirs to spell.
     !entry.slug ? t(entry.label) : engine === "codex" && !entry.slug.includes("/") ? prettyModel(entry.label) : entry.label;
-  const efforts = picked.efforts.map((level) => ({ ...level, label: t(level.label) }));
+  const efforts = picked?.efforts.map((level) => ({ ...level, label: t(level.label) })) ?? [];
   const effortLabel = efforts.find((level) => level.id === effort)?.label ?? effort;
   const needle = query.trim().toLowerCase();
   const shown = needle
-    ? models.filter((entry) => `${entry.label} ${entry.slug}`.toLowerCase().includes(needle))
-    : models;
+    ? sourceModels.filter((entry) => `${entry.label} ${entry.slug}`.toLowerCase().includes(needle))
+    : sourceModels;
   return (
     <Menu
       width={280}
       align="left"
       className="min-w-0"
+      onOpenChange={(open) => { if (open) choices.refresh(); }}
       triggerClassName={`flex max-w-full items-center gap-1 rounded-full px-2 py-1 text-small text-text transition-colors hover:bg-elevated ${
         disabled ? "pointer-events-none opacity-50" : ""
       }`}
       trigger={
         <span data-testid="composer-model" className="flex min-w-0 items-center gap-1">
           <span className="max-w-[220px] truncate">
-            {modelName(picked)}
+            {picked ? modelName(picked) : model || t("Default model")}
             {effort && effortLabel && <span className="text-muted"> {effortLabel}</span>}
           </span>
           <ChevronDown size={11} className="shrink-0 text-muted" />
@@ -596,11 +594,16 @@ function ModelChip({
               />
             </div>
           )}
-          {shown.length === 0 && <p className="px-2 py-2 text-small text-faint">{t("No matching models.")}</p>}
+          {choices.loading && <p role="status" className="px-2 py-1 text-small text-faint">{t("Loading…")}</p>}
+          {choices.stale && <div className="flex items-center justify-between gap-2 px-2 py-2 text-small text-muted">
+            <span>{t("Could not refresh models. Your selection has not changed.")}</span>
+            <button type="button" className="shrink-0 rounded px-2 hover:bg-elevated" onClick={choices.refresh}>{t("Retry")}</button>
+          </div>}
+          {shown.length === 0 && !choices.loading && !choices.stale && <p className="px-2 py-2 text-small text-faint">{t("No matching models.")}</p>}
           {shown.map((entry) => (
             <MenuItem
               key={entry.slug}
-              active={entry.slug === picked.slug}
+              active={entry.slug === model}
               // Keep the menu open: picking a model usually leads straight to an effort.
               onSelect={() => onModel(entry.slug, entry.efforts.some((level) => level.id === effort) ? effort : entry.defaultEffort)}
             >
@@ -626,7 +629,7 @@ function ModelChip({
                       type="button"
                       role="radio"
                       aria-checked={level.id === effort}
-                      onClick={() => onModel(picked.slug, level.id)}
+                      onClick={() => onModel(model, level.id)}
                       className={`min-w-0 flex-1 truncate rounded px-1.5 py-1 text-small transition-colors ${
                         level.id === effort ? "bg-bg text-text shadow-sm" : "text-muted hover:text-text"
                       }`}
@@ -1286,7 +1289,7 @@ function Composer({
       />
       {/* One row, the model name truncating first. Only a card too narrow for that wraps, so
           the send button never leaves it. z-10 keeps open menus above the row under the card. */}
-      <div className="@container relative z-10 mt-1 px-0.5 pb-0.5">
+      <div data-agent-composer-toolbar className="@container relative z-10 mt-1 px-0.5 pb-0.5">
         <div className="flex flex-wrap items-center gap-x-0.5 gap-y-1 @[340px]:flex-nowrap">
           {!onNew && (<button
             type="button"
@@ -1407,7 +1410,7 @@ function Composer({
   );
 }
 
-// Where this conversation lives, not how a turn runs, so it sits under the card.
+// The new-conversation visibility control sits under the card.
 function ComposerContext({ children }: { children: ReactNode }) {
   return <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1 px-1">{children}</div>;
 }
@@ -1518,7 +1521,7 @@ function StartComposer({
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex flex-1 flex-col items-center justify-center px-6 pb-16 pt-6">
+      <div className={`flex flex-1 flex-col items-center justify-center pb-16 pt-6 ${PAGE_INSET}`}>
         <div className="w-full max-w-[720px]">
           <h1 className="text-center text-display font-normal leading-tight tracking-[-0.015em] text-text">
             {t("What should we work on?")}
@@ -1538,6 +1541,9 @@ function StartComposer({
               onDeleteSkill={onDeleteSkill}
               actions={
                 <>
+                  <div data-agent-composer-project>
+                    <ProjectChip projects={projects} value={projectId} onChange={onProject} />
+                  </div>
                   <ApprovalChip value={approval} onChange={onApproval} disabled={busy} />
                   <HarnessChip options={options} value={engine} onChange={onEngine} disabled={busy} />
                   <ModelChip
@@ -1553,7 +1559,6 @@ function StartComposer({
               }
             />
             <ComposerContext>
-              <ProjectChip projects={projects} value={projectId} onChange={onProject} />
               <VisibilityChip value={visibility} onChange={onVisibility} />
             </ComposerContext>
           </div>
@@ -1601,7 +1606,8 @@ export function AgentWorkspace({
   engines,
   defaultEngine,
   modelsByEngine,
-  skills,
+  skills: initialSkills,
+  loadLocalSkills,
   canManageSkills,
   codexDefault,
   projects,
@@ -1615,6 +1621,7 @@ export function AgentWorkspace({
   defaultEngine: AgentEngineId;
   modelsByEngine: ModelsByEngine;
   skills: AgentSkill[];
+  loadLocalSkills: boolean;
   canManageSkills: boolean;
   codexDefault: { model: string; effort: string };
   projects: ProjectOption[];
@@ -1623,6 +1630,22 @@ export function AgentWorkspace({
 }) {
   const t = useT();
   const router = useRouter();
+  const [localSkills, setLocalSkills] = useState<AgentSkill[] | null>(null);
+  const skills = localSkills ?? initialSkills;
+  const refreshSkills = useCallback(async (signal?: AbortSignal) => {
+    if (!loadLocalSkills) return;
+    try {
+      const result = await readJson(`/api/internal/${workspaceId}/agent/choices?skills=1`,
+        (data): data is { skills: AgentSkill[] } => !!data && typeof data === "object" && "skills" in data && Array.isArray(data.skills),
+        signal);
+      if (!signal?.aborted) setLocalSkills(result.skills);
+    } catch { /* The existing composer need not wait for optional skills. */ }
+  }, [loadLocalSkills, workspaceId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void refreshSkills(controller.signal);
+    return () => controller.abort();
+  }, [refreshSkills]);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   // This component stays mounted across threads, so New chat would come back still busy.
@@ -1672,9 +1695,8 @@ export function AgentWorkspace({
     const project = projects.some((entry) => entry.id === saved.project)
       ? saved.project!
       : fallback.project;
-    const engine = options.some((entry) => entry.id === saved.engine)
-      ? saved.engine!
-      : fallback.engine;
+    const engine = saved.engine && (options.some((entry) => entry.id === saved.engine) || saved.engine === defaultEngine)
+      ? saved.engine : fallback.engine;
     const { model, effort } = modelPref(engine, saved.model ?? "", saved.effort ?? "");
     const approval = AGENT_APPROVALS.some((entry) => entry.id === saved.approval)
       ? saved.approval!
@@ -1715,7 +1737,9 @@ export function AgentWorkspace({
   // the server render that follows the call.
   async function createSkill(input: SkillDraft): Promise<SkillCreateResult> {
     try {
-      return await createAgentSkillAction(workspaceId, input);
+      const result = await createAgentSkillAction(workspaceId, input);
+      if (result.ok) void refreshSkills();
+      return result;
     } catch {
       return { ok: false, error: "Could not reach the server. Reload the window and try again." };
     }
@@ -1724,6 +1748,7 @@ export function AgentWorkspace({
   async function deleteSkill(skill: AgentSkill): Promise<SkillDeleteResult> {
     try {
       const result = await deleteAgentSkillAction(workspaceId, skill.path);
+      if (result.ok) void refreshSkills();
       return result.ok ? { ok: true } : result;
     } catch {
       return { ok: false, error: "Could not reach the server. Reload the window and try again." };
@@ -1925,7 +1950,7 @@ export function AgentWorkspace({
 function Conversation({
   workspaceId,
   viewerId,
-  active,
+  active: initialActive,
   projects,
   options,
   modelsByEngine,
@@ -1957,6 +1982,12 @@ function Conversation({
 }) {
   const t = useT();
   const router = useRouter();
+  const [sharedSnapshot, setSharedSnapshot] = useState<AgentThreadDetail | null>(null);
+  const [sharedUnavailable, setSharedUnavailable] = useState(false);
+  const active = sharedSnapshot && sharedSnapshot.updatedAt >= initialActive.updatedAt
+    ? { ...initialActive, messages: sharedSnapshot.messages, historyCursor: sharedSnapshot.historyCursor,
+      turnUserId: sharedSnapshot.turnUserId, turnUserName: sharedSnapshot.turnUserName, contextChars: sharedSnapshot.contextChars }
+    : initialActive;
   const [{messages,historyCursor,restore:historyRestore},setHistory] = useState(()=>({messages:toUi(active),historyCursor:active.historyCursor??null,restore:null as {beforeHeight:number}|null}));
   const setMessages=useCallback((update:UiMessage[]|((previous:UiMessage[])=>UiMessage[]))=>setHistory(previous=>({...previous,messages:typeof update==="function"?update(previous.messages):update})),[]);
   const [liveMessage,setLiveMessage]=useState<UiMessage|null>(null);
@@ -1986,9 +2017,7 @@ function Conversation({
   }
   // Harness is a turn preference on this session. New chat creates a new session.
   const [engine, setEngine] = useState<AgentEngineId>(() => {
-    const fromThread = active.engine;
-    if (options.some((option) => option.id === fromThread)) return fromThread as AgentEngineId;
-    return defaultEngine;
+    return (AGENT_ENGINE_IDS as readonly string[]).includes(active.engine) ? active.engine as AgentEngineId : defaultEngine;
   });
   const modelPref = (id: AgentEngineId, savedModel = "", savedEffort = "") =>
     modelPrefFor(
@@ -2001,9 +2030,12 @@ function Conversation({
   const [effort, setEffort] = useState(() => modelPref(engine, active.model, active.effort).effort);
   const [approvalMode, setApprovalMode] = useState<AgentApproval>(active.approval);
 
+  const choiceGeneration = useRef(0);
+
   // Harness is a turn pref on this session. Persist last-used. Do not open a new thread.
   async function chooseEngine(next: AgentHarnessId) {
     if (next === engine) return;
+    const generation = ++choiceGeneration.current;
     const before = { engine, model, effort };
     const pref = modelPref(next);
     setEngine(next);
@@ -2011,7 +2043,7 @@ function Conversation({
     setEffort(pref.effort);
     rememberHarness(next);
     const result = await setAgentThreadEngineAction(workspaceId, active.id, next);
-    if (!result.ok) {
+    if (!result.ok && generation === choiceGeneration.current) {
       setEngine(before.engine);
       setModel(before.model);
       setEffort(before.effort);
@@ -2021,11 +2053,12 @@ function Conversation({
 
   // H-P3-18: model change keeps this session. It does not create a thread.
   async function changeModel(nextModel: string, nextEffort: string) {
+    const generation = ++choiceGeneration.current;
     const before = { model, effort };
     setModel(nextModel);
     setEffort(nextEffort);
     const result = await setAgentThreadModelAction(workspaceId, active.id, nextModel, nextEffort);
-    if (!result.ok) {
+    if (!result.ok && generation === choiceGeneration.current) {
       setModel(before.model);
       setEffort(before.effort);
       setError(result.error);
@@ -2055,12 +2088,65 @@ function Conversation({
   const box = useRef<HTMLTextAreaElement | null>(null);
   const pendingSent = useRef(false);
 
-  // Nothing tells this viewer when the other person's turn ends, so ask while it lasts.
   useEffect(() => {
-    if (!turnTaken) return;
-    const timer = setInterval(() => router.refresh(), SHARED_TURN_POLL_MS);
-    return () => clearInterval(timer);
-  }, [turnTaken, router]);
+    const shared = initialActive.visibility === "shared";
+    let revision = JSON.stringify([initialActive.updatedAt, initialActive.turnUserId]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let request: AbortController | null = null;
+    let stopped = false;
+    const poll = async () => {
+      if (stopped || request || document.hidden) return;
+      if (running.current) { if (shared) timer = setTimeout(poll, SHARED_TURN_POLL_MS); return; }
+      const current = new AbortController();
+      request = current;
+      const timeout = setTimeout(() => current.abort(), 10_000);
+      try {
+        const response = await fetch(`/api/internal/${workspaceId}/agent/threads/${initialActive.id}/sync?since=${encodeURIComponent(revision)}`,
+          { signal: current.signal, cache: "no-store" });
+        if (current.signal.aborted || stopped) return;
+        if (response.status === 404 || response.status === 403) {
+          setSharedUnavailable(true);
+          stopped = true;
+          return;
+        }
+        if (!response.ok) return;
+        const data = await response.json() as { revision?: string; detail?: AgentThreadDetail };
+        if (!current.signal.aborted && !stopped && typeof data.revision === "string") {
+          revision = data.revision;
+          if (data.detail?.id === initialActive.id && !running.current) setSharedSnapshot(data.detail);
+        }
+      } catch { /* Retry in the foreground; keep the last confirmed messages and lock. */ }
+      finally {
+        clearTimeout(timeout);
+        request = null;
+        if (shared && !stopped && !document.hidden) timer = setTimeout(poll, SHARED_TURN_POLL_MS);
+      }
+    };
+    const onVisibility = () => {
+      clearTimeout(timer);
+      if (document.hidden) request?.abort();
+      else if (!request) void poll();
+    };
+    if (shared) timer = setTimeout(poll, SHARED_TURN_POLL_MS);
+    const onLive = (event: Event) => {
+      const domains = (event as CustomEvent<{ domains?: string[] | null }>).detail?.domains;
+      if (domains && !domains.includes("threads") && !domains.includes("permissions")) return;
+      if (request || document.hidden) return;
+      clearTimeout(timer);
+      void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener(LIVE_EVENT, onLive);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      request?.abort();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener(LIVE_EVENT, onLive);
+    };
+  // The thread mount seeds the revision. Router data refreshes must not restart polling.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialActive.id, initialActive.visibility, workspaceId]);
 
   useEffect(() => {
     if(follow)bottom.current?.scrollIntoView({ block: "end" });
@@ -2092,7 +2178,7 @@ function Conversation({
 
   async function send(text: string, attachments: AgentAttachment[] = []) {
     const message = text.trim();
-    if ((!message && attachments.length === 0) || running.current || turnTaken) return;
+    if ((!message && attachments.length === 0) || running.current || turnTaken || sharedUnavailable) return;
     running.current=true;setFollow(true);
     // The message is in the conversation now, so the box empties right away. A failed turn
     // offers "Edit failed message" to bring it back.
@@ -2114,6 +2200,7 @@ function Conversation({
     const controller = new AbortController();
     abort.current = controller;
     let accepted = false;
+    let turnFailed = false;
     try {
       await streamAiEdit(
         {
@@ -2147,13 +2234,21 @@ function Conversation({
       );
       setInput(current=>current.trim()===message?"":current);setFailedText(null);setFailedAttachments([]);setFailedAccepted(false);
     } catch (err) {
+      turnFailed = true;
       flushPatches();
       setFailedText(message);setFailedAttachments(attachments);setFailedAccepted(accepted);
       const aborted = err instanceof Error && err.name === "AbortError";
-      if (!aborted) setError(err instanceof Error ? err.message : "The agent could not answer");
+      if (aborted) setError(t("The turn was cancelled."));
+      else if (err instanceof Error) setError(err.message);
+      else setError(t("The agent could not answer"));
     } finally {
       flushPatches();
-      const final=liveMessageRef.current;if(final&&(final.content.trim()||final.steps.length))setMessages(previous=>[...previous,final]);liveMessageRef.current=null;setLiveMessage(null);
+      const final=liveMessageRef.current;
+      if(final){
+        const settled={...final,steps:final.steps.map(step=>step.status==="running"?{...step,status:turnFailed?"error" as const:"done" as const}:step)};
+        if(settled.content.trim()||settled.steps.length)setMessages(previous=>[...previous,settled]);
+      }
+      liveMessageRef.current=null;setLiveMessage(null);
       abort.current = null;
       running.current=false;setBusy(false);
       setApproval(null);
@@ -2232,7 +2327,7 @@ function Conversation({
   async function changeProject(projectId:string){const result=await setAgentThreadProjectAction(workspaceId,active.id,projectId);if(!result.ok)setError(result.error);else router.refresh();}
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="relative flex h-12 shrink-0 items-center justify-between gap-2 px-3 max-[600px]:h-auto max-[600px]:min-h-11 max-[600px]:flex-wrap max-[600px]:border-b max-[600px]:border-border max-[600px]:py-2">
+      <header className={`relative flex h-12 shrink-0 items-center justify-between gap-2 max-[600px]:h-auto max-[600px]:min-h-11 max-[600px]:flex-wrap max-[600px]:border-b max-[600px]:border-border max-[600px]:py-2 ${HEADER_INSET}`}>
         <div className="flex min-w-0 items-center gap-1.5 text-small text-muted max-[600px]:flex-1">
           <button
             type="button"
@@ -2247,7 +2342,7 @@ function Conversation({
           <span className="flex shrink-0 max-[600px]:hidden">
             <ProjectIcon color={active.projectColor || "var(--color-faint)"} icon={active.projectIcon} size={14} />
           </span>
-          <h1 className="max-w-[240px] truncate text-body font-medium text-text max-[600px]:max-w-none max-[600px]:flex-1 max-[600px]:text-lead max-[600px]:font-semibold" title={active.title}>{active.title||t("Untitled conversation")}</h1><span className="max-w-[120px] truncate max-[600px]:hidden">{active.projectName||t("No project")}</span>
+          <h1 className="max-w-[240px] truncate text-body font-medium text-text max-[600px]:max-w-none max-[600px]:flex-1 max-[600px]:text-lead max-[600px]:font-semibold" title={active.title}>{active.title||t("Untitled conversation")}</h1>
           {active.contextChars > 0 && (
             <span
               data-testid="context-meter"
@@ -2262,37 +2357,26 @@ function Conversation({
           {active.visibility === "shared" && <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap shrink-0 bg-elevated text-caption text-muted max-[600px]:hidden">{t("Shared conversations")}</span>}
           {!active.mine && <span className="shrink-0 text-faint max-[600px]:hidden">· {active.createdByName}</span>}
         </div>
-        <div className="min-w-0 flex-1 overflow-x-auto empty:hidden max-[600px]:order-last max-[600px]:flex-none max-[600px]:basis-full">
-          <ThreadTaskChips workspaceId={workspaceId} threadId={active.id} busy={busy} />
-        </div>
         <div className="flex shrink-0 items-center gap-1">
-          {messages.length > 0 && (
-            <button
-              type="button"
-              disabled={busy || forkBusy !== null}
-              onClick={() => void forkAt(messages[messages.length - 1].id)}
-              className="flex items-center gap-1 rounded-md px-2 py-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40 max-[600px]:hidden"
-            >
-              <GitBranch size={13} className="shrink-0" />
-              {t("Open a copy")}
-            </button>
-          )}
+          <ThreadGeneratedTasks key={active.id} workspaceId={workspaceId} threadId={active.id} busy={busy} />
           <ThreadMenu
             workspaceId={workspaceId}
             thread={active}
             projects={projects}
-            phoneItems={(close) => messages.length > 0 ? (
-              <div className="hidden max-[600px]:block">
-                <MenuItem disabled={busy || forkBusy !== null} onSelect={() => { close(); void forkAt(messages[messages.length - 1].id); }}>{t("Open a copy")}</MenuItem>
+            headerItems={messages.length > 0 ? (close) => (
+              <>
+                <MenuItem disabled={busy || forkBusy !== null} onSelect={() => { close(); void forkAt(messages[messages.length - 1].id); }}>
+                  <GitBranch size={13} aria-hidden /> {t("Open a copy")}
+                </MenuItem>
                 <div className="my-1 h-px bg-border" />
-              </div>
-            ) : null}
+              </>
+            ) : undefined}
           />
         </div>
       </header>
 
       <div ref={chatScroll} onScroll={e=>{const element=e.currentTarget;setFollow(element.scrollHeight-element.scrollTop-element.clientHeight<80);}} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 pb-8 pt-4 max-[600px]:gap-3 max-[600px]:px-4 max-[600px]:pb-4 max-[600px]:pt-3.5">
+        <div className={`mx-auto flex w-full max-w-3xl flex-col gap-6 pb-8 pt-4 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5 ${PAGE_INSET}`}>
           {messages.length === 0 && (
             <div className="pt-16 text-center">
               <h1 className="text-display font-normal leading-tight tracking-[-0.015em]">
@@ -2333,14 +2417,15 @@ function Conversation({
         </div>
       </div>
 
-      <div className="shrink-0 px-4 pb-4 max-[600px]:border-t max-[600px]:border-border max-[600px]:px-3 max-[600px]:py-2">
+      <div className={`shrink-0 pb-4 max-[600px]:border-t max-[600px]:border-border max-[600px]:py-2 ${PAGE_INSET}`}>
         <div className="mx-auto w-full max-w-3xl">
           {!follow&&<button className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small mb-2 border border-border bg-bg text-text hover:bg-active" onClick={()=>{setFollow(true);bottom.current?.scrollIntoView({block:"end"});}}>{t("Jump to latest")}</button>}
           {turnTaken && active.turnUserName && (
             <p className="mb-2 rounded-md border border-border bg-surface px-3 py-2 text-small text-text" data-testid="shared-turn-lock">
-              {interpolate(t("{name} is using this shared chat"), { name: active.turnUserName })}
+              {interpolate(t("{name} is using this conversation"), { name: active.turnUserName })}
             </p>
           )}
+          {sharedUnavailable && <TurnError error={t("Conversation not found")} />}
           {error && <TurnError error={error} />}
           {failedText!==null&&<div className="mb-2 flex gap-3 text-small"><button disabled={busy} onClick={()=>{setInput(failedText);box.current?.focus();}}>{t("Edit failed message")}</button>{failedAttachments.length>0&&<span>{failedAttachments.map(file=>file.name).join(", ")}</span>}{!failedAccepted&&<button disabled={busy} onClick={()=>void (async()=>{if(await confirm(t("Send this request again?"),{ body: t("Check the conversation first; the previous request may already have run."), action: t("Send again"), tone: "primary" }))await send(failedText,failedAttachments);})()}>{t("Retry")}</button>}{failedAccepted&&<span>{t("The request started. Review its results before sending another request.")}</span>}<button onClick={()=>void navigator.clipboard.writeText(failedText).then(()=>toast(t("Copied"))).catch(()=>toast(t("Could not copy the link")))}>{t("Copy")}</button></div>}
           {queued.length > 0 && (
@@ -2389,7 +2474,7 @@ function Conversation({
             onSubmit={submit}
             queueWhileBusy={!turnTaken}
             busy={busy}
-            submitDisabled={turnTaken}
+            submitDisabled={turnTaken || sharedUnavailable}
             onStop={() => abort.current?.abort()}
             placeholder={t("Message TaCos")}
             inputRef={box}
@@ -2400,6 +2485,20 @@ function Conversation({
             onDeleteSkill={onDeleteSkill}
             actions={
               <>
+                <div data-agent-composer-project>
+                  {active.mine ? (
+                    <ProjectChip
+                      projects={projects}
+                      value={active.projectId}
+                      onChange={(projectId) => void changeProject(projectId)}
+                    />
+                  ) : (
+                    <span className="flex min-w-0 items-center gap-1.5 px-2 text-small text-muted">
+                      <Folder size={13} className="shrink-0" />
+                      <span className="max-w-[clamp(68px,18cqw,150px)] truncate" title={active.projectName ?? undefined}>{active.projectName || t("No project")}</span>
+                    </span>
+                  )}
+                </div>
                 <ApprovalChip
                   value={approvalMode}
                   onChange={(next) => void changeApproval(next)}
@@ -2423,20 +2522,6 @@ function Conversation({
               </>
             }
           />
-          <ComposerContext>
-            {active.mine ? (
-              <ProjectChip
-                projects={projects}
-                value={active.projectId}
-                onChange={(projectId) => void changeProject(projectId)}
-              />
-            ) : (
-              <span className="flex min-w-0 items-center gap-1.5 px-2 text-small text-muted">
-                <Folder size={13} className="shrink-0" />
-                <span className="max-w-[170px] truncate">{active.projectName || t("No project")}</span>
-              </span>
-            )}
-          </ComposerContext>
           <p className="mt-1.5 text-center text-caption text-faint">
             {active.mine
               ? approvalMode === "ask"

@@ -769,14 +769,14 @@ export async function search(
   const started = Date.now();
   const words = terms(query);
   const group = options.group ?? "all";
-  const sort = options.sort ?? "relevance";
+  const sort = words.length ? options.sort ?? "relevance" : options.sort === "created" ? "created" : "updated";
   const limit = clamp(options.limit, 1, MAX_LIMIT);
   const offset = clamp(options.offset, 0, 100_000);
   const filters: SearchFilters = { ...options.filters };
-  if (!words.length) {
+  if (!words.length && !filters.assignee?.trim() && !filters.status) {
     return { hits: [], total: 0, counts: {}, tookMs: Date.now() - started, group, query: "" };
   }
-  const match = matchClause(words);
+  const match = words.length ? matchClause(words) : { where: sql`1 = 1`, order: sql`search_fts.rowid DESC` };
   const [seesAll, canManageAutomations] = await Promise.all([
     seesAllTasks(workspaceId, viewerId),
     isAutomationManager(workspaceId, viewerId),

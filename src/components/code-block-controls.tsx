@@ -2,14 +2,16 @@
 
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type MouseEvent as ReactMouseEvent,
   type RefObject,
 } from "react";
-import { Check, ChevronDown, ChevronRight, Copy, SlidersHorizontal } from "lucide-react";
-import type { CodeToken } from "@/lib/code-highlight";
+import { Check, ChevronDown, ChevronRight, Copy, ListOrdered } from "lucide-react";
+import { tokenize, type CodeToken } from "@/lib/code-highlight";
+import { FadedPreview } from "@/components/ui/faded-preview";
 import { useT } from "@/components/i18n-context";
 
 // The languages a fence may carry. The ids stay word-only because the Markdown
@@ -143,11 +145,14 @@ export function CodeTokens({ tokens }: { tokens: CodeToken[] }) {
 export function CodeCopyButton({ code }: { code: string }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
+  const reset = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (reset.current) clearTimeout(reset.current); }, []);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      if (reset.current) clearTimeout(reset.current);
+      reset.current = setTimeout(() => setCopied(false), 1500);
     } catch {
       // A denied clipboard only costs the shortcut; the text stays selectable.
     }
@@ -164,12 +169,12 @@ export function CodeCopyButton({ code }: { code: string }) {
         event.stopPropagation();
         void copy();
       }}
-      title={t("Copy code")}
-      aria-label={t("Copy code")}
-      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-caption text-faint transition-colors hover:bg-elevated hover:text-text"
+      title={t(copied ? "Copied" : "Copy code")}
+      aria-label={t(copied ? "Copied" : "Copy code")}
+      data-code-copied={copied ? "" : undefined}
+      className={`inline-flex size-5 items-center justify-center rounded transition-colors focus-visible:outline-2 focus-visible:outline-accent ${copied ? "text-accent" : "text-faint hover:bg-elevated hover:text-text"}`}
     >
-      {copied ? <Check size={11} /> : <Copy size={11} />}
-      {copied ? t("Copied") : t("Copy")}
+      {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
     </button>
   );
 }
@@ -294,57 +299,70 @@ export function CodeLanguageMenu({
   );
 }
 
-/** The sliders popover: for now the shared t("Show line numbers") switch. */
-export function CodeOptionsMenu() {
+/** One click for one preference. Keep focus in the open code editor. */
+export function CodeLineNumbersButton() {
   const t = useT();
   const showNumbers = useLineNumbers();
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  useOutsideClose(open, rootRef, () => setOpen(false));
+  return <button type="button" data-code-line-numbers
+    aria-label={t("Show line numbers")} aria-pressed={showNumbers}
+    title={t(showNumbers ? "Hide line numbers" : "Show line numbers")}
+    onMouseDown={(event) => event.preventDefault()}
+    onClick={() => setLineNumbers(!showNumbers)}
+    className={`inline-flex size-5 items-center justify-center rounded transition-colors focus-visible:outline-2 focus-visible:outline-accent ${showNumbers
+      ? "bg-elevated text-text" : "text-faint hover:bg-elevated hover:text-text"}`}>
+    <ListOrdered size={13} aria-hidden />
+  </button>;
+}
 
-  const keep = (event: ReactMouseEvent) => event.stopPropagation();
-  return (
-    <div ref={rootRef} className="relative" onMouseDown={keep} onClick={keep}>
-      <button
-        type="button"
-        title={t("Code options")}
-        aria-label={t("Code options")}
-        aria-haspopup="true"
-        aria-expanded={open}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => setOpen((value) => !value)}
-        className={`flex h-5 w-5 items-center justify-center rounded text-faint transition-colors hover:bg-elevated hover:text-text ${
-          open ? "bg-elevated text-text" : ""
-        }`}
-      >
-        <SlidersHorizontal size={11} />
+export function codeCardFrame(collapsed: boolean) {
+  return collapsed
+    ? "group/code my-2 min-w-0 rounded-lg border border-border bg-surface"
+    : "group/code my-2 rounded-lg border border-border bg-surface";
+}
+
+export function CodeFoldPreview({ code, lang }: { code: string; lang: string }) {
+  // Keep highlighting work bounded even when the entire file remains copyable.
+  const tokens = useMemo(() => tokenize(code.slice(0, 8192).split("\n").slice(0, 8).join("\n"), lang), [code, lang]);
+  if (!code.trim()) return null;
+  return <div data-code-preview contentEditable={false} className="select-none">
+    <FadedPreview folded height={56}>
+      <div className="whitespace-pre-wrap break-words px-3 pb-1 pt-1 font-mono text-small leading-relaxed text-text">
+        <CodeTokens tokens={tokens} />
+      </div>
+    </FadedPreview>
+  </div>;
+}
+
+/** Stable header for a fenced code block, both in reading and editing mode. */
+export function CodeCardToolbar({ lang, code, collapsed, onToggle, onLanguageChange }: {
+  lang: string; code: string; collapsed: boolean;
+  onToggle: () => void; onLanguageChange?: (lang: string) => void;
+}) {
+  const t = useT();
+  if (collapsed) {
+    const count = code ? code.split("\n").length : 0;
+    return <div data-code-card-toolbar contentEditable={false} data-code-summary
+      onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
+      className="flex h-7 min-w-0 items-center justify-between gap-1 px-1 pr-1.5">
+      <button type="button" aria-label={t("Expand code")} title={t("Expand code")} aria-expanded={false}
+        onMouseDown={(event) => event.preventDefault()} onClick={onToggle}
+        className="inline-flex h-6 min-w-0 items-center gap-1 rounded px-1 text-small text-muted hover:bg-elevated hover:text-text">
+        <ChevronRight size={12} className="shrink-0" aria-hidden />
+        <span className="min-w-0 truncate font-mono">{t(languageLabel(lang))}</span>
+        <span aria-hidden="true" className="text-faint">·</span>
+        <span className="shrink-0 whitespace-nowrap text-caption text-faint">{t(count === 1 ? "{count} line" : "{count} lines", { count })}</span>
       </button>
-      {open && (
-        <div className="absolute right-0 top-full z-30 mt-1 w-56 rounded-lg border border-border bg-overlay p-1.5 shadow-lg shadow-black/10">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={showNumbers}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => setLineNumbers(!showNumbers)}
-            className="flex w-full items-center justify-between gap-4 rounded-md px-2 py-1.5 text-left text-body hover:bg-elevated"
-          >
-            {t("Show line numbers")}
-            <span
-              aria-hidden
-              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                showNumbers ? "bg-accent" : "bg-border-strong"
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${
-                  showNumbers ? "left-[18px]" : "left-0.5"
-                }`}
-              />
-            </span>
-          </button>
-        </div>
-      )}
+      <CodeCopyButton code={code} />
+    </div>;
+  }
+  return <div data-code-card-toolbar contentEditable={false}
+    onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
+    className="flex h-7 items-center gap-1 border-b border-border/70 px-1">
+    <CodeCollapseButton collapsed={collapsed} onToggle={onToggle} />
+    <div className="ml-auto flex items-center gap-1">
+      <CodeLanguageMenu lang={lang} onChange={onLanguageChange} />
+      <CodeLineNumbersButton />
+      <CodeCopyButton code={code} />
     </div>
-  );
+  </div>;
 }

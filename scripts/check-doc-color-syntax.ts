@@ -58,6 +58,14 @@ function main() {
   const docs = textNodes(doc).find((node) => node.text === "docs");
   assert(docs && mark(docs, "link")?.attrs?.href === "https://example.com", "the link keeps its address");
 
+  const formatted = "{color:#175cd3}~~划线文字~~{/color} plus ~~plain strike~~";
+  const formattedOnce = manager.serialize(markdownToDocument(manager, formatted));
+  const marked = textNodes(markdownToDocument(manager, formattedOnce)).find((node) => node.text === "划线文字");
+  assert(marked && mark(marked, "strike"), "strikethrough survives an editor save and reopen");
+  assert(mark(marked, "textStyle")?.attrs?.color === "#175cd3", "color and strikethrough survive together");
+  const plainStrike = parseInline("~~plain strike~~");
+  assert(plainStrike[0]?.type === "strike", "the Markdown reader recognizes the saved strikethrough");
+
   const unsafe = manager.serialize(markdownToDocument(manager, "{color:red}x{/color}\n"));
   assert(unsafe.includes("{color:red}"), `an unsafe color is not rewritten: ${JSON.stringify(unsafe)}`);
   assert(

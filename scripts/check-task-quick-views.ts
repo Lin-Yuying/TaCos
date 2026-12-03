@@ -56,7 +56,15 @@ function main() {
   );
 
   const header = read("src/components/list-header.tsx");
-  assert(header.includes("data-task-quick-views"), "quick filters must mark themselves for tests");
+  assert(header.includes("<h1 data-task-quick-views"), "the title itself is the quick-filter control");
+  assert(
+    header.includes('ariaLabel={`${t("Task scope")}: ${heading}`}'),
+    "the scope trigger must expose its purpose and current heading",
+  );
+  assert(!header.includes("quickViewsWide") && !header.includes("SAVE_VIEW_EVENT"), "narrow and wide layouts share the title dropdown, not extra buttons");
+  assert(header.includes('label: "Active"'), "keep the Active label");
+  assert(header.includes('label: "Agent tasks", group: "agent"') && header.includes('label: "Delegated tasks", group: "agent"'), "Agent-related scopes share a second group");
+  assert(header.includes('all: view === "all" && !assigneeParam'), "Open Tasks and My Tasks are not mislabeled as All Tasks");
   for (const view of ['view: "active"', 'assignee: "none"', 'view: "agent"']) {
     assert(header.includes(view), `quick filters must link ${view}`);
   }
@@ -65,7 +73,15 @@ function main() {
     "My Tasks heading must use its own label, not the member's name",
   );
 
-  // The three removed rows must be saveable as personal views.
+  const uiContext = read("src/components/ui-context.tsx");
+  const layoutKey = slice(uiContext, "const layoutKey =", "const [storedLayout,");
+  assert(layoutKey.includes("${pathname}") && !layoutKey.includes("params.get"), "layout preference is per page, not per filter");
+  const buildUrl = slice(header, "function buildUrl(", "export function TaskListHeading");
+  assert(buildUrl.includes("new URL(window.location.href)") && !buildUrl.includes("viewId"), "changing filters must carry forward the saved view and detail pane");
+  const issueLayout = read("src/components/issue-layout.tsx");
+  assert(issueLayout.indexOf("<TaskCalendar workspaceId=") < issueLayout.indexOf("shown.length === 0 ? ("), "an empty scope must keep the calendar mounted");
+
+  // The removed shortcuts remain available as task filters.
   const taskView = read("src/lib/task-view.ts");
   assert(taskView.includes('"source"'), "task views must offer a Source filter");
   assert(taskView.includes('filter.value === "active"'), "Active must match the two open statuses");
@@ -73,6 +89,11 @@ function main() {
   for (const choice of ['value: "active"', 'key === "source"', 'value: "agent"', 'value: "person"']) {
     assert(bar.includes(choice), `filter choices must include ${choice}`);
   }
+  assert(!bar.includes('t("Saved views")'), "the toolbar no longer offers the Saved views shortcut");
+  assert(bar.includes('t("Filter")') && bar.includes('t("Sort")') && bar.includes('t("Display")'),
+    "Filter, Sort, and Display remain in the task toolbar");
+  const menu = read("src/components/menu.tsx");
+  assert(menu.includes("aria-label={ariaLabel}"), "menu triggers must support an explicit accessible name");
 
   // Badge counts for the two queues that carry work to do.
   assert(shell.includes("badge={openTasks || null}"), "Open Tasks must show its count");
@@ -94,6 +115,8 @@ function main() {
     'Active: "未完成"',
     'Unassigned: "未分配"',
     '"Agent tasks": "Agent 任务"',
+    '"Task scope": "任务范围"',
+    '"Saved views": "已保存视图"',
     'Review: "待审核"',
   ]) {
     assert(zh.includes(copy), `missing Chinese label ${copy}`);

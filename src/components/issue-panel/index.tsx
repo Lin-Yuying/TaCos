@@ -1,29 +1,36 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { READING_PAGE_STYLE } from "@/lib/page-chrome";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Plus } from "lucide-react";
+import { Menu, MenuItem } from "@/components/menu";
 import { useSearchParams } from "next/navigation";
-import { DetailNavigation } from "@/components/detail-navigation";
+import { DetailBreadcrumb, DetailNavigation } from "@/components/detail-navigation";
 import { useScrollMemory } from "@/lib/ui/scroll-memory";
 import { useLiveTick } from "@/components/live-refresh";
 import { ISSUE_DELETED, useUI, type DeletedIssue } from "@/components/ui-context";
-import { getIssueDetailAction, addCommentAction, addDependencyAction, createIssueAction, removeDependencyAction, reportBlockerAction, deleteIssueAction, restoreIssueAction, changeIssueCollectionAction, updateIssueDetailAction } from "@/app/actions";
+import { getIssueDetailAction, createLabelAction, addCommentAction, addDependencyAction, createIssueAction, removeDependencyAction, reportBlockerAction, deleteIssueAction, restoreIssueAction, changeIssueCollectionAction, updateIssueDetailAction } from "@/app/actions";
 import type { Label, Member } from "@/lib/issues";
+import { FavoriteStar } from "@/components/ui/favorite-star";
 import { EditableTitle } from "@/components/ui/editable-title";
 import { readJson, RequestError } from "@/lib/ui/request";
 import { useDraft } from "@/lib/ui/draft-store";
 import { PanelHeader } from "./header";
 import { PropertiesRow } from "./properties";
+import { TaskLabelMenu } from "./label-menu";
 import { DueRow } from "./due-row";
 import { RecurrenceRow } from "./recurrence-row";
 import { Subtasks } from "./subtasks";
 import { Dependencies } from "./dependencies";
 import { BlockerReport } from "./blocker-report";
-import { ClaimRow } from "./claim-row";
+import { ClaimActions } from "./claim-row";
+import { ENTITY_RENAMED } from "@/lib/ui/entity-actions";
+import { issueRef } from "@/lib/format";
 import { SourceChatRow } from "./source-chat-row";
-import { AdvanceButton } from "./advance-button";
 import { DelegationRow } from "./delegation-row";
 import { DescriptionSection } from "./description";
-import { ChangelogSection } from "./changelog";
+import { ChangelogButton } from "./changelog";
 import { CommentsSection } from "./comments";
 import { ReviewRow } from "./review-row";
 import { WatchControl } from "@/components/watch-control";
@@ -39,11 +46,10 @@ export function IssuePanelHost({
 }) {
   const { openIssueId, closeIssue, panelExpanded, setPanelExpanded } = useUI();
   if (!openIssueId) return null;
-  // Below ~600px of card width a side-by-side split leaves neither column usable, so
-  // the panel becomes an opaque sheet over the list instead of a cramped second column.
+  // The detail shares the workspace with the list on wide screens.
   return (
     <aside
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-bg"
+      className="@container/task-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-bg"
     >
       <IssuePanel
         key={openIssueId}
@@ -81,6 +87,11 @@ function IssuePanel({
   const [allLabels, setAllLabels] = useState<Label[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [comment, setComment] = useDraft("task-comment", id, "");
+  const [commentOpen, setCommentOpen] = useState(false);
+  const [canEditRelations, setCanEditRelations] = useState(false);
+  const [relationError, setRelationError] = useState<string | null>(null);
+  const [addingRelation, setAddingRelation] = useState<"subtask" | "dependency" | null>(null);
+  const commentTrigger = useRef<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -90,16 +101,35 @@ function IssuePanel({
   useEffect(()=>{if(!detail||!requestedComment||locatedComment.current===requestedComment)return;const target=scrollRef.current?.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(requestedComment)}"]`);if(target){locatedComment.current=requestedComment;target.scrollIntoView({block:"center"});target.focus();}},[requestedComment,detail]);
   // A handed-off task just ended, and its result is a new comment.
   const [finished, setFinished] = useState(0);
-  const { toast, confirm } = useUI();
+  const onAgentFinished = useCallback(() => setFinished((count) => count + 1), []);
+  const { toast, confirm, taskFavorites, setTaskFavorite } = useUI();
+  const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const isFavorite = taskFavorites.some(task => task.id === id);
   // H-COLLAB-13: reload the task when another member changes something.
   const live = useLiveTick();
 
-  const scrollToComposer = () => { const el = scrollRef.current; if (el) el.scrollTop = el.scrollHeight; };
+  async function toggleFavorite() {
+    if (favoriteBusy) return;
+    setFavoriteBusy(true);
+    try { await setTaskFavorite(id, !isFavorite); }
+    catch { toast(t("Could not save. Retry.")); }
+    finally { setFavoriteBusy(false); }
+  }
+
+  function openComment(trigger: HTMLElement) {
+    commentTrigger.current = trigger;
+    setCommentOpen(true);
+  }
+
+  function closeComment() {
+    setCommentOpen(false);
+    requestAnimationFrame(() => commentTrigger.current?.focus({ preventScroll: true }));
+  }
   useEffect(() => {
     const controller = new AbortController();
     const seq = request.current;
-    void readJson(`/api/internal/${workspaceId}/issues/${encodeURIComponent(id)}`, (data): data is FlatDetail => !!data && typeof data === "object" && typeof (data as FlatDetail).id === "string" && Array.isArray((data as FlatDetail).comments) && Array.isArray((data as FlatDetail).labels), controller.signal)
-      .then((data) => { if (!controller.signal.aborted && seq === request.current) {setDetail(data);setError(null);} })
+    void readJson(`/api/internal/${workspaceId}/issues/${encodeURIComponent(id)}`, (data): data is FlatDetail & { canEditRelations?: boolean } => !!data && typeof data === "object" && typeof (data as FlatDetail).id === "string" && Array.isArray((data as FlatDetail).comments) && Array.isArray((data as FlatDetail).labels), controller.signal)
+      .then((data) => { if (!controller.signal.aborted && seq === request.current) {setDetail(data);setCanEditRelations(data.canEditRelations === true);setError(null);} })
       .catch((err) => { if (!controller.signal.aborted) {if (err instanceof RequestError && err.status === 404) {toast(t("Task deleted — it is in Trash"));onClose();} else {if (err instanceof RequestError && err.status === 403) setDetail(null);setError(err.message);}} });
     for (const kind of ["labels", "members"] as const) {
       void readJson(`/api/internal/${workspaceId}/${kind}`, (data): data is Label[] & Member[] => Array.isArray(data), controller.signal)
@@ -109,18 +139,24 @@ function IssuePanel({
     return () => controller.abort();
   }, [id, workspaceId, live, finished, attempt]);
 
-  async function mutate(work: () => ReturnType<typeof updateIssueDetailAction>) {
-    const seq = ++request.current; setBusy(true); setError(null);
+  async function mutate(work: () => ReturnType<typeof updateIssueDetailAction>, reportError: (message: string | null) => void = setError) {
+    const seq = ++request.current; setBusy(true); reportError(null);
     const pending = queue.current.then(work); queue.current = pending.catch(() => {});
     try {
       const result = await pending;
-      if (!result.ok) {setError(result.error);return false;}
+      if (!result.ok) {reportError(result.error);return false;}
       if (seq === request.current) setDetail({...result.data.issue,comments:result.data.comments,events:result.data.events,children:result.data.children,dependencies:result.data.dependencies,blocked:result.data.blocked});
       return true;
-    } catch {setError("Could not save. Retry.");return false;}
+    } catch {reportError("Could not save. Retry.");return false;}
     finally {if(seq === request.current)setBusy(false);}
   }
-  async function update(patch: IssuePatch) { return mutate(() => updateIssueDetailAction(workspaceId,id,patch)); }
+  async function update(patch: IssuePatch) {
+    const ok = await mutate(() => updateIssueDetailAction(workspaceId, id, patch));
+    if (ok && patch.title !== undefined) {
+      window.dispatchEvent(new CustomEvent(ENTITY_RENAMED, { detail: { kind: "task", id, title: patch.title } }));
+    }
+    return ok;
+  }
   function changeCollection(change: {kind:"assignee"|"label";value:string;selected:boolean}) {
     setDetail((current) => {
       if(!current)return current;
@@ -140,10 +176,10 @@ function IssuePanel({
       const result = await createIssueAction(workspaceId, { title, project: detail!.projectKey, parent: detail.id });
       if (!result.ok) return result;
       return getIssueDetailAction(workspaceId, id);
-    });
+    }, setRelationError);
   }
   async function addTaskDependency(identifier: string) {
-    return mutate(() => addDependencyAction(workspaceId, id, identifier));
+    return mutate(() => addDependencyAction(workspaceId, id, identifier), setRelationError);
   }
   async function removeTaskDependency(identifier: string) {
     return mutate(() => removeDependencyAction(workspaceId, id, identifier));
@@ -151,19 +187,20 @@ function IssuePanel({
 
   async function submitBlocker(body: string) { return mutate(() => reportBlockerAction(workspaceId,id,body)); }
 
-  async function submitComment(parentId?: string) {
-    if (!detail || !comment.trim() || busy) return;
+  async function submitComment(parentId?: string): Promise<{ ok: boolean; error?: string }> {
+    if (!detail || !comment.trim() || busy) return { ok: false };
     setBusy(true);
     try {
-    const result = await addCommentAction(workspaceId, detail.id, comment, { parentId: parentId ?? null });
-    if (result.ok) {
+      const result = await addCommentAction(workspaceId, detail.id, comment, { parentId: parentId ?? null });
+      if (!result.ok) return { ok: false, error: result.error };
       setComment("");
       setDetail({ ...result.data.issue, comments: result.data.comments, events: result.data.events, children: result.data.children, dependencies: result.data.dependencies, blocked: result.data.blocked });
-      requestAnimationFrame(scrollToComposer);
-    } else {
-      setError(result.error);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Could not save. Retry." };
+    } finally {
+      setBusy(false);
     }
-    }catch{setError("Could not save. Retry.");}finally{setBusy(false);}
   }
 
   async function remove() {
@@ -193,7 +230,7 @@ function IssuePanel({
   // carries the field changes and state transitions.
   const changelog = detail.events
     .filter((event) => event.type !== "commented")
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   // A task an agent published is not in the pool until a reviewer approves it, so nobody
   // can move it along, reassign it or hand it to an agent before then.
@@ -219,7 +256,7 @@ function IssuePanel({
     detail.delegationStatus === "changes_requested";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col [--task-panel-gutter:var(--page-gutter,24px)]">
       <PanelHeader
         detail={detail}
         canChangeStatus={canChangeStatus}
@@ -228,75 +265,79 @@ function IssuePanel({
         onClose={onClose}
         expanded={expanded}
         onToggleExpanded={onToggleExpanded}
-        onWriteComment={scrollToComposer}
         navigation={<DetailNavigation kind="task" id={id} workspaceId={workspaceId} panel/>}
-        watch={<WatchControl workspaceId={workspaceId} scopeType="issue" scopeId={detail.id} compact />}
+        breadcrumb={<DetailBreadcrumb kind="task" identifier={issueRef(detail)} title={detail.title} fallback={[detail.projectName]} />}
+        blocker={detail.blocked ? (
+          <button type="button" data-testid="task-blocked-link" className="rounded px-1 text-small font-medium text-danger hover:underline focus-visible:outline-2 focus-visible:outline-accent" onClick={() => {
+            const target = scrollRef.current?.querySelector<HTMLElement>('[data-testid="task-dependencies"]');
+            target?.focus({ preventScroll: true });
+            target?.scrollIntoView({ block: "nearest" });
+          }}>{t("Blocked")}</button>
+        ) : undefined}
+        watch={<>
+          <WatchControl key={detail.id} workspaceId={workspaceId} scopeType="issue" scopeId={detail.id} />
+          <ChangelogButton events={changelog} issueId={id} viewerId={currentUserId} />
+        </>}
       />
 
-      {/* Keep content in normal flow: a flex column shrinks the description to its
-          120px minimum while its Markdown overflows into the comment history. */}
-      <div ref={scrollRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+      {/* The footer sits at the bottom of a short task, or follows the content in a long task. */}
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+        <div data-reading-sheet="task" className="flex min-h-full flex-col space-y-4 pt-2 @min-[480px]/task-panel:pt-3" style={
+          approved ? { ...READING_PAGE_STYLE, paddingBlockEnd: 80 } : READING_PAGE_STYLE
+        }>
         {error && <div role="alert" className="text-small text-danger">{t(error)} <button onClick={()=>setAttempt((n)=>n+1)}>{t("Retry")}</button></div>}
-        <EditableTitle id={`task.${id}`} value={detail.title} onSave={(title)=>update({title})}/>
-        <ClaimRow
-          workspaceId={workspaceId}
-          detail={detail}
-          members={members}
-          currentUserId={currentUserId}
-          onDetail={(next) => setDetail({ ...next.issue, comments: next.comments, events: next.events, children: next.children, dependencies: next.dependencies, blocked: next.blocked })}
-          onError={setError}
-        />
+        <EditableTitle id={`task.${id}`} value={detail.title} onSave={(title)=>update({title})}
+          after={<FavoriteStar kind="task" favorite={isFavorite} disabled={favoriteBusy} onToggle={() => void toggleFavorite()} />} />
+        <div
+          data-testid="task-toolbar"
+          className="flex min-w-0 flex-wrap items-center gap-1 pb-1"
+        >
+          <SourceChatRow workspaceId={workspaceId} threadId={detail.sourceThreadId} />
 
-        <AdvanceButton
-          workspaceId={workspaceId}
-          detail={detail}
-          currentUserId={currentUserId}
-          onClaimed={() => setDetail({ ...detail, claimedBy: currentUserId })}
-          onError={setError}
-        />
-
-        {approved && (
-          <DelegationRow
+          <PropertiesRow
+            detail={detail}
+            members={members}
+            onCollection={changeCollection}
+            onUpdate={update}
+          />
+          <DueRow detail={detail} onUpdate={update} />
+          <RecurrenceRow detail={detail} onUpdate={update} />
+          <ClaimActions
             workspaceId={workspaceId}
             detail={detail}
-            onFinished={() => setFinished((count) => count + 1)}
-          />
-        )}
-
-        <SourceChatRow workspaceId={workspaceId} threadId={detail.sourceThreadId} />
-
-        <PropertiesRow
-          detail={detail}
-          members={members}
-          allLabels={allLabels}
-          onCollection={changeCollection}
-          onUpdate={update}
-        />
-
-        <DueRow detail={detail} onUpdate={update} />
-
-        <RecurrenceRow detail={detail} onUpdate={update} />
+            members={members}
+            currentUserId={currentUserId}
+            onDetail={(next) => setDetail({ ...next.issue, comments: next.comments, events: next.events, children: next.children, dependencies: next.dependencies, blocked: next.blocked })}
+            onError={setError}
+          >
+          {(claimItems) => <TaskLabelMenu
+            claimItems={claimItems}
+            availableLabels={allLabels}
+            selected={detail.labels}
+            onToggle={(name, selected) => mutate(() => changeIssueCollectionAction(workspaceId, detail.id, { kind: "label", value: name, selected }))}
+            onCreate={(name) => mutate(async () => {
+              const created = await createLabelAction(workspaceId, { name });
+              if (!created.ok) return created;
+              setAllLabels((current) => current.some((label) => label.id === created.data.id) ? current : [...current, created.data]);
+              return changeIssueCollectionAction(workspaceId, detail.id, { kind: "label", value: created.data.name, selected: true });
+            })}
+          />}
+          </ClaimActions>
+        </div>
 
         <DescriptionSection
           workspaceId={workspaceId}
           issueId={id}
+          projectId={detail.projectId}
+          onCommentSelection={(quote, trigger) => {
+            if (!comment.trim()) setComment(quote.split("\n").map((line) => `> ${line}`).join("\n") + "\n\n");
+            openComment(trigger);
+          }}
           description={detail.description}
           onUpdate={update}
         />
 
-        <BlockerReport events={detail.events} busy={busy} onSubmit={submitBlocker} />
-
-        <Dependencies
-          dependencies={detail.dependencies}
-          blocked={detail.blocked}
-          busy={busy}
-          onAdd={addTaskDependency}
-          onRemove={removeTaskDependency}
-        />
-
-        <Subtasks tasks={detail.children} busy={busy} onAdd={addSubtask} />
-
-        <div className="shrink-0 space-y-2 border-t border-border pt-4">
+        <div className={showReview || comments.length ? "shrink-0 space-y-2 border-t border-border pt-4" : undefined}>
           {showReview && (
             <ReviewRow
               workspaceId={workspaceId}
@@ -307,7 +348,6 @@ function IssuePanel({
               onError={setError}
             />
           )}
-          <ChangelogSection events={changelog} />
           <CommentsSection
             workspaceId={workspaceId}
             issueId={detail.id}
@@ -318,13 +358,57 @@ function IssuePanel({
             comment={comment}
             busy={busy}
             onCommentChange={setComment}
-            onSubmit={(parentId) => void submitComment(parentId)}
+            composeOpen={commentOpen}
+            onOpenComposer={openComment}
+            onCloseComposer={closeComment}
+            onSubmit={submitComment}
             onDetail={(next) => setDetail({ ...next.issue, comments: next.comments, events: next.events, children: next.children, dependencies: next.dependencies, blocked: next.blocked })}
           />
         </div>
 
-        {error && <div className="text-small text-danger">{t(error)}</div>}
+        {(detail.children.length > 0 || detail.dependencies.length > 0 || canEditRelations) && (
+          <section aria-label={t("Task details")} data-testid="task-relations" className="mt-auto shrink-0 space-y-3 border-t border-border pt-2">
+            {relationError && <p role="alert" className="text-small text-danger">{t(relationError)}</p>}
+            {(detail.children.length > 0 || addingRelation === "subtask") && <Subtasks
+              tasks={detail.children}
+              busy={busy}
+              canEdit={canEditRelations}
+              adding={addingRelation === "subtask"}
+              onAddingChange={(open) => setAddingRelation(open ? "subtask" : null)}
+              onAdd={addSubtask}
+            />}
+            {(detail.dependencies.length > 0 || addingRelation === "dependency") && <Dependencies
+              dependencies={detail.dependencies}
+              blocked={detail.blocked}
+              busy={busy}
+              canEdit={canEditRelations}
+              adding={addingRelation === "dependency"}
+              onAddingChange={(open) => setAddingRelation(open ? "dependency" : null)}
+              onAdd={addTaskDependency}
+              onRemove={removeTaskDependency}
+            />}
+            {canEditRelations && !addingRelation && (!detail.children.length || !detail.dependencies.length) && (
+              <Menu ariaLabel={t("Add…")} trigger={<><Plus size={13} aria-hidden />{t("Add…")}</>} triggerClassName="inline-flex items-center gap-1 rounded px-1 py-1 text-small text-faint hover:bg-elevated hover:text-text">
+                {(close) => <>
+                  {detail.children.length === 0 && <MenuItem onSelect={() => { close(); setAddingRelation("subtask"); }}>{t("Add a subtask")}</MenuItem>}
+                  {detail.dependencies.length === 0 && <MenuItem onSelect={() => { close(); setAddingRelation("dependency"); }}>{t("Add a dependency")}</MenuItem>}
+                </>}
+              </Menu>
+            )}
+            {canEditRelations && <BlockerReport events={detail.events} busy={busy} onSubmit={submitBlocker} />}
+          </section>
+        )}
+        </div>
       </div>
+      {approved && (
+        <DelegationRow
+          workspaceId={workspaceId}
+          detail={detail}
+          currentUserId={currentUserId}
+          onClaimed={() => setDetail((task) => task ? { ...task, claimedBy: currentUserId } : task)}
+          onFinished={onAgentFinished}
+        />
+      )}
     </div>
   );
 }

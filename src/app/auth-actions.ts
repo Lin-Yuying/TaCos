@@ -14,16 +14,22 @@ import { createSiteMember, setMemberDisplayName } from "@/lib/admin";
 import { asLocale, LOCALE_COOKIE, type Locale } from "@/lib/i18n";
 import {
   createSession,
+  createVerifiedDeviceSession,
   deleteSession,
+  DEVICE_VERIFICATION_UNAVAILABLE,
   signIn,
   getSessionUser,
+  hasDeviceVerificationSchema,
   landingWorkspaceId,
-  linkDeviceAccount,
+  linkVerifiedDeviceAccount,
+  listDeviceAccounts,
   listUserWorkspaces,
   requireAdmin,
+  requireUser,
   requireWorkspace,
   SESSION_COOKIE,
 } from "@/lib/auth";
+import { accountLanding, rememberAccountLanding } from "@/lib/account-landing-route";
 import { normalizeUsername } from "@/lib/mentions";
 import {
   createWorkspace,
@@ -56,6 +62,7 @@ export async function registerAction(input: {
 }): Promise<ActionResult<{ next: string }>> {
   return run(async () => {
     const { id } = await createSiteMember(input);
+    await linkVerifiedDeviceAccount(id);
     const token = await createSession(id);
     const store = await cookies();
     store.set(SESSION_COOKIE, token, {
@@ -64,17 +71,32 @@ export async function registerAction(input: {
       path: "/",
       maxAge: 60 * 60 * 24 * 30,
     });
-    await linkDeviceAccount(id);
     return { next: "/" };
+  });
+}
+
+// Add another device account without revoking the signed-in account's device link.
+export async function beginAddAccountAction(currentRoute?: string): Promise<ActionResult<{ next: string }>> {
+  return run(async () => {
+    const actor = await requireUser();
+    if (!hasDeviceVerificationSchema()) throw new TacosError(DEVICE_VERIFICATION_UNAVAILABLE, 503);
+    await rememberAccountLanding(actor, currentRoute);
+    return { next: "/login?add_account=1" };
   });
 }
 
 export async function loginAction(input: {
   username: string;
   password: string;
+  addingAccount?: boolean;
 }): Promise<ActionResult<{ next: string }>> {
   return run(async () => {
+    if (input.addingAccount && !hasDeviceVerificationSchema()) {
+      throw new TacosError(DEVICE_VERIFICATION_UNAVAILABLE, 503);
+    }
     const user = await signIn(normalizeUsername(input.username), input.password);
+    // If persisting credential proof fails, don't replace the outgoing browser session.
+    await linkVerifiedDeviceAccount(user.id);
     const token = await createSession(user.id);
     const store = await cookies();
     store.set(SESSION_COOKIE, token, {
@@ -83,7 +105,13 @@ export async function loginAction(input: {
       path: "/",
       maxAge: 60 * 60 * 24 * 30,
     });
-    await linkDeviceAccount(user.id);
+    if (input.addingAccount) {
+      const account = await getSessionUser();
+      if (account?.id === user.id) {
+        const next = await accountLanding(account).catch(() => null);
+        if (next) return { next };
+      }
+    }
     const workspaces = await listUserWorkspaces(user.id);
     const landing = landingWorkspaceId(user.id, workspaces, user.lastWorkspaceId ?? null);
     return { next: landing ? `/${landing}` : "/" };
@@ -111,6 +139,41 @@ export async function saveLocaleAction(locale: string): Promise<ActionResult<{ l
   });
 }
 
+// Normal sign-out revokes the outgoing token and local link before resuming an
+// account which this device has already authenticated. Never use site-admin
+// impersonation for this transition. Stale/unauthenticated requests go to login.
+export async function signOutAction(currentRoute?: string): Promise<{ next: string }> {
+  const actor = await getSessionUser();
+  if (actor) await rememberAccountLanding(actor, currentRoute).catch(() => {});
+  const outgoing = await deleteSession();
+  let next = "/login";
+  if (actor && outgoing === actor.id) {
+    try {
+      const targets = await listDeviceAccounts({ verifiedOnly: true });
+      for (const target of targets) {
+        if (target.id === outgoing) continue;
+        const landing = await accountLanding(target);
+        const token = await createVerifiedDeviceSession(target.id);
+        if (!token) continue; // Link was revoked concurrently; try the next eligible account.
+        (await cookies()).set(SESSION_COOKIE, token, {
+          httpOnly: true,
+          sameSite: "lax",
+          path: "/",
+          maxAge: 60 * 60 * 24 * 30,
+        });
+        next = landing;
+        break;
+      }
+    } catch {
+      // Sign-out has already completed. Prefer sign-in over keeping the old session.
+    }
+  }
+  revalidatePath("/", "layout");
+  return { next };
+}
+
+// An invite's "sign in as a different user" deliberately asks for credentials
+// and keeps its invite URL rather than choosing a remembered account.
 export async function logoutAction() {
   await deleteSession();
   revalidatePath("/", "layout");
@@ -166,7 +229,7 @@ export async function saveDisplayNameAction(displayName: string): Promise<Action
 
 export async function createWorkspaceAction(input: {
   name: string;
-  key: string;
+  key?: string;
 }): Promise<ActionResult<{ id: string; name: string; key: string; joinCode: string }>> {
   return run(async () => {
     const user = await getSessionUser();
@@ -212,8 +275,8 @@ export async function rotateJoinCodeAction(workspaceId: string): Promise<ActionR
 
 export async function setMemberRoleAction(workspaceId: string, userId: string, role: "admin" | "member") {
   return run(async () => {
-    await requireAdmin(workspaceId);
-    await setMemberRole(workspaceId, userId, role);
+    const { user } = await requireAdmin(workspaceId);
+    await setMemberRole(workspaceId, userId, role, user.id);
     revalidatePath("/", "layout");
   });
 }
@@ -224,7 +287,7 @@ export async function removeMemberAction(workspaceId: string, userId: string) {
     if (ws.user.id === userId) {
       throw new TacosError("You cannot remove yourself from the workspace", 400);
     }
-    await removeMember(workspaceId, userId);
+    await removeMember(workspaceId, userId, ws.user.id);
     revalidatePath("/", "layout");
   });
 }

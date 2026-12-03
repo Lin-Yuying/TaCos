@@ -22,7 +22,7 @@ export function AddIssueButton({ status }: { status: Status }) {
       }}
       title={label}
       aria-label={label}
-      className="ml-auto flex size-6 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text"
+      className="flex size-6 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text"
     >
       <Plus size={14} />
     </button>

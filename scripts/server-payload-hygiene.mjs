@@ -16,7 +16,10 @@ function databaseFile(name) {
 }
 
 export function sanitizeServerPayload(outDir) {
-  rmSync(path.join(outDir, "data"), { recursive: true, force: true });
+  // Next tracing can pull generated build and release folders into the payload recursively.
+  for (const dir of ["data", "dist", "release", "release-standalone", "scripts", "vendor"]) {
+    rmSync(path.join(outDir, dir), { recursive: true, force: true });
+  }
   for (const file of findFiles(outDir, environmentFile)) unlinkSync(file);
   const leaked = findFiles(outDir, (name) => environmentFile(name) || databaseFile(name));
   if (leaked.length > 0) {

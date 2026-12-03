@@ -2,6 +2,7 @@ import type { JSONContent } from "@tiptap/core";
 import { MarkdownManager } from "@tiptap/markdown";
 import { documentExtensions } from "./extensions";
 import { mentionText } from "@/lib/mentions";
+import { splitBlocks } from "@/lib/markdown";
 
 type TextEncoder = {
   encodeTextForMarkdown: (text: string, node: { marks?: unknown[] }, parent?: { type?: string }) => string;
@@ -33,6 +34,31 @@ export function documentMarkdown(): MarkdownManager {
       content.map((node) => (node.type === "mention" ? { type: "text", text: mentionText(String(node.attrs?.id)) } : node)),
       attrs
     );
+  // Tiptap's stock document serializer emits pairs of newlines or literal
+  // &nbsp; for blank paragraphs. Use the reader's single-newline spacing
+  // for top-level empty paragraphs, leaving all nested rendering untouched.
+  const serialize = manager.serialize.bind(manager);
+  const empty = (node: JSONContent) => node.type === "paragraph" && !node.content?.length;
+  manager.serialize = (root) => {
+    const nodes = root?.content;
+    if (root?.type !== "doc" || !nodes?.some(empty)) return serialize(root);
+    let result = "";
+    let gap = 0;
+    let run: JSONContent[] = [];
+    function append() {
+      if (!run.length) return;
+      if (result) result += "\n".repeat(2 + gap);
+      result += serialize({ ...root, content: run }).replace(/\n+$/, "");
+      run = [];
+      gap = 0;
+    }
+    for (const node of nodes) {
+      if (empty(node)) { append(); gap++; }
+      else run.push(node);
+    }
+    append();
+    return result && gap ? result + "\n".repeat(gap + 1) : result;
+  };
   return manager;
 }
 
@@ -48,5 +74,9 @@ function joinWrappedListLines(node: JSONContent, inList = false): JSONContent {
 }
 
 export function markdownToDocument(manager: MarkdownManager, source: string): JSONContent {
-  return joinWrappedListLines(manager.parse(source));
+  const lines = source.replace(/\r\n/g, "\n").split("\n");
+  // The reader already distinguishes blank blocks from whitespace inside fences.
+  // Feed only those blocks to Tiptap as its built-in empty-paragraph marker.
+  splitBlocks(source, (index) => { lines[index] = "&nbsp;\n"; });
+  return joinWrappedListLines(manager.parse(lines.join("\n")));
 }

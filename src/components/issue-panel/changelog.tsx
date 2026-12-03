@@ -1,55 +1,77 @@
 "use client";
 
-import { useState } from "react";
-import { ChevronDown, History } from "lucide-react";
+import { useRef, useState } from "react";
+import { History, X } from "lucide-react";
 import { timeAgo } from "@/lib/format";
 import type { ActivityEvent } from "@/lib/issues";
+import { MODAL_BODY, MODAL_HEAD, MODAL_TITLE, Modal } from "@/components/ui/modal";
 import { actorName, eventText } from "./format";
 import { useLocale, useT } from "@/components/i18n-context";
+import { useUI } from "@/components/ui-context";
+import { useHistoryUnread } from "@/lib/ui/use-history-unread";
+import { HistoryUpdatesBadge } from "@/components/ui/history-updates-badge";
 
-export function ChangelogSection({ events }: { events: ActivityEvent[] }) {
+export function ChangelogButton({ events, issueId, viewerId }: { events: ActivityEvent[]; issueId: string; viewerId: string }) {
+  const { scope } = useUI();
   const t = useT();
   const locale = useLocale();
   const [open, setOpen] = useState(false);
-
-  if (events.length === 0) return null;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+  };
+  const entries = events.flatMap((event) => {
+    const text = eventText(event, t, locale);
+    return text ? [{ event, text }] : [];
+  });
+  const updates = entries.map(({ event }) => ({ actorId: event.actor?.id, at: event.createdAt }));
+  const { count, markRead } = useHistoryUnread(scope, "task", issueId, viewerId, updates);
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-elevated/30">
+    <>
       <button
+        ref={trigger}
         type="button"
-        onClick={() => setOpen((current) => !current)}
+        aria-label={t("Changelog")}
+        aria-description={count && !open ? t("{count} unread updates", { count }) : undefined}
+        title={t("Changelog")}
+        aria-haspopup="dialog"
         aria-expanded={open}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-small text-muted transition-colors hover:text-text"
+        data-testid="task-changelog-trigger"
+        onClick={() => { markRead(updates); setOpen(true); }}
+        className="relative inline-flex shrink-0 items-center justify-center rounded-md p-1.5 text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
       >
-        <History size={13} className="text-faint" />
-        <span>{t("Changelog")}</span>
-        <span className="text-faint">
-          · {t(events.length === 1 ? "{count} update" : "{count} updates", { count: events.length })}
-        </span>
-        <ChevronDown
-          size={13}
-          className={`ml-auto text-faint transition-transform ${open ? "rotate-180" : ""}`}
-        />
+        <History size={15} aria-hidden />
+        <HistoryUpdatesBadge count={open ? 0 : count} />
       </button>
-      {open && (
-        <div className="space-y-1.5 border-t border-border px-3 py-2">
-          {events.map((event) => {
-            const text = eventText(event, t, locale);
-            if (!text) return null;
-            return (
-              <div key={event.id} className="flex items-baseline gap-2">
-                <span className="text-small text-faint">
-                  <span className="text-muted">{actorName(event, t)}</span> {text}
-                </span>
-                <span suppressHydrationWarning className="text-caption text-faint">
-                  {timeAgo(event.createdAt, locale)}
-                </span>
-              </div>
-            );
-          })}
+      <Modal open={open} onClose={close} title={t("Changelog")} bare className="max-w-[480px]">
+        <div className={MODAL_HEAD}>
+          <h2 className={MODAL_TITLE}>{t("Changelog")}</h2>
+          <button type="button" aria-label={t("Close")} onClick={close} className="rounded-md p-1.5 text-muted hover:bg-elevated">
+            <X size={15} aria-hidden />
+          </button>
         </div>
-      )}
-    </div>
+        <div className={MODAL_BODY}>
+          {entries.length ? (
+            <>
+              <p className="text-small text-faint">{t(entries.length === 1 ? "{count} update" : "{count} updates", { count: entries.length })}</p>
+              <ol className="divide-y divide-border" data-testid="task-changelog-entries">
+                {entries.map(({ event, text }) => (
+                  <li key={event.id} className="flex items-baseline gap-2 py-1.5">
+                    <span className="min-w-0 flex-1 break-words text-small text-muted">
+                      <span className="font-medium text-text">{actorName(event, t)}</span> {text}
+                    </span>
+                    <span suppressHydrationWarning className="shrink-0 text-caption text-faint">
+                      {timeAgo(event.createdAt, locale)}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </>
+          ) : <p className="text-small text-muted">{t("No changes yet.")}</p>}
+        </div>
+      </Modal>
+    </>
   );
 }

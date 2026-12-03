@@ -1,10 +1,10 @@
+import { publicEntityOrigin } from "@/lib/public-entity-origin";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import {
   getSessionUser,
   landingWorkspaceId,
-  linkSessionDevice,
   listUserWorkspaces,
   setLastWorkspace,
 } from "@/lib/auth";
@@ -16,6 +16,7 @@ import {
   listMembers,
   listProjects,
 } from "@/lib/issues";
+import { listPersonalTaskFavorites } from "@/lib/personal-entities";
 import { listFavoritePages, listPageTree } from "@/lib/pages";
 import { UIProvider } from "@/components/ui-context";
 import { RunnerBridge } from "@/components/runner-bridge";
@@ -46,9 +47,6 @@ export default async function WorkspaceLayout({
   const { workspaceId } = await params;
   const user = await getSessionUser();
   if (!user) redirect("/login");
-  // Sessions that pre-date device tracking get linked here, once middleware has
-  // given this browser a device id.
-  await linkSessionDevice(user.id);
   const workspaces = await listUserWorkspaces(user.id);
   if (workspaces.length === 0) redirect("/onboarding");
   if (!workspaces.some((ws) => ws.id === workspaceId)) {
@@ -67,6 +65,7 @@ export default async function WorkspaceLayout({
     members,
     favorites,
     favoritePages,
+    taskFavorites,
     pages,
     aiEnabled,
     joinCode,
@@ -80,6 +79,7 @@ export default async function WorkspaceLayout({
     listMembers(workspaceId),
     listFavoriteProjects(workspaceId, user.id),
     listFavoritePages(workspaceId, user.id),
+    listPersonalTaskFavorites(workspaceId, user.id),
     listPageTree(workspaceId, user.id),
     aiReady(workspaceId, user.id),
     getJoinCode(workspaceId),
@@ -92,7 +92,7 @@ export default async function WorkspaceLayout({
 
   return (
     <I18nProvider locale={locale}>
-      <UIProvider key={`${user.id}.${active.id}`} userId={user.id} workspaceId={active.id} aiReady={aiEnabled}>
+      <UIProvider key={`${user.id}.${active.id}`} userId={user.id} workspaceId={active.id} entityShareOrigin={publicEntityOrigin()} aiReady={aiEnabled} initialTaskFavorites={taskFavorites}>
         <WorkspaceShell
           workspace={{
             id: active.id,

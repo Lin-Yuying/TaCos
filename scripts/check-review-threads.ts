@@ -125,7 +125,9 @@ async function main() {
     .select()
     .from(notifications)
     .where(and(eq(notifications.issueId, issueId), eq(notifications.userId, alex.id)));
-  assert(alexNotices.length === 2, "a self-review adds no notice");
+  assert(alexNotices.length === allNotices.length, "a self-review adds no notice");
+  assert(alexNotices.some(row => row.type === "review_request" && row.state === "done"),
+    "approving in the review thread resolves the pending Inbox request");
 
   // 4. Review comments are ordinary task comments: they thread, edit and delete.
   const reply = (await lib.addComment(ws, issueId, "Replying to the review", {

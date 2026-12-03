@@ -173,6 +173,14 @@ async function main() {
 
   const mine = await search("w", "member", "alpha", { ...base, group: "task", filters: { assignee: "me" } });
   assert.deepEqual(ids(mine.hits), ["t1"], "assignee=me resolves to the viewer");
+  const filterOnly = await search("w", "member", "", { ...base, filters: { assignee: "me" } });
+  assert.deepEqual(ids(filterOnly.hits), ["t1"], "@me returns assigned tasks without text");
+  assert.equal(filterOnly.total, 1, "filter-only counts match results");
+  const combinedOnly = await search("w", "member", "", { ...base, filters: { assignee: "me", status: "done" } });
+  assert.equal(combinedOnly.total, 0, "@me intersects with the status without text");
+  const blank = await search("w", "member", "", base);
+  assert.equal(blank.total, 0, "blank unfiltered search remains idle");
+
   assert(mine.counts.task === 1 && mine.counts.doc === 0, "task-only filters zero the other kinds");
 
   const unassigned = await search("w", "member", "alpha", { ...base, group: "task", filters: { assignee: "none" } });

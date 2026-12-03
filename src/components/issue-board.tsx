@@ -289,12 +289,16 @@ export function IssueBoard({
   return (
     // min-h-0 keeps the board inside the card: without it the columns' content height
     // wins over the flex budget and the last cards get clipped by the card's overflow.
-    <div className={`@container flex min-h-0 flex-1 gap-2.5 overflow-x-auto overflow-y-hidden ${PAGE_BOARD}`} data-task-board>
+    <div
+      className={`grid min-h-0 min-w-0 flex-1 gap-2.5 overflow-x-auto overflow-y-hidden ${PAGE_BOARD}`}
+      style={{ gridTemplateColumns: `repeat(${Math.max(1, columns.length)}, minmax(176px, 1fr))` }}
+      data-task-board
+    >
       {columns.map((column) => {
         const status = grouping === "status" && column.value ? (column.value as Status) : null;
         const canDragColumn = grouping === "status" || grouping === "assignee" || grouping === "priority";
         return (
-          <section key={column.key} data-board-group={column.key} className="group/column flex min-h-0 min-w-[240px] max-w-[340px] flex-[1_0_240px] flex-col">
+          <section key={column.key} data-board-group={column.key} className="group/column flex min-h-0 min-w-0 flex-col">
             <header className="flex h-7 shrink-0 items-center gap-[7px] mb-2">
               {status ? <StatusIcon status={status} size={14} /> : null}
               <span className="truncate text-small font-medium text-text">
@@ -302,7 +306,7 @@ export function IssueBoard({
               </span>
               <span className="text-small text-faint">{column.tasks.length}</span>
               <span className="flex-1" />
-              {status ? <span className={status === "done" || status === "canceled" ? "opacity-0 transition-opacity focus-within:opacity-100 group-hover/column:opacity-100" : ""}><AddIssueButton status={status} /></span> : null}
+              {status && <span className="opacity-0 transition-opacity focus-within:opacity-100 group-hover/column:opacity-100 [@media(hover:none)]:opacity-100"><AddIssueButton status={status} /></span>}
             </header>
             {column.tasks.length>0&&<VirtualStack items={column.tasks} keyFor={issue=>issue.id} estimate={126} keepIndex={drag?.status===column.value&&columnByTask.get(drag.id)?.key===column.key?ranks.get(drag.id):undefined}
               onDragOverIndex={(event,index)=>handleDragOver(event,column,index)} onDropIndex={(event,index)=>void handleDrop(event,column,index)}

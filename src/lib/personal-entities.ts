@@ -1,9 +1,40 @@
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { personalEntityState, favorites, pageFavorites, workspaces } from "@/db/schema";
 import { findVisibleIssueRow, isFavoriteProject, getOverviewAccess, getProject, listFavoriteProjects, TacosError } from "@/lib/issues";
 import { listPageMetadata, isPageFavorite } from "@/lib/pages";
-import { entityHref, type EntityKind, type EntityCapabilities, type PersonalPin } from "@/lib/ui/entity-actions";
+import { entityHref, type EntityKind, type EntityCapabilities, type PersonalPin, type TaskFavorite } from "@/lib/ui/entity-actions";
+
+// A distinct personal-state record, so starring a task never pins it or changes its order.
+const TASK_FAVORITE_RECORD = "favorite:task";
+function taskFavoritesScope(ws: string, user: string) {
+  return and(eq(personalEntityState.workspaceId, ws), eq(personalEntityState.userId, user),
+    eq(personalEntityState.entityType, TASK_FAVORITE_RECORD));
+}
+
+export async function listPersonalTaskFavorites(ws: string, user: string): Promise<TaskFavorite[]> {
+  const rows = getDb().select({ id: personalEntityState.entityId }).from(personalEntityState)
+    .where(taskFavoritesScope(ws, user)).orderBy(desc(personalEntityState.position)).all();
+  const tasks = await Promise.all(rows.map(async ({ id }) => {
+    const task = await findVisibleIssueRow(ws, id, user);
+    return task?.id === id ? { id, title: task.title, href: entityHref(ws, { kind: "task", id }) } : null;
+  }));
+  return tasks.filter((task): task is TaskFavorite => task !== null);
+}
+
+export async function setPersonalTaskFavorite(ws: string, user: string, id: string, favorite: boolean): Promise<TaskFavorite | null> {
+  const db = getDb();
+  const task = await findVisibleIssueRow(ws, id, user);
+  if (!task || task.id !== id) throw new TacosError("Task not found", 404);
+  if (favorite) {
+    db.insert(personalEntityState).values({
+      workspaceId: ws, userId: user, entityType: TASK_FAVORITE_RECORD, entityId: id, position: Date.now(),
+    }).onConflictDoNothing().run();
+  } else {
+    db.delete(personalEntityState).where(and(taskFavoritesScope(ws, user), eq(personalEntityState.entityId, id))).run();
+  }
+  return favorite ? { id, title: task.title, href: entityHref(ws, { kind: "task", id }) } : null;
+}
 
 export async function inspectEntity(ws: string, user: string, kind: EntityKind, id: string): Promise<{ title: string; capabilities: EntityCapabilities }> {
   if (kind === "document") {

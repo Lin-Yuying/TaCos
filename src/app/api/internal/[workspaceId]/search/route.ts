@@ -27,9 +27,6 @@ export async function GET(req: Request, ctx: { params: Promise<{ workspaceId: st
   }
   const params = new URL(req.url).searchParams;
   const q = params.get("q")?.trim() ?? "";
-  if (!q) {
-    return Response.json({ hits: [], total: 0, counts: {}, tookMs: 0, group: "all", query: "" });
-  }
   const filters: SearchFilters = {
     projectId: params.get("project")?.trim() || undefined,
     assignee: params.get("assignee")?.trim() || undefined,

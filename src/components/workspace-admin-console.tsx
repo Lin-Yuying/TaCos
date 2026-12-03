@@ -44,13 +44,14 @@ export function WorkspaceAdminConsole({
   joinCode,
   homeUrl,
 }: {
-  workspace: { id: string; name: string; icon: string | null };
+  workspace: { id: string; name: string; icon: string | null; createdBy: string | null };
   currentUser: { id: string; displayName: string };
   members: Member[];
   joinCode: string | null;
   homeUrl: string;
 }) {
   const t = useT();
+  const isOwner = workspace.createdBy === currentUser.id;
   const {confirm,dialog}=useConfirmation();
   const router = useRouter();
   const origin = useSyncExternalStore(NO_SUBSCRIBE, () => window.location.origin, () => "");
@@ -144,28 +145,32 @@ export function WorkspaceAdminConsole({
                       <div className="text-caption text-faint">@{member.username}</div>
                     </div>
                     <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                      {isOwner && !isSelf ? (
                       <select
                         value={member.role}
-                        disabled={busy || isSelf}
+                        disabled={busy}
                         onChange={(event) =>
                           void changeRole(member, event.target.value as "admin" | "member")
                         }
-                        title={t(isSelf ? "You cannot change your own role" : "Workspace role")}
+                        title={t("Workspace role")}
                         className="h-[26px] rounded-[7px] px-2 border border-border bg-elevated text-small text-muted disabled:opacity-50"
                       >
-                        <option value="admin">{t("Admin")}</option>
+                        <option value="admin">{t("Co-admin")}</option>
                         <option value="member">{t("Member")}</option>
                       </select>
+                      ) : <span className="text-caption text-muted">{member.id === workspace.createdBy ? t("Owner") : member.role === "admin" ? t("Co-admin") : t("Member")}</span>}
+                      {!isSelf && member.id !== workspace.createdBy && (isOwner || member.role !== "admin") && (
                       <button
                         type="button"
                         onClick={() => void remove(member)}
-                        disabled={busy || isSelf}
+                        disabled={busy}
                         aria-label={t("Remove {name}", { name: member.displayName })}
-                        title={t(isSelf ? "You cannot remove yourself" : "Remove from workspace")}
+                        title={t("Remove from workspace")}
                         className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors hover:text-danger disabled:opacity-40 disabled:hover:text-muted bg-bg text-text hover:bg-active"
                       >
                         {t("Remove")}
                       </button>
+                      )}
                     </div>
                   </div>
                 );

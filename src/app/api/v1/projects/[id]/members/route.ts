@@ -46,7 +46,7 @@ export async function POST(req: Request, ctx: Ctx) {
     const project = await assertKeyProject(key, id);
     await assertSeesProject(key.workspaceId, project.id, key.createdBy);
     const userId = await resolveAssigneeId(key.workspaceId, value);
-    await addProjectMember(key.workspaceId, project.id, userId);
+    await addProjectMember(key.workspaceId, project.id, userId, key.createdBy);
     const member = (await listProjectMembers(key.workspaceId, project.id)).find(
       (entry) => entry.id === userId
     );

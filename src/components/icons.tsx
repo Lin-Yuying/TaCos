@@ -1,6 +1,8 @@
 import { useT } from "@/components/i18n-context";
 import { PRIORITY_META, STATUS_META, type Priority, type Status } from "@/lib/constants";
 
+import { priorityGlyphParts } from "@/lib/ui/task-chip";
+
 export { PRIORITY_META, STATUS_META };
 
 export function OtterMark({ className }: { className?: string }) {
@@ -98,42 +100,9 @@ export function ProjectIcon({
 }
 
 export function PriorityIcon({ priority, size = 14 }: { priority: Priority; size?: number }) {
-  const barWidth = 2.6;
-  const bars = [
-    { x: 1.2, y: 8.4, h: 5.2 },
-    { x: 5.7, y: 6, h: 7.6 },
-    { x: 10.2, y: 3.6, h: 10 },
-  ];
-  if (priority === 4) {
-    return (
-      <svg width={size} height={size} viewBox="0 0 14 14" aria-hidden>
-        <rect width="14" height="14" rx="3.5" fill="#f2994a" />
-        <rect x="6.2" y="2.6" width="1.6" height="6" rx="0.8" fill="#fff" />
-        <circle cx="7" cy="11.1" r="0.95" fill="#fff" />
-      </svg>
-    );
-  }
-  const { color } = PRIORITY_META[priority];
-  const filled = priority;
   return (
     <svg width={size} height={size} viewBox="0 0 14 14" aria-hidden>
-      {bars.map((bar, i) =>
-        i < filled ? (
-          <rect key={i} x={bar.x} y={bar.y} width={barWidth} height={bar.h} rx="1.3" fill={color} />
-        ) : (
-          <rect
-            key={i}
-            x={bar.x + 0.3}
-            y={bar.y + 0.3}
-            width={barWidth - 0.6}
-            height={bar.h - 0.6}
-            rx="1"
-            fill="none"
-            stroke="#c9c9c9"
-            strokeWidth="1"
-          />
-        )
-      )}
+      {priorityGlyphParts(priority).map(({ tag: Part, attrs }, index) => <Part key={index} {...attrs} />)}
     </svg>
   );
 }
@@ -142,20 +111,26 @@ export function LabelPill({
   name,
   color,
   small,
+  maxWidth,
+  title,
 }: {
   name: string;
   color: string;
   small?: boolean;
+  maxWidth?: number;
+  title?: string;
 }) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center rounded-full ${small ? "px-1.5 text-caption" : "px-2 text-caption"} font-medium leading-4`}
+      title={title ?? (maxWidth ? name : undefined)}
+      className={`inline-flex ${maxWidth ? "min-w-0 shrink" : "shrink-0"} items-center rounded-full ${small ? "px-1.5 text-caption" : "px-2 text-caption"} font-medium leading-4`}
       style={{
         backgroundColor: `${color}1f`,
         color: `color-mix(in srgb, ${color} 62%, #1a1a1a)`,
+        maxWidth: maxWidth ? `${maxWidth}px` : undefined,
       }}
     >
-      {name}
+      {maxWidth ? <span className="min-w-0 truncate">{name}</span> : name}
     </span>
   );
 }

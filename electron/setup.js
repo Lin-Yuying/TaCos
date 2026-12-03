@@ -91,8 +91,6 @@ async function init() {
   } catch {
     /* an older shell without history support still connects fine */
   }
-  input.focus();
-  input.select();
 }
 
 input.addEventListener("click", openMenu);
@@ -240,5 +238,47 @@ sshKeyButton.addEventListener("click", async () => {
   sshKeyText.select();
 });
 
+const localChoice = document.getElementById("local-choice");
+const joinChoice = document.getElementById("join-choice");
+const sshChoice = document.getElementById("ssh-choice");
+const localError = document.getElementById("local-error");
+
+function chooseMode(mode) {
+  localError.textContent = "";
+  form.hidden = mode !== "join";
+  sshForm.hidden = mode !== "ssh";
+  joinChoice.setAttribute("aria-pressed", String(mode === "join"));
+  sshChoice.setAttribute("aria-pressed", String(mode === "ssh"));
+  if (mode === "join") { input.focus(); input.select(); }
+  if (mode === "ssh") sshTarget.focus();
+}
+
+joinChoice.addEventListener("click", () => chooseMode("join"));
+sshChoice.addEventListener("click", () => chooseMode("ssh"));
+localChoice.addEventListener("click", async () => {
+  chooseMode(null);
+  localChoice.disabled = joinChoice.disabled = sshChoice.disabled = true;
+  localChoice.textContent = "Starting…";
+  try {
+    const result = await window.tacosDesktop.useLocalServer();
+    if (result.ok) return;
+    localError.textContent = result.error;
+  } catch {
+    localError.textContent = "Could not start local TaCos. Try again.";
+  }
+  localChoice.disabled = joinChoice.disabled = sshChoice.disabled = false;
+  localChoice.textContent = "Use locally";
+});
+
+async function initChoices() {
+  try {
+    localChoice.hidden = !await window.tacosDesktop.hasLocalServer();
+  } catch {
+    localChoice.hidden = true;
+  }
+  if (localChoice.hidden && sshForm.hidden && form.hidden) chooseMode("join");
+}
+
 void initSsh();
 void init();
+void initChoices();

@@ -4,7 +4,11 @@ import { revalidatePath } from "next/cache";
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import {
   addNotificationMute,
-  clearNotifications,
+  archiveNotificationMatches,
+  previewNotificationArchive,
+  undoNotificationArchive,
+  type NotificationArchiveFilter,
+  type NotificationArchivePreview,
   deleteNotification,
   listNotificationPage,
   markNotificationRead,
@@ -64,10 +68,34 @@ export async function deleteNotificationAction(workspaceId: string, notification
   }
 }
 
-export async function clearNotificationsAction(workspaceId: string) {
+export async function previewInboxArchiveAction(workspaceId: string, filter: NotificationArchiveFilter) {
   try {
     const ws = await requireWorkspace(workspaceId);
-    await clearNotifications(workspaceId, ws.user.id);
+    const data = await previewNotificationArchive(workspaceId, ws.user.id, filter);
+    return { ok: true as const, data };
+  } catch (err) {
+    return { ok: false as const, error: err instanceof Error ? err.message : "Failed" };
+  }
+}
+
+export async function archiveInboxMatchesAction(
+  workspaceId: string, filter: NotificationArchiveFilter, expected: NotificationArchivePreview
+) {
+  try {
+    const ws = await requireWorkspace(workspaceId);
+    const data = archiveNotificationMatches(workspaceId, ws.user.id, filter, expected);
+    revalidatePath(`/${workspaceId}/notifications`);
+    return { ok: true as const, data };
+  } catch (err) {
+    return { ok: false as const, error: err instanceof Error ? err.message : "Failed" };
+  }
+}
+
+export async function undoInboxArchiveAction(workspaceId: string, receipt: string) {
+  try {
+    const ws = await requireWorkspace(workspaceId);
+    const count = undoNotificationArchive(workspaceId, ws.user.id, receipt);
+    if (!count) return { ok: false as const, error: "Nothing to undo. These notifications may have changed." };
     revalidatePath(`/${workspaceId}/notifications`);
     return { ok: true as const };
   } catch (err) {

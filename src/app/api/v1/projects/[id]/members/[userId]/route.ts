@@ -23,7 +23,7 @@ export async function DELETE(req: Request, ctx: Ctx) {
     if (!member) {
       throw new TacosError(`"${userId}" is not a member of project "${project.key}"`, 404);
     }
-    await removeProjectMember(key.workspaceId, project.id, member.id);
+    await removeProjectMember(key.workspaceId, project.id, member.id, key.createdBy);
     return Response.json({ removed: member });
   } catch (err) {
     return errorResponse(err);

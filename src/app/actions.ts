@@ -31,6 +31,7 @@ import {
   markDocEditsSeen,
   purgeIssue,
   purgeProject,
+  editOverviewComment,
   removeOverviewComment,
   removeOverviewGrant,
   releaseIssue,
@@ -46,6 +47,7 @@ import {
   rotateApiKey,
   setMembersSeeAllTasks,
   setOverviewGrant,
+  setProjectCollaborator,
   setWorkspaceIcon,
   TacosError,
   toggleFavoriteProject,
@@ -70,6 +72,7 @@ import {
 import {
   addProjectDoc,
   addProjectLink,
+  importProjectMarkdown,
   removeProjectResource,
   type ProjectResource,
 } from "@/lib/resources";
@@ -468,6 +471,17 @@ export async function updateProjectAction(
 
 // --- project Overview sharing ---
 
+export async function setProjectCollaboratorAction(
+  workspaceId: string, projectId: string, userId: string, role: OverviewRole | null
+) {
+  return run<void>(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    await setProjectCollaborator(workspaceId, projectId, user.id, userId, role);
+    refresh(workspaceId, "projects", projectId);
+    refresh(workspaceId, "layout");
+  });
+}
+
 export async function setOverviewGrantAction(
   workspaceId: string,
   projectId: string,
@@ -499,13 +513,24 @@ export async function addOverviewCommentAction(
   workspaceId: string,
   projectId: string,
   body: string,
-  anchor?: { quote: string; occurrence: number }
+  anchor?: { quote: string; occurrence: number },
+  reply = false
 ) {
   return run<OverviewComment[]>(async () => {
     const { user } = await requireWorkspace(workspaceId);
     await assertSeesProject(workspaceId, projectId, user.id);
-    const comments = await addOverviewComment(workspaceId, projectId, user.id, body, anchor);
+    const comments = await addOverviewComment(workspaceId, projectId, user.id, body, anchor, reply);
     refresh(workspaceId,"projects",projectId);
+    return comments;
+  });
+}
+
+export async function editOverviewCommentAction(workspaceId: string, projectId: string, commentId: string, body: string) {
+  return run<OverviewComment[]>(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    await assertSeesProject(workspaceId, projectId, user.id);
+    const comments = await editOverviewComment(workspaceId, projectId, user.id, commentId, body);
+    refresh(workspaceId, "projects", projectId);
     return comments;
   });
 }
@@ -561,7 +586,7 @@ export async function addProjectMemberAction(workspaceId: string, projectId: str
   return run<void>(async () => {
     const { user } = await requireWorkspace(workspaceId);
     await assertSeesProject(workspaceId, projectId, user.id);
-    await addProjectMember(workspaceId, projectId, userId);
+    await addProjectMember(workspaceId, projectId, userId, user.id);
     refresh(workspaceId,"layout");
   });
 }
@@ -574,7 +599,7 @@ export async function removeProjectMemberAction(
   return run<void>(async () => {
     const { user } = await requireWorkspace(workspaceId);
     await assertSeesProject(workspaceId, projectId, user.id);
-    await removeProjectMember(workspaceId, projectId, userId);
+    await removeProjectMember(workspaceId, projectId, userId, user.id);
     refresh(workspaceId,"layout");
   });
 }
@@ -707,6 +732,16 @@ export async function addProjectLinkAction(
     const resource = await addProjectLink(workspaceId, projectId, user.id, input);
     refresh(workspaceId,"projects",projectId);
     return resource;
+  });
+}
+
+export async function importProjectMarkdownAction(workspaceId: string, projectId: string, input: {title:string;doc:string}) {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const result = await importProjectMarkdown(workspaceId, projectId, user.id, input);
+    refresh(workspaceId, "projects", projectId);
+    refresh(workspaceId, "layout");
+    return result;
   });
 }
 

@@ -6,6 +6,7 @@ import { Markdown } from "@/components/markdown";
 import { MentionBox } from "@/components/mention-box";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { Menu } from "@/components/menu";
+import { MODAL_BODY, MODAL_HEAD, MODAL_TITLE, Modal } from "@/components/ui/modal";
 import { timeAgo } from "@/lib/format";
 import { COMMENT_REACTIONS, COMMENT_REACTION_META } from "@/lib/constants";
 import {
@@ -34,6 +35,9 @@ export function CommentsSection({
   comment,
   busy,
   onCommentChange,
+  composeOpen,
+  onOpenComposer,
+  onCloseComposer,
   onSubmit,
   onDetail,
 }: {
@@ -46,12 +50,16 @@ export function CommentsSection({
   comment: string;
   busy: boolean;
   onCommentChange: (value: string) => void;
-  onSubmit: (parentId?: string) => void;
+  composeOpen: boolean;
+  onOpenComposer: (trigger: HTMLElement) => void;
+  onCloseComposer: () => void;
+  onSubmit: (parentId?: string) => Promise<{ ok: boolean; error?: string }>;
   onDetail: (detail: IssueDetail) => void;
 }) {
   const t = useT();
   const locale = useLocale();
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
+  const [composeError, setComposeError] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
@@ -194,7 +202,11 @@ export function CommentsSection({
             {!item.deletedAt && !isReply && (
               <button
                 type="button"
-                onClick={() => setReplyTo(item)}
+                onClick={(event) => {
+                  setReplyTo(item);
+                  setComposeError(null);
+                  onOpenComposer(event.currentTarget);
+                }}
                 data-testid={`comment-reply-${item.id}`}
                 title={t("Reply")}
                 aria-label={t("Reply")}
@@ -349,9 +361,6 @@ export function CommentsSection({
             {(replies.get(item.id) ?? []).map((reply) => commentRow(reply, true))}
           </div>
         ))}
-        {visible.length === 0 && (
-          <p className="px-1 py-1 text-small text-faint">{t("No comments yet. Start the thread.")}</p>
-        )}
         {resolved.length > 0 && (
           <button
             type="button"
@@ -389,33 +398,49 @@ export function CommentsSection({
         )}
       </div>
 
-      {replyTo && (
-        <div className="flex items-center gap-2 rounded-md border border-border bg-elevated/40 px-2 py-1 text-small text-muted">
-          <span className="min-w-0 truncate">
-            {t("Replying to {name}", { name: authorName(replyTo) })}
-          </span>
-          <button
-            type="button"
-            onClick={() => setReplyTo(null)}
-            className="ml-auto shrink-0 text-faint hover:text-text"
-          >
-            {t("Cancel")}
-          </button>
-        </div>
-      )}
-      <div data-testid="comment-composer">
-        <MentionBox
-          value={comment}
-          members={members}
-          busy={busy}
-          onChange={onCommentChange}
-          onSubmit={() => {
-            onSubmit(replyTo?.id);
+      <Modal
+        open={composeOpen}
+        onClose={() => {
+          if (busy) return;
+          setReplyTo(null);
+          setComposeError(null);
+          onCloseComposer();
+        }}
+        title={replyTo ? t("Reply") : t("Write a comment")}
+        bare
+        className="max-w-[520px]"
+      >
+        <div className={MODAL_HEAD}>
+          <h2 className={MODAL_TITLE}>{replyTo ? t("Replying to {name}", { name: authorName(replyTo) }) : t("Write a comment")}</h2>
+          <button type="button" disabled={busy} className="rounded px-1.5 py-1 text-small text-muted hover:bg-elevated" onClick={() => {
             setReplyTo(null);
-          }}
-          focusOn={replyTo?.id}
-        />
-      </div>
+            setComposeError(null);
+            onCloseComposer();
+          }}>{t("Cancel")}</button>
+        </div>
+        <div className={MODAL_BODY} data-testid="comment-composer">
+          {composeError && <p role="alert" className="text-small text-danger">{t(composeError)}</p>}
+          <MentionBox
+            value={comment}
+            members={members}
+            busy={busy}
+            onChange={onCommentChange}
+            onSubmit={() => {
+              if (busy || !comment.trim()) return;
+              setComposeError(null);
+              void onSubmit(replyTo?.id).then((result) => {
+                if (!result.ok) {
+                  setComposeError(result.error ?? "Could not save. Retry.");
+                  return;
+                }
+                setReplyTo(null);
+                onCloseComposer();
+              });
+            }}
+            focusOn={composeOpen}
+          />
+        </div>
+      </Modal>
     </>
   );
 }

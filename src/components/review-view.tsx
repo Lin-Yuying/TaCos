@@ -37,7 +37,7 @@ export function ReviewView({ workspaceId, issues }: { workspaceId: string; issue
         {issues.length > 0 && (
           <div data-testid="review-list">
             {issues.map((issue) => (
-              <div key={issue.id} className={`${LINE} flex-wrap`} data-testid="review-row">
+              <div key={issue.id} id={`review-${issue.id}`} className={`${LINE} flex-wrap target:bg-active`} data-testid="review-row">
                 <span className="flex shrink-0 items-center">
                   <StatusIcon status={issue.status} size={14} />
                 </span>

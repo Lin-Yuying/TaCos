@@ -11,15 +11,21 @@ export type NotificationPrefGroup =
   | "views"
   | "automations";
 
+export const REVIEW_NOTIFICATION_TYPES = ["review_request", "review_decision"];
+
+export function isReviewNotification(type: string): boolean {
+  return REVIEW_NOTIFICATION_TYPES.includes(type);
+}
+
 export const NOTIFICATION_EVENT_GROUPS: {
   id: NotificationPrefGroup;
   label: string;
   types: string[];
 }[] = [
   { id: "assigned", label: "Assignments", types: ["assigned"] },
-  { id: "comments", label: "Comments", types: ["commented"] },
+  { id: "comments", label: "Comments", types: ["commented", "project_commented"] },
   { id: "mentions", label: "Mentions", types: ["mentioned", "doc_mentioned", "doc_commented"] },
-  { id: "reviews", label: "Review decisions", types: ["review_decision"] },
+  { id: "reviews", label: "Reviews", types: REVIEW_NOTIFICATION_TYPES },
   { id: "claims", label: "Claims and handovers", types: ["claimed", "released", "claim_transferred"] },
   { id: "blockers", label: "Blockers", types: ["blocker"] },
   {

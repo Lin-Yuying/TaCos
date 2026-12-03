@@ -110,7 +110,7 @@ net.createServer((socket) => socket.end("ok")).listen(port, "127.0.0.1");
 
   // Security triage: a key leaves with the person who made it; a reset locks the old session out.
   const { createSiteMember, setMemberPassword } = await import("../src/lib/admin");
-  const { createApiKey, createWorkspace, inviteMember, removeMember, verifyApiKey } = await import("../src/lib/issues");
+  const { createApiKey, createWorkspace, inviteMember, leaveWorkspace, listMembers, removeMember, setMemberRole, verifyApiKey } = await import("../src/lib/issues");
   const { createSession } = await import("../src/lib/auth");
   const { getDb } = await import("../src/db/client");
   const { sessions } = await import("../src/db/schema");
@@ -122,7 +122,35 @@ net.createServer((socket) => socket.end("ok")).listen(port, "127.0.0.1");
   await inviteMember(workspace.id, "member");
   const { key } = await createApiKey(workspace.id, "script", ["read", "write"], null, 90, member.id);
   assert(await verifyApiKey(key), "a member's key works");
-  await removeMember(workspace.id, member.id);
+  const teammate = await createSiteMember({ username: "teammate", displayName: "Teammate", password: "password-1" });
+  const secondAdmin = await createSiteMember({ username: "second-admin", displayName: "Second Admin", password: "password-1" });
+  await inviteMember(workspace.id, teammate.username);
+  await inviteMember(workspace.id, secondAdmin.username);
+  await setMemberRole(workspace.id, secondAdmin.id, "admin", owner.id);
+  const expectForbidden = async (action: Promise<unknown>, message: string) => {
+    try { await action; } catch (error) {
+      assert(error instanceof Error && error.message === message, "removal denied with the expected reason");
+      return;
+    }
+    throw new Error("unexpectedly allowed to remove a workspace member");
+  };
+  for (const target of [owner.id, secondAdmin.id, teammate.id, member.id]) {
+    await expectForbidden(removeMember(workspace.id, target, member.id), "Only workspace admins can do that");
+  }
+  assert((await listMembers(workspace.id)).length === 4, "forbidden attempts do not remove anyone");
+  assert(await verifyApiKey(key), "forbidden removal does not revoke the target's access");
+  await expectForbidden(removeMember(workspace.id, owner.id, secondAdmin.id), "The workspace owner cannot be removed");
+  await expectForbidden(setMemberRole(workspace.id, teammate.id, "admin", member.id), "Only the workspace owner can change member roles");
+  await expectForbidden(setMemberRole(workspace.id, teammate.id, "admin", secondAdmin.id), "Only the workspace owner can change member roles");
+  const third = await createSiteMember({ username: "third-admin", displayName: "Third", password: "password-1" });
+  await inviteMember(workspace.id, third.username);
+  await setMemberRole(workspace.id, third.id, "admin", owner.id);
+  await expectForbidden(removeMember(workspace.id, third.id, secondAdmin.id), "Only the workspace owner can remove a co-admin");
+  await leaveWorkspace(workspace.id, teammate.id);
+  assert(!(await listMembers(workspace.id)).some((entry) => entry.id === teammate.id), "ordinary members can still leave on their own");
+  await removeMember(workspace.id, secondAdmin.id, owner.id);
+  assert(!(await listMembers(workspace.id)).some((entry) => entry.id === secondAdmin.id), "workspace admin can remove another non-owner admin");
+  await removeMember(workspace.id, member.id, owner.id);
   assert(!(await verifyApiKey(key)), "a removed member's key must stop working");
   const session = await createSession(member.id);
   assert((await sessionRows(session)).length === 1, "session exists");

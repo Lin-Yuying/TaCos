@@ -88,6 +88,11 @@ body {
   background: color-mix(in srgb, var(--color-text) 14%, transparent);
 }
 
+/* This input keeps the Markdown offsets and handles typing. The aligned mirror
+   paints selection and caret; hiding the whole input prevents native painting at
+   a second position when task references change how the visible text wraps. */
+.md-task-draft { opacity: 0; }
+
 /* Whole blocks picked by dragging across the document, or by a second ⌘A. */
 .md-block-selected {
   background: color-mix(in srgb, var(--color-text) 9%, transparent);
@@ -117,11 +122,20 @@ body {
 @layer base {
   :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 }
+/* Selected text uses its own highlight, not a focus ring around the whole row. */
+[data-overview-selection] [data-block-index]:focus,
+[data-overview-selection] textarea[data-md-draft]:focus {
+  outline: none;
+}
 /* A search field shows focus on its own frame, so the input inside draws no second ring. */
 .search-field input:focus-visible,
 input[type="search"]:focus-visible { outline: none; }
 /* 16px stops iOS Safari zooming the page when a field takes focus. */
-@media (max-width: 600px) { input, textarea, select { font-size: 16px; } }
+@media (max-width: 600px) {
+  input, textarea, select { font-size: 16px; }
+  /* The ghost mirror owns the document scale, so the textarea must keep its utility size. */
+  .md-ghost-input { font-size: revert-layer; }
+}
 [role="menuitem"]:focus-visible { outline-offset: -2px; }
 
 /* cmdk */
@@ -180,16 +194,10 @@ html[data-desktop] .app-windowbar {
 }
 
 html[data-desktop] .app-windowbar .app-windowbar-left {
+  /* Reserve room for the fixed toggle next to the native window controls. */
+  min-width: 118px;
   padding-left: 78px;
   -webkit-app-region: drag;
-}
-
-/* The icon rail is narrower than the traffic-light inset, so its segment has to
-   grow: a narrow rail pushed the collapse button onto the first tab, where it could
-   not be clicked. 78px lights + 28px button + 12px right padding. The rail is
-   draggable, but it tops out below this floor, so the rule keeps holding. */
-html[data-desktop] .app-windowbar .app-windowbar-left[data-rail="true"] {
-  min-width: 118px;
 }
 
 html[data-desktop] .app-windowbar .app-windowbar-left > * {
@@ -250,28 +258,73 @@ html[data-desktop] .app-auth-menu {
   -webkit-app-region: no-drag;
 }
 
-/* The document editor reads the same as the rendered document. */
+/* Match the Overview Markdown editor's text size, inset and per-row rhythm,
+   without changing the document's collaborative editor or block structure. */
 .document-editor .ProseMirror {
+  --markdown-row-gap: 18px; /* Overview's two 6px margins, row padding, and 2px gap. */
+  --markdown-list-gutter: 24px;
   min-height: 160px;
   outline: none;
-  font-size: 14px;
-  line-height: 1.618;
+  padding: 8px 8px 0;
+  font-size: var(--text-body);
+  line-height: 1.625;
   white-space: pre-wrap;
 }
-.document-editor .ProseMirror > * + * { margin-top: 6px; }
-.document-editor .ProseMirror h1 { font-size: 23px; font-weight: 600; letter-spacing: -0.015em; margin-top: 20px; }
-.document-editor .ProseMirror h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.015em; margin-top: 20px; }
-.document-editor .ProseMirror h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.015em; margin-top: 20px; }
-.document-editor .ProseMirror h4,
-.document-editor .ProseMirror h5,
-.document-editor .ProseMirror h6 { font-size: 14px; font-weight: 600; margin-top: 20px; }
-.document-editor .ProseMirror ul { list-style: disc; padding-left: 20px; }
-.document-editor .ProseMirror ol { list-style: decimal; padding-left: 20px; }
-.document-editor .ProseMirror ul[data-type="taskList"] { list-style: none; padding-left: 0; }
-.document-editor .ProseMirror li[data-checked] { display: flex; align-items: flex-start; gap: 8px; }
-.document-editor .ProseMirror li[data-checked] > label { flex-shrink: 0; padding-top: 2px; }
+.document-editor .ProseMirror > * + * { margin-block-start: var(--markdown-row-gap); }
+.document-editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; letter-spacing: -0.025em; }
+.document-editor .ProseMirror h1 { font-size: var(--text-heading); line-height: var(--text-heading--line-height); }
+.document-editor .ProseMirror h2 { font-size: var(--text-title); line-height: var(--text-title--line-height); }
+.document-editor .ProseMirror h3 { font-size: var(--text-lead); }
+.document-editor .ProseMirror :is(h4, h5, h6) { font-size: var(--text-body); }
+.document-editor .ProseMirror :is(ul, ol) { padding-inline-start: var(--markdown-list-gutter); }
+.document-editor .ProseMirror ul:not([data-type="taskList"]) { list-style: none; }
+.document-editor .ProseMirror ul:not([data-type="taskList"]) > li { position: relative; }
+.document-editor .ProseMirror ul:not([data-type="taskList"]) > li::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset-inline-start: -24px;
+  top: calc(var(--text-body) * 1.625 / 2 - 2.5px);
+  box-sizing: border-box;
+  width: 5px;
+  height: 5px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.document-editor .ProseMirror li > ul:not([data-type="taskList"]) > li::before {
+  inset-inline-start: -20px;
+  background: transparent;
+  border: 1px solid currentColor;
+}
+.document-editor .ProseMirror ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) > li::before {
+  border-radius: 0;
+  border: 0;
+  background: currentColor;
+}
+.document-editor .ProseMirror ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) > li::before {
+  width: 7px;
+  height: 7px;
+  top: calc(var(--text-body) * 1.625 / 2 - 3.5px);
+  background: transparent;
+  border: 1.3px solid currentColor;
+}
+.md-block-grab-target::after {
+  content: "";
+  position: absolute;
+  inset: -2px -2px -2px 0;
+}
+
+.document-editor .ProseMirror ol { list-style: decimal; }
+.document-editor .ProseMirror li + li { margin-block-start: var(--markdown-row-gap); }
+.document-editor .ProseMirror li { min-height: 24px; }
+.document-editor .ProseMirror li > :is(ul, ol) { margin-block-start: var(--markdown-row-gap); padding-inline-start: 20px; }
+.document-editor .ProseMirror ol > li::marker { color: var(--color-muted); }
+.document-editor .ProseMirror ul[data-type="taskList"] { list-style: none; padding-inline-start: 0; }
+.document-editor .ProseMirror li[data-checked] { display: flex; align-items: flex-start; gap: 8px; min-height: 0; }
+.document-editor .ProseMirror li[data-checked] > label { display: flex; width: 16px; flex-shrink: 0; padding-top: 3px; }
+.document-editor .ProseMirror li[data-checked] > label input { margin: 0; width: 14px; height: 14px; accent-color: var(--color-accent); }
 .document-editor .ProseMirror li[data-checked] > div { flex: 1; min-width: 0; }
-.document-editor .ProseMirror li[data-checked="true"] > div { color: var(--color-faint); text-decoration: line-through; }
+.document-editor .ProseMirror li[data-checked="true"] > div > p { color: var(--color-faint); text-decoration: line-through; }
 .document-editor .ProseMirror blockquote { border-left: 2px solid var(--color-border-strong); padding-left: 12px; color: var(--color-muted); }
 .document-editor .ProseMirror div[data-type="details"] { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 4px; border: 1px solid var(--color-border); border-radius: 8px; padding: 8px 12px; }
 .document-editor .ProseMirror div[data-type="details"] > button { grid-column: 1; grid-row: 1; align-self: center; width: 16px; height: 16px; color: var(--color-muted); }
@@ -282,7 +335,14 @@ html[data-desktop] .app-auth-menu {
 .document-editor .ProseMirror div[data-type="details"] div[data-type="detailsContent"] { grid-column: 1 / -1; grid-row: 2; }
 .document-editor .ProseMirror aside[data-callout] { border-left: 2px solid var(--color-accent); background: var(--color-surface); padding: 8px 12px; }
 .document-editor .ProseMirror pre { border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); padding: 12px; font-family: var(--font-mono); font-size: 12.5px; }
-.document-editor .ProseMirror pre.doc-code-collapsed { max-height: 7em; overflow: hidden; }
+.document-editor .ProseMirror [data-document-code] pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
 .document-editor .ProseMirror .doc-code-line-number { display: inline-block; width: 2.5em; color: var(--color-faint); user-select: none; }
 .document-editor .ProseMirror pre .hljs-keyword,
 .document-editor .ProseMirror pre .hljs-selector-tag,
@@ -299,6 +359,7 @@ html[data-desktop] .app-auth-menu {
 .document-editor .ProseMirror pre .hljs-doctag { color: var(--color-code-comment); }
 .document-editor .ProseMirror :not(pre) > code { border-radius: 4px; background: var(--color-elevated); padding: 2px 4px; font-family: var(--font-mono); font-size: 12.5px; }
 .document-editor .ProseMirror a { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
+.document-editor .ProseMirror a[data-entity-reference] { color: var(--color-text); text-decoration: none; cursor: pointer; }
 .document-editor .ProseMirror a[data-page-ref],
 .document-editor .ProseMirror a[data-issue-ref] { cursor: pointer; }
 .document-editor .ProseMirror div[data-page-embed] { border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); padding: 8px 12px; font-size: 14px; color: var(--color-text); }
@@ -318,23 +379,8 @@ html[data-desktop] .app-auth-menu {
 .document-editor .ProseMirror th { background: var(--color-elevated); font-weight: 600; }
 .document-editor .ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; pointer-events: none; color: var(--color-faint); }
 
-/* Reader outline anchors. The # sits in the left margin so it never moves the text. */
-.document-editor .ProseMirror .doc-heading { position: relative; scroll-margin-top: 16px; }
-.document-editor .ProseMirror .doc-heading .doc-heading-anchor {
-  position: absolute;
-  left: -1.35rem;
-  top: 0.1em;
-  padding: 0 2px;
-  border-radius: 4px;
-  color: var(--color-faint);
-  font-weight: 500;
-  opacity: 0;
-  transition: opacity 120ms ease, color 120ms ease;
-}
-.document-editor .ProseMirror .doc-heading:hover .doc-heading-anchor,
-.document-editor .ProseMirror .doc-heading-anchor:focus-visible { opacity: 1; }
-.document-editor .ProseMirror .doc-heading-anchor:hover { color: var(--color-text); background: var(--color-elevated); }
-.document-editor .ProseMirror .doc-heading-anchor[data-copied="true"] { color: var(--color-accent); opacity: 1; }
+/* Heading targets still scroll into view from the outline and deep links. */
+.document-editor .ProseMirror .doc-heading { scroll-margin-top: 16px; }
 .document-editor .ProseMirror .doc-heading-flash { animation: doc-heading-flash 1.6s ease; }
 @keyframes doc-heading-flash {
   0%, 40% { background: color-mix(in srgb, var(--color-accent) 14%, transparent); }
@@ -349,13 +395,36 @@ html[data-desktop] .app-auth-menu {
   --fc-classic-button-strong-border: var(--color-border);
   --fc-classic-button-foreground: var(--color-text);
   --fc-classic-primary: var(--color-accent);
-  --fc-classic-today: var(--color-elevated);
+  --fc-classic-today: transparent;
   --fc-classic-background: var(--color-bg);
   --fc-classic-foreground: var(--color-text);
   --fc-classic-faint-foreground: var(--color-faint);
   --fc-classic-muted-foreground: var(--color-muted);
   --fc-classic-border: var(--color-border);
   --fc-classic-strong-border: var(--color-border);
+}
+
+.task-calendar .task-calendar-sticky-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: calc(var(--fc-sticky-header-footer-z, 3) + 1);
+  padding-block-start: 12px;
+  background-color: var(--color-bg);
+}
+
+.task-calendar .task-calendar-toolbar-button {
+  font-size: var(--text-small);
+  min-height: 30px;
+}
+
+.task-calendar .task-calendar-toolbar-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The classic theme puts a Today fill on the cell itself. Keep only the number badge. */
+.task-calendar [role="cell"][data-date][aria-current="date"] {
+  background-color: var(--color-bg) !important;
 }
 
 /* Where the other people in a shared document are writing. */
@@ -402,4 +471,159 @@ section[hidden] { display: none; }
     background-repeat: no-repeat;
     padding-right: 24px !important;
   }
+}
+
+
+/* Sidebar text first truncates with its row, then fades into the compact rail. */
+[data-sidebar-density="narrow"] [data-sidebar-label] {
+  opacity: var(--sidebar-label-opacity, 1);
+}
+
+[data-sidebar-density="narrow"] [data-sidebar-accessory],
+[data-sidebar-density="narrow"] [data-sidebar-footer] > a:first-child {
+  display: none;
+}
+
+[data-sidebar-density="narrow"] [data-sidebar-footer] {
+  margin-inline: 4px;
+  gap: 0;
+}
+
+[data-sidebar-density="narrow"] [data-sidebar-footer] > a:not(:first-child) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+
+/* The workspace scrolls within its lists and detail panes, never behind the desktop tab strip. */
+html:has([data-workspace-shell]),
+body:has([data-workspace-shell]) {
+  overflow: clip;
+  overscroll-behavior: none;
+}
+
+/* The workspace owns the frame: every route and detail view shares these edges. */
+[data-workspace-content] {
+  --page-gutter: clamp(22px, calc(10cqw - 40px), 48px);
+  container-type: inline-size;
+  --workspace-frame-gap: 6px;
+  margin-block-end: var(--workspace-frame-gap);
+  margin-inline-end: var(--workspace-frame-gap);
+  border-radius: 12px;
+  overflow: clip;
+  background: var(--color-bg);
+}
+
+[data-workspace-content] [data-task-grid] {
+  padding-inline: calc(var(--page-gutter) - 8px);
+}
+
+@media (max-width: 600px) {
+  [data-workspace-content] { --workspace-frame-gap: 4px; }
+}
+
+
+/* Overview-only typography. A wrapped line is closer than the next list item. */
+[data-overview-typography] {
+  --overview-line-height: 1.5;
+  --overview-list-gap: 2px;
+}
+[data-overview-typography] :is([data-md-unordered], [data-md-edit-kind="bullet"] [data-md-edit-rhythm]) {
+  margin-block: var(--overview-list-gap);
+}
+[data-overview-typography] :is([data-md-unordered], [data-md-edit-kind="bullet"] [data-md-draft], [data-md-edit-kind="bullet"] [data-draft-ghost-content]) {
+  line-height: var(--overview-line-height);
+}
+[data-overview-typography] [data-md-edit-kind="bullet"] [data-md-glyph] {
+  padding-top: var(--overview-list-gap);
+}
+/* Use the same list row metrics whether the content is rendered or being edited. */
+:is([data-overview-typography], [data-nested-bullets]) [data-markdown-editor] {
+  --markdown-bullet-gap: var(--overview-list-gap, 6px);
+}
+:is([data-overview-typography], [data-nested-bullets]) [data-markdown-editor] [data-markdown-block-shell] {
+  --markdown-bullet-line: calc(var(--text-body) * var(--overview-custom-line, var(--overview-line-height, 1.625)));
+}
+:is([data-overview-typography], [data-nested-bullets]) [data-markdown-editor] :is([data-md-unordered], [data-md-edit-kind="bullet"] [data-md-edit-rhythm]) {
+  margin-block: var(--markdown-bullet-gap);
+}
+:is([data-overview-typography], [data-nested-bullets]) [data-markdown-editor] :is(
+  [data-md-unordered] > li, [data-md-edit-kind="bullet"] :is([data-md-draft], .md-ghost, [data-draft-ghost-content])
+) {
+  line-height: var(--markdown-bullet-line);
+}
+:is([data-overview-typography], [data-nested-bullets]) [data-markdown-editor] [data-md-edit-kind="bullet"] [data-md-glyph] {
+  padding-top: var(--markdown-bullet-gap);
+}
+:is([data-overview-typography], [data-nested-bullets]) [data-markdown-block-shell]:has(> [data-md-edit-kind="bullet"], > [data-block-index] > [data-md-unordered])
+  > :is([data-markdown-add-block], [data-markdown-grip]) {
+  top: calc(var(--markdown-bullet-inset, 2px) + var(--markdown-bullet-gap) + var(--markdown-bullet-line) / 2 + var(--overview-custom-before, 0px));
+}
+:is([data-overview-typography], [data-nested-bullets]) [data-md-bullet-depth] {
+  font-size: 0;
+  color: var(--color-text);
+}
+:is([data-overview-typography], [data-nested-bullets]) [data-md-bullet-depth]::before {
+  content: "";
+  box-sizing: border-box;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  align-self: flex-start;
+  margin-top: calc(var(--markdown-bullet-line, 1.3rem) / 2 - 2.5px);
+}
+:is([data-overview-typography], [data-nested-bullets]) [data-md-bullet-depth="1"]::before {
+  background: transparent;
+  border: 1px solid currentColor;
+}
+:is([data-overview-typography], [data-nested-bullets]) [data-md-bullet-depth="2"]::before {
+  border-radius: 0;
+}
+:is([data-overview-typography], [data-nested-bullets]) [data-md-bullet-depth="3"]::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 0;
+  background: transparent;
+  border: 1.3px solid currentColor;
+  margin-top: calc(var(--markdown-bullet-line, 1.3rem) / 2 - 3.5px);
+}
+
+[data-overview-typography] :is([data-md-paragraph], [data-md-edit-kind="none"] :is([data-md-draft], .md-ghost)) {
+  line-height: var(--overview-custom-line, var(--overview-line-height));
+}
+[data-overview-typography] [data-md-unordered] > li {
+  line-height: var(--overview-custom-line, var(--overview-line-height));
+}
+[data-overview-typography] [data-md-edit-kind="bullet"] :is([data-md-draft], .md-ghost, [data-draft-ghost-content]) {
+  line-height: var(--overview-custom-line, var(--overview-line-height));
+}
+[data-overview-typography] [data-overview-spaced] {
+  padding-block: var(--overview-custom-before) var(--overview-custom-after);
+}
+[data-overview-typography] [data-overview-spaced] :is(h1,h2,h3,h4,h5,h6,[data-md-edit-kind="heading"] :is([data-md-draft],.md-ghost)) {
+  line-height: var(--overview-custom-line);
+}
+[data-overview-typography] :is(h1,h2,h3,h4,h5,h6)[data-overview-spaced],
+[data-overview-typography] ol > li[data-overview-spaced],
+[data-overview-typography] [data-overview-spaced] :is(ol,[data-md-edit-kind="ordered"] :is([data-md-draft],.md-ghost)) {
+  line-height: var(--overview-custom-line);
+}
+[data-overview-typography] [data-md-edit-kind="bullet"] [data-md-glyph],
+[data-overview-typography] [data-md-unordered] [data-md-glyph] {
+  line-height: calc(var(--text-body) * var(--overview-custom-line, var(--overview-line-height)));
+}
+
+/* Keep native selection the same in Overview, Task, and Document. */
+:is([data-overview-typography], [data-nested-bullets], .document-editor .ProseMirror) {
+  --markdown-selection-blue: rgba(35, 124, 224, 0.29);
+}
+:is([data-overview-typography], [data-nested-bullets], .document-editor .ProseMirror) ::selection {
+  background-color: var(--markdown-selection-blue);
+}
+.md-painted-selection {
+  background-color: var(--markdown-selection-blue, rgba(35, 124, 224, 0.29));
+}
+:is([data-overview-typography], [data-nested-bullets]) .md-block-selected {
+  background-color: var(--markdown-selection-blue);
 }

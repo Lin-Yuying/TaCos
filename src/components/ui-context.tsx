@@ -10,10 +10,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { listPinsAction } from "@/app/entity-actions";
-import { PERSONAL_STATE_CHANGED, type PersonalPin } from "@/lib/ui/entity-actions";
+import { listPinsAction, setTaskFavoriteAction } from "@/app/entity-actions";
+import { ENTITY_RENAMED, PERSONAL_STATE_CHANGED, type PersonalPin, type TaskFavorite } from "@/lib/ui/entity-actions";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { exportLocalDrafts, useStoredJson } from "@/lib/use-stored-json";
+import { recentWorkHrefs, recentWorkStorageKey } from "@/lib/ui/recent-work";
 import { ConfirmDialog, type ConfirmOptions } from "@/components/ui/confirmation";
 import { X } from "lucide-react";
 import { useT } from "@/components/i18n-context";
@@ -57,6 +58,8 @@ export type CreatedProject = {
 // The composer can be opened from a passage in a document; `onCreated` lets that page
 // put the new task's reference where the passage was.
 export type ComposerSeed = {
+  projectId?: string;
+  preferDocked?: boolean;
   dueDate?: string;
   title?: string;
   description?: string;
@@ -70,25 +73,29 @@ export type ComposerSeed = {
 };
 
 const LAYOUT_KEY = "tacos.issues.layout";
+const EMPTY_TASK_FAVORITES: TaskFavorite[] = [];
 
 export type ToastAction = { label: string; run: () => void | Promise<void> };
 type UIState = {
   scope: string;
+  entityShareOrigin?: string;
   pins: PersonalPin[];
+  taskFavorites: TaskFavorite[];
+  setTaskFavorite: (id: string, favorite: boolean) => Promise<void>;
   density:"compact"|"comfortable";
   setDensity:(density:"compact"|"comfortable")=>void;
   refreshPins: () => void;
   confirm: (message: string, options?: ConfirmOptions) => Promise<boolean>;
   openIssueId: string | null;
-  openIssue: (id: string,commentId?:string) => void;
+  openIssue: (id: string, commentId?: string, options?: { preferDocked?: boolean }) => void;
   closeIssue: () => void;
   // A document opened beside the page you were reading, the way a task opens in the
   // same right-hand pane. Only one of the two panes is up at a time.
   openPageId: string | null;
   openPage: (id: string,commentId?:string) => void;
   closePage: () => void;
-  // The detail panel normally shares the main card with the list; expanded hides the
-  // list so the issue takes the whole workspace.
+  // The detail panel floats over the list; expanded hides the list so the issue takes
+  // the whole workspace.
   panelExpanded: boolean;
   setPanelExpanded: (expanded: boolean) => void;
   composerOpen: boolean;
@@ -110,6 +117,7 @@ type UIState = {
   phoneTaskToolsOpen: boolean;
   setPhoneTaskToolsOpen: (open: boolean) => void;
   setLayout: (layout: IssueLayout) => void;
+  rememberLayoutDefault: (layout: IssueLayout) => void;
   // True when this workspace has an enabled AI provider; drives the sparkle buttons.
   aiReady: boolean;
   // Short-lived confirmations ("Task deleted") that replace dialogs for actions whose
@@ -117,7 +125,7 @@ type UIState = {
   toast: (message: string, action?: ToastAction) => void;
 };
 
-type UIActions = Pick<UIState,"scope"|"confirm"|"toast"|"openIssue"|"closeIssue"|"openPage"|"closePage"|"setFocused"|"setComposerOpen">;
+type UIActions = Pick<UIState,"scope"|"entityShareOrigin"|"confirm"|"toast"|"openIssue"|"closeIssue"|"openPage"|"closePage"|"setFocused"|"setComposerOpen">;
 const ActionsContext=createContext<UIActions|null>(null);
 const PinsContext=createContext<{pins:PersonalPin[];keys:Set<string>} | null>(null);
 export function useUIActions(){const value=useContext(ActionsContext);if(!value)throw new Error("UIProvider missing");return value;}
@@ -143,20 +151,56 @@ export function isTyping(e: KeyboardEvent) {
 
 export function UIProvider({
   children,
-  userId, workspaceId,
+  userId, workspaceId, entityShareOrigin,
   aiReady = false,
+  initialTaskFavorites = EMPTY_TASK_FAVORITES,
 }: {
   children: ReactNode;
   userId: string; workspaceId: string;
+  entityShareOrigin?: string;
   aiReady?: boolean;
+  initialTaskFavorites?: TaskFavorite[];
 }) {
   const t = useT();
   const pathname = usePathname();
   const router = useRouter();
   const params = useSearchParams();
   const scope = `${userId}.${workspaceId}`;
+  const [, setRecentWork] = useStoredJson<string[]>(recentWorkStorageKey(scope), []);
+  const rememberWork = useCallback((href: string) => {
+    setRecentWork((previous) => recentWorkHrefs(workspaceId, [href, ...(Array.isArray(previous) ? previous : [])]));
+  }, [setRecentWork, workspaceId]);
   const [density,setDensity]=useStoredJson<"compact"|"comfortable">(`tacos.density.${scope}`,"comfortable");
   useEffect(()=>{document.documentElement.dataset.density=density;return()=>{delete document.documentElement.dataset.density;};},[density]);
+  const [taskFavorites, setTaskFavorites] = useState(initialTaskFavorites);
+  const seenTaskFavorites = useRef(initialTaskFavorites);
+  useEffect(() => {
+    if (seenTaskFavorites.current === initialTaskFavorites) return;
+    seenTaskFavorites.current = initialTaskFavorites;
+    setTaskFavorites(initialTaskFavorites);
+  }, [initialTaskFavorites]);
+  const setTaskFavorite = useCallback(async (id: string, favorite: boolean) => {
+    const result = await setTaskFavoriteAction(workspaceId, id, favorite);
+    if (!result.ok) throw new Error(result.error);
+    const saved = result.data;
+    setTaskFavorites((items) => saved ? [saved, ...items.filter((item) => item.id !== id)] : items.filter((item) => item.id !== id));
+  }, [workspaceId]);
+  useEffect(() => {
+    const remove = (event: Event) => {
+      const { id } = (event as CustomEvent<DeletedIssue>).detail;
+      setTaskFavorites((items) => items.filter((item) => item.id !== id));
+    };
+    const rename = (event: Event) => {
+      const { kind, id, title } = (event as CustomEvent<{ kind: string; id: string; title: string }>).detail;
+      if (kind === "task") setTaskFavorites((items) => items.map((item) => item.id === id ? { ...item, title } : item));
+    };
+    window.addEventListener(ISSUE_DELETED, remove);
+    window.addEventListener(ENTITY_RENAMED, rename);
+    return () => {
+      window.removeEventListener(ISSUE_DELETED, remove);
+      window.removeEventListener(ENTITY_RENAMED, rename);
+    };
+  }, []);
   const [pins, setPins] = useState<PersonalPin[]>([]);
   const refreshPins = useCallback(() => { void listPinsAction(workspaceId).then((result) => { if (result.ok) setPins(result.data); }); }, [workspaceId]);
   useEffect(() => { refreshPins(); window.addEventListener(PERSONAL_STATE_CHANGED, refreshPins); return () => window.removeEventListener(PERSONAL_STATE_CHANGED, refreshPins); }, [refreshPins]);
@@ -164,29 +208,42 @@ export function UIProvider({
   const confirm = useCallback((message: string, options?: ConfirmOptions) => new Promise<boolean>((resolve) => setConfirmation({message, options, resolve})), []);
   const [openIssueId, setOpenIssueId] = useState<string | null>(null);
   const [openPageId, setOpenPageId] = useState<string | null>(null);
-  const [panelExpanded, setPanelExpandedState] = useStoredJson(`tacos.panel.expanded.${scope}`, false);
-  const openIssue = useCallback((id: string,commentId?:string) => {
+  const [savedPanelExpanded, setPanelExpandedState] = useStoredJson(`tacos.panel.expanded.${scope}`, false);
+  const [dockedPanel, setDockedPanel] = useState<{ kind: "issue" | "doc"; id: string } | null>(null);
+  const forceDocked = dockedPanel && (dockedPanel.kind === "issue" ? openIssueId : openPageId) === dockedPanel.id;
+  const panelExpanded = savedPanelExpanded && !forceDocked;
+  const openIssue: UIState["openIssue"] = useCallback((id, commentId, options) => {
     const url = new URL(window.location.href); url.searchParams.set("issue", id);url.searchParams.delete("doc");if(commentId)url.searchParams.set("comment",commentId);else url.searchParams.delete("comment");
     window.history.pushState(null, "", url);
     setOpenIssueId(id);
     setOpenPageId(null);
+    setDockedPanel(options?.preferDocked ? { kind: "issue", id } : null);
   }, []);
   const closeIssue = useCallback(() => {
-    const url = new URL(window.location.href); url.searchParams.delete("issue");url.searchParams.delete("comment");
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("issue")) rememberWork(url.pathname + url.search);
+    url.searchParams.delete("issue");url.searchParams.delete("comment");
     window.history.pushState(null, "", url);
     setOpenIssueId(null);
-  }, []);
+    setDockedPanel(null);
+  }, [rememberWork]);
   const openPage = useCallback((id: string,commentId?:string) => {
     const url=new URL(window.location.href);url.searchParams.set("doc",id);url.searchParams.delete("issue");if(commentId)url.searchParams.set("comment",commentId);else url.searchParams.delete("comment");window.history.pushState(null,"",url);
     setOpenPageId(id);
     setOpenIssueId(null);
+    // Project documents should leave the project visible, even after another pane was expanded.
+    setDockedPanel(/^\/[^/]+\/projects\/[^/]+(?:\/|$)/.test(url.pathname) ? { kind: "doc", id } : null);
   }, []);
   const closePage = useCallback(() => {
-    const url=new URL(window.location.href);url.searchParams.delete("doc");url.searchParams.delete("comment");window.history.pushState(null,"",url);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("doc")) rememberWork(url.pathname + url.search);
+    url.searchParams.delete("doc");url.searchParams.delete("comment");window.history.pushState(null,"",url);
     setOpenPageId(null);
+    setDockedPanel(null);
     // An expanded pane is the only thing on screen; closing it must bring the page back.
-  }, []);
+  }, [rememberWork]);
   const setPanelExpanded = useCallback((expanded: boolean) => {
+    setDockedPanel(null);
     setPanelExpandedState(expanded);
   }, []);
   const [composer, setComposer] = useState<{
@@ -214,8 +271,14 @@ export function UIProvider({
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [focused, setFocused] = useState<FocusRef>(null);
-  const layoutKey = `${LAYOUT_KEY}.v2.${scope}.${pathname}.view=${params.get("view")??"all"}.assignee=${params.get("assignee")??""}`;
-  const [layout, setLayoutState] = useStoredJson<IssueLayout>(layoutKey, "list");
+  // Task scope filters share one layout per page. Reuse the old All Tasks key
+  // so the existing layout preference for that page is not lost.
+  const layoutKey = `${LAYOUT_KEY}.v2.${scope}.${pathname}.view=all.assignee=`;
+  const [storedLayout, setLayoutState] = useStoredJson<IssueLayout | null>(layoutKey, null);
+  const layout = storedLayout ?? "list";
+  const rememberLayoutDefault = useCallback((next: IssueLayout) => {
+    setLayoutState((current) => current ?? next);
+  }, [setLayoutState]);
   const [toasts, setToasts] = useState<{ id: number; message: string; action?: ToastAction }[]>([]);
   const toastSeq = useRef(0);
   const [storageFull, setStorageFull] = useState(false);
@@ -273,13 +336,13 @@ export function UIProvider({
     return () => window.removeEventListener("keydown", onKey);
   }, [paletteOpen, pathname, router, workspaceId, setComposerOpen]);
 
-  const actions=useMemo(()=>({scope,confirm,toast,openIssue,closeIssue,openPage,closePage,setFocused,setComposerOpen}),[scope,confirm,toast,openIssue,closeIssue,openPage,closePage,setComposerOpen]);
+  const actions=useMemo(()=>({scope,entityShareOrigin,confirm,toast,openIssue,closeIssue,openPage,closePage,setFocused,setComposerOpen}),[scope,entityShareOrigin,confirm,toast,openIssue,closeIssue,openPage,closePage,setComposerOpen]);
   const pinState=useMemo(()=>({pins,keys:new Set(pins.map(pin=>`${pin.kind}:${pin.id}`))}),[pins]);
   return (
     <ActionsContext.Provider value={actions}><PinsContext.Provider value={pinState}>
     <UIContext.Provider
       value={{
-        scope, confirm, pins, refreshPins, density,setDensity,
+        scope, entityShareOrigin, confirm, pins, refreshPins, taskFavorites, setTaskFavorite, density,setDensity,
         openIssueId,
         openIssue,
         closeIssue,
@@ -301,6 +364,7 @@ export function UIProvider({
         setFocused,
         layout,
         setLayout,
+        rememberLayoutDefault,
         phoneTaskToolsOpen,
         setPhoneTaskToolsOpen,
         aiReady,

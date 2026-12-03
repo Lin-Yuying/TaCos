@@ -9,7 +9,9 @@ import { useUI, NOTIFICATIONS_READ } from "@/components/ui-context";
 import { Menu, MenuItem } from "@/components/menu";
 import { Modal } from "@/components/ui/modal";
 import {
-  clearNotificationsAction,
+  archiveInboxMatchesAction,
+  previewInboxArchiveAction,
+  undoInboxArchiveAction,
   deleteNotificationAction,
   loadNotificationsAction,
   markNotificationReadAction,
@@ -29,6 +31,7 @@ import type {
   NotificationTab,
 } from "@/lib/issues";
 import { parseLegacyNotificationBody, type NotificationData } from "@/lib/notification-data";
+import { isReviewNotification } from "@/lib/notification-constants";
 import { timeAgo } from "@/lib/format";
 import { useLocale, useT } from "@/components/i18n-context";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -46,7 +49,7 @@ type Props = {
   mutes: NotificationMute[];
   eventGroups: EventGroup[];
 };
-type Undo = { message: string; run: () => Promise<unknown> };
+type Undo = { message: string; run: () => Promise<{ok: boolean; error?: string}> };
 
 // Rows read while Unread is open stay where they are until the reader opens another row, and
 // the list is only re-read from the server at that point. This has to outlive the component:
@@ -76,12 +79,14 @@ function dataFor(item: NotificationRow): NotificationData {
 }
 
 function resourceKey(item: NotificationRow): string {
+  if (item.type === "project_commented" && item.data?.projectId) return `project:${item.data.projectId}`;
   if (item.pageId) return `page:${item.pageId}`;
   if (item.issueId) return `issue:${item.issueId}`;
   return `row:${item.id}`;
 }
 
 function groupTitle(item: NotificationRow, t: ReturnType<typeof useT>): string {
+  if (item.type === "project_commented") return item.data?.title ?? t("Project");
   if (item.pageId) return item.pageTitle ?? t("Deleted document");
   if (item.issueId) return `${item.issueIdentifier} · ${item.issueTitle}`;
   return t("Workspace");
@@ -96,6 +101,8 @@ function sentence(item: NotificationRow, t: ReturnType<typeof useT>): string {
       return t("{name} assigned you to “{title}”", { name, title });
     case "mentioned":
       return t("{name} mentioned you", { name });
+    case "review_request":
+      return t("{name} created “{title}” and needs your review", { name: name || t("An agent"), title });
     case "review_decision":
       return data.decision === "approved"
         ? t("{name} approved “{title}”", { name, title })
@@ -104,6 +111,8 @@ function sentence(item: NotificationRow, t: ReturnType<typeof useT>): string {
       return data.replyToName
         ? t("{name} replied to your comment on “{title}”", { name, title })
         : t("{name} commented on “{title}”", { name, title });
+    case "project_commented":
+      return t("{name} commented on “{title}”", { name, title });
     case "doc_mentioned":
       return t("{name} mentioned you in a document", { name });
     case "doc_commented":
@@ -228,7 +237,7 @@ export function NotificationsView({
     if (undoTimer.current) clearTimeout(undoTimer.current);
   }, []);
 
-  function showUndo(message: string, run: () => Promise<unknown>) {
+  function showUndo(message: string, run: () => Promise<{ok: boolean; error?: string}>) {
     if (undoTimer.current) clearTimeout(undoTimer.current);
     setUndo({ message, run });
     undoTimer.current = setTimeout(() => setUndo(null), 8000);
@@ -291,7 +300,6 @@ export function NotificationsView({
       unread: unread ? -1 : 1,
       mentions: item.type === "mentioned" || item.type === "doc_mentioned" ? (unread ? -1 : 1) : 0,
       assigned: item.type === "assigned" ? (unread ? -1 : 1) : 0,
-      reviews: item.type === "review_decision" ? (unread ? -1 : 1) : 0,
     });
     // The badge updates now; the Unread list itself is re-read when the reader opens another
     // row, so the row they just clicked does not slide out from under them.
@@ -305,7 +313,7 @@ export function NotificationsView({
       setNotificationStateAction(workspaceId, item.id, "done")
     );
     if (!ok) return;
-    removeLocally(item, { unread: item.state === "unread" ? -1 : 0, all: -1 });
+    removeLocally(item, { unread: item.state === "unread" ? -1 : 0, all: -1, reviews: isReviewNotification(item.type) ? -1 : 0 });
     showUndo(t("Notification archived"), () => setNotificationStateAction(workspaceId, item.id, previous));
     refreshed();
   }
@@ -316,7 +324,7 @@ export function NotificationsView({
     );
     if (!ok) return;
     setSnoozing(null);
-    removeLocally(item, { unread: item.state === "unread" ? -1 : 0, all: -1 });
+    removeLocally(item, { unread: item.state === "unread" ? -1 : 0, all: -1, reviews: isReviewNotification(item.type) ? -1 : 0 });
     showUndo(t("Snooze removed"), () => snoozeNotificationAction(workspaceId, item.id, item.snoozedUntil));
     refreshed();
   }
@@ -324,7 +332,7 @@ export function NotificationsView({
   async function remove(item: NotificationRow) {
     const ok = await perform(`delete:${item.id}`, () => deleteNotificationAction(workspaceId, item.id));
     if (!ok) return;
-    removeLocally(item, { unread: item.state === "unread" ? -1 : 0, all: -1, mentions: item.type === "mentioned" || item.type === "doc_mentioned" ? (item.state === "unread" ? -1 : 0) : 0, assigned: item.type === "assigned" ? (item.state === "unread" ? -1 : 0) : 0, reviews: item.type === "review_decision" ? (item.state === "unread" ? -1 : 0) : 0 });
+    removeLocally(item, { unread: item.state === "unread" ? -1 : 0, all: -1, mentions: item.type === "mentioned" || item.type === "doc_mentioned" ? (item.state === "unread" ? -1 : 0) : 0, assigned: item.type === "assigned" ? (item.state === "unread" ? -1 : 0) : 0, reviews: isReviewNotification(item.type) ? -1 : 0 });
     showUndo(t("Notification deleted"), () => restoreNotificationsAction(workspaceId, [item.id]));
     refreshed();
   }
@@ -343,16 +351,36 @@ export function NotificationsView({
     refreshed();
   }
 
-  async function clearAll() {
-    if (!items.length) return;
-    if (!(await confirm(t("Clear all {count} notifications?", { count: items.length }), { body: t("You can undo this."), action: t("Clear all") }))) return;
-    const ids = items.map((item) => item.id);
-    const ok = await perform("all", () => clearNotificationsAction(workspaceId));
-    if (!ok) return;
-    setItems([]);
-    setCounts({ unread: 0, mentions: 0, assigned: 0, reviews: 0, all: 0 });
-    showUndo(t("Inbox cleared"), () => restoreNotificationsAction(workspaceId, ids));
-    refreshed();
+  async function archiveMatches() {
+    if (!items.length || pending.current.has("archive-matches")) return;
+    const filter = { tab: initialTab, q: initialQuery };
+    markBusy("archive-matches", true);
+    setError(null);
+    try {
+      const preview = await previewInboxArchiveAction(workspaceId, filter);
+      if (!preview.ok) throw new Error(preview.error);
+      if (!preview.data.count) {
+        setError(t("No active notifications match this filter."));
+        return;
+      }
+      if (!(await confirm(t("Archive {count} matching notifications?", { count: preview.data.count }), {
+        body: t("Applies to all pages of this filter. Snoozed and already archived notifications are unchanged."),
+        action: t("Archive matches"),
+        tone: "primary",
+      }))) return;
+      const result = await archiveInboxMatchesAction(workspaceId, filter, preview.data);
+      if (!result.ok) throw new Error(result.error);
+      memory.current.kept.clear();
+      memory.current.pending = false;
+      showUndo(t("Archived {count} notifications", { count: result.data.count }), () =>
+        undoInboxArchiveAction(workspaceId, result.data.receipt));
+      refreshed();
+    } catch (err) {
+      setError(t(err instanceof Error ? err.message : "Failed"));
+      refreshed();
+    } finally {
+      markBusy("archive-matches", false);
+    }
   }
 
   async function loadMore() {
@@ -374,7 +402,13 @@ export function NotificationsView({
     const flush = memory.current.pending;
     memory.current.pending = false;
     const reading = item.state === "unread" ? toggleRead(item) : null;
-    if (item.pageId) openPage(item.pageId);
+    if (item.type === "review_request" && item.issueId) router.push(`/${workspaceId}/review#review-${item.issueId}`);
+    else if (item.type === "project_commented" && item.data?.projectId) {
+      const query = new URLSearchParams({ tab: "overview" });
+      if (item.data.commentId) query.set("overviewComment", item.data.commentId);
+      router.push(`/${workspaceId}/projects/${encodeURIComponent(item.data.projectId)}?${query}`);
+    }
+    else if (item.pageId) openPage(item.pageId);
     else if (item.type !== "workspace_deleted" && item.issueId) openIssue(item.issueId);
     if (!flush) return;
     // Wait for this read to land, then take the server's list as it is: everything read so
@@ -498,6 +532,7 @@ export function NotificationsView({
         event.preventDefault();
         if (item.pageId) void mute(item, "page", item.pageId, item.pageTitle ?? t("Document"));
         else if (item.issueId) void mute(item, "issue", item.issueId, `${item.issueIdentifier} · ${item.issueTitle}`);
+        else if (item.type === "project_commented" && item.data?.projectId) void mute(item, "project", item.data.projectId, groupTitle(item, t));
       }
     }
     window.addEventListener("keydown", onKey);
@@ -510,7 +545,7 @@ export function NotificationsView({
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <header className={`${PAGE_HEADER} ${PAGE_INSET} max-[600px]:min-h-11 max-[600px]:pl-3 max-[600px]:pr-3`}>
+      <header className={`${PAGE_HEADER} max-[600px]:min-h-11`}>
         <h1 className={`${PAGE_TITLE} max-[600px]:flex-1`}>{t("Inbox")}</h1>
         <span className="tabular-nums text-small text-faint">
           {t("{count} unread", { count: counts.unread })}
@@ -525,7 +560,7 @@ export function NotificationsView({
             {(close) => (
               <>
                 <MenuItem disabled={counts.unread === 0 || busySet.has("all")} onSelect={() => { close(); void markAll(); }}>{t("Mark all read")}</MenuItem>
-                {items.length > 0 && <MenuItem danger disabled={busySet.has("all")} onSelect={() => { close(); void clearAll(); }}>{t("Clear all")}</MenuItem>}
+                {items.length > 0 && <MenuItem disabled={busySet.has("archive-matches")} onSelect={() => { close(); void archiveMatches(); }}>{t("Archive matches")}</MenuItem>}
                 <div className="my-1 h-px bg-border" />
                 <MenuItem onSelect={() => { close(); setPhoneSearch((open) => !open); }}>{t("Search notifications…")}</MenuItem>
                 <MenuItem onSelect={() => { close(); setPrefsOpen((open) => !open); }}>{t("Notification preferences")}</MenuItem>
@@ -548,11 +583,11 @@ export function NotificationsView({
           {items.length > 0 && (
             <button
               type="button"
-              onClick={() => void clearAll()}
-              disabled={busySet.has("all")}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors hover:border-danger/40 hover:text-danger disabled:opacity-40 bg-bg text-text hover:bg-active"
+              onClick={() => void archiveMatches()}
+              disabled={busySet.has("archive-matches")}
+              className={BTN}
             >
-              {t("Clear all")}
+              {t("Archive matches")}
             </button>
           )}
           <button
@@ -679,7 +714,7 @@ export function NotificationsView({
               <button
                 type="button"
                 onClick={() => setExpanded((old) => ({ ...old, [group.key]: !open }))}
-                className={`${LINE} w-full text-left focus-visible:bg-active focus-visible:outline-none`}
+                className={`${LINE} ${PAGE_INSET} w-full text-left focus-visible:bg-active focus-visible:outline-none`}
               >
                 {open ? <ChevronDown size={13} className="shrink-0 text-faint" /> : <ChevronRight size={13} className="shrink-0 text-faint" />}
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: group.rows.some((row) => row.state === "unread") ? "var(--color-accent)" : "transparent" }} />
@@ -749,10 +784,14 @@ export function NotificationsView({
             type="button"
             onClick={() => {
               const action = undo.run;
-              setUndo(null);
-              if (undoTimer.current) clearTimeout(undoTimer.current);
-              void action().then(() => refreshed());
+              if (pending.current.has("undo")) return;
+              void perform("undo", action).then((ok) => {
+                if (!ok) return;
+                setUndo((current) => current?.run === action ? null : current);
+                refreshed();
+              });
             }}
+            disabled={busySet.has("undo")}
             className="font-medium text-accent hover:underline"
           >
             {t("Undo")}
@@ -767,16 +806,18 @@ export function NotificationsView({
     const unread = item.state === "unread";
     const flatIndex = visibleRows.indexOf(item);
     const isSelected = flatIndex >= 0 && flatIndex === selected;
+    const noticeProjectId = item.type === "project_commented" ? item.data?.projectId : null;
+    const projectId = item.issueProjectId || noticeProjectId;
     const muted = mutes.some((muteRow) =>
       (item.pageId && muteRow.scopeType === "page" && muteRow.scopeId === item.pageId) ||
       (item.issueId && muteRow.scopeType === "issue" && muteRow.scopeId === item.issueId) ||
-      (item.issueProjectId && muteRow.scopeType === "project" && muteRow.scopeId === item.issueProjectId)
+      (projectId && muteRow.scopeType === "project" && muteRow.scopeId === projectId)
     );
     return (
       <div
         key={item.id}
         data-inbox-read={unread ? "false" : "true"}
-        className={`group ${LINE} ${isSelected ? "bg-active" : ""}`}
+        className={`group ${LINE} ${PAGE_INSET} ${isSelected ? "bg-active" : ""}`}
       >
         <button
           type="button"
@@ -828,8 +869,8 @@ export function NotificationsView({
                   {t("Mute this task")}
                 </MenuItem>
               )}
-              {item.issueProjectId && (
-                <MenuItem onSelect={() => { close(); void mute(item, "project", item.issueProjectId!, item.issueProjectName ?? t("Project")); }}>
+              {projectId && (
+                <MenuItem onSelect={() => { close(); void mute(item, "project", projectId, item.issueProjectName ?? item.data?.title ?? t("Project")); }}>
                   {t("Mute this project")}
                 </MenuItem>
               )}

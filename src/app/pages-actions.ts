@@ -7,6 +7,7 @@ import { issueCollabToken } from "@/lib/collab/token";
 import {
   createPage,
   deletePage,
+  duplicatePage,
   getPage,
   getPageVersionChange,
   importMarkdownPage,
@@ -71,6 +72,15 @@ export async function createPageAction(
       parentId: options.parentId ?? null,
       projectId: options.projectId ?? null,
     });
+    refresh(workspaceId);
+    return page;
+  });
+}
+
+export async function duplicatePageAction(workspaceId: string, pageId: string): Promise<ActionResult<DocPage>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const page = await duplicatePage(workspaceId, pageId, user.id);
     refresh(workspaceId);
     return page;
   });

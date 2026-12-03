@@ -23,6 +23,7 @@ export function NewPageMenu({
   label,
   variant = "button",
   className,
+  onCreated,
 }: {
   workspaceId: string;
   parentId?: string | null;
@@ -32,29 +33,10 @@ export function NewPageMenu({
   label?: string;
   variant?: "button" | "icon";
   className?: string;
+  onCreated?: (id: string) => void;
 }) {
   const t = useT();
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function create(templateId?: string) {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    const result = templateId
-      ? await createPageFromTemplateAction(workspaceId, templateId, { parentId, projectId })
-      : await createPageAction(workspaceId, { parentId, projectId });
-    if (!result.ok) {
-      setBusy(false);
-      setError(result.error);
-      return;
-    }
-    if (shared) await setPageSharedAction(workspaceId, result.data.id, true);
-    router.push(`/${workspaceId}/docs/${result.data.id}`);
-    router.refresh();
-    setBusy(false);
-  }
+  const { busy, error, create } = useCreateDocument({ workspaceId, parentId, projectId, shared, onCreated });
 
   const trigger =
     variant === "icon" ? (
@@ -64,7 +46,7 @@ export function NewPageMenu({
       </>
     ) : (
       <>
-        <Plus size={13} /> {label ?? t("New document")}
+        <Plus size={13} aria-hidden /> <span>{label ?? t("New document")}</span>
       </>
     );
 
@@ -101,7 +83,39 @@ export function NewPageMenu({
   );
 }
 
-function TemplateChoices({
+export function useCreateDocument({
+  workspaceId, parentId, projectId, shared = false, onCreated,
+}: {
+  workspaceId: string; parentId?: string | null; projectId?: string | null; shared?: boolean;
+  onCreated?: (id: string) => void;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function create(templateId?: string) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const result = templateId
+      ? await createPageFromTemplateAction(workspaceId, templateId, { parentId, projectId })
+      : await createPageAction(workspaceId, { parentId, projectId });
+    if (!result.ok) {
+      setBusy(false);
+      setError(result.error);
+      return;
+    }
+    if (shared) await setPageSharedAction(workspaceId, result.data.id, true);
+    if (onCreated) onCreated(result.data.id);
+    else router.push(`/${workspaceId}/docs/${result.data.id}`);
+    router.refresh();
+    setBusy(false);
+  }
+
+  return { busy, error, create };
+}
+
+export function TemplateChoices({
   workspaceId,
   busy,
   onClose,

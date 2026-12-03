@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "../db/client";
 import { projectResources } from "../db/schema";
 import { TacosError, getOverviewAccess, nowIso } from "./issues";
-import { getPage, listPages } from "./pages";
+import { createPage, getPage, listPages, MAX_DOC_CHARS, type DocPage } from "./pages";
 
 export type ResourceKind = "doc" | "link";
 
@@ -182,6 +182,26 @@ export async function addProjectDoc(
   };
   await db.insert(projectResources).values(record);
   return toResource(record, { title: page.title, icon: page.icon });
+}
+
+export async function importProjectMarkdown(
+  workspaceId: string, projectId: string, viewerId: string, input: { title: string; doc: string }
+): Promise<{page: DocPage; resource: ProjectResource | null}> {
+  // Check access and capacity before creating any private document.
+  await requireEditor(workspaceId, projectId, viewerId);
+  if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 120 ||
+      typeof input.doc !== "string" || input.doc.length > MAX_DOC_CHARS) throw new TacosError("Invalid imported document");
+  const existing = await getDb().select({ id: projectResources.id }).from(projectResources)
+    .where(eq(projectResources.projectId, projectId)).limit(MAX_RESOURCES);
+  if (existing.length >= MAX_RESOURCES) throw new TacosError(`A project can hold at most ${MAX_RESOURCES} resources`);
+  const page = await createPage(workspaceId, viewerId, { projectId, title: input.title, doc: input.doc });
+  try {
+    return { page, resource: await addProjectDoc(workspaceId, projectId, viewerId, page.id) };
+  } catch {
+    // If access or available slots changed concurrently, the private import is
+    // still available in Documents. Tell the caller instead of creating it twice.
+    return { page, resource: null };
+  }
 }
 
 export async function removeProjectResource(

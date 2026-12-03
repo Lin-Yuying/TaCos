@@ -4,7 +4,7 @@ import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
 import { listMembers, listProjects, type Status } from "@/lib/issues";
-import { ListHeader } from "@/components/list-header";
+import { TaskListHeading, TaskListTools } from "@/components/list-header";
 import { IssueLayout } from "@/components/issue-layout";
 import { queryTaskView,type TaskQuery } from "@/lib/task-query";
 import { defaultTaskView, getTaskView, type TaskViewSummary } from "@/lib/task-views";
@@ -108,19 +108,21 @@ async function IssuesView({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <ListHeader
-        view={view === "all" || view === "active" || view === "open" || view === "agent" || view === "delegated" ? view : (view as Status)}
-        q={q}
-        label={label}
-        count={result.total}
-        projectParam={project?.id ?? projectId}
-        projectName={project?.name}
-        assigneeParam={assigneeParam}
-        assigneeName={assigneeParam === "me" ? user.displayName : assigneeMember?.displayName}
-      />
       <IssueLayout
-        phoneToolsCollapsed
-        key={activeView?.id ?? "no-view"}
+        toolbarStart={
+          <TaskListHeading
+            view={view === "all" || view === "active" || view === "open" || view === "agent" || view === "delegated" ? view : (view as Status)}
+            label={label}
+            count={result.total}
+            projectName={project?.name}
+            assigneeParam={assigneeParam}
+            assigneeName={assigneeParam === "me" ? user.displayName : assigneeMember?.displayName}
+          />
+        }
+        toolbarEnd={<TaskListTools q={q} />}
+        newTaskInMenu
+        inlineViewTools={(view === "all" && !assigneeParam) || view === "active"}
+        key={JSON.stringify([workspaceId, view, assigneeParam, project?.id, label, delegatedParam, activeView?.id])}
         serverQuery={query}
         initialPage={result}
         issues={issues}

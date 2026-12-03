@@ -182,6 +182,11 @@ export async function listHarnessModels(id: Exclude<HarnessId, "codex">): Promis
   return read;
 }
 
+/** A failed probe can still serve its last good entries, with a retry affordance. */
+export function harnessModelListStale(id: HarnessId): boolean {
+  return cache.get(id)?.ttl === RETRY_MS;
+}
+
 export function clearHarnessModelCache(): void {
   cache.clear();
 }

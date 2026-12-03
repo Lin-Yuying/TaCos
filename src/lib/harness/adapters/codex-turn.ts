@@ -10,6 +10,7 @@ import { findHarnessBinary } from "../detect-bin";
 import { startCodexGateway, type CodexGateway } from "../codex-gateway";
 import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
 import { thinkingStep } from "../thinking";
+import { isolateCodexMcpArgs } from "./codex-ambient-mcp";
 
 const TURN_TIMEOUT_MS = 300_000;
 
@@ -28,8 +29,11 @@ type CodexItem = {
   result?: unknown;
   error?: unknown;
   query?: string;
+  text?: unknown;
   summary?: unknown;
+  summary_text?: unknown;
   content?: unknown;
+  raw_content?: unknown;
 };
 
 function tomlString(value: string): string {
@@ -97,17 +101,38 @@ function stepStatus(
   return completed ? "done" : "running";
 }
 
-function reasoningText(item: CodexItem): string {
-  const parts = [item.summary, item.content].flatMap((list) => (Array.isArray(list) ? list : []));
+function textParts(value: unknown, separator = "\n\n"): string {
+  const parts = Array.isArray(value) ? value : [value];
   return parts
-    .map((part: unknown) => (typeof part === "string" ? part : String((part as { text?: unknown })?.text ?? "")))
+    .map((part: unknown) => {
+      if (typeof part === "string") return part;
+      const text = part && typeof part === "object" ? (part as { text?: unknown }).text : null;
+      return typeof text === "string" ? text : "";
+    })
     .filter(Boolean)
-    .join("\n\n");
+    .join(separator);
+}
+
+function reasoningText(item: CodexItem): string {
+  return textParts(item.summary) || textParts(item.summary_text) || textParts(item.content) || textParts(item.raw_content);
+}
+
+function messageText(item: CodexItem): string {
+  return typeof item.text === "string" ? item.text : textParts(item.content, "");
+}
+
+function reasoningStep(
+  id: string,
+  text: string,
+  status: "running" | "done"
+): Extract<TurnEvent, { type: "step" }> {
+  const step = thinkingStep(id, text);
+  if (step) return { ...step, status };
+  return { type: "step", id, kind: "thinking", title: "Thinking…", status };
 }
 
 function stepFromItem(item: CodexItem, completed: boolean): Extract<TurnEvent, { type: "step" }> | null {
   const id = item.id ?? "";
-  if (item.type === "reasoning") return completed ? thinkingStep(id, reasoningText(item)) : null;
   if (item.type === "commandExecution") {
     return {
       type: "step",
@@ -183,6 +208,10 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     return;
   }
 
+  if (input.signal?.aborted) {
+    yield { type: "error", message: "The turn was cancelled." };
+    return;
+  }
   fs.mkdirSync(input.cwd, { recursive: true });
 
   const queue: TurnEvent[] = [];
@@ -197,6 +226,10 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
   let timer: NodeJS.Timeout | null = null;
   // #79: true while message id 2 is thread/resume; a missing session falls back to start.
   let resuming = false;
+  let submitted = false;
+  let threadRequestId = 2;
+  const reasoning = new Map<string, { summary: string; content: string; announced: boolean }>();
+  let finalMessage: { id: string; text: string } | null = null;
 
   const push = (event: TurnEvent) => {
     queue.push(event);queuedBytes+=Buffer.byteLength(JSON.stringify(event));
@@ -207,6 +240,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
   const finish = (error?: string) => {
     if (finished) return;
     finished = true;
+    input.markCodexPhase?.("codex_finished");
     if (timer) clearTimeout(timer);
     if (error) failed = connectionHint(error);
     else if (!text.trim()) failed = lastError ? connectionHint(lastError) : "Codex returned an empty reply.";
@@ -235,6 +269,14 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
   if (!own && input.model) args.push("-c", `model=${tomlString(input.model)}`);
   // The default effort comes from this machine's Codex config and means nothing to someone else's API.
   if (input.effort && !own) args.push("-c", `model_reasoning_effort=${tomlString(input.effort)}`);
+  const childEnv = cliEnv(input.proxy);
+  if (input.isolateAmbientMcp) args.push(...await isolateCodexMcpArgs(binary, input.cwd, childEnv));
+  if (finished || input.signal?.aborted) {
+    finish("The turn was cancelled.");
+    gateway?.close();
+    yield { type: "error", message: failed ?? "The turn was cancelled." };
+    return;
+  }
   if (input.mcp) args.push(...mcpConfigArgs(input.mcp));
   else args.push("-c", "mcp_servers={}");
 
@@ -243,7 +285,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     proc = spawn(binary, args, {
       cwd: input.cwd,
       env: {
-        ...cliEnv(input.proxy),
+        ...childEnv,
         // The gateway is on this machine: a proxy must not stand between Codex and it.
         ...(own && gateway
           ? { [own.endpoint.envVar]: gateway.key, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" }
@@ -258,6 +300,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     return;
   }
   child = proc;
+  proc.once("spawn", () => input.markCodexPhase?.("spawn"));
   proc.once("close", () => gateway?.close());
   if (!proc.stdout || !proc.stderr) {
     yield { type: "error", message: "Codex did not provide a stream." };
@@ -273,9 +316,52 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     }
   };
 
+  const startReasoning = (itemId: unknown) => {
+    const id = typeof itemId === "string" ? itemId : "";
+    if (!id) return null;
+    const state = reasoning.get(id) ?? { summary: "", content: "", announced: false };
+    if (!state.announced) {
+      push(reasoningStep(id, "", "running"));
+      state.announced = true;
+    }
+    reasoning.set(id, state);
+    return state;
+  };
+
+  const addReasoningDelta = (params: Record<string, unknown>, field: "summary" | "content") => {
+    const state = startReasoning(params.itemId);
+    const delta = params.delta;
+    if (!state || typeof delta !== "string" || !delta) return;
+    state[field] += delta;
+  };
+
   const emitStep = (item: CodexItem, completed: boolean) => {
+    if (item.type === "reasoning") {
+      const id = item.id ?? "";
+      if (!id) return;
+      const known = reasoning.get(id);
+      const state = known ?? { summary: "", content: "", announced: false };
+      if (!completed) {
+        startReasoning(id);
+        return;
+      }
+      const text = reasoningText(item) || state.summary || state.content;
+      if (text.trim() || known?.announced) push(reasoningStep(id, text, "done"));
+      reasoning.delete(id);
+      return;
+    }
+    if (completed && (item.type === "agentMessage" || item.type === "agent_message")) {
+      const text = messageText(item);
+      if (text) finalMessage = { id: item.id ?? "", text };
+      return;
+    }
     const update = stepFromItem(item, completed);
-    if (update) push(update);
+    if (update) {
+      if (update.type === "step" && (update.kind === "tool" || update.kind === "command")) {
+        input.markCodexPhase?.("first_tool");
+      }
+      push(update);
+    }
   };
 
   // Codex asks before an MCP tool. Map elicitation to harness approval keys.
@@ -330,6 +416,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
 
   let buffer = "";
   const handle = (line: string) => {
+    if (finished) return;
     let message: {
       id?: number | string | null;
       method?: string;
@@ -350,13 +437,31 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
         answer(message.id, method, params);
         return;
       }
+      if (method === "turn/started") {
+        if (submitted) input.markCodexPhase?.("turn_started");
+        return;
+      }
       if (method === "item/started" || method === "item/completed") {
+        if (submitted) input.markCodexPhase?.("first_codex_item");
         emitStep((params.item ?? {}) as CodexItem, method === "item/completed");
+        return;
+      }
+      if (method === "item/reasoning/summaryPartAdded") {
+        startReasoning(params.itemId);
+        return;
+      }
+      if (method === "item/reasoning/summaryTextDelta") {
+        addReasoningDelta(params, "summary");
+        return;
+      }
+      if (method === "item/reasoning/textDelta") {
+        addReasoningDelta(params, "content");
         return;
       }
       if (method === "item/agentMessage/delta") {
         const delta = params.delta;
         if (typeof delta === "string" && delta) {
+          if (delta.trim()) input.markCodexPhase?.("first_answer_delta");
           text += delta;
           push({ type: "delta", text: delta });
         }
@@ -399,7 +504,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
         const turn = params.turn as {
           status?: string;
           error?: unknown;
-          items?: { type?: string; text?: string }[];
+          items?: CodexItem[];
           usage?: {
             input_tokens?: number;
             output_tokens?: number;
@@ -418,13 +523,23 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
             },
           });
         }
+        if (turn?.status === "inProgress") return;
         if (turn?.status === "failed") return finish(errorText(turn.error));
-        if (!text.trim()) {
-          const fallback = turn?.items?.find((item) => item.type === "agent_message")?.text;
-          if (typeof fallback === "string" && fallback) {
-            text = fallback;
-            push({ type: "delta", text: fallback });
-          }
+        if (turn?.status === "interrupted") {
+          return finish(turn.error ? errorText(turn.error) : "The turn was interrupted.");
+        }
+        if (turn?.status !== "completed") {
+          return finish(`Codex returned an unknown turn status: ${String(turn?.status ?? "missing")}.`);
+        }
+        for (const item of turn.items ?? []) {
+          if (item.type !== "agentMessage" && item.type !== "agent_message") continue;
+          const message = messageText(item);
+          if (message) finalMessage = { id: item.id ?? "", text: message };
+        }
+        if (!text.trim() && finalMessage?.text) {
+          input.markCodexPhase?.("answer_final_only");
+          text = finalMessage.text;
+          push({ type: "delta", text });
         }
         return finish();
       }
@@ -439,6 +554,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
 
     if (message.id === 1) {
       if (message.error) return finish(errorText(message.error));
+      input.markCodexPhase?.("initialized");
       send({ jsonrpc: "2.0", method: "initialized" });
       const common = {
         cwd: input.cwd,
@@ -465,13 +581,16 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
       }
       return;
     }
-    if (message.id === 2) {
-      if (message.error && resuming) {
+    if (message.id === threadRequestId) {
+      if (submitted) return;
+      const threadId = (message.result?.thread as { id?: string } | undefined)?.id;
+      if (resuming && (message.error || threadId !== input.nativeSessionId)) {
         // The stored session is gone (CLI upgraded or thread archived): start fresh.
         resuming = false;
+        threadRequestId = 4;
         send({
           jsonrpc: "2.0",
-          id: 2,
+          id: threadRequestId,
           method: "thread/start",
           params: {
             cwd: input.cwd,
@@ -484,9 +603,11 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
         return;
       }
       if (message.error) return finish(errorText(message.error));
-      const threadId = (message.result?.thread as { id?: string } | undefined)?.id;
       if (!threadId) return finish("Codex did not open a conversation.");
-      if (!input.nativeSessionId || threadId !== input.nativeSessionId) push({ type: "session", id: threadId });
+      input.markCodexPhase?.("thread_open");
+      if (!resuming) push({ type: "session", id: threadId });
+      submitted = true;
+      input.markCodexPhase?.("turn_sent");
       send({
         jsonrpc: "2.0",
         id: 3,
@@ -494,7 +615,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
         params: {
           threadId,
           input: [
-            { type: "text", text: input.prompt.body },
+            { type: "text", text: resuming ? input.prompt.resumeBody ?? input.prompt.body : input.prompt.body },
             ...(input.images ?? []).map((image) => ({ type: "localImage", path: image.path })),
             ...(input.skills ?? []).map((skill) => ({
               type: "skill",
@@ -531,12 +652,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     if (!finished) finish(stderrTail(stderr, `Codex exited with code ${code ?? "unknown"}.`));
   });
 
-  const onAbort = () => {
-    finished = true;
-    if (timer) clearTimeout(timer);
-    proc.kill();
-    notify?.();
-  };
+  const onAbort = () => finish("The turn was cancelled.");
   input.signal?.addEventListener("abort", onAbort, { once: true });
   if (input.signal?.aborted) {
     onAbort();

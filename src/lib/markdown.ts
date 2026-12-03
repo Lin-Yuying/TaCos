@@ -2,6 +2,8 @@
 // plain data so the renderer can emit React nodes (never raw HTML) and the editor
 // can round-trip every block back to its source text.
 
+import { projectUrlAtStart } from "./ui/entity-actions";
+
 export type Inline =
   | { type: "text"; text: string }
   | { type: "bold"; text: string }
@@ -10,6 +12,7 @@ export type Inline =
   | { type: "bolditalic"; text: string }
   | { type: "code"; text: string }
   | { type: "strike"; text: string }
+  | { type: "underline"; text: string }
   | { type: "link"; text: string; href: string }
   // {color:#rrggbb}text{/color} — a text color the document editor writes and reads back
   | { type: "color"; color: string; children: Inline[] }
@@ -119,6 +122,22 @@ function standalonePageEmbed(line: string): PageReference | null {
 // Two spaces per level, the same convention Notion writes out when you press Tab.
 export const INDENT = "  ";
 
+/** Physical indentation can move a root item without making it a child. */
+export function bulletMarkerLevels(depths: readonly (number | null)[]): number[] {
+  const ancestors: number[] = [];
+  return depths.map((depth) => {
+    if (depth === null) {
+      ancestors.length = 0;
+      return 0;
+    }
+    while (ancestors.length && ancestors[ancestors.length - 1] >= depth) ancestors.pop();
+    const level = Math.min(ancestors.length, 3);
+    ancestors.push(depth);
+    return level;
+  });
+}
+
+
 export function indentDepth(line: string): number {
   const leading = /^\s*/.exec(line)![0];
   const width = leading.includes("\t") ? leading.length * 2 : leading.length;
@@ -140,7 +159,7 @@ function markerKind(line: string): string | null {
 
 // Blank lines always separate blocks; inside a run of text, a block also ends when
 // its marker type changes or a heading/divider/fence shows up.
-export function splitBlocks(src: string): string[] {
+export function splitBlocks(src: string, onExtraBlankLine?: (index: number) => void): string[] {
   const lines = src.replace(/\r\n/g, "\n").split("\n");
   const blocks: string[] = [];
   let i = 0;
@@ -155,7 +174,10 @@ export function splitBlocks(src: string): string[] {
       // empty block so it survives a round trip through the stored Markdown. Leading
       // blank lines stay ignored — there is nothing above them for a separator to mean.
       const placed = start > 0 ? i - start - 1 : 0;
-      for (let n = 0; n < placed; n += 1) blocks.push("");
+      for (let n = 0; n < placed; n += 1) {
+        blocks.push("");
+        onExtraBlankLine?.(start + 1 + n);
+      }
       continue;
     }
     const fenceEnd = consumeCustomFence(lines, i);
@@ -211,7 +233,7 @@ export function documentColor(value: string): string | null {
   return /^#[0-9a-f]{6}$/.test(hex) ? hex : null;
 }
 
-function tokenizeInline(text: string, depth = 0): InlineToken[] {
+export function tokenizeInline(text: string, depth = 0): InlineToken[] {
   const out: InlineToken[] = [];
   let buffer = "";
   let bufferStart = 0;
@@ -260,6 +282,14 @@ function tokenizeInline(text: string, depth = 0): InlineToken[] {
         i += color[0].length;
         continue;
       }
+    }
+
+    const underline = text[i] === "<" ? rest.match(/^<u>([^<>\n]+)<\/u>/i) : null;
+    if (underline) {
+      flush(i);
+      out.push({ type: "underline", text: underline[1], start: i, inner: i + 3, end: i + underline[0].length });
+      i += underline[0].length;
+      continue;
     }
 
     const code = text[i] === '`' ? rest.match(/^`([^`\n]+)`/) : null;
@@ -366,6 +396,15 @@ function tokenizeInline(text: string, depth = 0): InlineToken[] {
       }
     }
 
+    // Project links copied from the header can be pasted without Markdown brackets.
+    const projectUrl = (text[i] === "h" || text[i] === "H") ? projectUrlAtStart(rest) : undefined;
+    if (projectUrl) {
+      flush(i);
+      out.push({ type: "link", text: projectUrl, href: safeHref(projectUrl), start: i, inner: i, end: i + projectUrl.length });
+      i += projectUrl.length;
+      continue;
+    }
+
     const autoLink = text[i] === '<' ? rest.match(/^<(https?:\/\/[^>\s]+)>/) : null;
     if (autoLink) {
       flush(i);
@@ -406,6 +445,7 @@ export function parseInline(text: string, depth = 0): Inline[] {
       case "bolditalic":
       case "code":
       case "strike":
+      case "underline":
         return { type: token.type, text: token.text };
       default:
         return { type: "text", text: token.text };
@@ -676,7 +716,7 @@ export function parseBlocks(src: string): Block[] {
  * ------------------------------------------------------------------ */
 
 export type PassageAnchor = { quote: string; occurrence: number };
-export type PassageStyle = "bold" | "italic" | "strike" | "code";
+export type PassageStyle = "bold" | "italic" | "strike" | "code" | "underline";
 
 type StyleSegment = {
   kind: Inline["type"];
@@ -796,7 +836,7 @@ function locatePassage(map: PassageMap, anchor: PassageAnchor): number {
   return at >= 0 ? at : map.text.indexOf(anchor.quote);
 }
 
-const SPLITTABLE = new Set<Inline["type"]>(["bold", "italic", "bolditalic", "strike", "code"]);
+const SPLITTABLE = new Set<Inline["type"]>(["bold", "italic", "bolditalic", "strike", "code", "underline"]);
 
 // Cut a source range out of its surrounding emphasis runs, re-marking whatever is left
 // on either side, so inserted markers never land inside `**…**` or between backticks.
@@ -874,6 +914,7 @@ function styleRange(
     const withStyle = (prefix: string) =>
       source.slice(0, seg.start) + prefix + inner + prefix + source.slice(seg.end);
     const bare = source.slice(0, seg.start) + inner + source.slice(seg.end);
+    if (style === "underline" && seg.kind === "underline") return bare;
     // Pressing the same button again takes the markers away, the way every editor
     // toggles emphasis. Bold over italic (and back) is the one stack Markdown here
     // can carry; other combinations would render their own markers literally.
@@ -888,8 +929,8 @@ function styleRange(
   const isolated = isolatePassage(source, map, from, to);
   if (!isolated) return null;
   const { src, start, end } = isolated;
-  const token = { bold: "**", italic: "*", strike: "~~", code: "`" }[style];
-  return src.slice(0, start) + token + src.slice(start, end) + token + src.slice(end);
+  const token = { bold: "**", italic: "*", strike: "~~", code: "`", underline: "<u>" }[style];
+  return src.slice(0, start) + token + src.slice(start, end) + (style === "underline" ? "</u>" : token) + src.slice(end);
 }
 
 export function formatPassage(
@@ -958,6 +999,8 @@ function styleOfType(type: Inline["type"]): InlineSet | null {
       return new Set(["bold", "italic"]);
     case "strike":
       return new Set(["strike"]);
+    case "underline":
+      return new Set(["underline"]);
     case "code":
       return new Set(["code"]);
     case "link":
@@ -991,6 +1034,7 @@ function addStyle(current: InlineSet, style: PassageStyle): InlineSet {
   // new style wins. Bold over italic (and back) is the one stack that renders.
   if (style === "code") return new Set(["code"]);
   if (style === "strike") return new Set(["strike"]);
+  if (style === "underline") return new Set(["underline"]);
   const next = new Set<PassageStyle>();
   for (const entry of current) if (entry === "bold" || entry === "italic") next.add(entry);
   next.add(style);
@@ -1183,6 +1227,10 @@ function serializePieces(pieces: InlinePiece[]): string {
       out += piece.text;
       continue;
     }
+    if (piece.style.has("underline") && !/[<>]/.test(piece.text)) {
+      out += `<u>${piece.text}</u>`;
+      continue;
+    }
     const marker = markersFor(piece.style, piece.text);
     out += marker ? `${marker}${piece.text}${marker}` : piece.text;
   }
@@ -1284,15 +1332,142 @@ export function formatBlockSpan(
 export function replacePassage(
   source: string,
   anchor: PassageAnchor,
-  replacement: string
+  replacement: string,
+  exact = false,
 ): string | null {
   const map = passageText(source);
-  const at = locatePassage(map, anchor);
+  const at = exact
+    ? nthIndexOf(map.text, anchor.quote, Math.max(1, anchor.occurrence))
+    : locatePassage(map, anchor);
   if (at < 0) return null;
-  const isolated = isolatePassage(source, map, at, at + anchor.quote.length);
+  const until = at + anchor.quote.length;
+  if (exact && replacement === "") {
+    const first = map.chars[at];
+    const last = map.chars[until - 1];
+    const seg = first?.seg;
+    if (seg && seg === last?.seg && first.start === seg.innerStart && last.end === seg.innerEnd) {
+      return source.slice(0, seg.start) + source.slice(seg.end);
+    }
+  }
+  const isolated = isolatePassage(source, map, at, until);
   if (!isolated) return null;
   const { src, start, end } = isolated;
   return src.slice(0, start) + replacement + src.slice(end);
+}
+
+export function linkPassage(source: string, anchor: PassageAnchor, address: string): string | null {
+  const href = documentLinkHref(address);
+  if (!href || !anchor.quote || /[\[\]\r\n]/.test(anchor.quote)) return null;
+  const map = passageText(source);
+  const at = nthIndexOf(map.text, anchor.quote, Math.max(1, anchor.occurrence));
+  if (at < 0) return null;
+  const until = at + anchor.quote.length;
+  const first = map.chars[at];
+  const last = map.chars[until - 1];
+  const same = first?.seg && first.seg === last?.seg ? first.seg : null;
+  const full = same && first.start === same.innerStart && last.end === same.innerEnd;
+  if (same && !full && !SPLITTABLE.has(same.kind)) return null;
+  const isolated = full
+    ? { src: source, start: same.start, end: same.end }
+    : isolatePassage(source, map, at, until);
+  if (!isolated) return null;
+  const url = href.replace(/\(/g, "%28").replace(/\)/g, "%29");
+  const next = isolated.src.slice(0, isolated.start) + `[${anchor.quote}](${url})` + isolated.src.slice(isolated.end);
+  return passageText(next).text === map.text ? next : null;
+}
+
+type InlineEdit = { start: number; end: number; text: string };
+
+function applyInlineEdit(source: string, edit: InlineEdit) {
+  return source.slice(0, edit.start) + edit.text + source.slice(edit.end);
+}
+
+function taskSourceSpan(source: string, issueId: string, occurrence: number) {
+  const spans = [...new Set(passageText(source).chars.map((char) => char.seg))]
+    .filter((seg): seg is StyleSegment => seg?.kind === "issue" && seg.close === `](issue:${issueId})`);
+  return spans[occurrence];
+}
+
+// A visual caret is not a source offset. Insert outside atomics like links and task
+// references; split an emphasis run as needed so its two halves keep their styling.
+function caretInsertion(source: string, visibleOffset: number, reference: string): InlineEdit | null {
+  const map = passageText(source);
+  const length = map.text.trimEnd().length;
+  if (visibleOffset < 0 || visibleOffset > length) return null;
+  if (!length) return { start: source.length, end: source.length, text: reference };
+  const left = map.chars[visibleOffset - 1];
+  const right = visibleOffset < length ? map.chars[visibleOffset] : undefined;
+  const before = left && !/\s/.test(map.text[visibleOffset - 1]) ? " " : "";
+  const after = right && !/\s/.test(map.text[visibleOffset]) ? " " : "";
+  const seg = right?.seg;
+  if (seg && seg === left?.seg && right.start > seg.innerStart) {
+    if (SPLITTABLE.has(seg.kind) && seg.kind !== "code") {
+      const lhs = source.slice(seg.innerStart, right.start);
+      const rhs = source.slice(right.start, seg.innerEnd);
+      return {
+        start: seg.start, end: seg.end,
+        text: `${seg.open}${lhs.trimEnd()}${seg.close} ${reference} ${seg.open}${rhs.trimStart()}${seg.close}`,
+      };
+    }
+    // Dropping on an atomic link lands on the nearer edge, not inside its markup.
+    const afterAtom = right.start - seg.innerStart >= (seg.innerEnd - seg.innerStart) / 2;
+    const at = afterAtom ? seg.end : seg.start;
+    return { start: at, end: at, text: afterAtom ? ` ${reference}${/\S/.test(source[at] ?? "") ? " " : ""}` : `${/\S/.test(source[at - 1] ?? "") ? " " : ""}${reference} ` };
+  }
+  const at = right ? right.seg?.start ?? right.start : left?.seg?.end ?? left?.end ?? source.length;
+  return { start: at, end: at, text: before + reference + after };
+}
+
+// One transaction: move only the exact occurrence, never a matching task elsewhere.
+export function moveInlineTask(
+  blocks: string[],
+  from: { block: number; issueId: string; occurrence: number },
+  to: { block: number; offset: number } | { boundary: number },
+): { blocks: string[]; removedAt?: number; insertedAt?: number } | null {
+  const source = blocks[from.block];
+  if (source === undefined) return null;
+  const span = taskSourceSpan(source, from.issueId, from.occurrence);
+  if (!span) return null;
+  const reference = source.slice(span.start, span.end);
+  const prefix = blockPrefixLength(source.slice(source.lastIndexOf("\n", span.start - 1) + 1).split("\n")[0]);
+  const lineStart = source.lastIndexOf("\n", span.start - 1) + 1;
+  let start = span.start;
+  let end = span.end;
+  if (/[ \t]/.test(source[end] ?? "") && (start === lineStart + prefix || /[ \t]/.test(source[start - 1] ?? ""))) end += 1;
+  else if ((source[end] === undefined || source[end] === "\n") && start > lineStart + prefix && /[ \t]/.test(source[start - 1] ?? "")) start -= 1;
+  const remove = { start, end, text: "" };
+  const next = blocks.slice();
+  if ("boundary" in to) {
+    if (to.boundary < 0 || to.boundary > blocks.length) return null;
+    next[from.block] = applyInlineEdit(source, remove);
+    if (!next[from.block].trim()) {
+      next.splice(from.block, 1);
+      const at = to.boundary - Number(from.block < to.boundary);
+      if (at === from.block) return null;
+      next.splice(at, 0, reference);
+      return { blocks: next, removedAt: from.block, insertedAt: at };
+    }
+    next.splice(to.boundary, 0, reference);
+    return { blocks: next, insertedAt: to.boundary };
+  }
+
+  const target = blocks[to.block];
+  if (target === undefined) return null;
+  const insert = caretInsertion(target, to.offset, reference);
+  if (!insert) return null;
+  if (from.block === to.block) {
+    if (insert.start <= remove.end && insert.end >= remove.start) return null;
+    const edits = [insert, remove].sort((a, b) => b.start - a.start);
+    next[from.block] = edits.reduce(applyInlineEdit, source);
+  } else {
+    next[from.block] = applyInlineEdit(source, remove);
+    next[to.block] = applyInlineEdit(target, insert);
+    if (!next[from.block].trim()) {
+      next.splice(from.block, 1);
+      return { blocks: next, removedAt: from.block };
+    }
+  }
+  return { blocks: next };
 }
 
 // A trashed task renders its title as ordinary text, so a selection there cannot be

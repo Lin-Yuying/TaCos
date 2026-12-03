@@ -1,30 +1,39 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  ChevronDown,
+  CalendarDays,
+  Circle,
+  CirclePause,
+  ChevronRight,
   FileText,
   Link2,
   MoreHorizontal,
+  Upload,
   Plus,
   X,
 } from "lucide-react";
 import {
   addProjectDocAction,
   addProjectLinkAction,
-  addProjectMemberAction,
-  removeOverviewGrantAction,
-  removeProjectMemberAction,
+  importProjectMarkdownAction,
   removeProjectResourceAction,
-  setOverviewGrantAction,
+  setProjectCollaboratorAction,
 } from "@/app/actions";
 import { createPageAction } from "@/app/pages-actions";
-import { AssigneeAvatar } from "@/components/issue-table";
-import { Menu, MenuItem } from "@/components/menu";
+import { PriorityIcon, PRIORITY_META, StatusIcon } from "@/components/icons";
+import { AssigneeAvatar, AssigneeStack } from "@/components/issue-table";
+import { DuePicker } from "@/components/ui/due-picker";
+import { OptionSearch, matchesOption } from "@/components/ui/option-search";
+import { PROPERTY_DATE_TRIGGER, PROPERTY_TRIGGER } from "@/components/ui/property-control";
+import { Menu, MenuItem, MenuSub } from "@/components/menu";
 import { useUI } from "@/components/ui-context";
 import type { PageSummary } from "@/lib/pages";
+import { saveProjectOverviewProperty } from "@/app/project-overview-actions";
+import { PROJECT_PHASES, type ProjectProperties } from "@/lib/project-overview-details";
+import { readImportedMarkdown } from "@/lib/import-markdown-stream";
 import type { ProjectResource } from "@/lib/resources";
 import type {
   Member,
@@ -41,13 +50,24 @@ const OVERVIEW_LEVELS = [
   { level: "edit", label: "Edit" },
 ] as const satisfies readonly { level: OverviewRole; label: string }[];
 
-// Which of the two header rows the reader folded away, per device. A folded row leaves
-// the header entirely, so the "⋯" beside the pills is the way back to it.
+const PRIORITY_OPTIONS = [
+  ["urgent", 4], ["high", 3], ["medium", 2], ["low", 1], [null, 0],
+] as const;
+
+function ProjectStatusGlyph({ status }: { status: ProjectProperties["status"] }) {
+  if (status === "paused") return <CirclePause size={14} className="shrink-0 text-faint" aria-hidden />;
+  if (status === null) return <Circle size={14} className="shrink-0 text-faint" aria-hidden />;
+  return <StatusIcon size={14} status={status === "planned" ? "todo" : status === "active" ? "in_progress" : "done"} />;
+}
+
+// Which Overview sections the reader hid on this device. The project header
+// overflow menu can restore any of them without changing shared data.
 const META_HIDDEN_KEY = "tacos.projectMeta.hidden";
 
 export const META_ROWS = [
   { key: "properties", label: "Properties" },
   { key: "resources", label: "Resources" },
+  { key: "latest-update", label: "Latest update" },
 ] as const;
 
 export type MetaRowKey = (typeof META_ROWS)[number]["key"];
@@ -64,7 +84,7 @@ export function useMetaRows() {
         setHidden(META_ROWS.filter((row) => saved.includes(row.key)).map((row) => row.key));
       }
     } catch {
-      /* unreadable storage — keep both rows open */
+      /* unreadable storage — show all sections */
     }
   }, []);
 
@@ -81,49 +101,36 @@ export function useMetaRows() {
   return { hidden, toggle };
 }
 
-// The section label doubles as its fold: the twisty sits inside the label's column so
-// the chips to the right never move while the row is open.
-function MetaLabel({ label, onHide }: { label: string; onHide: () => void }) {
-  const t = useT();
-  return (
-    <button
-      type="button"
-      onClick={onHide}
-      aria-label={t("Hide {section}", { section: label.toLowerCase() })}
-      title={t("Hide {section}", { section: label.toLowerCase() })}
-      className="flex shrink-0 items-center gap-1 rounded text-left text-small leading-[22px] text-faint transition-colors hover:text-muted"
-    >
-      <ChevronDown size={11} className="shrink-0" />
-      {label}
-    </button>
-  );
+// Only the header menu changes visibility. Row captions remain stable.
+function MetaLabel({ label }: { label: string }) {
+  return <span className="text-small leading-7 text-muted">{label}</span>;
 }
 
-// Rendered at the right end of the pill row once a row is folded, so putting it back
-// never costs the header a line.
+// The header overflow keeps secondary actions and row visibility in one place.
 export function MetaRowsMenu({
   hidden,
   onToggle,
+  onComments,
 }: {
   hidden: MetaRowKey[];
   onToggle: (key: MetaRowKey) => void;
+  onComments?: () => void;
 }) {
   const t = useT();
-  if (hidden.length === 0) return null;
   return (
     <Menu
       width={190}
       align="right"
+      ariaLabel={t("Show project details")}
       triggerClassName="flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text"
       trigger={
-        <>
-          <span className="sr-only">{t("Show project details")}</span>
-          <MoreHorizontal size={14} />
-        </>
+        <MoreHorizontal size={14} aria-hidden="true" />
       }
     >
-      {() => (
+      {(close) => (
         <>
+          {onComments && <MenuItem onSelect={() => { close(); onComments(); }}>{t("Comments")}</MenuItem>}
+          <div className="my-1 border-t border-border" />
           {META_ROWS.map(({ key, label }) => (
             <MenuItem key={key} active={!hidden.includes(key)} onSelect={() => onToggle(key)}>
               {t(label)}
@@ -135,9 +142,8 @@ export function MetaRowsMenu({
   );
 }
 
-// The project's properties and resources live in the header, to the right of the
-// Overview/Tasks/Documents pills, so they stay in view on every tab instead of
-// scrolling away with the Overview document.
+// Compact metadata scrolls with the Overview. Sharing tools stay out of view
+// until explicitly opened from the header menu.
 export function ProjectMeta({
   workspaceId,
   projectId,
@@ -146,6 +152,7 @@ export function ProjectMeta({
   workspaceMembers,
   documents,
   resources: initialResources,
+  properties,
   access,
   grants,
   rows,
@@ -157,16 +164,19 @@ export function ProjectMeta({
   workspaceMembers: Member[];
   documents: PageSummary[];
   resources: ProjectResource[];
+  properties: ProjectProperties;
   access: OverviewAccess;
   grants: OverviewGrant[];
   rows: ReturnType<typeof useMetaRows>;
 }) {
   const t = useT();
   const router = useRouter();
-  const { openPage } = useUI();
+  const { openPage, confirm } = useUI();
   // Resources are read with the page, then kept locally so adding one lands in the row
   // without waiting for a full refresh.
   const [resources, setResources] = useState(initialResources);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [linkTitle, setLinkTitle] = useState("");
@@ -174,6 +184,22 @@ export function ProjectMeta({
   const [resourceError, setResourceError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [personQuery, setPersonQuery] = useState("");
+  const [chosenPersonId, choosePerson] = useState<string | null>(null);
+  const [savingProperty, setSavingProperty] = useState<keyof ProjectProperties | null>(null);
+  const [propertyError, setPropertyError] = useState<string | null>(null);
+
+  async function changeProperty(key: keyof ProjectProperties, value: string | null) {
+    if (!access.canEdit || savingProperty) return false;
+    setSavingProperty(key);
+    setPropertyError(null);
+    try {
+      const result = await saveProjectOverviewProperty(workspaceId, projectId, key, value);
+      if (!result.ok) { setPropertyError(result.error); return false; }
+      router.refresh();
+      return true;
+    } catch { setPropertyError("Could not save. Retry."); return false; }
+    finally { setSavingProperty(null); }
+  }
 
   const showProperties = !rows.hidden.includes("properties");
   const showResources = !rows.hidden.includes("resources");
@@ -205,7 +231,8 @@ export function ProjectMeta({
       setResourceError(attached.error);
       return;
     }
-    router.push(`/${workspaceId}/docs/${page.data.id}`);
+    openPage(page.data.id);
+    router.refresh();
   }
 
   async function addLink(event: FormEvent) {
@@ -226,6 +253,26 @@ export function ProjectMeta({
     setLinkUrl("");
     setLinkTitle("");
     setLinkOpen(false);
+  }
+
+  async function importResource(file: File) {
+    if (!access.canEdit || importing) return;
+    setResourceError(null);
+    setImporting(true);
+    try {
+      if (!/\.(md|markdown|mdx|txt)$/i.test(file.name)) {
+        setResourceError("Choose a Markdown or plain text file.");
+        return;
+      }
+      const parsed = await readImportedMarkdown(file.stream(), file.name.replace(/\.(md|markdown|mdx|txt)$/i, ""));
+      const result = await importProjectMarkdownAction(workspaceId, projectId, parsed);
+      if (!result.ok) { setResourceError(result.error); return; }
+      if (result.data.resource) setResources((current) => [...current, result.data.resource!]);
+      else setResourceError("Imported to Documents, but could not add it to Resources.");
+      openPage(result.data.page.id);
+      router.refresh();
+    } catch (error) { setResourceError(error instanceof Error ? error.message : "Could not import. Retry."); }
+    finally { setImporting(false); }
   }
 
   async function removeResource(id: string) {
@@ -256,47 +303,67 @@ export function ProjectMeta({
       member.id !== createdBy && !roster.some((entry) => entry.id === member.id)
   );
 
-  // Joining the team and getting overview access is one gesture: the add menu offers
-  // the access level right there, and both facts are written together.
-  async function addPerson(userId: string, role: OverviewRole) {
+  const assigned = lead ? [lead, ...roster] : roster;
+  const priority = PRIORITY_OPTIONS.find(([value]) => value === properties.priority)?.[1] ?? 0;
+  const adminIds = new Set(workspaceMembers.filter((person) => person.role === "admin").map((person) => person.id));
+  const roleLabel = (id: string) => {
+    if (id === createdBy || adminIds.has(id)) return t("Edit");
+    const role = grantRoleByUser.get(id);
+    return role ? t(OVERVIEW_LEVELS.find((level) => level.level === role)!.label) : t("No Overview access");
+  };
+
+  const [changingMember, setChangingMember] = useState<string | null>(null);
+  const memberWrite = useRef(false);
+
+  async function changeCollaborator(userId: string, role: OverviewRole | null) {
+    if (!access.manage || memberWrite.current) return;
+    if (role === null && !await confirm(t("Remove project member?"), {
+      body: t("They will lose their access to the project overview."),
+      action: t("Remove"), tone: "danger",
+    })) return;
+    if (memberWrite.current) return;
+    memberWrite.current = true;
+    setChangingMember(userId);
     setError(null);
-    const member = await addProjectMemberAction(workspaceId, projectId, userId);
-    if (!member.ok) {
-      setError(member.error);
-      return;
-    }
-    const grant = await setOverviewGrantAction(workspaceId, projectId, userId, role);
-    if (!grant.ok) {
-      setError(grant.error);
-      return;
-    }
-    router.refresh();
+    try {
+      const result = await setProjectCollaboratorAction(workspaceId, projectId, userId, role);
+      if (!result.ok) { setError(result.error); return; }
+      if (role === null) choosePerson(null);
+      router.refresh();
+    } catch {
+      setError("Could not save. Retry.");
+    } finally { memberWrite.current = false; setChangingMember(null); }
   }
 
-  async function removePerson(userId: string) {
-    setError(null);
-    const isMember = members.some((member) => member.id === userId);
-    const hasGrant = grants.some((grant) => grant.userId === userId);
-    const results = await Promise.all([
-      ...(isMember ? [removeProjectMemberAction(workspaceId, projectId, userId)] : []),
-      ...(hasGrant ? [removeOverviewGrantAction(workspaceId, projectId, userId)] : []),
-    ]);
-    for (const result of results) {
-      if (!result.ok) {
-        setError(result.error);
-        return;
-      }
-    }
-    router.refresh();
-  }
-
-  async function changeGrant(userId: string, role: OverviewRole | null) {
-    setError(null);
-    const result = role
-      ? await setOverviewGrantAction(workspaceId, projectId, userId, role)
-      : await removeOverviewGrantAction(workspaceId, projectId, userId);
-    if (!result.ok) setError(result.error);
-    else router.refresh();
+  function personMenu(person: { id: string; displayName: string; avatar: string | null }, existing: boolean) {
+    return (
+      <MenuSub key={person.id} open={chosenPersonId === person.id}
+        onOpenChange={(open) => {
+          choosePerson((current) => open ? person.id : current === person.id ? null : current);
+        }}
+        ariaLabel={existing ? person.displayName : t("Add {name} as Edit", { name: person.displayName })}
+        onClick={existing ? undefined : () => void changeCollaborator(person.id, "edit")}
+        trigger={<>
+          <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={16} />
+          <span className="min-w-0 flex-1 truncate">{person.displayName}</span>
+          <span className="shrink-0 text-caption text-faint">{existing ? roleLabel(person.id) : t("Edit")}</span>
+          <ChevronRight size={13} className="shrink-0 text-faint" aria-hidden />
+        </>}>
+        <div data-testid="project-member-permissions" className="min-w-0">
+          {OVERVIEW_LEVELS.map(({ level, label }) => (
+            <MenuItem key={level} active={existing && roleLabel(person.id) === t(label)}
+              disabled={Boolean(changingMember)} onSelect={() => void changeCollaborator(person.id, level)}>
+              {t(label)}
+            </MenuItem>
+          ))}
+          {existing && <>
+            <div className="my-1 border-t border-border" />
+            <MenuItem danger disabled={Boolean(changingMember)} onSelect={() => void changeCollaborator(person.id, null)}>{t("Remove")}</MenuItem>
+          </>}
+          {changingMember === person.id && <p role="status" className="px-2 py-1 text-caption text-faint">{t("Saving…")}</p>}
+        </div>
+      </MenuSub>
+    );
   }
 
   const linkResources = resources.filter((resource) => resource.kind === "link");
@@ -310,269 +377,255 @@ export function ProjectMeta({
       : undefined;
   }
 
-  // Nothing left to show: the header gives the space back to the document.
-  if (!showProperties && !showResources) return null;
+  const hasResourceRow = showResources;
+  const showPropertyRow = showProperties;
+  if (!showPropertyRow && !hasResourceRow) return null;
 
   return (
-    <div className="flex min-w-0 flex-col gap-5 text-body">
-      {showProperties && (
-        <section className="flex flex-col gap-3">
-          <MetaLabel label={t("Properties")} onHide={() => rows.toggle("properties")} />
-          <div className="flex min-w-0 items-center justify-between gap-2">
-            <span className="shrink-0 text-small text-faint">{t("Project lead")}</span>
-            {lead ? (
-              <span className="flex min-w-0 items-center gap-1.5 text-small text-text" title={t("Project lead")}>
-                <AssigneeAvatar displayName={lead.displayName} avatar={lead.avatar} size={18} />
-                <span className="max-w-[168px] truncate">{lead.displayName}</span>
+    <div data-testid="project-overview-metadata" className={`mb-3 flex min-w-0 flex-col gap-1.5 text-body ${access.canEdit ? "px-2" : ""}`}>
+      {showPropertyRow && (
+        <section data-testid="project-properties" className="flex min-w-0 items-start gap-2">
+          <div className="w-24 shrink-0"><MetaLabel label={t("Properties")} /></div>
+          <div className="flex min-w-0 flex-wrap items-center gap-0.5 text-small text-text">
+            {(access.canEdit || properties.status) && (access.canEdit ? (
+              <Menu ariaLabel={t("Project status")} width={180}
+                triggerClassName={`${PROPERTY_TRIGGER} whitespace-nowrap`}
+                trigger={<><ProjectStatusGlyph status={properties.status} />{properties.status ? t(PROJECT_PHASES[properties.status]) : t("Status")}</>}>
+                {(close) => <>
+                  {(Object.entries(PROJECT_PHASES) as [Exclude<ProjectProperties["status"], null>, string][]).map(([value, label]) => (
+                    <MenuItem key={value} active={properties.status === value} disabled={Boolean(savingProperty)}
+                      onSelect={() => { close(); void changeProperty("status", value); }}>
+                      <ProjectStatusGlyph status={value} />{t(label)}
+                    </MenuItem>
+                  ))}
+                  <MenuItem active={!properties.status} disabled={Boolean(savingProperty)}
+                    onSelect={() => { close(); void changeProperty("status", null); }}>
+                    <ProjectStatusGlyph status={null} />{t("No status")}
+                  </MenuItem>
+                </>}
+              </Menu>
+            ) : properties.status && (
+              <span className={PROPERTY_TRIGGER}>
+                <ProjectStatusGlyph status={properties.status} />{t(PROJECT_PHASES[properties.status])}
               </span>
-            ) : (
-              <span className="text-small text-faint">—</span>
-            )}
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <span className="text-small text-faint">{t("Overview access")}</span>
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-              {roster.map((entry) => {
-                const role = grantRoleByUser.get(entry.id) ?? null;
-                const isMember = members.some((member) => member.id === entry.id);
-                const name = (
-                  <>
-                    <AssigneeAvatar displayName={entry.displayName} avatar={entry.avatar} size={18} />
-                    <span className="max-w-[160px] truncate">{entry.displayName}</span>
-                  </>
-                );
-                // Readers see the same pill without the disclosure or the access level.
-                if (!access.manage) {
-                  return (
-                    <span
-                      key={entry.id}
-                      className="flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-border py-0.5 pl-0.5 pr-2 text-small text-muted"
-                    >
-                      {name}
-                    </span>
-                  );
-                }
-                return (
-                  <Menu
-                    key={entry.id}
-                    width={200}
-                    triggerClassName="group flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-border py-0.5 pl-0.5 pr-2 text-small text-muted transition-colors hover:border-border-strong hover:text-text"
-                    trigger={
-                      <>
-                        {name}
-                        <ChevronDown size={11} className="shrink-0 text-faint" />
-                      </>
-                    }
-                  >
-                    {(close) => (
-                      <>
-                        {OVERVIEW_LEVELS.map(({ level, label }) => (
-                          <MenuItem
-                            key={level}
-                            active={role === level}
-                            onSelect={() => {
-                              close();
-                              void changeGrant(entry.id, level);
-                            }}
-                          >
-                            {t(label)}
-                          </MenuItem>
-                        ))}
-                        {(isMember || role) && (
-                          <>
-                            <div className="my-1 h-px bg-border" />
-                            <MenuItem
-                              danger
-                              onSelect={() => {
-                                close();
-                                void removePerson(entry.id);
-                              }}
-                            >
-                              {t("Remove")}
-                            </MenuItem>
-                          </>
-                        )}
-                      </>
-                    )}
-                  </Menu>
-                );
-              })}
-              {grants.length === 0 && (
-                <span className="text-small text-muted">{t("Owner only")}</span>
-              )}
-              {access.manage && (
-                <Menu
-                  width={280}
-                  // Last item in the row: a left-anchored panel would run past the card's
-                  // right edge and be clipped, so it opens inward instead.
-                  align="right"
-                  triggerClassName="ml-auto flex size-[22px] shrink-0 items-center justify-center rounded-lg text-faint transition-colors hover:bg-elevated hover:text-text"
-                  trigger={
-                    <>
-                      <span className="sr-only">{t("Add person")}</span>
-                      <Plus size={13} />
-                    </>
-                  }
-                >
-                  {(close) => (
-                    <>
-                      <div className="px-2 pb-1 pt-1 text-caption text-faint">{t("Add person")}</div>
-                      <div className="px-1 pb-1">
-                        <input
-                          autoFocus
-                          value={personQuery}
-                          onChange={(event) => setPersonQuery(event.target.value)}
-                          aria-label={t("Search members")}
-                          placeholder={t("Search members")}
-                          className="h-[34px] rounded-lg px-2.5 w-full border border-border-strong bg-transparent outline-none placeholder:text-faint focus:border-border-strong text-body"
-                        />
-                      </div>
-                      {candidates.filter((member) => member.displayName.toLowerCase().includes(personQuery.trim().toLowerCase())).map((member) => (
-                        <div
-                          key={member.id}
-                          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-body hover:bg-elevated"
-                        >
-                          <AssigneeAvatar
-                            displayName={member.displayName}
-                            avatar={member.avatar}
-                            size={18}
-                          />
-                          <span className="min-w-0 flex-1 truncate">{member.displayName}</span>
-                          {OVERVIEW_LEVELS.map(({ level, label }) => (
-                            <button
-                              key={level}
-                              type="button"
-                              onClick={() => {
-                                close();
-                                void addPerson(member.id, level);
-                              }}
-                              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border bg-bg text-text hover:bg-active"
-                            >
-                              {t(label)}
-                            </button>
-                          ))}
-                        </div>
-                      ))}
-                      {candidates.length === 0 && (
-                        <div className="px-2 py-1.5 text-small text-faint">
-                          {t("Everyone in the workspace is already here.")}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </Menu>
-              )}
-            </div>
+            ))}
+            {(access.canEdit || properties.priority) && (access.canEdit ? <Menu ariaLabel={t("Project priority")} width={180}
+              triggerClassName={PROPERTY_TRIGGER}
+              trigger={<><PriorityIcon priority={priority} size={13} />{t(PRIORITY_META[priority].label)}</>}>
+              {(close) => PRIORITY_OPTIONS.map(([value, level]) => <MenuItem key={level} active={priority === level} disabled={Boolean(savingProperty)}
+                onSelect={() => { close(); void changeProperty("priority", value); }}>
+                <PriorityIcon priority={level} size={13} />{t(PRIORITY_META[level].label)}
+              </MenuItem>)}
+            </Menu> : <span className={PROPERTY_TRIGGER}><PriorityIcon priority={priority} size={13} />{t(PRIORITY_META[priority].label)}</span>)}
+            <Menu ariaLabel={t("Project members")} width={285} openOnHover className="min-w-0 max-w-full"
+              onOpenChange={(open) => {
+                if (!open) { choosePerson(null); setPersonQuery(""); setError(null); }
+              }}
+              triggerClassName={`${PROPERTY_TRIGGER} min-w-0 max-w-full flex-wrap`}
+              trigger={assigned.length ? <>
+                <AssigneeStack assignees={assigned} size={16} max={3} />
+                <span className="min-w-0 max-w-44 truncate text-left">{assigned.slice(0, 2).map((person) => person.displayName).join(", ")}</span>
+              </> : t("Members") + "…"}>
+              {() => <div data-testid="project-overview-access">
+                <OptionSearch value={personQuery} onChange={setPersonQuery} selected={assigned.length} />
+                {lead && matchesOption(personQuery, lead.displayName, lead.username) &&
+                  <div className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-body text-muted">
+                    <AssigneeAvatar displayName={lead.displayName} avatar={lead.avatar} size={16} />
+                    <span className="min-w-0 flex-1 truncate">{lead.displayName}</span>
+                    <span className="shrink-0 text-caption text-faint">{t("Project lead")} · {roleLabel(lead.id)}</span>
+                  </div>}
+                {roster.filter((person) => matchesOption(personQuery, person.displayName)).map((person) =>
+                  access.manage ? personMenu(person, true) : (
+                    <div key={person.id} className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-body">
+                      <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={16} />
+                      <span className="min-w-0 flex-1 truncate">{person.displayName}</span>
+                      <span className="shrink-0 text-caption text-faint">{roleLabel(person.id)}</span>
+                    </div>
+                  )
+                )}
+                {access.manage && candidates.some((person) => matchesOption(personQuery, person.displayName, person.username)) && <>
+                  <div className="my-1 border-t border-border" />
+                  <p className="px-2 pt-1 text-caption text-faint">{t("Add project member")}</p>
+                  {candidates.filter((person) => matchesOption(personQuery, person.displayName, person.username)).map((person) => personMenu(person, false))}
+                </>}
+                {error && <p role="alert" className="px-2 py-1 text-caption text-danger">{t(error)}</p>}
+              </div>}
+            </Menu>
+            {(access.canEdit || properties.targetDate) && (access.canEdit ? <DuePicker label={t("Target date")}
+              showReminder={false} value={properties.targetDate} reminder={null}
+              onSave={(date) => changeProperty("targetDate", date)} triggerClassName={PROPERTY_DATE_TRIGGER}
+            /> : <span className={PROPERTY_DATE_TRIGGER}><CalendarDays size={13} aria-hidden />
+              <time dateTime={properties.targetDate ?? undefined}>{properties.targetDate}</time>
+            </span>)}
+            {propertyError && <span role="alert" className="text-caption text-danger">{t(propertyError)}</span>}
           </div>
         </section>
       )}
-      {showResources && (
-        <section className="flex flex-col gap-1">
-          <MetaLabel label={t("Resources")} onHide={() => rows.toggle("resources")} />
-          {linkResources.map((resource) => {
-            const title = resource.title;
-            return (
-              <span
-                key={resource.id}
-                className="group -mx-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-1 text-body text-text transition-colors hover:bg-elevated/60"
-              >
-                <a
-                  href={resource.url ?? "#"}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex min-w-0 flex-1 items-center gap-2"
-                >
-                  <Link2 size={13} className="shrink-0 text-muted" />
-                  <span className="min-w-0 flex-1 truncate">{title}</span>
-                </a>
-                {access.canEdit && (
-                  <button
-                    type="button"
-                    aria-label={t("Remove {name}", { name: title })}
-                    title={t("Remove")}
-                    onClick={() => void removeResource(resource.id)}
-                    className="shrink-0 rounded-lg p-0.5 text-faint opacity-0 transition-opacity hover:bg-elevated hover:text-danger group-hover:opacity-100"
-                  >
-                    <X size={11} />
-                  </button>
-                )}
-              </span>
-            );
-          })}
-          {linkResources.length === 0 && !access.canEdit && (
-            <span className="text-small text-faint">{t("None yet")}</span>
-          )}
-          {access.canEdit && (
-            <Menu
-              width={260}
-              align="right"
-              triggerClassName="-mx-1 flex items-center gap-1.5 rounded-md px-1 py-1 text-left text-small text-faint transition-colors hover:bg-elevated/60 hover:text-text"
-              trigger={
-                <>
-                  <span className="sr-only">{t("Add resource")}</span>
-                  <Plus size={13} className="shrink-0" />
-                  {t("Add resource")}
-                </>
-              }
-            >
-              {(close) => (
-                <>
-                  <MenuItem
-                    onSelect={() => {
-                      close();
-                      setResourceError(null);
-                      setLinkOpen(true);
-                    }}
-                  >
-                    <Link2 size={13} className="text-muted" />
-                    {t("Link")}
-                  </MenuItem>
-                  <MenuItem
-                    onSelect={() => {
-                      close();
-                      void createDocument();
-                    }}
-                  >
-                    <FileText size={13} className="text-muted" />
-                    {t("New document")}
-                  </MenuItem>
-                  {attachableDocs.length > 0 && (
-                    <>
-                      <div className="my-1 border-t border-border" />
-                      <div className="px-2 py-1 text-caption font-medium text-faint">
-                        {t("Project documents")}
-                      </div>
-                      {attachableDocs.map((page) => (
-                        <MenuItem
-                          key={page.id}
-                          onSelect={() => {
-                            close();
-                            void attachDocument(page.id);
-                          }}
+      {hasResourceRow && (
+        <section data-testid="project-resources" className="min-w-0">
+          {access.canEdit && <input hidden type="file" ref={fileInput} data-testid="project-resource-import"
+            accept=".md,.markdown,.mdx,.txt,text/markdown,text/plain" onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void importResource(file);
+            }} />}
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="w-24 shrink-0"><MetaLabel label={t("Resources")} /></div>
+            {resources.length > 0 && (
+              <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+                {linkResources.map((resource) => {
+                  const title = resource.title;
+                  return (
+                    <span
+                      key={resource.id}
+                      className="group flex max-w-52 shrink-0 items-center gap-1 rounded-md px-1 py-0.5 text-small text-text transition-colors hover:bg-elevated/60"
+                    >
+                      <a
+                        href={resource.url ?? "#"}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex min-w-0 flex-1 items-center gap-2"
+                      >
+                        <Link2 size={13} className="shrink-0 text-muted" />
+                        <span className="min-w-0 flex-1 truncate">{title}</span>
+                      </a>
+                      {access.canEdit && (
+                        <button
+                          type="button"
+                          aria-label={t("Remove {name}", { name: title })}
+                          title={t("Remove")}
+                          onClick={() => void removeResource(resource.id)}
+                          className="shrink-0 rounded-lg p-0.5 text-faint opacity-0 transition-opacity hover:bg-elevated hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
                         >
-                          {page.icon ? (
-                            <span className="text-body leading-none">{page.icon}</span>
-                          ) : (
-                            <FileText size={13} className="text-muted" />
-                          )}
-                          <span className="min-w-0 flex-1 truncate">
-                            {page.title || t("Untitled")}
-                          </span>
-                        </MenuItem>
-                      ))}
-                    </>
-                  )}
-                </>
-              )}
-            </Menu>
-          )}
+                          <X size={11} />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+                {docResources.map((resource) => {
+                  const page = documentOf(resource);
+                  const title = page?.title ?? resource.title;
+                  const icon = page?.icon ? (
+                    <span className="text-small leading-none">{page.icon}</span>
+                  ) : (
+                    <FileText size={13} className="shrink-0 text-muted" />
+                  );
+                  return (
+                    <span
+                      key={resource.id}
+                      className="group flex max-w-52 shrink-0 items-center gap-1 rounded-md px-1 py-0.5 text-small text-text transition-colors hover:bg-elevated/60"
+                    >
+                      {page ? (
+                        <Link
+                          href={`/${workspaceId}/docs/${page.id}`}
+                          onClick={(event) => {
+                            if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                            event.preventDefault();
+                            openPage(page.id);
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-2"
+                        >
+                          {icon}
+                          <span className="min-w-0 flex-1 truncate">{title}</span>
+                        </Link>
+                      ) : (
+                        <span className="flex min-w-0 flex-1 items-center gap-2">
+                          {icon}
+                          <span className="min-w-0 flex-1 truncate">{title}</span>
+                        </span>
+                      )}
+                      {access.canEdit && (
+                        <button
+                          type="button"
+                          aria-label={t("Remove {name}", { name: title })}
+                          title={t("Remove")}
+                          onClick={() => void removeResource(resource.id)}
+                          className="shrink-0 rounded-lg p-0.5 text-faint opacity-0 transition-opacity hover:bg-elevated hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+            {access.canEdit && (
+              <Menu
+                width={260}
+                align="left"
+                ariaLabel={t("Add resource")}
+                triggerClassName="flex size-6 shrink-0 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated/60 hover:text-text"
+                trigger={
+                  <>
+                    <Plus size={13} aria-hidden="true" />
+                  </>
+                }
+              >
+                {(close) => (
+                  <>
+                    <MenuItem
+                      onSelect={() => {
+                        close();
+                        setResourceError(null);
+                        setLinkOpen(true);
+                      }}
+                    >
+                      <Link2 size={13} className="text-muted" />
+                      {t("Link")}
+                    </MenuItem>
+                    <MenuItem
+                      onSelect={() => {
+                        close();
+                        void createDocument();
+                      }}
+                    >
+                      <FileText size={13} className="text-muted" />
+                      {t("Document")}
+                    </MenuItem>
+                    <MenuItem disabled={importing} onSelect={() => { close(); fileInput.current?.click(); }}>
+                      <Upload size={13} className="text-muted" />{t("Import")}
+                    </MenuItem>
+                    {attachableDocs.length > 0 && (
+                      <>
+                        <div className="my-1 border-t border-border" />
+                        <div className="px-2 py-1 text-caption font-medium text-faint">
+                          {t("Project documents")}
+                        </div>
+                        {attachableDocs.map((page) => (
+                          <MenuItem
+                            key={page.id}
+                            onSelect={() => {
+                              close();
+                              void attachDocument(page.id);
+                            }}
+                          >
+                            {page.icon ? (
+                              <span className="text-body leading-none">{page.icon}</span>
+                            ) : (
+                              <FileText size={13} className="text-muted" />
+                            )}
+                            <span className="min-w-0 flex-1 truncate">
+                              {page.title || t("Untitled")}
+                            </span>
+                          </MenuItem>
+                        ))}
+                      </>
+                    )}
+                  </>
+                )}
+              </Menu>
+            )}
+            {!access.canEdit && resources.length === 0 && <span className="text-small text-muted">{t("No resources yet")}</span>}
+          </div>
           {resourceError && (
             <span className="text-small text-danger">{t(resourceError)}</span>
           )}
           {linkOpen && access.canEdit && (
             <form
               onSubmit={addLink}
-              className="mt-1 flex w-full flex-col gap-2 rounded-lg border border-border bg-overlay p-2.5 shadow-sm"
+              className="mt-1 flex w-full max-w-md flex-col gap-2 rounded-lg border border-border bg-overlay p-2.5 shadow-sm"
             >
               <input
                 autoFocus
@@ -609,68 +662,6 @@ export function ProjectMeta({
                 </button>
               </div>
             </form>
-          )}
-        </section>
-      )}
-      {(docResources.length > 0 || access.canEdit) && (
-        <section className="flex flex-col gap-1">
-          <span className="text-small leading-[22px] text-faint">
-            {t("Project documents")}
-          </span>
-          {docResources.map((resource) => {
-            const page = documentOf(resource);
-            const title = page?.title ?? resource.title;
-            const icon = page?.icon ? (
-              <span className="text-small leading-none">{page.icon}</span>
-            ) : (
-              <FileText size={13} className="shrink-0 text-muted" />
-            );
-            return (
-              <span
-                key={resource.id}
-                className="group -mx-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-1 text-body text-text transition-colors hover:bg-elevated/60"
-              >
-                {page ? (
-                  <Link
-                    href={`/${workspaceId}/docs/${page.id}`}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      openPage(page.id);
-                    }}
-                    className="flex min-w-0 flex-1 items-center gap-2"
-                  >
-                    {icon}
-                    <span className="min-w-0 flex-1 truncate">{title}</span>
-                  </Link>
-                ) : (
-                  <span className="flex min-w-0 flex-1 items-center gap-2">
-                    {icon}
-                    <span className="min-w-0 flex-1 truncate">{title}</span>
-                  </span>
-                )}
-                {access.canEdit && (
-                  <button
-                    type="button"
-                    aria-label={t("Remove {name}", { name: title })}
-                    title={t("Remove")}
-                    onClick={() => void removeResource(resource.id)}
-                    className="shrink-0 rounded-lg p-0.5 text-faint opacity-0 transition-opacity hover:bg-elevated hover:text-danger group-hover:opacity-100"
-                  >
-                    <X size={11} />
-                  </button>
-                )}
-              </span>
-            );
-          })}
-          {access.canEdit && (
-            <button
-              type="button"
-              onClick={() => void createDocument()}
-              className="-mx-1 flex items-center gap-1.5 rounded-md px-1 py-1 text-left text-small text-faint transition-colors hover:bg-elevated/60 hover:text-text"
-            >
-              <Plus size={13} className="shrink-0" />
-              {t("New document")}
-            </button>
           )}
         </section>
       )}

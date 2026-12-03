@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,10 +21,10 @@ import {
 } from "@/lib/agent-sessions";
 import {
   appendAgentMessage,
-  claimSharedChatTurn,
+  claimChatTurn,
   getHarnessSession,
   loadThreadForTurn,
-  releaseSharedChatTurn,
+  releaseChatTurn,
   saveHarnessSession,
   setThreadEngine,
 } from "@/lib/agent-threads";
@@ -39,7 +40,6 @@ import {
   openCliStream,
   requireCli,
   skillsInText,
-  type AgentStepEvent,
 } from "@/lib/cli-agents";
 import { getHarnessAdapter, resolveTurnModel, turnEventsToSse } from "@/lib/harness";
 import { harnessKeysFor, harnessesWithKeys, modelAccessFor } from "@/lib/model-keys";
@@ -52,6 +52,8 @@ import { messageWithAttachments } from "@/lib/agent-attachments.shared";
 import { attachTurnFiles } from "@/lib/harness/turn-files";
 import { requireRunnerOnline, startRun } from "@/lib/runner/hub";
 import { isServerMode } from "@/lib/server-mode";
+import { rememberCodexTurn, takeCodexCheckpoint } from "@/lib/codex-chat-continuity";
+import { codexChatTiming } from "@/lib/codex-chat-timing";
 
 const EDIT_ACTIONS = new Set<string>([
   ...AI_EDIT_ACTIONS.map((action) => action.id),
@@ -82,6 +84,8 @@ function shimPath(): string {
 // Streams the provider's OpenAI-compatible SSE straight through, so the preview can
 // render tokens as they arrive. The provider key never reaches the browser.
 export async function POST(request: Request) {
+  const requestStart = performance.now();
+  let timing: ReturnType<typeof codexChatTiming> | undefined;
   try {
     const body = (await request.json()) as {
       workspaceId?: string;
@@ -160,11 +164,10 @@ export async function POST(request: Request) {
       // History comes from the thread, not from the browser: whatever scrolled past in
       // this conversation is what the model gets, including turns from other sessions.
       // Harness on the request is a turn pref. A mismatch updates last-used and keeps the session.
-      const thread = await loadThreadForTurn(workspaceId, access.user.id, threadId);
+      await loadThreadForTurn(workspaceId, access.user.id, threadId, 1);
       if (await openHandoffOnThread(threadId)) {
         throw new TacosError("Your Agent is working on this task in this conversation", 409, "Wait for it to finish, or cancel it in the task.");
       }
-      if (thread.engine !== engine) await setThreadEngine(threadId, engine);
 
       const message = text.trim();
       const attachmentIds = parseAttachmentIds(body.attachments);
@@ -172,17 +175,23 @@ export async function POST(request: Request) {
         throw new TacosError("Type a message or attach a file", 400);
       }
       const actorId = access.user.id;
-      await claimSharedChatTurn(threadId, actorId);
+      const localCodex = engine === "codex" && !runnerOffline && !isServerMode();
+      if (localCodex) {
+        timing = codexChatTiming(requestStart);
+        timing.mark("accepted");
+      }
+      await claimChatTurn(threadId, actorId);
       try {
+      timing?.mark("turn_claimed");
+      // Read history again under the lock: the previous request can finish during preflight.
+      const thread = await loadThreadForTurn(workspaceId, actorId, threadId);
+      if (thread.engine !== engine) await setThreadEngine(threadId, engine);
       const turnFiles = await bindTurnAttachments(workspaceId, actorId, threadId, attachmentIds);
       const storedMessage = messageWithAttachments(message, turnFiles);
       await appendAgentMessage({ threadId, role: "user", content: storedMessage, authorId: actorId });
       const assistantId = await appendAgentMessage({ threadId, role: "assistant", content: "" });
 
-      const messages = agentMessages({
-        message: storedMessage,
-        history: thread.messages,
-        context: await agentContext({
+      const workspaceContext = await agentContext({
           workspaceId,
           userId: access.user.id,
           workspaceName: access.workspace.name,
@@ -194,19 +203,25 @@ export async function POST(request: Request) {
           ...(thread.projectId
             ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
             : {}),
-        }),
       });
+      const messages = agentMessages({ message: storedMessage, history: thread.messages, context: workspaceContext });
 
       const turn = { threadId, messageId: assistantId };
       const flatPrompt = flattenMessages(messages);
+      timing?.mark("context_ready");
       const fileDir = path.join(os.tmpdir(), `tacos-attached-${assistantId}`);
-      const finishSharedTurn = () => {
-        fs.rmSync(fileDir, { recursive: true, force: true });
-        void releaseSharedChatTurn(threadId, actorId);
-      };
-      const endTurn = (also?: () => void) => () => {
-        also?.();
-        finishSharedTurn();
+      const endTurn = (also?: () => void | Promise<void>) => async () => {
+        try {
+          await also?.();
+          fs.rmSync(fileDir, { recursive: true, force: true });
+        } finally {
+          try {
+            await releaseChatTurn(threadId, actorId);
+          } finally {
+            timing?.mark("stream_settled");
+            timing?.flush();
+          }
+        }
       };
       const startedAt = Date.now();
       const usageFor = (source: "runner" | "api", engineId: string, modelId: string) => (usage: {
@@ -230,6 +245,13 @@ export async function POST(request: Request) {
       const saveSession = (engineId: string) => (sessionId: string) =>
         void saveHarnessSession(threadId, engineId, sessionId);
       const nativeSession = engine === "api" ? null : await getHarnessSession(threadId, engine);
+      const codexScope = JSON.stringify([workspaceId, thread.projectId, thread.focusIssueId, thread.visibility, actorId]);
+      const codexCheckpoint = localCodex
+        ? takeCodexCheckpoint(threadId, thread.engine === engine ? nativeSession : null, codexScope, thread.historyThrough)
+        : null;
+      const currentSnapshot = workspaceContext.slice(0, 8_000);
+      const contextDigest = localCodex ? createHash("sha256").update(currentSnapshot).digest("hex") : "";
+      let turnCodexId = codexCheckpoint?.nativeId ?? null;
 
       // #79: the built-in API agent owns the loop in this process. It still runs through
       // the same per-turn grant and approval cards as a harness. A harness selected while
@@ -384,13 +406,28 @@ export async function POST(request: Request) {
       const cwd = path.join(DATA_DIR, "agent", workspaceId, thread.projectId || "general");
       // A missing cwd makes spawn report ENOENT for the binary, on every harness's first turn here.
       fs.mkdirSync(cwd, { recursive: true });
-      const { prompt, images } = attachTurnFiles(engine, flatPrompt, copyTurnFiles(turnFiles, fileDir));
+      const { prompt, images } = attachTurnFiles(
+        engine,
+        {
+          ...flatPrompt,
+          ...(codexCheckpoint ? {
+            resumeBody: [
+              ...(codexCheckpoint.contextDigest === contextDigest ? [] : [
+                `Current TaCos workspace snapshot (use this in place of the earlier snapshot):\n${currentSnapshot}`,
+              ]),
+              `New message from the user:\n${storedMessage}`,
+            ].join("\n\n"),
+          } : {}),
+        },
+        copyTurnFiles(turnFiles, fileDir)
+      );
       const isTurnApproved = () =>
         Boolean(grant && (grant.autoApproveTurn || thread.approval !== "ask"));
 
       // The viewer's own APIs, for this turn only.
       const keys = await harnessKeysFor(access.user.id, engine);
       const turnModel = await resolveTurnModel(engine, thread.model, thread.effort, await modelAccessFor(access.user.id));
+      timing?.mark("harness_ready");
 
       // Every local harness uses one adapter body. The explicit engine branches are what
       // makes a missing adapter name its own engine, and each passes the delete-tool guard.
@@ -421,7 +458,9 @@ export async function POST(request: Request) {
           signal: request.signal,
           proxy: runtime.proxy,
           keys,
-          nativeSessionId: nativeSession,
+          nativeSessionId: localCodex ? codexCheckpoint?.nativeId ?? null : nativeSession,
+          markCodexPhase: timing?.mark,
+          isolateAmbientMcp: localCodex,
           ...(grant
             ? {
                 mcp: {
@@ -442,7 +481,19 @@ export async function POST(request: Request) {
           recordTurn(turnEventsToSse(events), {
             ...turn,
             onUsage: usageFor("runner", engine, thread.model),
-            onSession: saveSession(engine),
+            onSession: localCodex ? async (id) => {
+              turnCodexId = null;
+              await saveHarnessSession(threadId, engine, id);
+              turnCodexId = id;
+            } : saveSession(engine),
+            onComplete: localCodex ? () => {
+              if (turnCodexId) rememberCodexTurn(threadId, {
+                nativeId: turnCodexId,
+                scope: codexScope,
+                through: assistantId,
+                contextDigest,
+              });
+            } : undefined,
             onEnd: endTurn(grant ? () => revokeAgentToolGrant(grant.token) : undefined),
           }),
           { headers: STREAM_HEADERS }
@@ -491,7 +542,7 @@ export async function POST(request: Request) {
       }
       throw new TacosError(`Agent turns for ${engine} are not wired yet`, 400);
       } catch (err) {
-        await releaseSharedChatTurn(threadId, actorId);
+        await releaseChatTurn(threadId, actorId);
         throw err;
       }
     }
@@ -536,6 +587,7 @@ export async function POST(request: Request) {
     });
     return new Response(stream, { headers: STREAM_HEADERS });
   } catch (err) {
+    timing?.flush();
     const status = err instanceof TacosError ? err.status : 500;
     const message = err instanceof Error ? err.message : "AI request failed";
     const hint = err instanceof TacosError ? err.hint : undefined;

@@ -52,11 +52,10 @@ function after(needle: string, block: string) {
 }
 const navOrder = [
   't("Inbox")',
+  't("My Tasks")',
   't("Agent")',
-  't("Tasks")',
-  't("Projects")',
-  't("Documents")',
-  't("Your team")',
+  'sectionOrder.map(',
+  't("Planning")',
 ];
 for (let i = 1; i < navOrder.length; i++) {
   assert(
@@ -65,6 +64,10 @@ for (let i = 1; i < navOrder.length; i++) {
   );
 }
 assert(!navBlock.includes('label={t("Workspace")}'), 'Sidebar must use "Tasks", not "Workspace" as a group');
+assert(!navBlock.includes('t("Your team")'), "Sidebar must not show the old Your team heading");
+assert(shell.includes('["tasks", "favorites", "projects", "documents"]'), "Sidebar must retain its four reorderable default groups");
+assert(footerBlock.includes('t("Team members, {count} people"') && footerBlock.includes('/settings#members'), "Team member shortcut stays accessible in the footer");
+
 assert(
   /t\("Help"\)[\s\S]*t\("Trash"\)[\s\S]*t\("Settings"\)/.test(footerBlock),
   "Sidebar footer: Help, Trash, Settings"

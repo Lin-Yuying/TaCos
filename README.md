@@ -46,6 +46,7 @@ Set `TACOS_ADMIN_PASSWORD` before the first start to give the built-in admin a d
 | `TACOS_DATA_DIR` | `data/` | Directory that holds `tacos.db` (and its WAL files). |
 | `TACOS_SEED_DEMO` | `1` | Set to `0` to skip the demo workspace, users, and tasks. |
 | `TACOS_ADMIN_PASSWORD` | `admin123` | Password for the built-in `admin` account, applied only when it is first created. |
+| `TACOS_PUBLIC_ORIGIN` | current browser origin | Optional canonical shared origin for copied project links, e.g. `https://tacos.example.org`. Set only to an address serving the same TaCos data. |
 | `TACOS_WORKSPACE_KEY` | `HQ` | Workspace key used by the stdio MCP server. |
 | `TACOS_MCP_READ_ONLY` | off | `1` hides every write tool on the stdio MCP server. |
 | `TACOS_MCP_TOOLS` | all | Comma-separated tool names the stdio MCP server may register. |

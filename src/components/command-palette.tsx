@@ -44,15 +44,21 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [commandError, setCommandError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [results, setResults] = useState<SearchHit[]>([]);
+  const [response, setResponse] = useState<{ key: string; hits: SearchHit[]; error?: string } | null>(null);
   const { searches, items, rememberSearch, rememberItem, clearSearches, clearItems } =
     useSearchRecents(scope);
 
   const parsed = parseSearchInput(query);
   const content = parsed.text;
+  const hasSearch = Boolean(content || parsed.filters.assignee || parsed.filters.status);
+  const searchKey = JSON.stringify([workspaceId, content, parsed.group, parsed.filters.assignee, parsed.filters.status, attempt]);
+  const currentResult = response?.key === searchKey ? response : null;
+  const loading = hasSearch && !currentResult;
+  const error = currentResult?.error ?? commandError;
+  const results = currentResult?.hits ?? [];
+
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -66,12 +72,11 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
   }, [setPaletteOpen]);
 
   useEffect(() => {
-    if (!content) return;
+    if (!hasSearch) return;
     const controller = new AbortController();
     let current = true;
     const timer = setTimeout(async () => {
-      setLoading(true);
-      setError(null);
+      setCommandError(null);
       const params = new URLSearchParams();
       params.set("q", content);
       if (parsed.group !== "all") params.set("kind", parsed.group);
@@ -89,13 +94,11 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
         if (!data || typeof data !== "object" || !Array.isArray((data as { hits: unknown }).hits)) {
           throw new Error(t("Unexpected response. Retry."));
         }
-        if (current) setResults((data as { hits: SearchHit[] }).hits);
+        if (current) setResponse({ key: searchKey, hits: (data as { hits: SearchHit[] }).hits });
       } catch (err) {
         if (current) {
-          setError(err instanceof Error ? err.message : t("Search failed. Retry."));
+          setResponse({ key: searchKey, hits: [], error: err instanceof Error ? err.message : t("Search failed. Retry.") });
         }
-      } finally {
-        if (current) setLoading(false);
       }
     }, 150);
     return () => {
@@ -103,7 +106,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [content, parsed.group, parsed.filters.assignee, parsed.filters.status, workspaceId, attempt, t]);
+  }, [content, parsed.group, parsed.filters.assignee, parsed.filters.status, workspaceId, hasSearch, searchKey, t]);
 
   const close = () => setPaletteOpen(false);
 
@@ -225,7 +228,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
             )}
           </div>
           <Command.List className="max-h-[420px] overflow-y-auto p-1 pb-2">
-            {error && content ? (
+            {error && hasSearch ? (
               <Command.Item
                 value="search error retry"
                 data-testid="palette-error"
@@ -236,7 +239,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
               </Command.Item>
             ) : null}
 
-            {!content && !error ? (
+            {!hasSearch ? (
               <>
                 {searches.length > 0 && (
                   <Command.Group heading={t("Recent searches")}>
@@ -270,7 +273,16 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
                   </Command.Group>
                 )}
                 {items.length > 0 && (
-                  <Command.Group heading={t("Recent items")}>
+                  <Command.Group heading={
+                    <div data-testid="palette-recent-items-heading" className="group/recent-heading flex min-h-5 items-center justify-between gap-2">
+                      <span>{t("Recent items")}</span>
+                      <button type="button" data-testid="palette-clear-items" aria-label={t("Clear recent items")}
+                        onClick={() => { clearItems(); inputRef.current?.focus({ preventScroll: true }); }}
+                        className="pointer-events-none h-5 shrink-0 rounded px-1.5 text-caption font-normal normal-case tracking-normal text-muted opacity-0 hover:bg-elevated hover:text-text focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/recent-heading:pointer-events-auto group-hover/recent-heading:opacity-100">
+                        {t("Clear")}
+                      </button>
+                    </div>
+                  }>
                     {items.map((item, index) => (
                       <Command.Item
                         key={`${item.kind}:${item.id}`}
@@ -299,14 +311,6 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
                         </span>
                       </Command.Item>
                     ))}
-                    <Command.Item
-                      value="clear recent items"
-                      data-testid="palette-clear-items"
-                      onSelect={clearItems}
-                      className="!text-faint"
-                    >
-                      {t("Clear recent items")}
-                    </Command.Item>
                   </Command.Group>
                 )}
                 <Command.Group heading={t("Suggestions")}>
@@ -349,7 +353,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
               </>
             ) : null}
 
-            {content && !error ? (
+            {hasSearch && !error ? (
               <>
                 {loading && results.length === 0 && (
                   <div data-testid="palette-results-loading" className="px-3 py-4 text-center text-body text-faint">
@@ -364,7 +368,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
                   >
                     <Search size={13} className="shrink-0 text-faint" />
                     <span className="min-w-0 flex-1 truncate">
-                      {t("No results for “{query}”", { query: content })}
+                      {content ? t("No results for “{query}”", { query: content }) : t("No tasks match this filter")}
                     </span>
                     <span className="shrink-0 text-caption text-faint">
                       {t("Search all results")}
@@ -400,7 +404,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
                     >
                       <Search size={13} className="shrink-0 text-faint" />
                       <span className="min-w-0 flex-1 truncate">
-                        {t("Search all results for “{query}”", { query: content })}
+                        {content ? t("Search all results for “{query}”", { query: content }) : t("Search all results")}
                       </span>
                     </Command.Item>
                   </Command.Group>
@@ -433,7 +437,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
                         if (result.ok) {
                           close();
                           router.refresh();
-                        } else setError(result.error);
+                        } else setCommandError(result.error);
                       });
                     }}
                   >

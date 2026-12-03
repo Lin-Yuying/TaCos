@@ -7,7 +7,7 @@ import { Box, Calendar, Check, ChevronDown, Download, Link2, RotateCcw, Star, Us
 import { useLocale, useT } from "@/components/i18n-context";
 import { Menu } from "@/components/menu";
 import { useDetailSource } from "@/components/detail-navigation";
-import { BTN, CHIP, FILTER_BAR, ICON_BTN, NARROW_PAGE, PAGE_HEADER, PAGE_INSET, PAGE_TITLE, SEC, SEC_TITLE, SEGMENTED, segment } from "@/lib/page-chrome";
+import { BTN, CHIP, FILTER_BAR, ICON_BTN, NARROW_PAGE, PAGE_HEADER, PAGE_TITLE, SEC, SEC_TITLE, SEGMENTED, segment } from "@/lib/page-chrome";
 import { addDays, formatDay } from "@/lib/planning/dates";
 import {
   formatInsightDays,
@@ -207,7 +207,7 @@ export function InsightsView({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="insights-page">
       <header
-        className={`${PAGE_HEADER} ${PAGE_INSET}`}
+        className={`${PAGE_HEADER}`}
       >
         <h1 className={PAGE_TITLE}>{t("Insights")}</h1>
         <div className="ml-auto flex flex-wrap items-center gap-1">

@@ -1,6 +1,8 @@
 import { imagePreviewUrl } from "@/lib/image-preview-url";
 import {
+  Extension,
   Node,
+  wrappingInputRule,
   createBlockMarkdownSpec,
   mergeAttributes,
   type AnyExtension,
@@ -272,8 +274,29 @@ export const DocMention = Mention.extend({
   renderMarkdown: (node) => mentionText(String(node.attrs?.id)),
 }).configure({ HTMLAttributes: { class: "doc-mention", "data-testid": "mention-chip" } });
 
+// The stock rules cover #, lists and conventional Markdown quotes. Match the
+// textarea editor's Notion shorthand without changing either storage format.
+const NotionQuote = Extension.create({
+  name: "notionQuoteInput",
+  addInputRules() {
+    return [wrappingInputRule({ find: /^\s*" $/, type: this.editor.schema.nodes.blockquote })];
+  },
+});
+const NotionTaskItem = TaskItem.extend({
+  addInputRules() {
+    return [
+      wrappingInputRule({
+        find: /^\s*\[([ xX]?)\]$/,
+        type: this.type,
+        getAttributes: (match) => ({ checked: match[1].toLowerCase() === "x" }),
+      }),
+      ...(this.parent?.() ?? []),
+    ];
+  },
+});
+
 export function documentExtensions(
-  options: { sharedHistory?: boolean; mention?: AnyExtension; embed?: AnyExtension; pageRef?: AnyExtension } = {}
+  options: { sharedHistory?: boolean; mention?: AnyExtension; embed?: AnyExtension; pageRef?: AnyExtension; codeBlock?: AnyExtension } = {}
 ): AnyExtension[] {
   return [
     options.mention ?? DocMention,
@@ -281,14 +304,14 @@ export function documentExtensions(
     Color,
     StarterKit.configure({
       link: { openOnClick: false, autolink: true },
-      underline: false,
       codeBlock: false,
       // A shared document undoes through its own history, one person's changes at a time.
       ...(options.sharedHistory ? { undoRedo: false as const } : {}),
     }),
-    CodeBlockLowlight.configure({ lowlight: documentLowlight, defaultLanguage: null }),
+    options.codeBlock ?? CodeBlockLowlight.configure({ lowlight: documentLowlight, defaultLanguage: null }),
     TaskList,
-    TaskItem.configure({ nested: true }),
+    NotionTaskItem.configure({ nested: true }),
+    NotionQuote,
     // The stock table writes a leading blank line, which the reader takes as an empty block.
     // Inside a list item that blank line has to stay: a table cannot interrupt the item's
     // text, so without it the next parse reads the table as plain text.

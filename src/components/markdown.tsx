@@ -15,25 +15,31 @@ import {
   type ReactNode,
 } from "react";
 import {
-  CodeCollapseButton,
-  CodeCopyButton,
-  CodeLanguageMenu,
-  CodeOptionsMenu,
+  CodeCardToolbar,
+  CodeFoldPreview,
+  codeCardFrame,
   CodeTokens,
   useLineNumbers,
 } from "@/components/code-block-controls";
 import { splitTokensByLine, tokenize } from "@/lib/code-highlight";
-import { PriorityIcon } from "@/components/icons";
+import { PriorityIcon, ProjectIcon } from "@/components/icons";
+import { entityHref, resolveProjectLink, type ProjectLinkContext, type ProjectLinkEntry } from "@/lib/ui/entity-actions";
+import { resolveEntityHref, type EntityLinkContext, type EntityLinkInfo } from "@/lib/editor/entity-link";
+import { taskIdFromLink, type TaskLinkTitle } from "@/lib/editor/task-link";
+import { TASK_CHIP_FRAME, TASK_CHIP_HOVER } from "@/lib/ui/task-chip";
 import type { Priority, Status } from "@/lib/constants";
 import {
+  bulletMarkerLevels,
   parseBlocks,
   parseInline,
+  splitBlocks,
   setCodeLang,
   setTodoChecked,
   type Block,
   type Inline,
   type TableAlign,
 } from "@/lib/markdown";
+import { overviewSpacingKeys, paragraphSpacingVariables, type OverviewSpacing, type ParagraphSpacing } from "@/lib/overview-paragraph-spacing";
 import { useT } from "@/components/i18n-context";
 
 export type PageRefEntry = { id: string; title: string; icon: string | null;path?:string };
@@ -53,6 +59,10 @@ export type IssueContext = {
   // read as ordinary text again instead of a dead chip.
   deleted?: Record<string, string>;
   onOpen?: (id: string) => void;
+  draggableChips?: boolean;
+  projectLinks?: ProjectLinkContext;
+  entityLinks?: EntityLinkContext;
+  taskLinks?: { workspaceId: string; load: (id: string) => Promise<TaskLinkTitle | null> };
 };
 
 /**
@@ -176,14 +186,16 @@ function lonePageRef(nodes: Inline[]): Extract<Inline, { type: "page" }> | null 
 
 // Linear's inline issue reference: priority glyph, identifier, title, lifted off the
 // page by a hairline border and a soft shadow rather than a filled chip.
-function IssueChip({
+export function IssueChip({
   issueId,
   fallback,
   ctx,
+  decoration = false,
 }: {
   issueId: string;
   fallback: string;
   ctx?: IssueContext;
+  decoration?: boolean;
 }) {
   const entry = ctx?.lookup[issueId];
   // A deleted task gives the sentence its words back. The reference stays in the
@@ -201,8 +213,7 @@ function IssueChip({
   if (ctx && !entry) return <span data-issue-ref={issueId}>{fallback}</span>;
   const identifier = entry?.identifier ?? fallback;
   const title = entry?.title ?? "";
-  const frame =
-    "inline-flex max-w-full items-center gap-1 rounded-[4px] border border-border bg-elevated px-1.5 align-baseline text-small font-medium leading-[18px] text-text shadow-[0_1px_2px_rgba(0,0,0,0.14)]";
+  const frame = TASK_CHIP_FRAME;
   const body = (
     <>
       <span className="shrink-0" aria-hidden>
@@ -217,17 +228,19 @@ function IssueChip({
       )}
     </>
   );
-  if (ctx?.onOpen) {
+  if (!decoration && ctx?.onOpen) {
     return (
       <button
         type="button"
         title={title || identifier}
+        data-draggable-task={ctx.draggableChips && entry ? issueId : undefined}
+        draggable={Boolean(ctx.draggableChips && entry)}
         onClick={(event) => {
           // The block underneath opens for editing on click; the chip opens the task.
           event.stopPropagation();
           ctx.onOpen?.(issueId);
         }}
-        className={`${frame} cursor-pointer transition-colors hover:border-border-strong hover:bg-border`}
+        className={`${frame} ${TASK_CHIP_HOVER} ${ctx.draggableChips && entry ? "cursor-grab active:cursor-grabbing" : ""}`}
       >
         {body}
       </button>
@@ -238,6 +251,106 @@ function IssueChip({
       {body}
     </span>
   );
+}
+
+export function ProjectReferenceChip({ project, workspaceId, draft = false }: {
+  project: ProjectLinkEntry; workspaceId: string; draft?: boolean;
+}) {
+  return <Link data-project-reference={project.id} href={entityHref(workspaceId, { kind: "project", id: project.id })}
+    tabIndex={draft ? -1 : undefined} title={project.name} prefetch={false}
+    className={`${TASK_CHIP_FRAME} ${TASK_CHIP_HOVER}`}>
+    <ProjectIcon color={project.color} icon={project.icon} size={14} />
+    <span className="min-w-0 truncate">{project.name}</span>
+  </Link>;
+}
+
+function TaskUrlChip({ href, issues, fallback }: {
+  href: string;
+  issues: IssueContext;
+  fallback: ReactNode;
+}) {
+  const links = issues.taskLinks;
+  const [task, setTask] = useState<TaskLinkTitle | null>(null);
+  useEffect(() => {
+    if (!links) return;
+    const id = taskIdFromLink(href, links.workspaceId, location.origin);
+    if (!id) return;
+    let active = true;
+    void links.load(id).then((next) => { if (active) setTask(next); });
+    return () => { active = false; };
+  }, [href, links]);
+  const hasCurrentTask = task && links && typeof location !== "undefined" &&
+    taskIdFromLink(href, links.workspaceId, location.origin) === task.id;
+  if (!hasCurrentTask) return fallback;
+  return <a data-task-description-link={task.id} href={href} title={task.title}
+    className={`${TASK_CHIP_FRAME} ${TASK_CHIP_HOVER}`}
+    onClick={(event) => {
+      event.stopPropagation();
+      if (!issues.onOpen || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      issues.onOpen(task.id);
+    }}>
+    <span className="shrink-0" aria-hidden><PriorityIcon priority={task.priority} size={12} /></span>
+    <span className="shrink-0 text-muted">{task.identifier}</span>
+    <span className="min-w-0 truncate">{task.title}</span>
+  </a>;
+}
+
+export function EntityReferenceLink({ href, context, fallback, draft }: {
+  href: string; context: EntityLinkContext; fallback: ReactNode; draft?: boolean;
+}) {
+  const [resolved, setResolved] = useState<{ href: string; context: EntityLinkContext; info: EntityLinkInfo } | null>(null);
+  useEffect(() => {
+    const target = resolveEntityHref(href, context, location.origin);
+    if (!target) return;
+    let live = true;
+    void context.lookup(target).then((info) => {
+      if (live && info?.kind === target.kind && info.id === target.id) setResolved({ href, context, info });
+    });
+    return () => { live = false; };
+  }, [href, context]);
+  if (resolved?.href !== href || resolved.context !== context) return fallback;
+  const { info } = resolved;
+  return <a href={href} data-entity-reference={info.id} data-entity-reference-kind={info.kind}
+    data-task-description-link={info.kind === "task" ? info.id : undefined}
+    data-project-reference={info.kind === "project" ? info.id : undefined}
+    tabIndex={draft ? -1 : undefined} title={info.title}
+    className={`${TASK_CHIP_FRAME} ${TASK_CHIP_HOVER}`}
+    onClick={(event) => {
+      event.stopPropagation();
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      context.open(info);
+    }}>
+    <span className="shrink-0" aria-hidden>
+      {info.kind === "task" ? <PriorityIcon size={12} priority={info.priority ?? 0} />
+        : info.kind === "project" ? <ProjectIcon size={14} icon={info.icon} color={info.color ?? "currentColor"} />
+        : info.icon ?? <FileText size={13} />}
+    </span>
+    {info.identifier && <span className="shrink-0 text-muted">{info.identifier}</span>}
+    <span className="min-w-0 truncate">{info.title}</span>
+  </a>;
+}
+
+function renderPlainEntityLinks(text: string, key: string, issues: IssueContext): ReactNode {
+  // Existing descriptions may contain a raw copied URL rather than a Markdown link.
+  // Break only at whitespace or punctuation; exact matching and authorization happen below.
+  const pattern = /https?:\/\/[^\s<>()\[\]{}"'，。；！？、]+/gi;
+  const result: ReactNode[] = [];
+  let end = 0;
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index;
+    const href = match[0].replace(/[.,;!?]+$/, "");
+    if (start > end) result.push(renderMentions(text.slice(end, start), `${key}-plain-${end}`));
+    const id = `${key}-link-${start}-${href}`;
+    result.push(issues.entityLinks
+      ? <EntityReferenceLink key={id} href={href} context={issues.entityLinks} fallback={href} />
+      : <TaskUrlChip key={id} href={href} issues={issues} fallback={href} />);
+    end = start + href.length;
+  }
+  if (!result.length) return renderMentions(text, key);
+  if (end < text.length) result.push(renderMentions(text.slice(end), `${key}-plain-${end}`));
+  return result;
 }
 
 // H-COLLAB-10: "@username" shows as a chip.
@@ -297,6 +410,8 @@ function renderInline(
         return (
           <em key={key}>{node.text}</em>
         );
+      case "underline":
+        return <u key={key}>{node.text}</u>;
       case "strike":
         return (
           <s key={key}>{node.text}</s>
@@ -316,18 +431,22 @@ function renderInline(
             {renderInline(node.children, key, pages, issues)}
           </span>
         );
-      case "link":
-        return (
-          <a
-            key={key}
-            href={node.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
-          >
+      case "link": {
+        const linkedProject = node.href === node.text ? resolveProjectLink(node.href, issues?.projectLinks) : undefined;
+        if (linkedProject && issues?.projectLinks)
+          return <ProjectReferenceChip key={key} project={linkedProject} workspaceId={issues.projectLinks.workspaceId} />;
+        const link = (
+          <a key={key} href={node.href} target="_blank" rel="noopener noreferrer"
+            className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent">
             {node.text}
           </a>
         );
+        if (node.href !== node.text) return link;
+        if (issues?.entityLinks) return <EntityReferenceLink key={key} href={node.href} context={issues.entityLinks} fallback={link} />;
+        return issues?.taskLinks
+          ? <TaskUrlChip key={`${key}-${node.href}`} href={node.href} issues={issues} fallback={link} />
+          : link;
+      }
       case "page": {
         const target = findPage(pages, node.text, node.pageId);
         if (!target || !pages) {
@@ -336,9 +455,13 @@ function renderInline(
         return <PageChip key={key} target={target} ctx={pages} />;
       }
       case "issue":
+        if (issues?.taskLinks && !issues.lookup[node.issueId]) {
+          const href = entityHref(issues.taskLinks.workspaceId, { kind: "task", id: node.issueId });
+          return <TaskUrlChip key={`${key}-${href}`} href={href} issues={issues} fallback={node.text} />;
+        }
         return <IssueChip key={key} issueId={node.issueId} fallback={node.text} ctx={issues} />;
       default:
-        return renderMentions(node.text, key);
+        return issues && (issues.entityLinks || issues.taskLinks) ? renderPlainEntityLinks(node.text, key, issues) : renderMentions(node.text, key);
     }
   });
 }
@@ -350,32 +473,24 @@ function renderInline(
 function CodeBlock({
   block,
   onLangChange,
-  moveHandle,
+  collapsed: controlledCollapsed,
+  onToggleCollapsed,
 }: {
   block: Extract<Block, { kind: "code" }>;
   onLangChange?: (lang: string) => void;
-  /** Drag affordance the editor drops into the header; absent in read-only renders. */
-  moveHandle?: ReactNode;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [localCollapsed, setCollapsed] = useState(false);
+  const collapsed = controlledCollapsed ?? localCollapsed;
   const showNumbers = useLineNumbers();
   const tokens = useMemo(() => tokenize(block.body, block.lang), [block.body, block.lang]);
   const lines = useMemo(() => splitTokensByLine(tokens), [tokens]);
   return (
-    <div className="group/code my-2 rounded-lg border border-border bg-surface">
-      <div
-        className={`flex h-7 items-center gap-1 pl-1 pr-1 ${
-          collapsed ? "" : "border-b border-border/70"
-        }`}
-      >
-        {moveHandle}
-        <CodeCollapseButton collapsed={collapsed} onToggle={() => setCollapsed((value) => !value)} />
-        <div className="ml-auto flex items-center gap-1">
-          <CodeLanguageMenu lang={block.lang} onChange={onLangChange} />
-          <CodeOptionsMenu />
-          <CodeCopyButton code={block.body} />
-        </div>
-      </div>
+    <div data-code-folded={collapsed ? "" : undefined} className={codeCardFrame(collapsed)}>
+      <CodeCardToolbar code={block.body} lang={block.lang} collapsed={collapsed}
+        onLanguageChange={onLangChange} onToggle={onToggleCollapsed ?? (() => setCollapsed((value) => !value))} />
+      {collapsed && <CodeFoldPreview code={block.body} lang={block.lang} />}
       {!collapsed && (
         // Soft-wrap like the open line's textarea: a long line takes as many rows as the
         // column gives it, so finishing an edit never re-flows the code.
@@ -419,36 +534,49 @@ export function MarkdownBlock({
   block,
   onToggleTodo,
   onCodeLangChange,
-  moveHandle,
+  codeCollapsed,
+  onToggleCodeCollapsed,
   pages,
   issues,
   storageKey,
   listStart,
+  leadTitle,
+  paragraphSpacing,
+  itemSpacing,
+  standaloneBulletLevel,
+  preserveStandaloneBulletShape,
 }: {
   block: Block;
   onToggleTodo?: (itemIndex: number, checked: boolean) => void;
   /** Makes the code header's language a picker; receives the language it wrote. */
   onCodeLangChange?: (lang: string) => void;
-  moveHandle?: ReactNode;
+  codeCollapsed?: boolean;
+  onToggleCodeCollapsed?: () => void;
   pages?: PageContext;
   issues?: IssueContext;
   storageKey?: string;
   /** Number of items before this list's first item, for a list drawn one item at a time. */
   listStart?: number;
+  leadTitle?: boolean;
+  paragraphSpacing?: ParagraphSpacing;
+  itemSpacing?: Array<ParagraphSpacing | undefined>;
+  standaloneBulletLevel?: number;
+  preserveStandaloneBulletShape?: boolean;
 }) {
   const t = useT();
   const inline = (nodes: Inline[], keyPrefix: string) =>
     renderInline(nodes, keyPrefix, pages, issues);
   switch (block.kind) {
     case "heading": {
-      const size = ["text-heading", "text-title", "text-lead", "text-body", "text-body", "text-body"][
+      const size = leadTitle && block.level === 1 ? "text-display" : ["text-heading", "text-title", "text-lead", "text-body", "text-body", "text-body"][
         block.level - 1
       ];
       const Tag = (`h${block.level}` as unknown) as "h1";
       return (
         <Tag
-          className={`${size} mt-5 mb-1.5 whitespace-pre-wrap font-semibold tracking-tight first:mt-0`}
-          style={{ marginLeft: block.depth * 20 }}
+          data-overview-spaced={paragraphSpacing ? "" : undefined}
+          className={`${size} mt-5 mb-1.5 min-h-[1lh] whitespace-pre-wrap font-semibold tracking-tight first:mt-0`}
+          style={{ marginLeft: block.depth * 20, ...paragraphSpacingVariables(paragraphSpacing) }}
         >
           {inline(block.text, "h")}
         </Tag>
@@ -493,15 +621,19 @@ export function MarkdownBlock({
       // the list container, so an indented item's dot stays at the article's left edge
       // while its text moves right. Drawing the dot in the item's own gutter keeps it
       // attached to the indent — the same geometry the editor uses while typing.
+      const markerLevels = preserveStandaloneBulletShape && !block.ordered
+        ? bulletMarkerLevels(block.items.map((item) => item.depth)) : undefined;
       const items = block.items.map((item, i) => (
         <li
           key={i}
-          style={{ marginLeft: item.depth * 20 }}
+          data-overview-spaced={itemSpacing?.[i] ? "" : undefined}
+          style={{ marginLeft: item.depth * 20, ...paragraphSpacingVariables(itemSpacing?.[i]) }}
           className="flex list-none items-start gap-2"
         >
           <span
             aria-hidden
             data-md-glyph
+            data-md-bullet-depth={block.ordered ? undefined : (markerLevels?.[i] ?? (i === 0 ? standaloneBulletLevel : undefined) ?? Math.min(item.depth, 3))}
             className={`flex min-h-[24px] w-4 shrink-0 select-none text-body leading-relaxed ${
               block.ordered ? "justify-end text-muted" : "justify-start text-faint"
             }`}
@@ -514,7 +646,7 @@ export function MarkdownBlock({
       return block.ordered ? (
         <ol className="my-1.5 space-y-1 text-body leading-relaxed">{items}</ol>
       ) : (
-        <ul className="my-1.5 space-y-1 text-body leading-relaxed">{items}</ul>
+        <ul data-md-unordered className="my-1.5 space-y-1 text-body leading-relaxed">{items}</ul>
       );
     }
     case "todo":
@@ -554,7 +686,7 @@ export function MarkdownBlock({
         </div>
       );
     case "code":
-      return <CodeBlock block={block} onLangChange={onCodeLangChange} moveHandle={moveHandle} />;
+      return <CodeBlock block={block} onLangChange={onCodeLangChange} collapsed={codeCollapsed} onToggleCollapsed={onToggleCodeCollapsed} />;
     case "divider":
       return <hr className="my-4 border-border" />;
     case "image":
@@ -622,10 +754,15 @@ export function MarkdownBlock({
           </div>
         );
       }
+      if (leadTitle && block.lines.length === 1) {
+        return <h1 className="mb-1.5 whitespace-pre-wrap text-display font-semibold tracking-tight">{inline(block.lines[0], "lead")}</h1>;
+      }
       return (
         <p
+          data-md-paragraph
+          data-overview-spaced={paragraphSpacing ? "" : undefined}
           className="my-1.5 whitespace-pre-wrap text-body leading-relaxed"
-          style={{ marginLeft: block.depth * 20 }}
+          style={{ marginLeft: block.depth * 20, ...paragraphSpacingVariables(paragraphSpacing) }}
         >
           {block.lines.map((line, i) => (
             <span key={i}>
@@ -965,9 +1102,13 @@ function MarkdownContent({
   pages,
   issues,
   storageId,
+  titleFirst,
   onSourceChange,
+  overviewSpacing,
+  preserveStandaloneBulletShape,
 }: {
   source: string;
+  titleFirst?: boolean;
   pages?: PageContext;
   issues?: IssueContext;
   /** Document id used to remember dragged table layouts; omit for one-off rendering. */
@@ -977,8 +1118,17 @@ function MarkdownContent({
    * flipped, so the caller can save it back as a one-character edit.
    */
   onSourceChange?: (next: string) => void;
+  overviewSpacing?: OverviewSpacing;
+  preserveStandaloneBulletShape?: boolean;
 }) {
   const blocks = useMemo(() => parseBlocks(source), [source]);
+  const dimensions = useMemo(() => {
+    if (!overviewSpacing) return [];
+    const chunks = splitBlocks(source).map((raw, i) => blocks[i]?.kind === "list" ? raw.split("\n") : [raw]);
+    const keys = overviewSpacingKeys(chunks.flat());
+    let offset = 0;
+    return chunks.map((group) => group.map(() => overviewSpacing[keys[offset++]]));
+  }, [source, blocks, overviewSpacing]);
   if (blocks.length === 0) return null;
   let tables = 0;
   // The language picker rewrites the source, which only makes sense when the caller
@@ -997,6 +1147,10 @@ function MarkdownContent({
           <MarkdownBlock
             key={i}
             block={block}
+            leadTitle={titleFirst && i === 0}
+            paragraphSpacing={dimensions[i]?.[0]}
+            itemSpacing={dimensions[i]}
+            preserveStandaloneBulletShape={preserveStandaloneBulletShape}
             pages={pages}
             issues={issues}
             onToggleTodo={

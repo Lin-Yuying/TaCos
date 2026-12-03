@@ -42,7 +42,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
     useUI();
   const searchParams = useSearchParams();
   const pathname = usePathname();
-  // Opened from a project's Overview page, the composer should stay in that project.
+  // An explicit origin (for example, an Overview selection) takes precedence over the draft.
   const activeProjectId =
     searchParams.get("project") ?? pathname.match(/\/projects\/([^/]+)/)?.[1] ?? "";
   const [title, setTitle] = useDraft("create-new-issue-dialog.tsx", "title", "");
@@ -87,15 +87,20 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
     setAiBusy(false);
     setAiError(null);
     setProjectsLoaded(false);
-    readJson<Project[]>(`/api/internal/${workspaceId}/projects`,(data):data is Project[]=>Array.isArray(data))
-      .then((data: Project[]) => {
+    const projectRequest = new AbortController();
+    const seedProject = composerSeed?.projectId;
+    readJson<Project[]>(`/api/internal/${workspaceId}/projects`,(data):data is Project[]=>Array.isArray(data),projectRequest.signal)
+      .then((data) => {
+        if (projectRequest.signal.aborted) return;
         setProjects(data);
-        setProjectId(
-          data.find((p) => p.id === (projectId || activeProjectId))?.id ?? data[0]?.id ?? ""
-        );
+        setProjectId(seedProject
+          ? data.find((p) => p.id === seedProject)?.id ?? ""
+          : data.find((p) => p.id === (projectId || activeProjectId))?.id ?? data[0]?.id ?? "");
       })
-      .catch((error) => {setProjects([]);setError(error.message);})
-      .finally(() => setProjectsLoaded(true));
+      .catch((error) => {
+        if (!projectRequest.signal.aborted) { setProjects([]); setError(error.message); }
+      })
+      .finally(() => { if (!projectRequest.signal.aborted) setProjectsLoaded(true); });
     void listTaskFieldsAction(workspaceId).then(result=>{if(result.ok)setFields(result.data);else setError(result.error);});
     void listTaskTemplatesAction(workspaceId)
       .then((result) => {
@@ -112,6 +117,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
     readJson<Member[]>(`/api/internal/${workspaceId}/members`,(data):data is Member[]=>Array.isArray(data))
       .then((data) => setMembers(data as Member[]))
       .catch((error) => {setMembers([]);setError(error.message);});
+    return () => projectRequest.abort();
   }, [composerOpen, composerStatus, composerSeed, workspaceId, activeProjectId]);
 
 
@@ -126,8 +132,8 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
   }
 
   async function submit() {
-    const project = projects.find((p) => p.id === projectId);
-    if (!title.trim() || !project || submitRunning.current) return;
+    const project = projectsLoaded ? projects.find((p) => p.id === projectId) : undefined;
+    if (!projectsLoaded || !title.trim() || !project || submitRunning.current) return;
     submitRunning.current=true;
     setBusy(true);
     try {
@@ -149,14 +155,17 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
       setFieldValues({});setDueDate(null);setReminder(null);setEstimate("");
       setTitle("");setDescription("");setStatus("todo");setPriority(0);setAssigneeIds([]);setLabelNames([]);
       composerSeed?.onCreated?.(result.data);
-      if(!continueCreating){setComposerOpen(false);openIssue(result.data.id);}
+      if (!continueCreating) {
+        setComposerOpen(false);
+        openIssue(result.data.id, undefined, composerSeed?.preferDocked ? { preferDocked: true } : undefined);
+      }
     } else {
       setError(t(result.error));
     }
     }catch{setError(t("Could not save. Retry."));}finally{submitRunning.current=false;setBusy(false);}
   }
 
-  const project = projects.find((p) => p.id === projectId);
+  const project = projectsLoaded ? projects.find((p) => p.id === projectId) : undefined;
 
   async function aiDraft() {
     if (!aiPrompt.trim() || aiBusy) return;
@@ -284,14 +293,15 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
             <div className="mt-3 flex flex-wrap items-center gap-2">
 
               <Menu
-                width={200}
+                width={260}
+                ariaLabel={t("Project")}
                 trigger={
                   <>
-                    <span className="text-muted">{t("Project")}</span>
+                    <span className="shrink-0 text-muted">{t("Project")}</span>
                     {project ? (
-                      <span className="flex items-center gap-1 text-small text-muted">
+                      <span className="flex min-w-0 items-center gap-1 text-small text-muted" title={project.name}>
                         <ProjectIcon color={project.color} icon={project.icon} size={12} />
-                        {project.name}
+                        <span className="max-w-52 truncate">{project.name}</span>
                       </span>
                     ) : null}
                   </>
@@ -299,7 +309,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
               >
                 {(close) => (
                   <>
-                    {projects.map((option) => (
+                    {projectsLoaded && projects.map((option) => (
                       <MenuItem
                         key={option.id}
                         active={option.id === projectId}

@@ -25,25 +25,27 @@ export function SourceChatRow({ workspaceId, threadId }: { workspaceId: string; 
   }, [workspaceId, threadId]);
 
   if (!threadId || thread === undefined) return null;
+  if (!thread) {
+    return (
+      <span
+        className="inline-flex h-[30px] max-w-[220px] shrink-0 items-center gap-1.5 rounded-md px-2 text-small text-faint"
+        data-testid="source-chat-row"
+        title={t("Made in a private chat")}
+      >
+        <MessageSquare size={13} className="shrink-0" />
+        <span className="truncate">{t("Made in a private chat")}</span>
+      </span>
+    );
+  }
   return (
-    <div
-      className="flex items-center gap-2 rounded-lg border border-border px-3 py-2.5 text-body text-muted"
+    <Link
+      href={`/${workspaceId}/agent?thread=${thread.id}`}
+      className="inline-flex h-[30px] max-w-[240px] shrink-0 items-center gap-1.5 rounded-md px-2 text-small text-muted transition-colors hover:bg-elevated hover:text-text"
       data-testid="source-chat-row"
+      title={t("Source chat: {title}", { title: thread.title || t("New conversation") })}
     >
       <MessageSquare size={13} className="shrink-0 text-faint" />
-      <span className="min-w-0 flex-1 truncate">
-        {thread
-          ? t("Source chat: {title}", { title: thread.title || t("New conversation") })
-          : t("Made in a private chat")}
-      </span>
-      {thread ? (
-        <Link
-          href={`/${workspaceId}/agent?thread=${thread.id}`}
-          className="shrink-0 text-small text-muted transition-colors hover:text-text"
-        >
-          {t("Open conversation")}
-        </Link>
-      ) : null}
-    </div>
+      <span className="truncate">{thread.title || t("New conversation")}</span>
+    </Link>
   );
 }

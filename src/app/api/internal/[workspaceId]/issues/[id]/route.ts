@@ -1,13 +1,19 @@
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
-import { getIssueDetail, PRIORITY_NAMES } from "@/lib/issues";
+import { findVisibleIssueRow, getIssueDetail, PRIORITY_NAMES } from "@/lib/issues";
 import { TacosError } from "@/lib/issues";
 
 type Ctx = { params: Promise<{ workspaceId: string; id: string }> };
 
-export async function GET(_req: Request, ctx: Ctx) {
+export async function GET(req: Request, ctx: Ctx) {
   const { workspaceId, id } = await ctx.params;
   try {
     const { user } = await requireWorkspace(workspaceId);
+    if (new URL(req.url).searchParams.get("reference") === "1") {
+      const issue = await findVisibleIssueRow(workspaceId, id, user.id);
+      if (!issue || issue.id !== id) throw new TacosError("Not found", 404);
+      return Response.json({ id: issue.id, title: issue.title, identifier: issue.identifier, priority: issue.priority }, { headers: { "Cache-Control": "private, no-store" } });
+    }
+
     const detail = await getIssueDetail(workspaceId, id, user.id);
     if (!detail) throw new TacosError("Not found", 404);
     return Response.json({
@@ -18,6 +24,9 @@ export async function GET(_req: Request, ctx: Ctx) {
       children: detail.children,
       dependencies: detail.dependencies,
       blocked: detail.blocked,
+      // Relation writes use the same workspace membership and task/project
+      // visibility checks as this read. Overview grants and status locks are separate.
+      canEditRelations: true,
     });
   } catch (err) {
     if (err instanceof TacosError && err.status === 401) {

@@ -5,23 +5,27 @@ import * as ContextMenu from "@radix-ui/react-context-menu";
 import { useStoredJson } from "@/lib/use-stored-json";
 import { EntityRow,usePinned } from "@/components/ui/entity-row";
 
-import { PersonalOrder } from "@/components/personal-order";
-import { RecentDocuments } from "@/components/recent-documents";
 import Link from "next/link";
 import { fitTabs, placeInTabs, tabHref, tabIdentity } from "@/lib/ui/tabs";
+import { closedTabStorageKey, recentWorkHrefs, recentWorkStorageKey, recentWorkTarget } from "@/lib/ui/recent-work";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  Fragment,
   Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
+  type DragEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
   CalendarRange,
   ChartNoAxesColumn,
   Hand,
@@ -30,6 +34,8 @@ import {
   ChevronRight,
   CircleHelp,
   FileText,
+  Files,
+  GripVertical,
   Inbox,
   ChevronDown,
   History,
@@ -44,6 +50,7 @@ import {
   Settings,
   SlidersHorizontal,
   Star,
+  SquareCheck,
   Tag,
   Trash2,
   ShieldCheck,
@@ -127,19 +134,19 @@ function NavItem({
       // open their own tab instead of replacing the current one (see TabBar's click handler).
       data-nav-new-tab=""
       aria-disabled={disabled || undefined}
-      className={`flex h-[30px] items-center gap-[9px] rounded-[7px] px-2 transition-colors ${className ?? ""} ${
+      className={`relative flex h-[30px] items-center gap-[9px] rounded-[7px] px-2 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 focus-visible:ring-offset-1 focus-visible:ring-offset-bg ${className ?? ""} ${
         disabled
           ? "cursor-not-allowed text-faint opacity-60"
           : active
-            ? "bg-[#e9e9e9] font-medium text-text"
+            ? "bg-[#e9e9e9] font-medium text-text before:absolute before:left-0 before:top-1/2 before:h-4 before:w-[2px] before:-translate-y-1/2 before:rounded-full before:bg-accent/70 before:content-['']"
             : "text-[#2b2b2b] hover:bg-elevated"
       }`}
     >
       <span className="flex w-4 shrink-0 items-center justify-center text-muted">{icon}</span>
-      <span className="truncate">{children}</span>
-      {tag ? <span className="ml-auto shrink-0">{tag}</span> : null}
+      <span data-sidebar-label className="min-w-0 truncate">{children}</span>
+      {tag ? <span data-sidebar-accessory className="ml-auto shrink-0">{tag}</span> : null}
       {badge ? (
-        <span className="ml-auto flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-accent px-[5px] text-caption text-white">
+        <span data-sidebar-accessory className="ml-auto flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-accent px-[5px] text-caption text-white">
           {badge > 9 ? "9+" : badge}
         </span>
       ) : null}
@@ -147,42 +154,107 @@ function NavItem({
   );
 }
 
+function SidebarSearchButton({ compact = false }: { compact?: boolean }) {
+  const t = useT();
+  const modifier = usePrimaryModifier();
+  const { paletteOpen, setPaletteOpen } = useUI();
+  return (
+    <button
+      type="button"
+      data-testid="sidebar-search"
+      title={`${t("Search")} (${modifier}K)`}
+      aria-label={t("Search")}
+      aria-expanded={paletteOpen}
+      onClick={() => setPaletteOpen(true)}
+      className={compact
+        ? "flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-elevated/60 hover:text-text"
+        : "group flex h-[30px] w-full items-center gap-[9px] rounded-[7px] px-2 text-left text-text transition-colors hover:bg-elevated"}
+    >
+      <Search size={16} aria-hidden className="shrink-0 text-muted" />
+      {!compact && <>
+        <span data-sidebar-label className="min-w-0 truncate">{t("Search")}</span>
+        <kbd aria-hidden data-sidebar-accessory className={`${KBD} ml-auto opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100`}>
+          {modifier}K
+        </kbd>
+      </>}
+    </button>
+  );
+}
+
 function SectionHeader({
   label,
-  icon,
   open,
   onToggle,
   action,
-  labelClassName,
+  separateDrag = false,
+  onDragStart,
+  onDragEnd,
 }: {
   label: string;
-  icon?: ReactNode;
   open: boolean;
   onToggle: () => void;
   action?: ReactNode;
-  labelClassName?: string;
+  separateDrag?: boolean;
+  onDragStart: (event: DragEvent<HTMLElement>) => void;
+  onDragEnd: () => void;
 }) {
   return (
-    <div className="group/section mt-2.5 flex h-[26px] items-center justify-between pl-2 pr-1">
+    <div className="group/section mt-4 flex h-[24px] items-center justify-between pl-0 pr-0">
       <button
         type="button"
         onClick={onToggle}
+        draggable={separateDrag ? undefined : true}
+        onDragStart={separateDrag ? undefined : onDragStart}
+        onDragEnd={separateDrag ? undefined : onDragEnd}
         aria-expanded={open}
-        className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 ${labelClassName ?? "text-small"} font-medium uppercase tracking-wider text-faint transition-colors hover:text-muted`}
+        title={label}
+        className={`flex min-w-0 items-center gap-[9px] rounded py-0.5 pl-2 pr-2 text-small font-medium uppercase tracking-wider text-faint transition-colors hover:text-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 focus-visible:ring-offset-1 focus-visible:ring-offset-bg ${separateDrag ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`}
       >
-        {icon ? <span className="flex shrink-0 items-center justify-center">{icon}</span> : null}
-        {label}
+        <span data-sidebar-label className="min-w-0 truncate">{label}</span>
         <ChevronRight
           size={11}
-          className={`shrink-0 transition-[transform,opacity] ${open ? "rotate-90 opacity-0 group-hover/section:opacity-100" : ""}`}
+          aria-hidden="true"
+          className={`${separateDrag ? "-ml-1" : "-ml-2"} shrink-0 transition-[transform,opacity] ${open ? "rotate-90" : ""} ${open && !separateDrag ? "opacity-0 group-hover/section:opacity-100" : ""}`}
         />
       </button>
-      {action}
+      {separateDrag ? (
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {/* Keyboard reordering remains available in Customize Sidebar. */}
+          <span
+            aria-hidden="true"
+            data-sidebar-drag-handle
+            draggable
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+            className="flex size-[22px] cursor-grab select-none items-center justify-center rounded text-faint opacity-0 hover:bg-elevated hover:text-muted active:cursor-grabbing active:opacity-100 group-hover/section:opacity-100"
+          >
+            <GripVertical size={13} className="pointer-events-none" />
+          </span>
+          {action}
+        </div>
+      ) : action}
     </div>
   );
 }
 
 const COLLAPSED_KEY = "tacos.sidebar.collapsedSections";
+const SIDEBAR_GROUPS = {
+  tasks: "Tasks",
+  favorites: "Favorites",
+  projects: "Projects",
+  documents: "Documents",
+} as const;
+type SidebarGroup = keyof typeof SIDEBAR_GROUPS;
+type SidebarDrop = { group: SidebarGroup; after: boolean };
+const SIDEBAR_DRAG_TYPE = "application/x-tacos-sidebar-section";
+const DEFAULT_SIDEBAR_ORDER: SidebarGroup[] = ["tasks", "favorites", "projects", "documents"];
+
+function normalizeSidebarOrder(saved: unknown): SidebarGroup[] {
+  const valid = Array.isArray(saved)
+    ? saved.filter((key): key is SidebarGroup => DEFAULT_SIDEBAR_ORDER.includes(key))
+    : [];
+  return [...new Set([...valid, ...DEFAULT_SIDEBAR_ORDER])];
+}
 
 function SidebarNav({
   workspace,
@@ -195,6 +267,8 @@ function SidebarNav({
   reviewTasks,
   hidden,
   agentAllowed,
+  sectionOrder,
+  onReorder,
 }: {
   workspace: WorkspaceInfo;
   projects: Project[];
@@ -206,18 +280,70 @@ function SidebarNav({
   openTasks: number;
   reviewTasks: number;
   agentAllowed: boolean;
+  sectionOrder: SidebarGroup[];
+  onReorder: (source: SidebarGroup, target: SidebarDrop) => void;
 }) {
   const shownProjects=usePinned(projects,"project");
-  const modifier=usePrimaryModifier();
   const shows=(key:string)=>!hidden.includes(key);
   const t = useT();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { setProjectComposerOpen, pins } = useUI();
+  const { setProjectComposerOpen, taskFavorites, openIssueId } = useUI();
   const view = searchParams.get("view") ?? "all";
   const projectId = searchParams.get("project") ?? "";
   const assignee = searchParams.get("assignee") ?? "";
   const [collapsed, setCollapsed] = useState<string[]>([]);
+  const dragSource = useRef<SidebarGroup | null>(null);
+  const [drop, setDrop] = useState<SidebarDrop | null>(null);
+
+  function stopDrag() {
+    dragSource.current = null;
+    setDrop(null);
+  }
+
+  function dragHeader(group: SidebarGroup) {
+    return {
+      onDragStart(event: DragEvent<HTMLElement>) {
+        dragSource.current = group;
+        event.dataTransfer.setData(SIDEBAR_DRAG_TYPE, group);
+        event.dataTransfer.effectAllowed = "move";
+      },
+      onDragEnd: stopDrag,
+    };
+  }
+
+  function dropZone(group: SidebarGroup) {
+    function accepts(event: DragEvent<HTMLDivElement>) {
+      return dragSource.current && dragSource.current !== group && event.dataTransfer.types.includes(SIDEBAR_DRAG_TYPE);
+    }
+    function isAfter(event: DragEvent<HTMLDivElement>) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      return event.clientY > rect.top + rect.height / 2;
+    }
+    return {
+      "data-drop-position": drop?.group === group ? (drop.after ? "after" : "before") : undefined,
+      className: "relative after:pointer-events-none after:absolute after:inset-x-1 after:z-10 after:h-0.5 after:rounded-full data-[drop-position=before]:after:top-0 data-[drop-position=after]:after:bottom-0 data-[drop-position]:after:bg-accent",
+      onDragOver(event: DragEvent<HTMLDivElement>) {
+        if (!accepts(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const after = isAfter(event);
+        setDrop((current) => current?.group === group && current.after === after ? current : { group, after });
+      },
+      onDragLeave(event: DragEvent<HTMLDivElement>) {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        setDrop((current) => current?.group === group ? null : current);
+      },
+      onDrop(event: DragEvent<HTMLDivElement>) {
+        const source = dragSource.current;
+        if (!source || !accepts(event)) return;
+        event.preventDefault();
+        onReorder(source, { group, after: isAfter(event) });
+        stopDrag();
+      },
+    };
+  }
+
 
   // Restored after mount so the server markup and the first client render agree.
   useEffect(() => {
@@ -272,22 +398,167 @@ function SidebarNav({
     active({ view: "agent" }) ||
     active({ view: "all", assignee: "none" });
 
-  return (
-    <nav data-sidebar-nav className="flex-1 overflow-y-auto px-2 pb-2 text-body">
-      <div className="space-y-0.5">
-        <NavItem
-          href={`/${workspaceId}/search`}
-          active={pathname.endsWith("/search")}
-          icon={<Search size={16} />}
-          className="group"
-          tag={
-            <kbd className={`${KBD} opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100`}>
-              {modifier}K
-            </kbd>
+  const sections: Record<SidebarGroup, ReactNode> = {
+    tasks: (<div data-sidebar-section="tasks" {...dropZone("tasks")}>
+        <SectionHeader
+          label={t("Tasks")}
+          open={open("tasks")}
+          separateDrag
+          {...dragHeader("tasks")}
+          onToggle={() => toggleSection("tasks")}
+        />
+        {open("tasks") && (
+          <div className="space-y-0.5 pl-3 text-small [&>a]:px-1.5 [&>[data-workspace-views]>a]:px-1.5">
+            <NavItem href={link({ view: "all" })} active={allTasksActive} icon={<List size={16} />} className="px-1.5">
+              {t("All Tasks")}
+            </NavItem>
+            <NavItem
+              href={link({ view: "open" })}
+              active={active({ view: "open" })}
+              icon={<Hand size={16} />}
+              badge={openTasks || null}
+              className="px-1.5"
+            >
+              {t("Open Tasks")}
+            </NavItem>
+            <WorkspaceViews workspaceId={workspaceId} />
+            {shows("review")&&<NavItem
+              href={`/${workspaceId}/review`}
+              active={pathname.endsWith("/review")}
+              icon={<ShieldCheck size={16} />}
+              badge={reviewTasks || null}
+              className="px-1.5"
+            >
+              {t("Review")}
+            </NavItem>}
+          </div>
+        )}
+      </div>),
+    favorites: (favorites.length > 0 || favoritePages.length > 0 || taskFavorites.length > 0) ? (
+        <div data-sidebar-section="favorites" {...dropZone("favorites")}>
+          <SectionHeader
+            label={t("Favorites")}
+            open={open("favorites")}
+          {...dragHeader("favorites")}
+            onToggle={() => toggleSection("favorites")}
+          />
+          {open("favorites") && (
+            <div className="space-y-0.5 pl-3 text-small [&>a]:px-1.5 [&>div>a]:px-1.5 [&>div>[data-workspace-views]>a]:px-1.5">
+              {favorites.map((project) => (
+                <EntityRow key={project.id} kind="project" id={project.id} title={project.name} placement="overlay">
+<NavItem
+                  key={project.id}
+                  href={`/${workspaceId}/projects/${project.id}`}
+                  active={pathname.startsWith(`/${workspaceId}/projects/${project.id}`)}
+                  icon={<ProjectIcon color={project.color} icon={project.icon} size={14} />}
+                >
+                  {project.name}
+                </NavItem>
+</EntityRow>
+              ))}
+              {favoritePages.map((page) => (
+                <EntityRow key={page.id} kind="document" id={page.id} title={page.title} placement="overlay">
+<NavItem
+                  key={page.id}
+                  href={`/${workspaceId}/docs/${page.id}`}
+                  active={pathname === `/${workspaceId}/docs/${page.id}`}
+                  icon={page.icon ?? <FileText size={13} />}
+                >
+                  {page.title}
+                </NavItem>
+</EntityRow>
+              ))}
+              {taskFavorites.map((task) => (
+                <NavItem key={task.id} href={task.href} active={openIssueId === task.id}
+                  testId="favorite-task-nav" icon={<SquareCheck size={13} />}>
+                  {task.title}
+                </NavItem>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null,
+    projects: (<div data-sidebar-section="projects" {...dropZone("projects")}>
+        <SectionHeader
+          label={t("Projects")}
+          open={open("projects")}
+          separateDrag
+          {...dragHeader("projects")}
+          onToggle={() => toggleSection("projects")}
+          action={
+            <button
+              type="button"
+              onClick={() => setProjectComposerOpen(true)}
+              title={t("New project")}
+              aria-label={t("New project")}
+              className="flex size-[22px] items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text"
+            >
+              <Plus size={14} />
+            </button>
           }
-        >
-          {t("Search")}
-        </NavItem>
+        />
+        {open("projects") && (
+          <div className="space-y-0.5 pl-3 text-small [&>a]:px-1.5 [&>div>a]:px-1.5">
+            <NavItem href={`/${workspaceId}/projects`} active={pathname === `/${workspaceId}/projects`} icon={<Boxes size={14} />}>
+              {t("All projects")}
+            </NavItem>
+            {projects.length === 0 && (
+              <button
+                type="button"
+                onClick={() => setProjectComposerOpen(true)}
+                className="flex w-full items-center gap-2 rounded-md h-[30px] px-1.5 text-left text-muted transition-colors hover:bg-elevated hover:text-text"
+              >
+                <span className="flex w-4 shrink-0 items-center justify-center text-faint">
+                  <Plus size={14} />
+                </span>
+                {t("No projects yet — create one")}
+              </button>
+            )}
+            {shownProjects.map((project) => (
+              <EntityRow key={project.id} kind="project" id={project.id} title={project.name} placement="overlay">
+<NavItem
+                key={project.id}
+                href={`/${workspaceId}/projects/${project.id}`}
+                active={pathname.startsWith(`/${workspaceId}/projects/${project.id}`)}
+                icon={<ProjectIcon color={project.color} icon={project.icon} size={14} />}
+              >
+                {project.name}
+              </NavItem>
+</EntityRow>
+            ))}
+          </div>
+        )}
+      </div>),
+    documents: (<div data-sidebar-section="documents" {...dropZone("documents")}>
+        <SectionHeader
+          label={t("Documents")}
+          open={open("documents")}
+          separateDrag
+          {...dragHeader("documents")}
+          onToggle={() => toggleSection("documents")}
+          action={
+            <NewPageMenu
+              workspaceId={workspaceId}
+              variant="icon"
+              className="flex size-[22px] items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-50"
+            />
+          }
+        />
+        {open("documents") && (
+          <div className="pl-3 text-small">
+            <NavItem href={`/${workspaceId}/docs`} active={pathname === `/${workspaceId}/docs`} icon={<Files size={14} />} className="px-1.5">
+              {t("All documents")}
+            </NavItem>
+            <DocTree workspaceId={workspaceId} pages={pages} />
+          </div>
+        )}
+      </div>),
+  };
+
+  return (
+    <nav data-sidebar-nav className="flex-1 overflow-y-auto px-2 pb-2 text-small">
+      <div className="space-y-0.5">
+        <SidebarSearchButton />
       </div>
       {shows("inbox")&&<div className="mb-0.5">
         <NavItem
@@ -321,156 +592,13 @@ function SidebarNav({
           {t("Agent")}
         </NavItem>
       </div>}
-      <div>
-        <SectionHeader
-          label={t("Tasks")}
-          icon={<LayoutList size={12} />}
-          labelClassName="text-body"
-          open={open("tasks")}
-          onToggle={() => toggleSection("tasks")}
-        />
-        {open("tasks") && (
-          <div className="space-y-0.5">
-            <NavItem href={link({ view: "all" })} active={allTasksActive} icon={<List size={16} />}>
-              {t("All Tasks")}
-            </NavItem>
-            <NavItem
-              href={link({ view: "open" })}
-              active={active({ view: "open" })}
-              icon={<Hand size={16} />}
-              badge={openTasks || null}
-            >
-              {t("Open Tasks")}
-            </NavItem>
-            <WorkspaceViews workspaceId={workspaceId} />
-            {shows("review")&&<NavItem
-              href={`/${workspaceId}/review`}
-              active={pathname.endsWith("/review")}
-              icon={<ShieldCheck size={16} />}
-              badge={reviewTasks || null}
-            >
-              {t("Review")}
-            </NavItem>}
-          </div>
-        )}
-      </div>
-      {(favorites.length > 0 || favoritePages.length > 0) && (
-        <div>
-          <SectionHeader
-            label={t("Favorites")}
-            open={open("favorites")}
-            onToggle={() => toggleSection("favorites")}
-          />
-          {open("favorites") && (
-            <div className="space-y-0.5"><PersonalOrder workspaceId={workspaceId} group="favorite" items={favorites.map(p=>({kind:"project" as const,id:p.id,title:p.name}))}/>
-              {favorites.map((project) => (
-                <EntityRow key={project.id} kind="project" id={project.id} title={project.name} placement="overlay">
-<NavItem
-                  key={project.id}
-                  href={`/${workspaceId}/projects/${project.id}`}
-                  active={pathname.startsWith(`/${workspaceId}/projects/${project.id}`)}
-                  icon={<ProjectIcon color={project.color} icon={project.icon} size={14} />}
-                >
-                  {project.name}
-                </NavItem>
-</EntityRow>
-              ))}
-              {favoritePages.length>1&&<PersonalOrder workspaceId={workspaceId} group="favorite" items={favoritePages.map(p=>({kind:"document" as const,id:p.id,title:p.title}))}/>}
-              {favoritePages.map((page) => (
-                <EntityRow key={page.id} kind="document" id={page.id} title={page.title} placement="overlay">
-<NavItem
-                  key={page.id}
-                  href={`/${workspaceId}/docs/${page.id}`}
-                  active={pathname === `/${workspaceId}/docs/${page.id}`}
-                  icon={page.icon ?? <FileText size={13} />}
-                >
-                  {page.title}
-                </NavItem>
-</EntityRow>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-      <RecentDocuments workspaceId={workspaceId} pages={pages}/>{pins.length>0&&<section><div className="px-2 py-2 text-small text-faint">{t("Pinned")}<PersonalOrder workspaceId={workspaceId} group="pin" items={pins}/></div>{pins.map(pin=><EntityRow key={`${pin.kind}:${pin.id}`} kind={pin.kind} id={pin.id} title={pin.title}><NavItem href={pin.href} active={false} icon={<Star size={13}/>}>{pin.title}</NavItem></EntityRow>)}</section>}
-      <div>
-        <SectionHeader
-          label={t("Projects")}
-          icon={<Boxes size={13} />}
-          open={open("projects")}
-          onToggle={() => toggleSection("projects")}
-          labelClassName="text-body"
-          action={
-            <button
-              type="button"
-              onClick={() => setProjectComposerOpen(true)}
-              title={t("New project")}
-              aria-label={t("New project")}
-              className="flex size-[22px] items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text"
-            >
-              <Plus size={14} />
-            </button>
-          }
-        />
-        {open("projects") && (
-          <div className="space-y-0.5">
-            {projects.length === 0 && (
-              <button
-                type="button"
-                onClick={() => setProjectComposerOpen(true)}
-                className="flex w-full items-center gap-2 rounded-md h-[30px] px-2 text-left text-muted transition-colors hover:bg-elevated hover:text-text"
-              >
-                <span className="flex w-4 shrink-0 items-center justify-center text-faint">
-                  <Plus size={14} />
-                </span>
-                {t("No projects yet — create one")}
-              </button>
-            )}
-            {shownProjects.map((project) => (
-              <EntityRow key={project.id} kind="project" id={project.id} title={project.name} placement="overlay">
-<NavItem
-                key={project.id}
-                href={`/${workspaceId}/projects/${project.id}`}
-                active={pathname.startsWith(`/${workspaceId}/projects/${project.id}`)}
-                icon={<ProjectIcon color={project.color} icon={project.icon} size={14} />}
-              >
-                {project.name}
-              </NavItem>
-</EntityRow>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div>
-        <SectionHeader
-          label={t("Documents")}
-          icon={<FileText size={13} />}
-          labelClassName="text-body"
-          open={open("documents")}
-          onToggle={() => toggleSection("documents")}
-          action={
-            <NewPageMenu
-              workspaceId={workspaceId}
-              variant="icon"
-              className="flex size-[22px] items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-50"
-            />
-          }
-        />
-        {open("documents") && (
-          <>
-            <DocTree workspaceId={workspaceId} pages={pages} />
-            <NavItem href={`/${workspaceId}/docs`} active={pathname === `/${workspaceId}/docs`} icon={<List size={16} />}>
-              {t("All documents")}
-            </NavItem>
-          </>
-        )}
-      </div>
+      {sectionOrder.map((key) => <Fragment key={key}>{sections[key]}</Fragment>)}
 
       {/* The planning, activity and insights pages keep a labelled group in the design
           canvas, but a sidebar group must not be called "Workspace" (the task group was
           renamed to "Tasks" for the same reason); the group stays unlabelled. */}
-      <div className="mt-2 space-y-0.5 border-t border-border pt-2">
+      {(shows("planning") || shows("activity") || shows("insights")) && (
+      <div data-sidebar-divider="utilities" className="mt-4 space-y-0.5 border-t border-border pt-2">
         {shows("planning") && <NavItem
           href={`/${workspaceId}/planning`}
           active={pathname.startsWith(`/${workspaceId}/planning`)}
@@ -495,6 +623,7 @@ function SidebarNav({
           {t("Insights")}
         </NavItem>}
       </div>
+      )}
     </nav>
   );
 }
@@ -534,19 +663,21 @@ function useUnreadNotifications(workspaceId: string) {
 }
 
 function switcherButton(open: boolean) {
-  return `flex h-[34px] w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-text transition-colors hover:bg-elevated ${open ? "bg-elevated" : ""}`;
+  return `flex h-[34px] w-full min-w-0 items-center gap-2 rounded-full border border-border bg-bg px-2 text-left text-text transition-colors hover:bg-elevated ${open ? "bg-elevated" : ""}`;
 }
 
 function WorkspaceSwitcher({
   workspace,
   workspaces,
   compact,
+  labelClassName,
   onInvite,
   onCustomize,
 }: {
   workspace: WorkspaceInfo;
   workspaces: WorkspaceInfo[];
   compact?: boolean;
+  labelClassName?: string;
   onInvite?: () => void;
   onCustomize?: () => void;
 }) {
@@ -579,6 +710,7 @@ function WorkspaceSwitcher({
   return (
     <Menu
       width={240}
+      className="max-w-full min-w-0"
       triggerClassName={(open) =>
         compact ? `${switcherButton(open)} justify-center px-1.5` : switcherButton(open)
       }
@@ -588,7 +720,7 @@ function WorkspaceSwitcher({
         ) : (
           <>
             <WorkspaceMark icon={workspace.icon} className="h-[22px] w-[22px]" />
-            <span className="truncate text-body font-semibold">{workspace.name}</span>
+            <span data-sidebar-label className={`min-w-0 truncate ${labelClassName ?? "text-body"} font-semibold`}>{workspace.name}</span>
             <ChevronDown
               size={14}
               className={`shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`}
@@ -654,7 +786,14 @@ function WorkspaceSwitcher({
   );
 }
 
-function CustomizeSidebarDialog({ hidden, onToggle, onClose }: { hidden: string[]; onToggle: (key: string) => void; onClose: () => void }) {
+function CustomizeSidebarDialog({ hidden, sectionOrder, onMove, onReset, onToggle, onClose }: {
+  hidden: string[];
+  sectionOrder: SidebarGroup[];
+  onMove: (group: SidebarGroup, direction: -1 | 1) => void;
+  onReset: () => void;
+  onToggle: (key: string) => void;
+  onClose: () => void;
+}) {
   const t = useT();
   return (
     <Modal open bare onClose={onClose} title={t("Customize sidebar")} className="max-w-[420px]">
@@ -663,6 +802,30 @@ function CustomizeSidebarDialog({ hidden, onToggle, onClose }: { hidden: string[
         <button type="button" onClick={onClose} aria-label={t("Close")} className="flex size-[26px] items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text"><X size={14} /></button>
       </div>
       <div className={MODAL_BODY}>
+        <div className="mb-4">
+          <div className="mb-1 flex items-center justify-between text-small text-muted">
+            <span>{t("Section order")}</span>
+            <button type="button" onClick={onReset} className="rounded px-2 py-1 hover:bg-elevated">{t("Reset")}</button>
+          </div>
+          <ol data-sidebar-order className="overflow-hidden rounded-lg border border-border">
+            {sectionOrder.map((key, index) => {
+              const label = t(SIDEBAR_GROUPS[key]);
+              return (
+                <li key={key} className="flex h-9 items-center gap-1 border-b border-border px-3 text-body last:border-b-0">
+                  <span className="flex-1">{label}</span>
+                  <button type="button" disabled={index === 0} onClick={() => onMove(key, -1)}
+                    aria-label={`${t("Move up")}: ${label}`} className="rounded p-1 text-muted hover:bg-elevated disabled:opacity-40">
+                    <ArrowUp size={14} aria-hidden />
+                  </button>
+                  <button type="button" disabled={index === sectionOrder.length - 1} onClick={() => onMove(key, 1)}
+                    aria-label={`${t("Move down")}: ${label}`} className="rounded p-1 text-muted hover:bg-elevated disabled:opacity-40">
+                    <ArrowDown size={14} aria-hidden />
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
         <div className="overflow-hidden rounded-lg border border-border">
           {SIDEBAR_SECTIONS.map((section) => (
             <label key={section.key} className="flex h-10 cursor-pointer items-center gap-2.5 border-b border-border px-3 text-body last:border-b-0">
@@ -716,7 +879,7 @@ function RailLink({
         aria-label={label}
         aria-disabled={disabled || undefined}
         data-testid={testId}
-        className={`relative flex h-8 items-center gap-2 rounded-md px-2 text-body font-medium transition-colors ${activeLook}`}
+        className={`relative flex h-8 items-center gap-2 rounded-md px-2 text-small font-medium transition-colors ${activeLook}`}
       >
         <span className="flex w-4 shrink-0 items-center justify-center">{icon}</span>
         <span className="truncate">{label}</span>
@@ -741,25 +904,23 @@ function RailLink({
   );
 }
 
-// A group heading in the folded sidebar. "FAVORITES" cannot fit in 48px, so the group
-// keeps its glyph and — when the rail is wide enough to carry labels — the heading. The
-// group's rows cannot fit either, and widening the column to reveal them would make it
-// jump out from under the pointer, so the glyph raises a flyout instead. The panel is
-// portalled: the nav scrolls, which would clip it, and it has to sit beside the column,
-// not inside it.
+// A group heading in the folded sidebar. At 48px the glyph is the only trigger; once
+// labels fit, the heading replaces it and still raises the same flyout. The group's rows
+// cannot fit either, and widening the column to reveal them would make it jump out from
+// under the pointer. The panel is portalled: the nav scrolls, which would clip it.
 const RAIL_FLYOUT_WIDTH = 236;
 
 function RailFlyout({
   label,
   icon,
   labeled,
-  labelClassName,
+  section,
   children,
 }: {
   label: string;
   icon: ReactNode;
   labeled: boolean;
-  labelClassName?: string;
+  section: SidebarGroup;
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -817,6 +978,7 @@ function RailFlyout({
     <>
       <button
         type="button"
+        data-sidebar-section={section}
         ref={triggerRef}
         onClick={() => (open ? close() : setOpen(true))}
         title={label}
@@ -825,7 +987,7 @@ function RailFlyout({
         aria-expanded={open}
         className={
           labeled
-            ? `mt-1 flex h-6 items-center gap-2 rounded px-2 text-left ${labelClassName ?? "text-small"} font-medium uppercase tracking-wider transition-colors ${
+            ? `mt-1 flex h-6 items-center rounded py-0.5 pl-8 pr-2 text-left text-small font-medium uppercase tracking-wider transition-colors ${
                 open ? "text-text" : "text-faint hover:text-muted"
               }`
             : `mt-0.5 flex h-7 w-8 items-center justify-center rounded-md transition-colors ${
@@ -834,10 +996,7 @@ function RailFlyout({
         }
       >
         {labeled ? (
-          <>
-            <span className="flex w-4 shrink-0 items-center justify-center">{icon}</span>
-            <span className="truncate">{label}</span>
-          </>
+          <span className="truncate">{label}</span>
         ) : (
           icon
         )}
@@ -857,9 +1016,7 @@ function RailFlyout({
             }}
             className="fixed z-50 overflow-y-auto overflow-x-hidden rounded-lg border border-border bg-overlay p-1 shadow-xl shadow-black/10"
           >
-            <div
-              className={`px-2 pb-1 pt-1 ${labelClassName ?? "text-small"} font-medium uppercase tracking-wider text-faint`}
-            >
+            <div className="px-2 pb-1 pt-1 text-small font-medium uppercase tracking-wider text-faint">
               {label}
             </div>
             {children(close)}
@@ -890,7 +1047,7 @@ function RailFlyoutLink({
       href={href}
       role="menuitem"
       onClick={onSelect}
-      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors ${
+      className={`flex w-full items-center gap-2 rounded-md pl-4 pr-2 py-1.5 text-left text-small transition-colors ${
         active ? "bg-elevated text-text" : "text-text hover:bg-elevated"
       }`}
     >
@@ -920,10 +1077,9 @@ function SidebarRail({
   favorites,
   favoritePages,
   pages,
-  members,
-  viewerId,
-  width,
   agentAllowed,
+  sectionOrder,
+  onCustomize,
 }: {
   workspace: WorkspaceInfo;
   workspaces: WorkspaceInfo[];
@@ -935,10 +1091,9 @@ function SidebarRail({
   favorites: Project[];
   favoritePages: PageRef[];
   pages: PageSummary[];
-  members: Member[];
-  viewerId: string;
-  width: number;
   agentAllowed: boolean;
+  sectionOrder: SidebarGroup[];
+  onCustomize: () => void;
 }) {
   const shownProjects=usePinned(projects,"project");
   const t = useT();
@@ -960,70 +1115,14 @@ function SidebarRail({
   const docRoots = pages.filter((page) => !page.parentId);
   const sharedDocs = docRoots.filter((page) => page.shared);
   const privateDocs = docRoots.filter((page) => !page.shared);
-  // Dragging the rail wider turns it into a compact sidebar: labels appear, the
-  // workspace chip regains its name, and everything lines up from the left edge.
-  const {pins} = useUI();
-  const labeled = width >= SIDEBAR_RAIL_LABEL_MIN;
-  const named = width >= SIDEBAR_RAIL_NAME_MIN;
-  const teamShown = !hidden.includes("team") && members.length > 0;
-  const team = orderTeam(members, viewerId, workspace.createdBy);
+  const { taskFavorites, openIssueId } = useUI();
+  // The full navigation takes over as soon as labels have room; this rail is icon-only.
+  const labeled = false;
 
-  const divider = (
-    <div
-      aria-hidden
-      className={`my-1.5 h-px shrink-0 bg-border ${labeled ? "w-full" : "w-6"}`}
-    />
-  );
+  const hasUtilities = ["planning", "activity", "insights"].some((key) => !hidden.includes(key));
 
-  return (
-    <>
-      <div
-        className={`flex h-12 shrink-0 items-center gap-0.5 ${labeled ? "px-2" : "justify-center"}`}
-      >
-        <WorkspaceSwitcher workspace={workspace} workspaces={workspaces} compact={!named} />
-      </div>
-      <nav
-        className={
-          labeled
-            ? "flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-1"
-            : "flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto px-1.5 py-1"
-        }
-      >
-        <RailLink
-          href={`/${workspaceId}/search`}
-          active={pathname.endsWith("/search")}
-          label={t("Search")}
-          icon={<Search size={16} />}
-          labeled={labeled}
-        />
-        {!hidden.includes("inbox") && (
-        <RailLink
-          href={`/${workspaceId}/notifications`}
-          active={pathname.endsWith("/notifications")}
-          label={t("Inbox")}
-          icon={<Inbox size={16} />}
-          dot={(unread ?? 0) > 0}
-          labeled={labeled}
-        />
-        )}
-        <RailLink
-          href={`/${workspaceId}/?view=all&assignee=me`}
-          active={taskActive({ view: "all", assignee: "me" })}
-          label={t("My Tasks")}
-          icon={<User size={16} />}
-          labeled={labeled}
-        />
-        {!hidden.includes("agent") && (
-        <RailLink
-          href={`/${workspaceId}/agent`}
-          active={pathname.endsWith("/agent")}
-          label={t("Agent")}
-          icon={<Bot size={16} />}
-          labeled={labeled}
-          disabled={!agentAllowed}
-        />
-        )}
-        <RailFlyout label={t("Tasks")} icon={<LayoutList size={15} />} labeled={labeled}>
+  const sections: Record<SidebarGroup, ReactNode> = {
+    tasks: (<RailFlyout section="tasks" label={t("Tasks")} icon={<LayoutList size={15} />} labeled={labeled}>
           {(close) => [
             <RailFlyoutLink
               key="open"
@@ -1055,13 +1154,9 @@ function SidebarRail({
               {t("Review")}
             </RailFlyoutLink>,
           ]}
-        </RailFlyout>
-        {pins.length>0&&<RailFlyout label={t("Pinned")} icon={<Star size={15}/>} labeled={labeled}>{close=>pins.map(pin=><RailFlyoutLink key={`${pin.kind}:${pin.id}`} href={pin.href} active={false} icon={<Star size={13}/>} onSelect={close}>{pin.title}</RailFlyoutLink>)}</RailFlyout>}
-        {/* Only the groups survive the fold, not their rows: each glyph raises a
-            flyout with the group's names, leaving the column's width alone. */}
-        {(favorites.length > 0 || favoritePages.length > 0 || projects.length > 0 || teamShown) && divider}
-        {(favorites.length > 0 || favoritePages.length > 0) && (
-          <RailFlyout label={t("Favorites")} icon={<Star size={15} />} labeled={labeled}>
+        </RailFlyout>),
+    favorites: (favorites.length > 0 || favoritePages.length > 0 || taskFavorites.length > 0) ? (
+          <RailFlyout section="favorites" label={t("Favorites")} icon={<Star size={15} />} labeled={labeled}>
             {(close) => [
               ...favorites.map((project) => (
                 <RailFlyoutLink
@@ -1085,18 +1180,25 @@ function SidebarRail({
                   {page.title}
                 </RailFlyoutLink>
               )),
+              ...taskFavorites.map((task) => (
+                <RailFlyoutLink key={task.id} href={task.href} active={openIssueId === task.id}
+                  icon={<SquareCheck size={13} />} onSelect={close}>
+                  {task.title}
+                </RailFlyoutLink>
+              )),
             ]}
           </RailFlyout>
-        )}
-        {projects.length > 0 && (
-          <RailFlyout
+        ) : null,
+    projects: (<RailFlyout section="projects"
             label={t("Projects")}
             icon={<Boxes size={15} />}
             labeled={labeled}
-            labelClassName="text-body"
           >
-            {(close) =>
-              shownProjects.map((project) => (
+            {(close) => [
+              <RailFlyoutLink key="all-projects" href={`/${workspaceId}/projects`} active={pathname === `/${workspaceId}/projects`} icon={<Boxes size={14} />} onSelect={close}>
+                {t("All projects")}
+              </RailFlyoutLink>,
+              ...shownProjects.map((project) => (
                 <RailFlyoutLink
                   key={project.id}
                   href={`/${workspaceId}/projects/${project.id}`}
@@ -1106,20 +1208,19 @@ function SidebarRail({
                 >
                   {project.name}
                 </RailFlyoutLink>
-              ))
-            }
-          </RailFlyout>
-        )}
-        <RailFlyout label={t("Documents")} icon={<FileText size={15} />} labeled={labeled}>
+              )),
+            ]}
+          </RailFlyout>),
+    documents: (<RailFlyout section="documents" label={t("Documents")} icon={<FileText size={15} />} labeled={labeled}>
           {(close) => [
             <RailFlyoutLink
               key="library"
               href={`/${workspaceId}/docs`}
               active={pathname === `/${workspaceId}/docs`}
-              icon={<FileText size={14} />}
+              icon={<Files size={14} />}
               onSelect={close}
             >
-              {t("Documents")}
+              {t("All documents")}
             </RailFlyoutLink>,
             ...(sharedDocs.length > 0
               ? [
@@ -1158,30 +1259,54 @@ function SidebarRail({
                 ]
               : []),
           ]}
-        </RailFlyout>
-        {teamShown && (
-          <RailFlyout label={t("Your team")} icon={<Users size={15} />} labeled={labeled}>
-            {(close) =>
-              team.map((member) => (
-                <RailFlyoutLink
-                  key={member.id}
-                  href={`/${workspaceId}/people/${member.id}`}
-                  active={pathname === `/${workspaceId}/people/${member.id}`}
-                  icon={
-                    <AssigneeAvatar
-                      displayName={member.displayName}
-                      avatar={member.avatar}
-                      size={16}
-                    />
-                  }
-                  tag={member.id === workspace.createdBy ? t("Owner") : undefined}
-                  onSelect={close}
-                >
-                  {member.displayName}
-                </RailFlyoutLink>
-              ))
-            }
-          </RailFlyout>
+        </RailFlyout>),
+  };
+
+  return (
+    <>
+      <div
+        className={`flex h-12 shrink-0 items-center gap-0.5 ${labeled ? "px-2" : "justify-center"}`}
+      >
+        <WorkspaceSwitcher workspace={workspace} workspaces={workspaces} compact labelClassName="text-small" onCustomize={onCustomize} />
+      </div>
+      <nav
+        className={
+          labeled
+            ? "flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-1"
+            : "flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto px-1.5 py-1"
+        }
+      >
+        <SidebarSearchButton compact />
+        {!hidden.includes("inbox") && (
+        <RailLink
+          href={`/${workspaceId}/notifications`}
+          active={pathname.endsWith("/notifications")}
+          label={t("Inbox")}
+          icon={<Inbox size={16} />}
+          dot={(unread ?? 0) > 0}
+          labeled={labeled}
+        />
+        )}
+        <RailLink
+          href={`/${workspaceId}/?view=all&assignee=me`}
+          active={taskActive({ view: "all", assignee: "me" })}
+          label={t("My Tasks")}
+          icon={<User size={16} />}
+          labeled={labeled}
+        />
+        {!hidden.includes("agent") && (
+        <RailLink
+          href={`/${workspaceId}/agent`}
+          active={pathname.endsWith("/agent")}
+          label={t("Agent")}
+          icon={<Bot size={16} />}
+          labeled={labeled}
+          disabled={!agentAllowed}
+        />
+        )}
+        {sectionOrder.map((key) => <Fragment key={key}>{sections[key]}</Fragment>)}
+        {hasUtilities && (
+          <div data-sidebar-divider="utilities" aria-hidden className="my-1.5 h-px w-6 shrink-0 bg-border" />
         )}
         {!hidden.includes("planning") && (
         <RailLink
@@ -1269,13 +1394,9 @@ const SIDEBAR_SECTIONS = [
 // Everything is in the sidebar until someone takes it out.
 const DEFAULT_HIDDEN: string[] = [];
 const SIDEBAR_DEFAULT = 232;
-// The one drag runs the whole way: SIDEBAR_MIN is where the full sidebar gives up and
-// the column turns into the icon rail, so pulling it in from a normal sidebar folds it
-// down to icons without letting go of the handle. Inside the rail, dragging wider is how
-// you get words back — past SIDEBAR_RAIL_LABEL_MIN the items grow their labels, past
-// SIDEBAR_RAIL_NAME_MIN the workspace chip does too — and past SIDEBAR_RAIL_MAX the
-// column is the full sidebar again.
-const SIDEBAR_MIN = 180;
+// Text can truncate and then fade before we switch to the icon-only rail.
+const SIDEBAR_MIN = 68;
+const SIDEBAR_FADE_START = 94;
 const SIDEBAR_MAX = 420;
 const SIDEBAR_CONTENT_MIN = 480;
 // Below this window width the column stays an icon rail, whatever width it was left at.
@@ -1284,10 +1405,6 @@ const SIDEBAR_FORCE_RAIL_BELOW = 860;
 const SIDEBAR_RAIL = 48;
 const SIDEBAR_RAIL_MIN = 44;
 const SIDEBAR_RAIL_MAX = SIDEBAR_MIN - 1;
-// 128 fits the longest label (t("Documents")) plus the icon, the gap and both paddings,
-// so a label never arrives already cut off with an ellipsis.
-const SIDEBAR_RAIL_LABEL_MIN = 128;
-const SIDEBAR_RAIL_NAME_MIN = 176;
 
 // The sidebar width is a per-device preference, not workspace data: the same account
 // on a laptop and a wide display wants different numbers. Restored after mount so the
@@ -1316,9 +1433,12 @@ function useSidebarWidth() {
         // ceiling, and sending those users back to the default width would be a surprise.
         lastRail.current = Math.min(SIDEBAR_RAIL_MAX, Math.max(SIDEBAR_RAIL_MIN, savedRail));
       }
-      // The old key meant "hidden", so "1" already reads as the compact state.
+      const compact = window.localStorage.getItem(SIDEBAR_KEY) === "1";
+      // A saved width from the old labeled rail now opens the normal sidebar at that width.
+      const oldLabeledWidth = compact && savedRail >= SIDEBAR_MIN && savedRail < 180;
+      if (oldLabeledWidth) lastFull.current = savedRail;
       // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage and live data are read after hydration
-      setWidth(window.localStorage.getItem(SIDEBAR_KEY) === "1" ? lastRail.current : lastFull.current);
+      setWidth(compact && !oldLabeledWidth ? lastRail.current : lastFull.current);
     } catch {
       /* storage unavailable — keep the defaults */
     }
@@ -1427,30 +1547,50 @@ function SidebarResizer({
     };
   }, [dragging, max, min, onDone, onWidth]);
 
+  function resizeTo(requested: number) {
+    const room = Math.max(min, Math.min(max, window.innerWidth - SIDEBAR_CONTENT_MIN));
+    const next = Math.min(room, Math.max(min, requested));
+    onWidth(next);
+    onDone(next);
+  }
+
   return (
     <div
+      data-sidebar-resizer
       role="separator"
+      tabIndex={0}
       aria-orientation="vertical"
       aria-label={t("Resize sidebar")}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={width}
       title={t("Drag to resize, double-click to reset")}
       onPointerDown={(e) => {
+        if (e.button !== 0) return;
         e.preventDefault();
         origin.current = { x: e.clientX, width };
         latest.current = width;
         setDragging(true);
       }}
-      onDoubleClick={() => {
-        onWidth(resetTo);
-        onDone(resetTo);
+      onKeyDown={(e) => {
+        let next: number;
+        if (e.key === "ArrowLeft") next = width - 8;
+        else if (e.key === "ArrowRight") next = width + 8;
+        else if (e.key === "Home") next = min;
+        else if (e.key === "End") next = max;
+        else if (e.key === "Enter") next = resetTo;
+        else return;
+        e.preventDefault();
+        resizeTo(next);
       }}
-      className="group absolute -right-[11px] top-0 z-20 flex h-full w-[15px] cursor-col-resize touch-none justify-end"
+      onDoubleClick={() => resizeTo(resetTo)}
+      className="group absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize touch-none focus-visible:outline-none"
     >
-      {/* The line people see is the content card's border, across the gutter from this
-          column, so the handle reaches over to it. Hover only hints at the boundary; the
-          strong line belongs to the drag itself. */}
+      {/* The invisible hit area stays on the sidebar side of the actual divider. */}
       <div
-        className={`mr-[2px] h-full w-0.5 transition-colors ${
-          dragging ? "bg-accent/45" : "group-hover:bg-accent/25"
+        aria-hidden
+        className={`pointer-events-none absolute inset-y-0 right-0 w-px bg-accent/35 transition-opacity ${
+          dragging ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
         }`}
       />
     </div>
@@ -1510,6 +1650,7 @@ function tabMeta(
         }
       : { label: t("Person"), icon: <User size={13} /> };
   }
+  if (pathname === `/${workspace.id}/projects`) return { label: t("All projects"), icon: <Boxes size={13} /> };
   const projectPage = pathname.match(new RegExp(`^/${workspace.id}/projects/([^/]+)(?:/issues)?$`));
   if (projectPage) {
     const project = projects.find((p) => p.id === projectPage[1]);
@@ -1539,7 +1680,7 @@ function tabMeta(
       ? { label: page.title, icon: <span>{page.icon ?? <FileText size={13} />}</span> }
       : { label: t("Doc"), icon: <FileText size={13} /> };
   }
-  if (pathname === `/${workspace.id}/docs`) return { label: t("Documents"), icon: <FileText size={13} /> };
+  if (pathname === `/${workspace.id}/docs`) return { label: t("All documents"), icon: <FileText size={13} /> };
   return { label: t("Tasks"), icon: <List size={13} /> };
 }
 
@@ -1557,7 +1698,6 @@ function TabBar({
   rail,
   sidebarWidth,
   onToggleRail,
-  switcher,
 }: {
   workspace: WorkspaceInfo;
   projects: Project[];
@@ -1567,7 +1707,6 @@ function TabBar({
   rail: boolean;
   sidebarWidth: number;
   onToggleRail?: () => void;
-  switcher: ReactNode;
 }) {
   const t = useT();
   const router = useRouter();
@@ -1575,7 +1714,8 @@ function TabBar({
   const searchParams = useSearchParams();
   const { paletteOpen, setPaletteOpen, scope } = useUI();
   const modifier=usePrimaryModifier();
-  const [recentTabs,setRecentTabs]=useStoredJson<string[]>(`tacos.tabs.closed.${scope}`,[]);
+  const [recentTabs,setRecentTabs]=useStoredJson<string[]>(closedTabStorageKey(scope),[]);
+  const [, setRecentWork] = useStoredJson<string[]>(recentWorkStorageKey(scope), []);
   const [fixedTabs,setFixedTabs]=useStoredJson<string[]>(`tacos.tabs.fixed.${scope}`,[]);
   const [tabs, setTabs] = useState<string[] | null>(null);
   const justClosed = useRef<string | null>(null);
@@ -1645,7 +1785,8 @@ function TabBar({
     if (from && tabs.includes(from) && !next.includes(from)) {
       setRecentTabs(previous=>[from,...previous.filter(item=>item!==from)].slice(0,20));
     }
-    setFresh(next.filter((key) => !tabs.includes(key)));
+    const identities = new Set(tabs.map(tabIdentity));
+    setFresh(next.filter((key) => !identities.has(tabIdentity(key))));
     setTabs(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current, tabs]);
@@ -1748,6 +1889,9 @@ function TabBar({
   function closeTab(key: string) {
     if (fixedTabs.includes(key) || leaving.includes(key)) return;
     setRecentTabs(previous=>[key,...previous.filter(item=>item!==key)].slice(0,20));
+    if (recentWorkTarget(workspace.id, key)) {
+      setRecentWork((previous) => recentWorkHrefs(workspace.id, [key, ...(Array.isArray(previous) ? previous : [])]));
+    }
     const index = visible.indexOf(key);
     // Closing only removes the tab: the page it once replaced stays in Recently closed and
     // does not come back in its slot. The tabs behind it move up to fill the gap.
@@ -1800,19 +1944,19 @@ function TabBar({
 
   return (
     <header className="app-windowbar flex h-11 shrink-0 items-center bg-surface pr-2">
-      {/* Same width as the sidebar, so the tabs line up with the content column. */}
+      {/* Keep a fixed slot for the toggle even when the sidebar is an icon rail. */}
       <div
-        style={{ width: sidebarWidth }}
+        style={{ width: Math.max(sidebarWidth, 118) }}
         data-rail={rail ? "true" : undefined}
-        className="app-windowbar-left group/left relative flex shrink-0 items-center px-2"
+        className="app-windowbar-left relative z-10 flex shrink-0 items-center px-2"
       >
-        {!rail && <div className="min-w-0 flex-1">{switcher}</div>}
         {onToggleRail && <button
           type="button"
           onClick={onToggleRail}
           title={rail ? t("Expand sidebar") : t("Collapse to icons")}
           aria-label={rail ? t("Expand sidebar") : t("Collapse to icons")}
-          className={`shrink-0 rounded-md p-1.5 text-muted transition-[opacity,background-color,color] hover:bg-elevated hover:text-text ${rail ? "" : "absolute right-2 opacity-0 focus-visible:opacity-100 group-hover/left:opacity-100"}`}
+          aria-expanded={!rail}
+          className="relative z-10 shrink-0 rounded-md p-1.5 text-muted transition-colors hover:bg-elevated hover:text-text"
         >
           {rail ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
         </button>}
@@ -1821,9 +1965,9 @@ function TabBar({
       <div ref={stripRef} className="app-tabstrip flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
         {shownTabs.map((key) => {
           const { label, icon } = tabMeta(key, workspace, projects, members, pages, t);
-          const isActive = key === current;
+          const isActive = sameTab(key, current);
           return (
-            <ContextMenu.Root key={key}><ContextMenu.Trigger asChild><div
+            <ContextMenu.Root key={tabIdentity(key)}><ContextMenu.Trigger asChild><div
               style={leaving.includes(key) ? { minWidth: 0, maxWidth: 0, paddingLeft: 0, paddingRight: 0, opacity: 0, overflow: "hidden", pointerEvents: "none" } : undefined}
               className={`app-tab group flex h-[30px] min-w-[64px] max-w-[168px] items-center gap-1.5 rounded-lg px-2.5 text-small transition-[min-width,max-width,padding,opacity,background-color,color] duration-150 ease-out motion-reduce:transition-none ${fresh.includes(key) ? "app-tab-enter" : ""} ${
                 isActive
@@ -1974,6 +2118,29 @@ export function WorkspaceShell({
   const [hiddenSections, setHiddenSections] = useState<string[]>(DEFAULT_HIDDEN);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [savedSidebarOrder, setSidebarOrder] = useStoredJson(
+    `tacos.sidebar.order.${user.id}.${workspace.id}`, DEFAULT_SIDEBAR_ORDER
+  );
+  const sectionOrder = normalizeSidebarOrder(savedSidebarOrder);
+  function dropSidebarGroup(source: SidebarGroup, target: SidebarDrop) {
+    if (source === target.group) return;
+    setSidebarOrder((stored) => {
+      const next = normalizeSidebarOrder(stored).filter((key) => key !== source);
+      const index = next.indexOf(target.group);
+      next.splice(index + (target.after ? 1 : 0), 0, source);
+      return next;
+    });
+  }
+  function moveSidebarGroup(group: SidebarGroup, direction: -1 | 1) {
+    setSidebarOrder((stored) => {
+      const next = normalizeSidebarOrder(stored);
+      const index = next.indexOf(group);
+      const target = index + direction;
+      if (target < 0 || target >= next.length) return next;
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
 
   useEffect(() => {
     try {
@@ -2019,7 +2186,7 @@ export function WorkspaceShell({
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div data-workspace-shell className="flex h-dvh min-h-0 flex-col overflow-clip">
       <DesktopOpenFiles workspaceId={workspace.id} />
       <div className="contents max-[600px]:hidden">
       <Suspense fallback={<div className="h-11 shrink-0 bg-surface" />}>
@@ -2032,7 +2199,6 @@ export function WorkspaceShell({
           rail={rail}
           sidebarWidth={sidebarWidth}
           onToggleRail={railForced ? undefined : toggleRail}
-          switcher={<WorkspaceSwitcher workspace={workspace} workspaces={workspaces} onInvite={() => setInviteOpen(true)} onCustomize={() => setCustomizeOpen(true)} />}
         />
       </Suspense>
       </div>
@@ -2044,7 +2210,11 @@ export function WorkspaceShell({
           between the two looks. Unmounting them would drop the pointer mid-drag.
         */}
         <aside
-          style={{ width: sidebarWidth }}
+          data-sidebar-density={rail ? "rail" : sidebarWidth < 108 ? "narrow" : "normal"}
+          style={{
+            width: sidebarWidth,
+            "--sidebar-label-opacity": Math.max(0, Math.min(1, (sidebarWidth - SIDEBAR_MIN) / (SIDEBAR_FADE_START - SIDEBAR_MIN))),
+          } as CSSProperties}
           className="relative flex shrink-0 flex-col bg-surface max-[600px]:hidden"
         >
           {rail ? (
@@ -2059,13 +2229,15 @@ export function WorkspaceShell({
               favorites={favorites}
               favoritePages={favoritePages}
               pages={pages}
-              members={members}
-              viewerId={user.id}
-              width={sidebarWidth}
               agentAllowed={agentAllowed}
+              sectionOrder={sectionOrder}
+              onCustomize={() => setCustomizeOpen(true)}
             />
           ) : (
             <>
+              <div className="flex h-12 shrink-0 items-center gap-0.5 px-2">
+                <WorkspaceSwitcher workspace={workspace} workspaces={workspaces} labelClassName="text-small" onInvite={() => setInviteOpen(true)} onCustomize={() => setCustomizeOpen(true)} />
+              </div>
               <Suspense fallback={<nav className="flex-1 px-2 py-3" />}>
                 <SidebarNav
                   workspace={workspace}
@@ -2078,6 +2250,8 @@ export function WorkspaceShell({
                   reviewTasks={reviewTasks}
                   hidden={hiddenSections}
                   agentAllowed={agentAllowed}
+                  sectionOrder={sectionOrder}
+                  onReorder={dropSidebarGroup}
                 />
               </Suspense>
 
@@ -2112,14 +2286,7 @@ export function WorkspaceShell({
           />}
         </aside>
 
-        {/*
-          Linear frames the workspace as a panel: the sidebar and the tab bar share one
-          grey surface, and everything you are actually working on sits in a white card
-          with its own border and rounded corners, floating in a small gutter.
-        */}
-        <main className="flex min-w-0 flex-1 flex-col p-2 pl-0 pt-0 max-[600px]:p-0">
-          {/* The list and the issue are separate cards with a gutter, the way Linear
-              splits a view from its detail pane — not one card cut by a divider. */}
+        <main data-workspace-content className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip rounded-xl">
           <DetailLayout detail={<><IssuePanelHost workspaceId={workspace.id} currentUserId={user.id} /><DocPanelHost workspaceId={workspace.id} /></>}>
             {children}
           </DetailLayout>
@@ -2140,7 +2307,9 @@ export function WorkspaceShell({
       </Suspense>
 
       <LiveRefresh workspaceId={workspace.id} />
-      {customizeOpen && <CustomizeSidebarDialog hidden={hiddenSections} onToggle={toggleSection} onClose={() => setCustomizeOpen(false)} />}
+      {customizeOpen && <CustomizeSidebarDialog hidden={hiddenSections} sectionOrder={sectionOrder}
+        onMove={moveSidebarGroup} onReset={() => setSidebarOrder(DEFAULT_SIDEBAR_ORDER)}
+        onToggle={toggleSection} onClose={() => setCustomizeOpen(false)} />}
       {inviteOpen && (
         <InviteDialog
           workspaceId={workspace.id}

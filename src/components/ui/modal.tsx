@@ -27,13 +27,14 @@ export function useContentColumnOffset(active: boolean) {
   return offset;
 }
 
-export function Modal({ open, onClose, title, children, className = "max-w-[640px]", bare = false }: {
+export function Modal({ open, onClose, title, children, className = "max-w-[640px]", bare = false, onCloseAutoFocus }: {
   open: boolean; onClose: () => void; title: string; children: ReactNode; className?: string; bare?: boolean;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const offset = useContentColumnOffset(open);
   return <Dialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
     <Dialog.Portal><Dialog.Overlay className="fixed inset-0 z-[60] bg-[rgba(13,13,13,.28)]" />
-      <Dialog.Content aria-describedby={undefined} onEscapeKeyDown={(e) => e.stopPropagation()}
+      <Dialog.Content aria-describedby={undefined} onEscapeKeyDown={(e) => e.stopPropagation()} onCloseAutoFocus={onCloseAutoFocus}
         style={{ left: `calc(50% + ${offset}px)` }}
         className={`fixed top-24 z-[70] max-h-[calc(100dvh-7rem)] w-[92vw] -translate-x-1/2 overflow-y-auto rounded-xl bg-bg shadow-[0_12px_40px_rgba(0,0,0,.18)] ${bare ? "" : "p-4"} ${className}`}>
         <Dialog.Title className="sr-only">{title}</Dialog.Title>{children}

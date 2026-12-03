@@ -26,20 +26,25 @@ export function recordTurn(
   turn: {
     threadId: string;
     messageId: string;
-    onEnd?: () => void;
+    onEnd?: () => void | Promise<void>;
+    /** Runs only after an uncancelled reply has persisted and before releasing the lock. */
+    onComplete?: () => void;
     /** #79: called once with the last usage frame this turn reported. Never stops the turn. */
     onUsage?: (usage: { inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number }) => void;
     /** #79: called when the adapter names its own session id. */
-    onSession?: (id: string) => void;
+    onSession?: (id: string) => void | Promise<void>;
   }
 ): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder();
   const reader = upstream.getReader();
   const stepIds = new Map<string, string>();
+  const runningSteps = new Map<string, string>();
   let buffer = "";
   let text = "";
   let queue: Promise<unknown> = Promise.resolve();
   let settled = false;
+  let failure: string | null = null;
+  let cancellation: Error | null = null;
   let usage: { inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number } | null = null;
 
   const recordStep = async (step: StepFrame["step"]) => {
@@ -49,6 +54,7 @@ export function recordTurn(
     const known = stepIds.get(key);
     if (known) {
       await finishAgentStep(known, step.status, step.detail ?? undefined);
+      if (step.status !== "running") runningSteps.delete(key);
       return;
     }
     const id = await appendAgentStep({
@@ -60,6 +66,7 @@ export function recordTurn(
       status: step.status,
     });
     stepIds.set(key, id);
+    if (step.status === "running") runningSteps.set(key, id);
   };
 
   const consume = (block: string) => {
@@ -67,12 +74,14 @@ export function recordTurn(
       if (!line.startsWith("data:")) continue;
       const payload = line.slice(5).trim();
       if (!payload || payload === "[DONE]") continue;
-      let frame: { choices?: { delta?: { content?: unknown } }[]; tacos?: TacosFrame };
+      let frame: { choices?: { delta?: { content?: unknown } }[]; tacos?: TacosFrame; error?: { message?: unknown } };
       try {
         frame = JSON.parse(payload) as typeof frame;
       } catch {
         continue;
       }
+      const error = frame.error?.message;
+      if (typeof error === "string" && error.trim()) failure = error;
       if (frame.tacos?.type === "step") {
         const step = frame.tacos.step;
         queue = queue.then(() => recordStep(step)).catch(() => {});
@@ -95,17 +104,35 @@ export function recordTurn(
     }
   };
 
-  const settle = async () => {
+  const settle = async (error?: unknown) => {
     if (settled) return;
     settled = true;
+    if (!failure && error) {
+      failure = error instanceof Error && error.message.trim() ? error.message : "The agent turn failed.";
+    }
     try {
       await queue;
-      await (text.trim() ? updateAgentMessage(turn.messageId, text) : removeAgentMessage(turn.messageId));
+      const status = failure ? "error" as const : "done" as const;
+      for (const id of runningSteps.values()) await finishAgentStep(id, status);
+      runningSteps.clear();
+      if (text.trim()) await updateAgentMessage(turn.messageId, text);
+      else if (!failure && stepIds.size === 0) await removeAgentMessage(turn.messageId);
+      if (failure) {
+        await appendAgentStep({
+          threadId: turn.threadId,
+          messageId: turn.messageId,
+          kind: "info",
+          title: "Agent turn failed",
+          detail: failure,
+          status: "error",
+        });
+      }
+      if (!failure && !cancellation && text.trim()) turn.onComplete?.();
       if (usage) turn.onUsage?.(usage);
     } finally {
-      // The shared-chat lock and the per-turn MCP grant are released here. A failed
+      // The conversation lock and per-turn MCP grant are released here. A failed
       // database write must still let them go, otherwise the next sender is stuck.
-      turn.onEnd?.();
+      await turn.onEnd?.();
     }
   };
 
@@ -115,7 +142,7 @@ export function recordTurn(
         const { value, done } = await reader.read();
         if (done) {
           if (buffer.trim()) consume(buffer);
-          await settle();
+          await settle(cancellation ?? undefined);
           controller.close();
           return;
         }
@@ -130,17 +157,18 @@ export function recordTurn(
       } catch (err) {
         // An upstream error never reaches the done branch, so settle here as well
         // to release the lock and grant before the failure propagates downstream.
-        await settle();
+        await settle(cancellation ?? err);
         throw err;
       }
     },
     async cancel() {
+      cancellation = new Error("The turn was cancelled.");
       try {
         await reader.cancel();
       } catch {
         /* the upstream already ended */
       }
-      await settle();
+      await settle(cancellation);
     },
   });
 }

@@ -14,17 +14,19 @@ import {
 } from "@/lib/admin";
 import {
   createSession,
-  deviceHasAccount,
-  linkDeviceAccount,
+  DEVICE_VERIFICATION_UNAVAILABLE,
+  createVerifiedDeviceSession,
+  deviceHasVerifiedAccount,
+  hasDeviceVerificationSchema,
   landingWorkspaceId,
   listDeviceAccounts,
   listUserWorkspaces,
   requireSiteAdmin,
   requireUser,
-  resolveLandingWorkspace,
   SESSION_COOKIE,
 } from "@/lib/auth";
 import { TacosError } from "@/lib/issues";
+import { accountLanding, rememberAccountLanding } from "@/lib/account-landing-route";
 import type { ActionResult } from "./auth-actions";
 
 async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
@@ -71,10 +73,13 @@ function accountsWithWorkspaceFirst(a: SwitchUser, b: SwitchUser) {
 export async function listSwitchableUsersAction() {
   return run<{ users: SwitchUser[]; siteAdmin: boolean }>(async () => {
     const me = await requireUser();
+    if (me.siteRole !== "admin" && !hasDeviceVerificationSchema()) {
+      throw new TacosError(DEVICE_VERIFICATION_UNAVAILABLE, 503);
+    }
     const pool =
       me.siteRole === "admin"
         ? (await listSiteMembers()).filter((member) => member.id !== me.id)
-        : (await listDeviceAccounts()).filter((member) => member.id !== me.id);
+        : (await listDeviceAccounts({ verifiedOnly: true })).filter((member) => member.id !== me.id);
     const users = await Promise.all(pool.map(describeSwitchUser));
     return { users: users.sort(accountsWithWorkspaceFirst), siteAdmin: me.siteRole === "admin" };
   });
@@ -126,25 +131,31 @@ export async function adminDeleteMemberAction(userId: string) {
 }
 
 // Starts a session as another account and hands back where to land.
-export async function switchUserAction(userId: string) {
+export async function switchUserAction(userId: string, currentRoute?: string) {
   return run<{ url: string }>(async () => {
     const actor = await requireUser();
-    if (actor.siteRole !== "admin" && !(await deviceHasAccount(userId))) {
-      throw new TacosError("Sign in to that account once before switching to it", 403);
+    if (actor.siteRole !== "admin") {
+      if (!hasDeviceVerificationSchema()) throw new TacosError(DEVICE_VERIFICATION_UNAVAILABLE, 503);
+      if (!(await deviceHasVerifiedAccount(userId))) {
+        throw new TacosError("Sign in to that account once before switching to it", 403);
+      }
     }
     const target = await requireSiteMember(userId);
     const store = await cookies();
-    store.set(SESSION_COOKIE, await createSession(target.id), {
+    await rememberAccountLanding(actor, currentRoute);
+    const url = await accountLanding(target);
+    const token = actor.siteRole === "admin"
+      ? await createSession(target.id)
+      : await createVerifiedDeviceSession(target.id);
+    if (!token) throw new TacosError("Sign in to that account once before switching to it", 403);
+    store.set(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: "lax",
       path: "/",
       maxAge: SESSION_MAX_AGE,
     });
-    await linkDeviceAccount(target.id);
-    // The target's own last workspace (or one they own) — never the workspace the
-    // current account happened to be looking at.
-    const landing = await resolveLandingWorkspace(target.id);
+    // A site-admin preview must not create a remembered device credential.
     revalidatePath("/", "layout");
-    return { url: landing ? `/${landing}` : "/onboarding" };
+    return { url };
   });
 }

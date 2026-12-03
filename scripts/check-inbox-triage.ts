@@ -17,7 +17,9 @@ async function main() {
   const { issues, notifications, workspaceMembers } = await import("../src/db/schema");
   const {
     addNotificationMute,
-    clearNotifications,
+    archiveNotificationMatches,
+    previewNotificationArchive,
+    undoNotificationArchive,
     deleteNotification,
     listNotificationPage,
     markNotificationRead,
@@ -157,10 +159,33 @@ async function main() {
   await restoreNotifications(userId, [mentionedUnread]);
   assert((await ids({ tab: "all" })).has(mentionedUnread), "undo restore must bring the row back");
 
-  await clearNotifications(workspaceId, userId);
-  assert((await ids({ tab: "all" })).size === 0, "clear all must hide every visible row");
-  await restoreNotifications(userId, [mentionedUnread, assignedUnread, commentedRead]);
-  assert((await ids({ tab: "all" })).has(mentionedUnread), "restoring a clear-all batch must work");
+  const archiveFilter = { tab: "assigned" as const };
+  const pendingBatch = await previewNotificationArchive(workspaceId, userId, archiveFilter);
+  const batchRead = await insert({ type: "assigned", state: "read", body: "sentinel beta needle" });
+  const batchUnread = await insert({ type: "assigned", body: "sentinel alpha needle" });
+  let rejected = false;
+  try { archiveNotificationMatches(workspaceId, userId, archiveFilter, pendingBatch); }
+  catch { rejected = true; }
+  assert(rejected, "a stale preview cannot archive changed matches");
+  const searchFilter = { tab: "all" as const, q: "sentinel needle" };
+  const expected = await previewNotificationArchive(workspaceId, userId, searchFilter);
+  assert(expected.count === 2, "search preview includes every active match");
+  const first = await listNotificationPage(workspaceId, userId, { ...searchFilter, limit: 1 });
+  assert(first.rows.length === 1 && first.nextCursor, "fixture must span more than one visible page");
+  const archived = archiveNotificationMatches(workspaceId, userId, searchFilter, expected);
+  assert(archived.count === 2, "both matching pages should be archived");
+  const [archivedRead] = await db.select().from(notifications).where(eq(notifications.id, batchRead));
+  assert(archivedRead.state === "done" && !archivedRead.deletedAt, "bulk archive is not deletion");
+  assert(!(await ids({ tab: "all" })).has(batchUnread), "archived row leaves Inbox");
+  assert((await ids({ tab: "all" })).has(mentionedUnread), "nonmatches are untouched");
+  assert((await listNotificationPage(workspaceId, userId, searchFilter)).rows.length === 2, "archive remains searchable");
+  assert(undoNotificationArchive("different-workspace", userId, archived.receipt) === 0, "cannot undo another workspace batch");
+  assert(undoNotificationArchive(workspaceId, "different-user", archived.receipt) === 0, "cannot undo another member's batch");
+  assert(undoNotificationArchive(workspaceId, userId, archived.receipt) === 2, "undo restores every archived row");
+  const state = async (id: string) => (await db.select().from(notifications).where(eq(notifications.id, id)))[0];
+  assert((await state(batchRead)).state === "read" && (await state(batchUnread)).state === "unread", "undo preserves original states");
+  assert((await state(doneAssigned)).state === "done" && !(await state(snoozed)).deletedAt && Boolean((await state(snoozed)).snoozedUntil), "existing archive and snooze are unchanged");
+  assert(undoNotificationArchive(workspaceId, userId, archived.receipt) === 0, "receipt cannot be replayed");
 
   await saveNotificationPrefs(workspaceId, userId, { mentions: false });
   const beforePref = (await listNotificationPage(workspaceId, userId, { tab: "mentions", limit: 100 })).rows.length;

@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
-import { and, asc, eq, gt, isNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, lt } from "drizzle-orm";
 import { getDb, verifyPassword } from "../db/client";
 import { deviceAccounts, loginAttempts, sessions, users, workspaceMembers, workspaces } from "../db/schema";
 import { TacosError } from "./issues";
@@ -54,16 +54,47 @@ export async function signIn(
   return { id: user.id, lastWorkspaceId: user.lastWorkspaceId ?? null };
 }
 
-export async function createSession(userId: string): Promise<string> {
-  const id = crypto.randomBytes(32).toString("hex");
+function newSession(userId: string) {
   const now = new Date();
-  await getDb().insert(sessions).values({
-    id,
+  return {
+    id: crypto.randomBytes(32).toString("hex"),
     userId,
     expiresAt: new Date(now.getTime() + SESSION_TTL_DAYS * 86_400_000).toISOString(),
     createdAt: now.toISOString(),
-  });
-  return id;
+  };
+}
+
+export async function createSession(userId: string): Promise<string> {
+  const session = newSession(userId);
+  await getDb().insert(sessions).values(session);
+  return session.id;
+}
+
+// Development hot reload can replace this module before an already-open DB has
+// run startup migrations. Never infer credential proof from the legacy columns.
+export function hasDeviceVerificationSchema(): boolean {
+  return (getDb().$client.pragma("table_info(device_accounts)") as { name: string }[])
+    .some(({ name }) => name === "verified_at");
+}
+
+export const DEVICE_VERIFICATION_UNAVAILABLE =
+  "Account switching is temporarily unavailable until TaCos restarts.";
+
+export async function createVerifiedDeviceSession(userId: string): Promise<string | null> {
+  if (!hasDeviceVerificationSchema()) return null;
+  const id = await deviceId();
+  if (!id) return null;
+  return getDb().transaction((tx) => {
+    // Recheck under the same transaction so a link revoked while route validation
+    // ran cannot mint a session. Legacy links were not necessarily password-backed.
+    const eligible = tx.select({ userId: users.id }).from(deviceAccounts)
+      .innerJoin(users, eq(users.id, deviceAccounts.userId))
+      .where(and(eq(deviceAccounts.deviceId, id), eq(users.id, userId), isNotNull(deviceAccounts.verifiedAt))).get();
+    if (!eligible) return null;
+    const session = newSession(userId);
+    tx.insert(sessions).values(session).run();
+    return session.id;
+  }, { behavior: "immediate" });
 }
 
 export async function getSessionUser(): Promise<SessionUser | null> {
@@ -102,22 +133,23 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   };
 }
 
-export async function deleteSession() {
+export async function deleteSession(): Promise<string | null> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
-  if (token) {
-    const db = getDb();
-    const [session] = await db.select({ userId: sessions.userId }).from(sessions).where(eq(sessions.id, token));
-    const deviceId = store.get(DEVICE_COOKIE)?.value;
-    // Signing out also ends this browser's right to switch back without the password.
+  const deviceId = store.get(DEVICE_COOKIE)?.value;
+  const db = token ? getDb() : null;
+  const outgoing = db?.transaction((tx) => {
+    const session = tx.delete(sessions).where(eq(sessions.id, token!))
+      .returning({ userId: sessions.userId }).get();
+    // The expired/invalid token cannot revoke a different account's link.
     if (session && deviceId) {
-      await db
-        .delete(deviceAccounts)
-        .where(and(eq(deviceAccounts.deviceId, deviceId), eq(deviceAccounts.userId, session.userId)));
+      tx.delete(deviceAccounts)
+        .where(and(eq(deviceAccounts.deviceId, deviceId), eq(deviceAccounts.userId, session.userId))).run();
     }
-    await db.delete(sessions).where(eq(sessions.id, token));
-  }
+    return session?.userId ?? null;
+  }) ?? null;
   store.delete(SESSION_COOKIE);
+  return outgoing;
 }
 
 export const DEVICE_COOKIE = "tacos_device";
@@ -142,33 +174,19 @@ async function ensureDeviceId(): Promise<string> {
   return id;
 }
 
-async function rememberDevice(id: string, userId: string) {
-  const db = getDb();
-  const known = await db
-    .select({ deviceId: deviceAccounts.deviceId })
-    .from(deviceAccounts)
-    .where(and(eq(deviceAccounts.deviceId, id), eq(deviceAccounts.userId, userId)))
-    .limit(1);
-  if (known.length === 0) {
-    await db.insert(deviceAccounts).values({ deviceId: id, userId, createdAt: new Date().toISOString() });
-  }
+// Called only after verifying credentials or successfully registering a new account.
+export async function linkVerifiedDeviceAccount(userId: string) {
+  // Ordinary credential sign-in must still work on a hot-reloaded old process.
+  // Keep it a normal session, but do not create a weaker device link.
+  if (!hasDeviceVerificationSchema()) return;
+  const id = await ensureDeviceId();
+  const now = new Date().toISOString();
+  await getDb().insert(deviceAccounts).values({ deviceId: id, userId, createdAt: now, verifiedAt: now })
+    .onConflictDoUpdate({ target: [deviceAccounts.deviceId, deviceAccounts.userId], set: { verifiedAt: now } });
 }
 
-// Remembers that this browser has authenticated as `userId`, which is what lets
-// the avatar menu offer the account again without asking for the password.
-// Only callable from a server action or route handler — it may set the cookie.
-export async function linkDeviceAccount(userId: string) {
-  await rememberDevice(await ensureDeviceId(), userId);
-}
-
-// Same link, but safe during a render: Server Components can read cookies but
-// not set them, so a browser that has never been issued an id is skipped.
-export async function linkSessionDevice(userId: string) {
-  const id = await deviceId();
-  if (id) await rememberDevice(id, userId);
-}
-
-export async function listDeviceAccounts() {
+export async function listDeviceAccounts({ verifiedOnly = false } = {}) {
+  if (!hasDeviceVerificationSchema()) return [];
   const id = await deviceId();
   if (!id) return [];
   const rows = await getDb()
@@ -178,20 +196,23 @@ export async function listDeviceAccounts() {
       displayName: users.displayName,
       avatar: users.avatar,
       lastWorkspaceId: users.lastWorkspaceId,
+      siteRole: users.role,
     })
     .from(deviceAccounts)
     .innerJoin(users, eq(users.id, deviceAccounts.userId))
-    .where(eq(deviceAccounts.deviceId, id));
-  return rows;
+    .where(and(eq(deviceAccounts.deviceId, id), verifiedOnly ? isNotNull(deviceAccounts.verifiedAt) : undefined))
+    .orderBy(desc(deviceAccounts.verifiedAt), desc(deviceAccounts.createdAt), asc(users.id));
+  return rows.map((row) => ({ ...row, siteRole: row.siteRole === "admin" ? "admin" as const : "member" as const }));
 }
 
-export async function deviceHasAccount(userId: string): Promise<boolean> {
+export async function deviceHasVerifiedAccount(userId: string): Promise<boolean> {
+  if (!hasDeviceVerificationSchema()) return false;
   const id = await deviceId();
   if (!id) return false;
   const [row] = await getDb()
     .select({ deviceId: deviceAccounts.deviceId })
     .from(deviceAccounts)
-    .where(and(eq(deviceAccounts.deviceId, id), eq(deviceAccounts.userId, userId)))
+    .where(and(eq(deviceAccounts.deviceId, id), eq(deviceAccounts.userId, userId), isNotNull(deviceAccounts.verifiedAt)))
     .limit(1);
   return Boolean(row);
 }
