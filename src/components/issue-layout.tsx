@@ -14,14 +14,17 @@ import {
 } from "@/app/task-view-actions";
 import type { TaskQuery,queryTaskView } from "@/lib/task-query";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
-import { CalendarDays, ChevronDown, Columns3, Filter, List, Plus, Table2 } from "lucide-react";
+import type { PageTab } from "@/components/ui/page-head";
+import { CalendarRange, ChevronDown, Filter, List, Plus, SquareKanban, Table2, User, X } from "lucide-react";
+import { StatusIcon } from "@/components/icons";
+import type { Status } from "@/lib/issues";
 import { Menu, MenuItem } from "@/components/menu";
 import { useDetailVisibleWidth } from "@/components/ui/detail-layout";
 import { IssueBoard } from "@/components/issue-board";
 import { IssueTable } from "@/components/issue-table";
 import { useUI, type IssueLayout as Layout, type TaskSelection } from "@/components/ui-context";
 import { TaskGrid } from "@/components/task-grid";
-import { TaskViewBar, filterSummary, type TaskToolbarMenu } from "@/components/task-view-bar";
+import { TaskViewBar, filterLabels, isActiveFilter, type TaskToolbarMenu } from "@/components/task-view-bar";
 import type { IssueWithLabels } from "@/lib/issues";
 import { BOARD_STATUS_ORDER, STATUS_META, STATUS_ORDER } from "@/lib/constants";
 import {
@@ -53,9 +56,9 @@ const NO_VALUES: FieldValues = {};
 
 const LAYOUTS: { key: Layout; label: string; icon: typeof List }[] = [
   { key: "list", label: "List", icon: List },
-  { key: "board", label: "Board", icon: Columns3 },
+  { key: "board", label: "Board", icon: SquareKanban },
   { key: "table", label: "Table", icon: Table2 },
-  { key: "calendar", label: "Calendar", icon: CalendarDays },
+  { key: "calendar", label: "Calendar", icon: CalendarRange },
 ];
 
 export function LayoutToggle() {
@@ -63,7 +66,7 @@ export function LayoutToggle() {
   const { layout, setLayout } = useUI();
   const visibleWidth = useDetailVisibleWidth();
   const current = LAYOUTS.find((item) => item.key === layout) ?? LAYOUTS[0];
-  if (visibleWidth !== null && visibleWidth < 760) {
+  if (visibleWidth !== null && visibleWidth < 480) {
     const CurrentIcon = current.icon;
     return (
       <Menu
@@ -110,7 +113,7 @@ export function LayoutToggle() {
           aria-pressed={layout === key}
           aria-label={t(label)}
           title={t(label)}
-          className={segment(layout === key)}
+          className={`${segment(layout === key)} w-7 px-0 ${layout === key ? "" : "text-faint"}`}
         >
           <Icon size={14} />
         </button>
@@ -169,7 +172,7 @@ export function IssueLayout({
   projectId = null,
   initialView = null,
   phoneToolsCollapsed = false,
-  toolbarStart, toolbarEnd, newTaskInMenu = false, inlineViewTools = false,
+  toolbarStart, toolbarEnd, newTaskInMenu = false, inlineViewTools = false, pageHead, headSlot, listVariant = "all", needsYou, asks, listNote,
   sourceLabels,
 }: {
   issues: IssueWithLabels[];
@@ -188,6 +191,16 @@ export function IssueLayout({
   phoneToolsCollapsed?: boolean;
   toolbarStart?: ReactNode;
   toolbarEnd?: ReactNode;
+  /** The Tasks page: title, view tabs and actions in the kit page header (design-final p02). */
+  pageHead?: { title: string; tabs: PageTab[] };
+  headSlot?: HTMLElement | null;
+  /** Tasks › Assigned and Unassigned draw their own rows (p05/01–02). */
+  listVariant?: "all" | "mine" | "claim";
+  /** Task ids waiting on the viewer, and the ones whose run asks for approval. */
+  needsYou?: string[];
+  asks?: string[];
+  /** A line above the list (Tasks › Unassigned). */
+  listNote?: string;
   newTaskInMenu?: boolean;
   inlineViewTools?: boolean;
   sourceLabels?: string[];
@@ -208,6 +221,10 @@ export function IssueLayout({
     ? savedViewDraft ?? { filters: active.definition.filters, sort: active.definition.sort }
     : scratch, [active, savedViewDraft, scratch]);
   const display = localDisplay ?? active?.definition.display ?? DEFAULT_DISPLAY;
+  // Displays stored before "Show closed tasks" existed list closed tasks.
+  const showClosed = display.showClosed !== false;
+  const needsYouSet = useMemo(() => needsYou ? new Set(needsYou) : undefined, [needsYou]);
+  const asksSet = useMemo(() => asks ? new Set(asks) : undefined, [asks]);
   // A single-project list already states its project in the header. Hide the
   // redundant field without rewriting a saved workspace view definition.
   const hideProject = scope === "project";
@@ -264,7 +281,7 @@ export function IssueLayout({
     }),
     [selecting, selectedShown]
   );
-  const shown = useMemo(() => {const rank=new Map(pins.filter(p=>p.kind==="task").map((p,index)=>[p.id,index]));return (serverQuery?[...pageIssues]:applyView(issues,effectiveView,fields,values)).sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity));}, [issues,effectiveView,fields,values,pins,serverQuery,pageIssues]);
+  const shown = useMemo(() => {const rank=new Map(pins.filter(p=>p.kind==="task").map((p,index)=>[p.id,index]));return (serverQuery?[...pageIssues]:applyView(issues,effectiveView,fields,values)).filter(issue=>showClosed||(issue.status!=="done"&&issue.status!=="canceled")).sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity));}, [issues,effectiveView,fields,values,pins,serverQuery,pageIssues,showClosed]);
   const pinnedIds=new Set(pins.filter(pin=>pin.kind==="task").map(pin=>pin.id));
 
   const grouping = display.grouping;
@@ -306,7 +323,7 @@ export function IssueLayout({
                 ? t("Delegated tasks")
                 : sourceView in STATUS_META
                   ? t(STATUS_META[sourceView as keyof typeof STATUS_META].label)
-                  : t("All Tasks");
+                  : t("Tasks");
   const breadcrumb = sourceLabels ?? (params.get("viewId") && active ? [active.name] : [sourceTitle]);
 
   const visibleListTasks = layout === "list" ? [
@@ -397,6 +414,8 @@ export function IssueLayout({
         projectInset={scope === "project"}
         headerEnd={toolbarEnd}
         inlineViewTools={inlineViewTools}
+        pageHead={pageHead}
+        headSlot={headSlot}
         onNewTask={newTaskInMenu ? () => setComposerOpen(true, null, projectId ? { projectId } : null) : undefined}
         workspaceId={workspaceId}
         view={view}
@@ -415,7 +434,7 @@ export function IssueLayout({
           activeView={active}
           onSaveForEveryone={saveDisplay}
           onSavePersonal={saveDisplay}
-          onResetPersonal={resetDisplay}
+          onResetPersonal={active ? resetDisplay : async () => setLocalDisplay(null)}
           saving={savingDisplay}
           error={displayError}
         />}
@@ -432,20 +451,32 @@ export function IssueLayout({
           setSelected([]);
         }}
       />
+      {view.filters.some(isActiveFilter) && (
+        // design-final p19/02: the filters in force, one chip each, under the view bar.
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-5 pt-1.5" data-filter-chips>
+          {view.filters.map((filter, index) => isActiveFilter(filter) && (
+            <span key={index} className="inline-flex h-[26px] items-center gap-1.5 rounded-md border border-border bg-bg pl-2 pr-1 text-small text-text">
+              <span className="flex shrink-0 text-muted" aria-hidden>
+                {filter.key === "status" && filter.value ? <StatusIcon status={filter.value as Status} size={12} /> : filter.key === "assignee" ? <User size={12} /> : <Filter size={12} />}
+              </span>
+              {filterLabels({ ...view, filters: [filter] }, fields, pageIssues, t, choices)[0]}
+              <button type="button" aria-label={t("Remove filter")} onClick={() => setView({ ...view, filters: view.filters.filter((_, at) => at !== index) })}
+                className="grid size-[18px] place-items-center rounded text-faint transition-colors hover:bg-active hover:text-text"><X size={12} /></button>
+            </span>
+          ))}
+          <button type="button" onClick={() => setView({ ...view, filters: [] })} className="px-2 text-small text-muted transition-colors hover:text-text">{t("Clear")}</button>
+        </div>
+      )}
       {layout === "calendar" ? (
         <TaskCalendar workspaceId={workspaceId} issues={shown} />
       ) : shown.length === 0 ? (
         <EmptyState
-          icon={<Filter size={16} />}
+          className="flex-none pt-[150px]"
           title={t("No tasks match this filter")}
-          hint={view.filters.length > 0 ? t("Current filters: {filters}", { filters: filterSummary(view, fields, pageIssues, t, choices) }) : undefined}
+          hint={<span className="text-body">{t("No tasks have been created for this filter yet.")}</span>}
         >
           {view.filters.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setView({ ...view, filters: [] })}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors bg-bg text-text hover:bg-active"
-            >
+            <button type="button" onClick={() => setView({ ...view, filters: [] })} className="mt-2 rounded-md px-2 py-1 text-small text-muted transition-colors hover:bg-active hover:text-text">
               {t("Clear filters")}
             </button>
           )}
@@ -465,10 +496,12 @@ export function IssueLayout({
           columnsSlot={columnsSlot}
         />
       ) : (
+        <>{headSlot !== undefined && <div aria-hidden className="h-2 shrink-0" />}{listNote && <p data-task-list-note className="mx-5 mt-3 mb-1 text-small text-faint">{t(listNote)}</p>}
         <IssueTable issues={shown} groups={groups} properties={visibleProperties} selection={selection}
+          variant={listVariant} needsYou={needsYouSet} asks={asksSet} workspaceId={workspaceId}
           collapsedStatuses={collapsedStatuses}
           onToggleStatus={(key) => setCollapsedStatuses((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key])}
-        />
+        /></>
       )}
       {serverQuery && (pending || failure || (remote?.total ?? 0) > 100 || (remote?.page ?? 0) > 0) && (
         <div className={`flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-t border-border py-1 text-small text-muted ${PAGE_INSET}`}>

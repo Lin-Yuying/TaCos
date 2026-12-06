@@ -19,7 +19,7 @@ async function main() {
   const db = getDb();
   const now = new Date().toISOString();
   const owner = { kind: "user" as const, userId: "user-owner", displayName: "Owner" };
-  const agent = { kind: "agent" as const, label: "mcp", via: "mcp" as const };
+  const agent = { kind: "key" as const, label: "mcp", via: "mcp" as const };
   const member = "user-member";
   db.insert(schema.users).values([
     { id: owner.userId, username: "owner", displayName: "Owner", passwordHash: "x", role: "member", createdAt: now },

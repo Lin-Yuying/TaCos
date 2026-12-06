@@ -3,10 +3,12 @@
 import { useState } from "react";
 import Link from "next/link";
 import { joinWorkspaceAction, logoutAction } from "@/app/auth-actions";
-import { OtterMark } from "@/components/icons";
+import { OtterMark, WorkspaceMark } from "@/components/icons";
+import { AssigneeAvatar } from "@/components/issue-table";
+import type { InviteSummary } from "@/lib/issues";
 import { stopUserRunner } from "@/components/runner-bridge";
 import { useT } from "@/components/i18n-context";
-import { GATE, GATE_CARD } from "@/lib/page-chrome";
+import { GATE, GATE_BTN, GATE_CARD, GATE_LINK, GATE_SMALL_BTN, GATE_TEXT, GATE_TITLE } from "@/lib/page-chrome";
 
 export function JoinInvite({
   code,
@@ -15,7 +17,7 @@ export function JoinInvite({
   userId,
 }: {
   code: string;
-  workspace: { id: string; name: string } | null;
+  workspace: InviteSummary | null;
   displayName: string;
   userId: string;
 }) {
@@ -47,41 +49,52 @@ export function JoinInvite({
 
   return (
     <div className={GATE}>
-      <div className={`${GATE_CARD} items-center text-center`}>
-        <OtterMark className="h-10 w-10" />
+      <div className="app-auth-titlebar" aria-hidden="true" />
+      <div className={GATE_CARD}>
+        <div className="flex items-center gap-2">
+          <OtterMark className="h-7 w-7" />
+          <span className="text-body font-semibold">TaCos</span>
+        </div>
         {workspace ? (
           <>
-            <h1 className="text-title font-semibold">
-              {t("Join {name}", { name: workspace.name })}
-            </h1>
-            <p className="text-body text-muted">
-              {t("You are signed in as {name}. You were invited to this workspace.", { name: displayName })}
-            </p>
-            <button
-              type="button"
-              data-testid="join-invite"
-              disabled={busy}
-              onClick={() => void join()}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small w-full bg-accent font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
-            >
+            <h1 className={GATE_TITLE}>{t("Join {name}", { name: workspace.name })}</h1>
+            <div className="flex items-center gap-3 rounded-xl border border-border px-3.5 py-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-[10px] border border-border bg-surface"><WorkspaceMark icon={workspace.icon} className="size-7" /></span>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-body font-medium text-text">{workspace.name}</div>
+                <div className="mt-0.5 text-small text-muted">
+                  {workspace.members === 1 ? t("1 member") : t("{n} members", { n: workspace.members })} · {workspace.agents === 1 ? t("1 agent") : t("{n} agents", { n: workspace.agents })}
+                </div>
+              </div>
+              <span className="flex pr-0.5" aria-hidden>
+                {workspace.faces.map((face) => (
+                  <span key={face.id} className="-ml-1.5 rounded-full shadow-[0_0_0_2px_var(--color-bg)] first:ml-0">
+                    <AssigneeAvatar displayName={face.displayName} avatar={face.avatar} size={18} />
+                  </span>
+                ))}
+              </span>
+            </div>
+            <p className={GATE_TEXT}>{t("You are signed in as {name}. You were invited to this workspace.", { name: displayName })}</p>
+            <button type="button" data-testid="join-invite" disabled={busy} onClick={() => void join()} className={GATE_BTN}>
               {busy ? t("Joining…") : t("Join workspace")}
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void switchAccount()}
-              className="text-small text-text underline disabled:opacity-60"
-            >
-              {t("Use a different account")}
-            </button>
+            <div className="text-center text-small">
+              <button type="button" disabled={busy} onClick={() => void switchAccount()} className={`${GATE_LINK} disabled:opacity-60`}>
+                {t("Use a different account")}
+              </button>
+            </div>
           </>
         ) : (
           <>
-            <h1 className="text-title font-semibold">{t("This invite link no longer works")}</h1>
-            <p className="text-body text-muted">{t("Ask a workspace admin for a new link.")}</p>
-            <Link href="/" className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small w-full bg-accent font-medium text-white transition-colors hover:bg-accent-hover">
-              {t("Go home")}
-            </Link>
+            <h1 className={GATE_TITLE}>{t("This invite link no longer works")}</h1>
+            <p className={`-mt-1 ${GATE_TEXT}`}>{t("Ask a workspace admin for a new link.")}</p>
+            <div className="flex items-center gap-3">
+              <button type="button" disabled={busy} onClick={() => void switchAccount()} className="text-small text-muted transition-colors hover:text-text disabled:opacity-60">
+                {t("Use a different account")}
+              </button>
+              <span className="flex-1" />
+              <Link href="/" className={GATE_SMALL_BTN}>{t("Go home")}</Link>
+            </div>
           </>
         )}
         {error && <p className="text-small text-danger">{error}</p>}

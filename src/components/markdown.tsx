@@ -364,7 +364,7 @@ function renderMentions(text: string, key: string): ReactNode {
       <span
         key={`${key}-m${i}`}
         data-testid="mention-chip"
-        className="rounded bg-accent/10 px-1 py-px font-medium text-accent"
+        className="rounded bg-elevated px-[3px] font-medium text-text"
       >
         {part.text}
       </span>

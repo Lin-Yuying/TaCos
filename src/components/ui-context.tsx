@@ -76,6 +76,7 @@ const LAYOUT_KEY = "tacos.issues.layout";
 const EMPTY_TASK_FAVORITES: TaskFavorite[] = [];
 
 export type ToastAction = { label: string; run: () => void | Promise<void> };
+export type ToastOptions = { icon?: ReactNode };
 type UIState = {
   scope: string;
   entityShareOrigin?: string;
@@ -122,7 +123,7 @@ type UIState = {
   aiReady: boolean;
   // Short-lived confirmations ("Task deleted") that replace dialogs for actions whose
   // outcome is otherwise invisible once the surrounding UI has already moved on.
-  toast: (message: string, action?: ToastAction) => void;
+  toast: (message: string, action?: ToastAction, options?: ToastOptions) => void;
 };
 
 type UIActions = Pick<UIState,"scope"|"entityShareOrigin"|"confirm"|"toast"|"openIssue"|"closeIssue"|"openPage"|"closePage"|"setFocused"|"setComposerOpen">;
@@ -279,13 +280,13 @@ export function UIProvider({
   const rememberLayoutDefault = useCallback((next: IssueLayout) => {
     setLayoutState((current) => current ?? next);
   }, [setLayoutState]);
-  const [toasts, setToasts] = useState<{ id: number; message: string; action?: ToastAction }[]>([]);
+  const [toasts, setToasts] = useState<{ id: number; message: string; action?: ToastAction; icon?: ReactNode }[]>([]);
   const toastSeq = useRef(0);
   const [storageFull, setStorageFull] = useState(false);
 
-  const toast = useCallback((message: string, action?: ToastAction) => {
+  const toast = useCallback((message: string, action?: ToastAction, options?: ToastOptions) => {
     const id = ++toastSeq.current;
-    setToasts((prev) => [...prev, { id, message, action }].slice(-3));
+    setToasts((prev) => [...prev, { id, message, action, icon: options?.icon }].slice(-3));
     setTimeout(() => setToasts((prev) => prev.filter((entry) => entry.id !== id)), action ? 12000 : 5000);
   }, []);
 
@@ -305,6 +306,13 @@ export function UIProvider({
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((open) => !open);
+        return;
+      }
+      // design-final p10/03: Cmd/Ctrl J starts a chat with My agent, Cmd/Ctrl , opens Settings.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === "j" || e.key === ",")) {
+        e.preventDefault();
+        setPaletteOpen(false);
+        router.push(`/${workspaceId}/${e.key === "," ? "settings" : "agent"}`);
         return;
       }
       if (e.defaultPrevented || document.querySelector('[role="dialog"], [role="menu"][data-state="open"]') || isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -385,10 +393,12 @@ export function UIProvider({
           <div
             key={entry.id}
             role="status"
-            className="flex items-center gap-2.5 rounded-lg bg-text py-1.5 pl-3 pr-2 text-small font-medium text-bg shadow-[0_6px_20px_rgba(0,0,0,0.18)]"
+            // design-final p17/03: a white pill with a border, an optional icon and the action as a soft button.
+            className="flex items-center gap-2.5 rounded-[10px] border border-border bg-bg py-1.5 pl-3.5 pr-1.5 text-body text-text shadow-[0_6px_20px_rgba(0,0,0,0.08)] [&>svg]:size-3.5 [&>svg]:text-muted"
           >
+            {entry.icon}
             {entry.message}
-            {entry.action && <button className="pointer-events-auto rounded bg-bg/15 px-2 py-0.5 font-medium" onClick={() => { void entry.action!.run(); setToasts((all) => all.filter((item) => item.id !== entry.id)); }}>{entry.action.label}</button>}
+            {entry.action && <button className="pointer-events-auto rounded-md bg-elevated px-2 py-0.5 font-medium transition-colors hover:bg-active" onClick={() => { void entry.action!.run(); setToasts((all) => all.filter((item) => item.id !== entry.id)); }}>{entry.action.label}</button>}
           </div>
         ))}
       </div>

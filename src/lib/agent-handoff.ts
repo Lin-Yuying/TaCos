@@ -180,6 +180,8 @@ export async function beginHandoff(row: RunRow): Promise<TurnPayload | null> {
         workspaceKey: workspace.key,
         userName: user.displayName,
         focusIssueId: thread.focusIssueId,
+        threadId: thread.id,
+        message: queued.message,
         ...(thread.projectId
           ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
           : {}),
@@ -252,7 +254,7 @@ async function writeBack(
       return;
     }
     if (text.trim()) {
-      await addComment(row.workspaceId, row.issueId!, text, { kind: "agent", label: harness, via: "mcp" }, {
+      await addComment(row.workspaceId, row.issueId!, text, { kind: "key", label: harness, via: "mcp", onBehalfOf: row.userId, byAgent: true }, {
         exceptUser: row.userId,
       });
     }

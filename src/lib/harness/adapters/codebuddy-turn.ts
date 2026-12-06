@@ -14,6 +14,7 @@ import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
 import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
+import { writeBriefFile } from "../brief-file";
 
 const TURN_TIMEOUT_MS = 300_000;
 // The login cannot be read ahead of a turn, so it shows up here: as reply text, on a failed result.
@@ -76,11 +77,9 @@ function writeMcpConfig(cwd: string, mcp: NonNullable<TurnInput["mcp"]>): string
   return file;
 }
 
+// Decision 8: the brief reaches the harness through its instruction file, not the message.
 function messageText(input: TurnInput): string {
-  const system = input.prompt.system?.trim() ?? "";
-  const body = input.prompt.body?.trim() ?? "";
-  if (system && body) return `${system}\n\n${body}`;
-  return body || system || "Hello";
+  return input.prompt.body?.trim() || "Hello";
 }
 
 
@@ -131,9 +130,8 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
   if (input.effort) {
     args.push("--effort", input.effort);
   }
-  if (input.prompt.system?.trim()) {
-    args.push("--system-prompt", input.prompt.system.trim());
-  }
+  // Decision 8: CodeBuddy reads the brief from CODEBUDDY.md in its working directory.
+  writeBriefFile(input.cwd, "codebuddy", input.prompt.system);
   // Only stdin takes images.
   const images = input.images ?? [];
   if (images.length) args.push("--input-format", "stream-json");

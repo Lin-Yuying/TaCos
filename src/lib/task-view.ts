@@ -38,12 +38,14 @@ export type ViewOrdering = (typeof VIEW_ORDERINGS)[number];
 export const VIEW_PROPERTIES = [
   "id",
   "status",
+  "run",
   "assignee",
   "priority",
   "project",
   "dueDate",
   "labels",
   "dates",
+  "estimate",
 ] as const;
 export type ViewProperty = (typeof VIEW_PROPERTIES)[number];
 
@@ -54,6 +56,8 @@ export type TaskViewDisplay = {
   subIssues: boolean;
   // Draw group headers with zero tasks.
   showEmptyGroups: boolean;
+  // List Done and Canceled tasks (design-final p02/05 "Show closed tasks").
+  showClosed: boolean;
   // Which columns the list and board cards draw.
   properties: ViewProperty[];
 };
@@ -63,7 +67,8 @@ export const DEFAULT_DISPLAY: TaskViewDisplay = {
   ordering: "manual",
   subIssues: true,
   showEmptyGroups: false,
-  properties: ["id", "status", "assignee", "priority", "project", "labels", "dates"],
+  showClosed: true,
+  properties: ["id", "status", "run", "priority", "assignee", "dates"],
 };
 
 /** Stored/URL values are untrusted: keep the known members and fall back per field. */
@@ -87,6 +92,7 @@ export function normalizeDisplay(raw: unknown): TaskViewDisplay {
       typeof input.showEmptyGroups === "boolean"
         ? input.showEmptyGroups
         : DEFAULT_DISPLAY.showEmptyGroups,
+    showClosed: typeof input.showClosed === "boolean" ? input.showClosed : DEFAULT_DISPLAY.showClosed,
     properties,
   };
 }

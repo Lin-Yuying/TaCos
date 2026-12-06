@@ -94,20 +94,6 @@ net.createServer((socket) => socket.end("ok")).listen(port, "127.0.0.1");
   tunnel.stop();
   console.log("ok tunnel reconnects after a killed ssh");
 
-  const { createSkillFile, deleteSkillFile } = await import("../src/lib/skill-files");
-  for (const call of [
-    () => createSkillFile({ name: "x", description: "x", instructions: "x" }),
-    () => deleteSkillFile("/nowhere/x/SKILL.md"),
-  ]) {
-    let message = "";
-    try {
-      call();
-    } catch (err) {
-      message = (err as Error).message;
-    }
-    assert(message.includes("not on this server"), "skill folders must be refused on a server");
-  }
-
   // Security triage: a key leaves with the person who made it; a reset locks the old session out.
   const { createSiteMember, setMemberPassword } = await import("../src/lib/admin");
   const { createApiKey, createWorkspace, inviteMember, leaveWorkspace, listMembers, removeMember, setMemberRole, verifyApiKey } = await import("../src/lib/issues");

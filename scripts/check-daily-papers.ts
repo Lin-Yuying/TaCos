@@ -19,6 +19,8 @@ async function main() {
     for (const id of ["papers", "elsewhere"]) {
       db.prepare("INSERT INTO workspaces(id,name,key,created_by,created_at) VALUES(?,?,?,?,?)").run(id, id, id.toUpperCase(), "reader", now);
       for (const user of ["reader", "other"]) db.prepare("INSERT INTO workspace_members(workspace_id,user_id,role,created_at) VALUES(?,?,?,?)").run(id, user, "admin", now);
+      // Daily Papers is a personal plugin; both readers install it (design-final p24).
+      for (const user of ["reader", "other"]) db.prepare("INSERT INTO user_plugins(workspace_id,user_id,plugin,installed_at) VALUES(?,?,?,?)").run(id, user, "daily-papers", now);
     }
     const owner = { workspaceId: "papers", userId: "reader" };
     const paper = { date: paperDay(), title: "Synthetic paper", body: "## Abstract\nEnglish ecology paper notes.\n\n## Chinese version\n中文摘要。", source: "journal", doi: "https://doi.org/10.1234/Synthetic" };

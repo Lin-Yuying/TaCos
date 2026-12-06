@@ -1256,6 +1256,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
   return (
     <div
       ref={frameRef}
+      data-comment-gutter={onComment || marginCounts.length > 0 ? "" : undefined}
       className={`document-editor relative ${onComment || marginCounts.length > 0 ? "pr-7" : ""}`}
       onMouseMove={trackBlock}
       onMouseLeave={() => setHovered(null)}
@@ -1360,6 +1361,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
           data-doc-selection-toolbar role="toolbar" aria-label={t("Selection formatting")}
           style={contextAt ? { display: "none" } : undefined}
         >
+          {/* Annotation p09-4 (2026-12-05): the selection menu as redesigned in 3.0.0. */}
           {editable && <SelectionFormatActions onFormat={(style) => formatSelection(editor, style)}
             active={(style) => editor.isActive(style)} onTurn={(turn) => turnSelection(editor, turn)}
             linkControl={<SelectionStyleButtons editor={editor} />} />}

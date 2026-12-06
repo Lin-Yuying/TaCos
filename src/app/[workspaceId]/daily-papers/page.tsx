@@ -8,6 +8,7 @@ import { requireWorkspace } from "@/lib/auth";
 import { getPage, listPageMetadata } from "@/lib/pages";
 import { DAILY_PAPERS_TITLE, paperArticleUrl, paperDocumentId, parseDailyPapers, parsePaperPaste, splitPaperLanguages } from "@/lib/daily-papers";
 import { addDailyPaper, dailyPaperLinkRef, listDailyPapers, paperDay, setDailyPaperArchive } from "@/lib/daily-paper-store";
+import { personalPluginInstalled } from "@/lib/plugins";
 import { DailyPaperCard } from "@/components/daily-paper-card";
 import { DailyPaperPaste, type DailyPaperPasteState } from "@/components/daily-paper-paste";
 import { READING_PAGE_STYLE } from "@/lib/page-chrome";
@@ -19,6 +20,7 @@ async function Papers({ params, searchParams }: Props) {
   await connection();
   const { workspaceId } = await params;
   const { user } = await requireWorkspace(workspaceId);
+  if (!personalPluginInstalled(workspaceId, user.id, "daily-papers")) redirect(`/${workspaceId}/settings#plugins`);
   const query = await searchParams;
   const href = `/${workspaceId}/daily-papers`;
   const scope = { workspaceId, userId: user.id };
@@ -34,6 +36,7 @@ async function Papers({ params, searchParams }: Props) {
   async function paste(_previous: DailyPaperPasteState, form: FormData): Promise<DailyPaperPasteState> {
     "use server";
     const { user: viewer } = await requireWorkspace(workspaceId);
+    if (!personalPluginInstalled(workspaceId, viewer.id, "daily-papers")) redirect(`/${workspaceId}/settings#plugins`);
     const value = form.get("paste");
     if (typeof value !== "string" || !value.trim() || value.length > 61000) return { error: "Paste one paper or document link." };
     try {
@@ -57,6 +60,7 @@ async function Papers({ params, searchParams }: Props) {
   async function toggle(date: string, next: boolean) {
     "use server";
     const { user: viewer } = await requireWorkspace(workspaceId);
+    if (!personalPluginInstalled(workspaceId, viewer.id, "daily-papers")) redirect(`/${workspaceId}/settings#plugins`);
     setDailyPaperArchive({ workspaceId, userId: viewer.id }, date, next);
     revalidatePath(href);
     redirect(href + (next ? "" : "?archive=1"));
@@ -65,6 +69,7 @@ async function Papers({ params, searchParams }: Props) {
   async function copyOriginal() {
     "use server";
     const { user: viewer } = await requireWorkspace(workspaceId);
+    if (!personalPluginInstalled(workspaceId, viewer.id, "daily-papers")) redirect(`/${workspaceId}/settings#plugins`);
     const original = (await listPageMetadata(workspaceId, viewer.id)).find(page => !page.shared && page.createdBy === viewer.id && !page.parentId && !page.projectId && page.title === DAILY_PAPERS_TITLE);
     const document = original && await getPage(workspaceId, original.id, viewer.id);
     if (document && !document.shared && document.createdBy === viewer.id) {

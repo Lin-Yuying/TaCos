@@ -67,7 +67,7 @@ async function main() {
   await recordTransferAudit({
     workspaceId: workspace.id,
     type: "export_completed",
-    actor: { kind: "agent", label: "cli:export" },
+    actor: { kind: "key", label: "cli:export" },
     data: {
       via: "cli",
       fileName: path.basename(file),

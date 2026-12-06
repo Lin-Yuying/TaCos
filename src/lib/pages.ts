@@ -1,6 +1,7 @@
 import { packText,unpackText } from "./compressed-text";
+import { mentionedPersonalAgents } from "@/lib/org/personal-agents";
 import crypto from "node:crypto";
-import { and, sql, getTableColumns, desc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { and, sql, getTableColumns, desc, eq, gte, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "../db/client";
 import { events, pageAccess, pageCollab, pageComments, pageFavorites, pageVersions, pages, users } from "../db/schema";
 import { attachmentImageType, getAttachment, removePageAttachments } from "./attachments";
@@ -22,6 +23,34 @@ async function activityActor(workspaceId: string, userId: string) {
     .where(eq(users.id, userId))
     .limit(1);
   return { kind: "user" as const, userId, displayName: row?.displayName ?? "A member" };
+}
+
+/** Edits arrive keystroke by keystroke; Activity keeps one "edited" row per person and page an hour. */
+const PAGE_EDITED_WINDOW_MS = 60 * 60 * 1000;
+
+async function recordPageEdited(
+  workspaceId: string,
+  page: { id: string; title: string; projectId: string | null; createdBy: string | null; shared: boolean | number },
+  viewerId: string
+): Promise<void> {
+  const since = new Date(Date.now() - PAGE_EDITED_WINDOW_MS).toISOString();
+  const [recent] = await getDb()
+    .select({ id: events.id })
+    .from(events)
+    .where(and(eq(events.objectType, "document"), eq(events.objectId, page.id), eq(events.type, "page_edited"), eq(events.actorId, viewerId), gte(events.createdAt, since)))
+    .limit(1);
+  if (recent) return;
+  await recordActivity({
+    workspaceId,
+    objectType: "document",
+    objectId: page.id,
+    type: "page_edited",
+    data: { title: page.title },
+    actor: await activityActor(workspaceId, viewerId),
+    projectId: page.projectId,
+    ownerId: page.createdBy,
+    visibility: page.shared ? "workspace" : "private",
+  });
 }
 
 export type DocPage = {
@@ -51,6 +80,29 @@ export type PageSummary = Omit<DocPage, "doc" | "workspaceId" | "revision" | "sh
 export type PageMetadata = Omit<DocPage, "doc"> & { canEdit?: boolean };
 
 export type PageRef = { id: string; title: string; icon: string | null;path?:string };
+
+/** design-final p07/03 "Edited by": who made each page's latest saved version, else who wrote it. */
+export type PageEditor = PageAuthor & { agent: boolean };
+export function listPageEditors(workspaceId: string, pageIds: string[]): Record<string, PageEditor> {
+  if (!pageIds.length) return {};
+  const marks = pageIds.map(() => "?").join(",");
+  const rows = getDb().$client.prepare(`SELECT p.id AS pageId, u.id, u.display_name AS displayName, u.avatar, u.username LIKE 'agent.%' AS agent
+    FROM pages p
+    LEFT JOIN page_versions v ON v.id = (SELECT id FROM page_versions WHERE page_id = p.id AND reason <> 'unsaved' ORDER BY seq DESC LIMIT 1)
+    JOIN users u ON u.id = COALESCE(v.actor_id, p.created_by)
+    WHERE p.workspace_id = ? AND p.id IN (${marks})`).all(workspaceId, ...pageIds) as (PageAuthor & { pageId: string; agent: number })[];
+  return Object.fromEntries(rows.map(({ pageId, agent, ...author }) => [pageId, { ...author, agent: agent === 1 }]));
+}
+
+/** Annotations 2026-12-05 (p09): the document lists' "Owner" column is who created each page. */
+export function listPageOwners(workspaceId: string, pageIds: string[]): Record<string, PageEditor> {
+  if (!pageIds.length) return {};
+  const marks = pageIds.map(() => "?").join(",");
+  const rows = getDb().$client.prepare(`SELECT p.id AS pageId, u.id, u.display_name AS displayName, u.avatar, u.username LIKE 'agent.%' AS agent
+    FROM pages p JOIN users u ON u.id = p.created_by
+    WHERE p.workspace_id = ? AND p.id IN (${marks})`).all(workspaceId, ...pageIds) as (PageAuthor & { pageId: string; agent: number })[];
+  return Object.fromEntries(rows.map(({ pageId, agent, ...author }) => [pageId, { ...author, agent: agent === 1 }]));
+}
 
 // The one identity a shared page shows its reader: who wrote it.
 export type PageAuthor = { id: string; displayName: string; avatar: string | null };
@@ -784,6 +836,20 @@ async function notifyDocMentions(page: DocPage, doc: string, authorId: string): 
       data: { actorName: who },
     });
   }
+  const notified = new Set(members.filter((m) => added.includes(m.username.toLowerCase())).map((m) => m.id));
+  for (const agent of await mentionedPersonalAgents(page.workspaceId, added)) {
+    if (agent.ownerId === authorId || notified.has(agent.ownerId) || !pageVisible(page, agent.ownerId)) continue;
+    notified.add(agent.ownerId);
+    await notify({
+      workspaceId: page.workspaceId,
+      userId: agent.ownerId,
+      issueId: "",
+      pageId: page.id,
+      type: "doc_mentioned",
+      body: who,
+      data: { actorName: who, agentName: agent.agentName },
+    });
+  }
 }
 
 /** Someone else changed the body after this save's text was loaded. */
@@ -876,6 +942,7 @@ export async function updatePage(
   }
   if (next.doc !== undefined) await notifyDocMentions(page, updated.doc, viewerId);
   if (next.doc !== undefined && !options.fromCollab) collabDocWritten(pageId, updated.doc, updated.revision);
+  if (next.doc !== undefined) await recordPageEdited(workspaceId, updated, viewerId);
   if (next.doc !== undefined || next.title !== undefined) {
     const [editor] = await getDb()
       .select({ displayName: users.displayName })

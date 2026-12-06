@@ -1,5 +1,5 @@
 // Shared value types only; importing this module never loads the database.
-export const PROJECT_PHASES = { planned: "Planned", active: "In progress", done: "Completed", paused: "Paused" } as const;
+export const PROJECT_PHASES = { planned: "Todo", active: "In Progress", done: "Completed", paused: "Paused" } as const;
 export const PROJECT_URGENCIES = { urgent: "Urgent", high: "High", medium: "Medium", low: "Low" } as const;
 export const PROJECT_HEALTH = { on_track: "On track", at_risk: "At risk", off_track: "Off track" } as const;
 export type ProjectHealth = keyof typeof PROJECT_HEALTH;

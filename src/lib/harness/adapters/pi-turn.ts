@@ -11,6 +11,7 @@ import { thinkingStep } from "../thinking";
 import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
+import { writeBriefFile } from "../brief-file";
 
 const TURN_TIMEOUT_MS = 300_000;
 const PROXY_KEYS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
@@ -90,6 +91,8 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
   }
   const own = ownEndpoint(input);
   writeOwnModels(agentDir, own);
+  // Decision 8: Pi reads the brief from AGENTS.md in its working directory.
+  writeBriefFile(input.cwd, "pi", input.prompt.system);
 
   const args = [
     "--print",
@@ -97,8 +100,8 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
     "json",
     "--no-session",
     "--no-builtin-tools",
-    "--system-prompt",
-    input.prompt.system,
+    // Pi takes skill folders on the command line.
+    ...(input.skillDirs ?? []).flatMap((dir) => ["--skill", dir]),
     ...(input.images ?? []).map((image) => `@${image.path}`),
     input.prompt.body,
   ];

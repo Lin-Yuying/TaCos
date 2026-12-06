@@ -10,13 +10,21 @@ export function BlockerReport({
   events,
   busy,
   onSubmit,
+  open: openProp,
+  onOpenChange,
 }: {
   events: ActivityEvent[];
   busy: boolean;
   onSubmit: (body: string) => Promise<boolean>;
+  /** The task panel opens the form from its More menu, so no button is drawn. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const controlled = openProp !== undefined;
+  const open = controlled ? openProp : ownOpen;
+  const setOpen = (next: boolean) => { if (controlled) onOpenChange?.(next); else setOwnOpen(next); };
   const [body, setBody] = useState("");
   const reports = events.filter((event) => event.type === "blocker_reported");
 
@@ -68,7 +76,7 @@ export function BlockerReport({
             </button>
           </div>
         </div>
-      ) : (
+      ) : controlled ? null : (
         <button
           type="button"
           onClick={() => setOpen(true)}

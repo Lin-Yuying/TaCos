@@ -73,7 +73,7 @@ async function main() {
     options: ["alpha", "beta"],
   });
   const owner = { kind: "user" as const, userId: "m-owner", displayName: "M Owner" };
-  const agentSeed = { kind: "agent" as const, label: "seed", via: "mcp" as const, publishedBy: "m-owner" };
+  const agentSeed = { kind: "key" as const, label: "seed", via: "mcp" as const, publishedBy: "m-owner" };
   const alphaOne = await createIssue("mcp-ws", { title: "Alpha one", project: "MA" }, owner);
   await createIssue("mcp-ws", { title: "Alpha two", project: "MA" }, owner);
   await createIssue("mcp-ws", { title: "Alpha three", project: "MA" }, owner);
@@ -82,7 +82,7 @@ async function main() {
 
   const baseOptions: CreateMcpServerOptions = {
     workspaceId: "mcp-ws",
-    actor: { kind: "agent", label: "api:check", via: "mcp" },
+    actor: { kind: "key", label: "api:check", via: "mcp" },
     readOnly: false,
     allowedProjectIds: null,
     toolFilter: null,

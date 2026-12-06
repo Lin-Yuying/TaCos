@@ -10,7 +10,7 @@ import {
   builtinAvatarId,
   nextFreeAvatar,
 } from "@/lib/avatars";
-import { createSiteMember, setMemberDisplayName } from "@/lib/admin";
+import { createSiteMember, setMemberDisplayName, setMemberEmail } from "@/lib/admin";
 import { asLocale, LOCALE_COOKIE, type Locale } from "@/lib/i18n";
 import {
   createSession,
@@ -36,10 +36,12 @@ import {
   deleteWorkspace,
   joinWorkspace,
   inviteMember,
+  inviteTeammates,
   leaveWorkspace,
   restoreWorkspace,
   TacosError,
   rotateJoinCode,
+  rotateJoinInvite,
   setMemberRole,
   removeMember,
   type Project,
@@ -227,6 +229,15 @@ export async function saveDisplayNameAction(displayName: string): Promise<Action
   });
 }
 
+export async function saveEmailAction(email: string): Promise<ActionResult<void>> {
+  return run(async () => {
+    const user = await getSessionUser();
+    if (!user) throw new TacosError("Not signed in", 401);
+    await setMemberEmail(user.id, email);
+    revalidatePath("/", "layout");
+  });
+}
+
 export async function createWorkspaceAction(input: {
   name: string;
   key?: string;
@@ -262,6 +273,23 @@ export async function inviteMemberAction(
     const member = await inviteMember(workspaceId, who);
     revalidatePath(`/${workspaceId}`, "layout");
     return member;
+  });
+}
+
+// design-final p14/03: emails or user names, one role for all of them. Admins only.
+export async function inviteTeammatesAction(workspaceId: string, entries: string[], role: "member" | "admin") {
+  return run(async () => {
+    await requireAdmin(workspaceId);
+    const outcome = await inviteTeammates(workspaceId, entries, role === "admin" ? "admin" : "member");
+    if (outcome.added.length) revalidatePath(`/${workspaceId}`, "layout");
+    return outcome;
+  });
+}
+
+export async function rotateJoinInviteAction(workspaceId: string) {
+  return run(async () => {
+    const ws = await requireAdmin(workspaceId);
+    return rotateJoinInvite(workspaceId, ws.user.id);
   });
 }
 

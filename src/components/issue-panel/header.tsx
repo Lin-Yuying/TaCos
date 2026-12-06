@@ -1,115 +1,108 @@
 "use client";
 
-import { HEADER_INSET } from "@/lib/page-chrome";
-
-import { Link2, Lock, Maximize2, Minimize2, Trash2, X } from "lucide-react";
+import { ChevronRight, Ellipsis, History, Link2, Maximize2, Minimize2, Star, Trash2, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { Menu, MenuItem } from "@/components/menu";
-import { STATUS_META, StatusIcon } from "@/components/icons";
-import { STATUS_ORDER } from "@/lib/constants";
-import type { FlatDetail, IssueUpdate } from "./types";
+import { Menu, MenuItem, MenuSeparator } from "@/components/menu";
+import type { FlatDetail } from "./types";
 import { useUI } from "@/components/ui-context";
 import { useParams } from "next/navigation";
 import { entityHref } from "@/lib/ui/entity-actions";
 import { useT } from "@/components/i18n-context";
+import { FAVORITE_COLOR } from "@/lib/page-chrome";
 
+/** The kit's 30px icon button (`.ib`). */
+export const PANEL_ICON = "inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent";
+
+/**
+ * The task panel's top line (design-final p02/01–03): "Core › CORE-15", previous and next,
+ * then Follow, Copy link, More and Close. The 3.0 controls the design does not draw (favorite,
+ * history, expand, Move to Trash) sit in the More menu; the agent control sits before Follow.
+ */
 export function PanelHeader({
   detail,
-  canChangeStatus,
-  onUpdate,
   onRemove,
   onClose,
   expanded,
   onToggleExpanded,
   navigation,
-  breadcrumb,
   watch,
+  agent,
   blocker,
+  favorite,
+  onToggleFavorite,
+  onOpenHistory,
+  items,
 }: {
   detail: FlatDetail;
-  canChangeStatus: boolean;
-  onUpdate: IssueUpdate;
   onRemove: () => void;
   onClose: () => void;
   expanded: boolean;
   onToggleExpanded: () => void;
   navigation: ReactNode;
-  breadcrumb: ReactNode;
   watch: ReactNode;
+  agent?: ReactNode;
   blocker?: ReactNode;
+  favorite: boolean;
+  onToggleFavorite: () => void;
+  onOpenHistory: () => void;
+  /** More 3.0 actions for the menu: add a subtask or dependency, report a blocker. */
+  items?: { label: string; icon: ReactNode; onSelect: () => void }[];
 }) {
   const t = useT();
-  const {workspaceId}=useParams<{workspaceId:string}>();
-  const {toast}=useUI();
+  const { workspaceId } = useParams<{ workspaceId: string }>();
+  const { toast } = useUI();
   const copyLink = () => {
-    void navigator.clipboard.writeText(new URL(entityHref(workspaceId,{kind:"task",id:detail.id}),location.origin).href).then(()=>toast(t("Copied"))).catch(()=>toast(t("Could not copy. Retry.")));
+    void navigator.clipboard.writeText(new URL(entityHref(workspaceId, { kind: "task", id: detail.id }), location.origin).href).then(() => toast(t("Copied"))).catch(() => toast(t("Could not copy. Retry.")));
   };
-  const iconClass = "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent";
-  const statusClass = "inline-flex min-h-[33px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 text-small text-muted";
-  const sizeLabel = t(expanded ? "Shrink panel" : "Expand panel");
   return (
-    <div className={`flex min-h-[52px] shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border py-1.5 ${HEADER_INSET}`}>
-      <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-2">
-        <span className="contents max-[600px]:hidden">{navigation}</span>
-        {breadcrumb}
-      </div>
-      {canChangeStatus ? (
+    <div className="flex h-11 shrink-0 items-center gap-0.5 pr-2.5 pl-5" data-testid="task-panel-head">
+      <nav data-testid="task-breadcrumb" aria-label={t("Breadcrumb")} className="mr-1.5 flex min-w-0 items-center gap-1.5 text-small text-faint">
+        <span className="max-w-[160px] truncate">{detail.projectName}</span>
+        <ChevronRight size={12} aria-hidden className="shrink-0" />
+        <span className="shrink-0 tabular-nums">{detail.identifier}</span>
+      </nav>
+      {navigation}
+      <span className="flex-1" />
+      {blocker}
+      <div className="flex shrink-0 items-center gap-0.5" data-testid="task-header-actions">
+        {agent}
+        {watch}
+        <button type="button" aria-label={t("Copy link")} title={t("Copy link")} onClick={copyLink} className={PANEL_ICON}>
+          <Link2 size={15} aria-hidden />
+        </button>
         <Menu
-          width={180}
-          triggerClassName={statusClass + " hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent"}
-          trigger={
-            <>
-              <StatusIcon status={detail.status} size={11} />
-              {t(STATUS_META[detail.status].label)}
-            </>
-          }
+          width={200}
+          align="right"
+          ariaLabel={t("More actions")}
+          triggerClassName={PANEL_ICON}
+          trigger={<><Ellipsis size={15} aria-hidden /><span className="sr-only">{t("More actions")}</span></>}
         >
           {(close) => (
             <>
-              {STATUS_ORDER.map((status) => (
-                <MenuItem
-                  key={status}
-                  active={status === detail.status}
-                  onSelect={() => {
-                    close();
-                    void onUpdate({ status });
-                  }}
-                >
-                  <StatusIcon status={status} size={13} />
-                  {t(STATUS_META[status].label)}
-                </MenuItem>
+              <MenuItem onSelect={() => { close(); onToggleFavorite(); }}>
+                <Star size={14} aria-hidden className={favorite ? "" : "text-muted"} style={favorite ? { color: FAVORITE_COLOR, fill: FAVORITE_COLOR } : undefined} />
+                {t(favorite ? "Remove from favorites" : "Add to favorites")}
+              </MenuItem>
+              <MenuItem onSelect={() => { close(); onOpenHistory(); }}>
+                <History size={14} aria-hidden className="text-muted" />{t("Changelog")}
+              </MenuItem>
+              <MenuItem onSelect={() => { close(); onToggleExpanded(); }}>
+                {expanded ? <Minimize2 size={14} aria-hidden className="text-muted" /> : <Maximize2 size={14} aria-hidden className="text-muted" />}
+                {t(expanded ? "Shrink panel" : "Expand panel")}
+              </MenuItem>
+              {items?.map((item) => (
+                <MenuItem key={item.label} onSelect={() => { close(); item.onSelect(); }}>{item.icon}{item.label}</MenuItem>
               ))}
+              <MenuSeparator />
+              <MenuItem onSelect={() => { close(); onRemove(); }}>
+                <Trash2 size={14} aria-hidden className="text-muted" />{t("Move to Trash")}
+              </MenuItem>
             </>
           )}
         </Menu>
-      ) : (
-        <span
-          title={t("Only assignees can change a task's status")}
-          className={statusClass}
-        >
-          <StatusIcon status={detail.status} size={11} />
-          {t(STATUS_META[detail.status].label)}
-          <Lock size={11} className="text-faint" />
-        </span>
-      )}
-      {blocker}
-      <div className="ml-auto flex shrink-0 items-center gap-1" data-testid="task-header-actions">
-        {watch}
-        <button type="button" aria-label={t("Copy link")} title={t("Copy link")} onClick={copyLink} className={iconClass}>
-          <Link2 size={15} aria-hidden />
+        <button type="button" onClick={onClose} className={PANEL_ICON} aria-label={t("Close panel")} title={t("Close panel")}>
+          <X size={15} aria-hidden />
         </button>
-        <button type="button" aria-label={t("Move to Trash")} title={t("Move to Trash")} onClick={onRemove} className={iconClass + " mx-1 hover:!text-danger"}>
-          <Trash2 size={15} aria-hidden />
-        </button>
-        <div className="flex shrink-0 items-center gap-1">
-          <button type="button" aria-label={sizeLabel} title={sizeLabel} onClick={onToggleExpanded} className={iconClass}>
-            {expanded ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
-          </button>
-          <button type="button" onClick={onClose} className={iconClass}
-            aria-label={t("Close panel")} title={t("Close panel")}>
-            <X size={15} aria-hidden />
-          </button>
-        </div>
       </div>
     </div>
   );

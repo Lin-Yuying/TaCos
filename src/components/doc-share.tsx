@@ -10,7 +10,7 @@ import { AssigneeAvatar } from "@/components/issue-table";
 import { useT } from "@/components/i18n-context";
 import { listPageAccessAction, setPageMemberLevelAction, setPageShareLevelAction } from "@/app/pages-actions";
 import type { Member } from "@/lib/issues";
-import { ICON_BTN } from "@/lib/page-chrome";
+
 import { PAGE_LEVELS, type PageLevel } from "@/lib/page-level";
 
 const LEVEL_LABEL: Record<PageLevel, string> = {
@@ -54,6 +54,9 @@ function LevelSelect({
 }
 
 /** What the page's owner uses to share it. Shared means every member can see it. */
+// design-final p09/02: a quiet "Share" button in the document header, in both states.
+const SHARE_BTN = "inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5";
+
 export function DocShareMenu({
   workspaceId,
   pageId,
@@ -156,8 +159,8 @@ export function DocShareMenu({
     <button type="button" data-doc-visibility aria-label={t("Share with the workspace")}
       title={t("Share with the workspace")} aria-pressed={false} disabled={busy}
       onClick={() => void change(async () => { await onToggleShared(); return { ok: true }; }, undefined, false)}
-      className={`${ICON_BTN} !size-7 disabled:opacity-50`}>
-      <Lock size={15} aria-hidden />
+      className={`${SHARE_BTN} disabled:opacity-50`}>
+      <Users aria-hidden />{t("Share")}
     </button>
   );
   return (
@@ -165,7 +168,7 @@ export function DocShareMenu({
       <span className="inline-flex shrink-0" onPointerEnter={enter} onPointerLeave={leave}>
         <Dropdown.Trigger asChild>
           <button ref={trigger} type="button" data-doc-visibility data-doc-shared aria-label={t("Shared: permissions")}
-            aria-pressed={true} className={`${ICON_BTN} !size-7 data-[state=open]:bg-elevated`}
+            aria-pressed={true} className={`${SHARE_BTN} data-[state=open]:bg-elevated data-[state=open]:text-text`}
             onPointerDown={(event) => {
               if (event.button === 0 && open && !pinned.current) {
                 event.preventDefault();
@@ -174,7 +177,7 @@ export function DocShareMenu({
                 focusFirstPermission();
               }
             }}>
-            <Users size={15} aria-hidden />
+            <Users aria-hidden />{t("Share")}
           </button>
         </Dropdown.Trigger>
       </span>

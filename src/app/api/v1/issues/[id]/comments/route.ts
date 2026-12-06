@@ -27,7 +27,7 @@ export async function POST(req: Request, ctx: Ctx) {
     await assertSeesIssue(key.workspaceId, id, key.createdBy);
     await assertKeyIssueProject(key, id);
     const detail = await addComment(key.workspaceId, id, body.body, {
-      kind: "agent",
+      kind: "key",
       label: `api:${key.name}`,
       via: "api",
     });

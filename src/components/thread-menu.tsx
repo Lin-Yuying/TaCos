@@ -224,9 +224,10 @@ export function ThreadMenu({
       <Context.Root>
         <Context.Trigger asChild>
           {children ? (
-            <div className="group relative flex min-w-0 items-center rounded hover:bg-elevated">
-              <div className="min-w-0 flex-1">{children}</div>
-              {more}
+            // design-final p04/01: the row's "…" shows on hover, so titles keep the full width.
+            <div className="group relative min-w-0 rounded-[7px] hover:bg-active">
+              <div className="min-w-0">{children}</div>
+              <span className="absolute right-1 top-1.5 bg-active opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100">{more}</span>
             </div>
           ) : (
             <span>{more}</span>

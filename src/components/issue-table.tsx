@@ -5,24 +5,45 @@ import { EntityRow } from "@/components/ui/entity-row";
 import { useDetailVisibleWidth } from "@/components/ui/detail-layout";
 
 import Link from "next/link";
-import { Bot, ChevronDown, ChevronRight } from "lucide-react";
+import { Bot, CircleAlert, ChevronRight, Users } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useScrollMemory } from "@/lib/ui/scroll-memory";
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useUI, isTyping, type TaskSelection } from "@/components/ui-context";
 import { AddIssueButton } from "@/components/add-issue-button";
-import { LabelPill, PriorityIcon, StatusIcon, ViaBadge, STATUS_META } from "@/components/icons";
+import { LabelPill, PriorityIcon, ProjectIcon, StatusIcon, STATUS_META } from "@/components/icons";
+import { AgentFace } from "@/components/team-view";
+import { taskRunLine } from "@/lib/task-run-line";
+import { claimIssueAction } from "@/app/actions";
+import { StatusSheet } from "@/components/status-sheet";
+import { PRIMARY_BTN } from "@/components/ui/page-head";
 import { STATUS_ORDER, PRIORITY_NAMES } from "@/lib/constants";
 import { builtinAvatarId, builtinAvatarSrc } from "@/lib/avatars";
 import type { Assignee, IssueWithLabels } from "@/lib/issues";
-import { issueRef, timeAgo } from "@/lib/format";
+import { issueRef, listTime } from "@/lib/format";
 import { useLocale, useT } from "@/components/i18n-context";
-import { PAGE_INSET, PAGE_RIGHT } from "@/lib/page-chrome";
 import type { TaskGroup } from "@/lib/view-grouping";
 import { VIEW_PROPERTIES, type ViewProperty } from "@/lib/task-view";
 
 const ALL_PROPERTIES: ViewProperty[] = [...VIEW_PROPERTIES];
+type Column = "select" | "status" | "id" | "title" | "run" | "labels" | "due" | "estimate" | "priority" | "project" | "assignee" | "dates" | "actions";
+const GHOST_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-small text-muted transition-colors hover:bg-elevated hover:text-text [&>svg]:size-3.5";
+
+/** One face for the task's assignee column: the squad, an agent, a person, or a stack. */
+export function TaskAssigneeFace({ issue, hrefFor }: { issue: IssueWithLabels; hrefFor: (userId: string) => string | undefined }) {
+  if (issue.squadId) {
+    return <span title={issue.squadName ?? undefined} className="grid size-5 place-items-center rounded-md border border-border bg-bg text-muted" aria-label={issue.squadName ?? "Squad"}><Users size={12} /></span>;
+  }
+  if (issue.assignees.length === 1 && issue.assignees[0].kind === "agent" && !issue.assignees[0].personalOf) {
+    return <span title={issue.assignees[0].displayName}><AgentFace size={20} /></span>;
+  }
+  if (issue.assignees.length === 1) {
+    const person = issue.assignees[0];
+    return <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={20} href={person.kind === "agent" ? undefined : hrefFor(person.id)} />;
+  }
+  return <AssigneeStack assignees={issue.assignees} size={18} max={2} hrefFor={hrefFor} />;
+}
 
 function initials(displayName: string) {
   const words = displayName
@@ -76,7 +97,7 @@ export function AssigneeAvatar({
     face = (
       <span
         className="flex shrink-0 items-center justify-center rounded-full bg-elevated font-semibold text-muted"
-        style={{ width: size, height: size, fontSize: size * 0.42 }}
+        style={{ width: size, height: size, fontSize: size >= 36 ? 14 : size >= 28 ? 12.5 : 11 }}
         title={displayName}
       >
         {initials(displayName)}
@@ -179,7 +200,19 @@ export function IssueTable({
   selection,
   collapsedStatuses,
   onToggleStatus,
+  variant = "all",
+  needsYou,
+  asks,
+  workspaceId,
 }: {
+  /** "mine": Tasks › Assigned (project instead of assignee, wider run column); "claim": Tasks ›
+   * Unassigned (Assign and Claim on the row). */
+  variant?: "all" | "mine" | "claim";
+  /** Tasks waiting on the viewer: listed first under "Needs you". */
+  needsYou?: Set<string>;
+  /** Tasks whose run waits for the viewer's approval. */
+  asks?: Set<string>;
+  workspaceId?: string;
   issues: IssueWithLabels[];
   // A pre-computed grouping from the display menu. Falls back to status for the
   // pages that do not offer display options.
@@ -196,27 +229,41 @@ export function IssueTable({
   const visibleWidth = useDetailVisibleWidth();
   const pinnedIds=useMemo(()=>new Set(pins.filter(pin=>pin.kind==="task").map(pin=>pin.id)),[pins]);
   const show = (property: ViewProperty) => properties.includes(property);
-  // Decide optional columns once for the current result, not per row: empty
-  // columns use no space, but rows with missing values still line up.
+  // design-final p02/01, p05/01–02: one grid per list. Optional columns follow the Display menu;
+  // a narrow page (a task panel open) drops the wide ones first.
+  const width = visibleWidth ?? 1200;
   const columns = useMemo(() => {
-    let due = false, labels = false, source = false, assignee = false;
-    let longestId = 0, longestProject = 0;
-    for (const issue of issues) {
-      due ||= Boolean(issue.dueDate);
-      labels ||= issue.labels.length > 0;
-      source ||= issue.createdVia !== "web";
-      assignee ||= issue.assignees.length > 0;
-      longestId = Math.max(longestId, issueRef(issue).length);
-      longestProject = Math.max(longestProject, issue.projectName?.length ?? 0);
+    const out: Column[] = [];
+    if (selection?.mode) out.push("select");
+    if (show("status")) out.push("status");
+    if (show("id") && width >= 420) out.push("id");
+    out.push("title");
+    // A phone-wide list (p21/05) is the status and a two-line title: the name, then the id.
+    if (width > 0 && width < 420 && variant !== "claim") return out;
+    if (variant === "claim") {
+      out.push("priority", "project", "dates", "actions");
+      return out;
     }
-    return {
-      due, labels, source, assignee,
-      hasProject: longestProject > 0,
-      identifier: Math.min(86, Math.max(50, longestId * 6)),
-      project: Math.min(148, Math.max(72, longestProject * 7)),
-    };
-  }, [issues]);
+    if (show("run") && width >= 560) out.push("run");
+    if (show("labels") && width >= 960) out.push("labels");
+    if (show("dueDate") && width >= 820) out.push("due");
+    if (show("estimate") && width >= 900) out.push("estimate");
+    if (show("priority")) out.push("priority");
+    if ((variant === "mine" || show("project")) && width >= 740) out.push("project");
+    if (show("assignee") && variant !== "mine") out.push("assignee");
+    if (show("dates")) out.push("dates");
+    return out;
+  }, [selection?.mode, properties, width, variant]); // eslint-disable-line react-hooks/exhaustive-deps
+  const twoLine = width > 0 && width < 420 && variant !== "claim";
+  const [sheetFor, setSheetFor] = useState<IssueWithLabels | null>(null);
+  const COLUMN_WIDTH: Record<Column, string> = {
+    select: "16px", status: "16px", id: "72px", title: "minmax(0,1fr)", run: variant === "mine" ? "150px" : "112px",
+    labels: "120px", due: "64px", estimate: "32px", priority: "16px", project: variant === "claim" ? "120px" : "104px",
+    assignee: "20px", dates: variant === "claim" ? "72px" : "64px", actions: "176px",
+  };
   const groups = useMemo(() => {
+    // Tasks › Unassigned is one flat list (p05/02).
+    if (variant === "claim") return [{ key: "flat", label: "", property: "status" as const, value: null, tasks: issues }];
     const source =
       grouped ??
       STATUS_ORDER.map((status) => ({
@@ -224,7 +271,7 @@ export function IssueTable({
         label: STATUS_META[status].label,
         property: "status" as const,
         value: status,
-        tasks: [] as IssueWithLabels[],
+        tasks: issues.filter((issue) => issue.status === status),
       }));
     const explicit = grouped !== undefined;
     return [
@@ -239,17 +286,22 @@ export function IssueTable({
             },
           ]
         : []),
+      ...(needsYou && issues.some((issue) => needsYou.has(issue.id) && !pinnedIds.has(issue.id))
+        ? [{ key: "needs-you", label: "Needs you", property: "status" as const, value: null,
+            tasks: issues.filter((issue) => needsYou.has(issue.id) && !pinnedIds.has(issue.id)) }]
+        : []),
       ...source
         .map((group) => ({
           ...group,
-          tasks: group.tasks.filter((issue) => !pinnedIds.has(issue.id)),
+          tasks: group.tasks.filter((issue) => !pinnedIds.has(issue.id) && !needsYou?.has(issue.id)),
         }))
-        .filter((group) => explicit || group.tasks.length > 0 || group.key === "pinned"),
+        // A group emptied only because its tasks moved up to Pinned or Needs you is not drawn.
+        .filter((group) => group.tasks.length > 0 || group.key === "pinned" || (explicit && !source.find((g) => g.key === group.key)?.tasks.length)),
     ];
-  }, [grouped, issues, pinnedIds]);
+  }, [grouped, issues, pinnedIds, needsYou, variant]);
 
   const entries = useMemo(() => groups.flatMap((group) => [
-    { header: group },
+    ...(group.key === "flat" ? [] : [{ header: group }]),
     ...(collapsedStatuses.includes(group.key) ? [] : group.tasks.map((issue, index) => ({
       issue, indent: group.property === "status" && group.value !== null,
       gapAfter: index < group.tasks.length - 1,
@@ -329,39 +381,62 @@ export function IssueTable({
 
 
   return (
+    <>
+    {sheetFor && workspaceId && <StatusSheet workspaceId={workspaceId} task={{ id: sheetFor.id, ref: issueRef(sheetFor), status: sheetFor.status }} onClose={() => setSheetFor(null)} />}
     <VirtualStack scrollRef={scroller} handle={windowHandle} renderAllBelow={80} className="@container min-h-0 flex-1 overflow-x-hidden overflow-y-auto" style={{ maxWidth: visibleWidth ? Math.max(320, visibleWidth) : undefined }} items={entries} keepIndex={focusId?entryIndex.get(focusId):undefined} estimate={40} keyFor={entry=>"header" in entry?`group:${entry.header.key}`:entry.issue.id} render={entry=>{
       if ("header" in entry) {
         const group = entry.header;
         const status = group.property === "status" && group.value && group.key !== "pinned" ? group.value as keyof typeof STATUS_META : null;
         const expanded = !collapsedStatuses.includes(group.key);
-        const Caret = expanded ? ChevronDown : ChevronRight;
         return (
           <div data-task-list-group={group.key} data-task-group-status={status ?? undefined}
-            className={`relative flex h-[34px] items-center gap-2 border-b border-border bg-surface ${status ? `${PAGE_RIGHT} pl-[calc(var(--page-gutter,24px)-2px)]` : PAGE_INSET}`}>
-            {status ? <>
-              <button type="button" aria-expanded={expanded} onClick={() => onToggleStatus(group.key)}
-                className="flex h-full items-center gap-2 rounded-md text-small font-medium text-text after:absolute after:inset-0 after:cursor-pointer focus-visible:outline-2 focus-visible:outline-accent">
-                <StatusIcon status={status} size={14} />
-                {t(group.label)}
-                <span className="font-normal text-faint">{group.tasks.length}</span>
-                <Caret size={12} className="text-faint" aria-hidden />
-              </button>
-              <span className="relative z-[1]"><AddIssueButton status={status} /></span>
-            </> : <>
-              <span className="text-small font-medium text-text">{t(group.label)}</span>
-              <span className="text-small text-faint">{group.tasks.length}</span>
-            </>}
+            className="group/gh relative mt-2 flex h-9 items-center gap-2 px-5">
+            <button type="button" aria-expanded={expanded} onClick={() => onToggleStatus(group.key)}
+              className={`flex h-full items-center gap-2 rounded-md text-small font-medium text-muted after:absolute after:inset-0 after:cursor-pointer focus-visible:outline-2 focus-visible:outline-accent ${expanded ? "" : "-ml-1.5"}`}>
+              {!expanded && <ChevronRight size={14} className="text-faint" aria-hidden />}
+              {group.key === "needs-you" ? <CircleAlert size={14} className="text-muted" aria-hidden /> : status ? <StatusIcon status={status} size={14} /> : null}
+              {t(group.label)}
+              <span className="font-normal tabular-nums text-faint">{group.tasks.length}</span>
+            </button>
+            {status && <span className="relative z-[1] opacity-0 transition-opacity group-hover/gh:opacity-100 focus-within:opacity-100"><AddIssueButton status={status} /></span>}
           </div>
         );
       }
       const issue=entry.issue;
             const identifier = issueRef(issue);
-            // Keep the issue number legible even when the project prefix is very long.
-            const identifierParts = /^(.*?)(-\d+)$/.exec(identifier);
             const index = indexes.get(issue.id) ?? -1;
             const focused = focusIndex === index;
             const opened = openIssueId === issue.id;
             const checked = selection?.selected.has(issue.id) ?? false;
+            const run = taskRunLine(issue, asks?.has(issue.id));
+            const closed = issue.status === "done" || issue.status === "canceled";
+            const cellFor = (renameField: ReactNode): Record<string, ReactNode> => ({
+              select: <SelectionBox title={issue.title} checked={checked} onToggle={() => selection?.toggle(issue.id)} />,
+              status: twoLine && workspaceId
+                ? <button type="button" aria-label={t("Change status of {ref}", { ref: identifier })} onClick={(event) => { event.stopPropagation(); setSheetFor(issue); }} className="-m-2 flex p-2"><StatusIcon status={issue.status} size={14} /></button>
+                : <StatusIcon status={issue.status} size={14} />,
+              id: <span data-task-column="identifier" title={identifier === issue.identifier ? identifier : `${identifier} · ${issue.identifier}`} className="truncate text-small tabular-nums text-faint">{identifier}</span>,
+              title: <span data-task-column="title" className="relative min-w-0">
+                <span title={renameField ? undefined : issue.title} aria-hidden={renameField ? true : undefined} className={`block truncate ${closed ? "text-muted" : ""} ${renameField ? "invisible" : ""}`}>{issue.title}</span>
+                {twoLine && <span className="block truncate text-small tabular-nums text-faint">{identifier}</span>}
+                {renameField}
+              </span>,
+              run: run ? <span data-task-column="run" className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted"><AgentFace size={18} /><span className="truncate">{t(run)}</span></span> : <span />,
+              labels: <span data-task-column="labels" className="flex min-w-0 items-center gap-1 overflow-hidden">
+                {issue.labels.slice(0, 2).map((label) => <LabelPill key={label.id} name={label.name} color={label.color} small maxWidth={72} />)}
+                {issue.labels.length > 2 && <span className="text-caption text-faint">+{issue.labels.length - 2}</span>}
+              </span>,
+              due: <span data-task-column="due" className="truncate text-small text-muted">{issue.dueDate ?? ""}</span>,
+              estimate: <span data-task-column="estimate" className="text-right text-small tabular-nums text-muted">{issue.estimate ?? ""}</span>,
+              priority: <span data-task-column="priority" title={issue.priority ? t(PRIORITY_NAMES[issue.priority]) : undefined} className="flex items-center justify-center">{issue.priority ? <PriorityIcon priority={issue.priority} size={14} /> : null}</span>,
+              project: <span data-task-column="project" title={issue.projectName} className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted"><ProjectIcon color={issue.projectColor} icon={issue.projectIcon} size={13} /><span className="truncate">{issue.projectName}</span></span>,
+              assignee: <span data-task-column="assignee" className="flex items-center justify-center"><TaskAssigneeFace issue={issue} hrefFor={assigneeHref} /></span>,
+              dates: <span data-task-column="updated" suppressHydrationWarning className="whitespace-nowrap text-right text-small tabular-nums text-faint">{listTime(issue.updatedAt, locale)}</span>,
+              actions: <span data-task-column="claim" className={`mr-6 flex items-center justify-end gap-1.5 ${focused ? "" : "invisible"}`}>
+                <button type="button" onClick={(event) => { event.stopPropagation(); openIssue(issue.id, undefined, { preferDocked: true }); }} className={GHOST_BTN}><Bot />{t("Assign")}</button>
+                <button type="button" onClick={(event) => { event.stopPropagation(); void claimIssueAction(workspaceId ?? "", issue.id); }} className={PRIMARY_BTN}>{t("Claim")}</button>
+              </span>,
+            });
             return (
               <div key={issue.id} className={entry.gapAfter ? "pb-[2px]" : undefined}>
               <EntityRow kind="task" id={issue.id} title={issue.title} placement="overlay">
@@ -381,132 +456,16 @@ export function IssueTable({
                   else openIssue(issue.id, undefined, { preferDocked: true });
                 }}
                 onMouseEnter={() => setFocusIndex(index)}
-                className={`flex h-[38px] cursor-default items-center gap-2 text-body transition-colors ${entry.indent ? `${PAGE_RIGHT} pl-[calc(var(--page-gutter,24px)+2px)]` : PAGE_INSET} max-[600px]:h-auto max-[600px]:min-h-11 max-[600px]:py-2.5 ${
-                  focused ? "bg-row-active" : opened ? "bg-surface" : "hover:bg-elevated/40"
-                } ${opened ? "border-l-2 border-l-accent" : "border-l-2 border-l-transparent"}`}
+                style={{ gridTemplateColumns: columns.map((column) => COLUMN_WIDTH[column]).join(" ") }}
+                className={`mx-2 grid ${twoLine ? "h-[52px]" : "h-10"} cursor-default items-center gap-3 rounded-lg px-3 text-body transition-colors ${
+                  checked || opened ? "bg-active" : focused ? "bg-row-active" : ""}`}
               >
-                {selection?.mode ? (
-                  <SelectionBox
-                    title={issue.title}
-                    checked={checked}
-                    onToggle={() => selection.toggle(issue.id)}
-                  />
-                ) : null}
-                {show("status") ? <StatusIcon status={issue.status} size={14} /> : null}
-                {show("id") ? (
-                  <span
-                    data-task-column="identifier"
-                    title={identifier === issue.identifier ? identifier : `${identifier} · ${issue.identifier}`}
-                    className="hidden min-w-0 shrink-0 text-small text-faint @min-[560px]:flex"
-                    style={{ width: `min(11cqw, ${columns.identifier}px)` }}
-                  >
-                    <span className="min-w-0 truncate">{identifierParts?.[1] ?? identifier}</span>
-                    {identifierParts && <span className="shrink-0">{identifierParts[2]}</span>}
-                  </span>
-                ) : null}
-                <span data-task-column="title" className="min-w-0 flex-1">
-                  <span className="relative block">
-                    <span title={renameField ? undefined : issue.title} aria-hidden={renameField ? true : undefined} className={`block truncate ${renameField ? "invisible" : ""}`}>{issue.title}</span>
-                    {renameField}
-                  </span>
-                  <span suppressHydrationWarning className="block truncate text-small text-faint empty:hidden @min-[560px]:hidden">
-                    {[show("id") ? issueRef(issue) : null, show("status") ? t(STATUS_META[issue.status].label) : null, show("dates") ? timeAgo(issue.updatedAt, locale) : null].filter(Boolean).join(" · ")}
-                  </span>
-                </span>
-                {issue.delegatedAgentId ? (
-                  <span
-                    title={issue.delegatedAgentName ? t("Delegated to {name}", { name: issue.delegatedAgentName }) : t("Delegated to an agent")}
-                    data-testid="task-delegated"
-                    className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap shrink-0 gap-0.5 bg-elevated text-caption text-muted"
-                  >
-                    <Bot size={11} />
-                    {issue.delegationStatus === "review" ? t("Review") : null}
-                  </span>
-                ) : null}
-                {show("project") && columns.hasProject ? (
-                  <span
-                    data-task-column="project"
-                    title={issue.projectName}
-                    className="relative -left-1.5 hidden shrink-0 truncate text-small text-muted @min-[740px]:block"
-                    style={{ width: `min(calc(14cqw + 36px), ${columns.project + 36}px)` }}
-                  >
-                    {issue.projectName}
-                  </span>
-                ) : null}
-                {show("priority") ? (
-                  <span data-task-column="priority" title={t(PRIORITY_NAMES[issue.priority])} className="flex w-4 shrink-0 items-center justify-center">
-                    <PriorityIcon priority={issue.priority} size={14} />
-                  </span>
-                ) : null}
-                {show("assignee") && columns.assignee ? (
-                  <span data-task-column="assignee" className="flex w-[36px] min-w-0 shrink-0 items-center justify-end @min-[840px]:w-[clamp(96px,14cqw,150px)] @min-[840px]:justify-start">
-                    {issue.assignees.length === 1 ? (
-                      (() => {
-                        const assignee = issue.assignees[0];
-                        const href = assigneeHref(assignee.id);
-                        const face = (
-                          <>
-                            <AssigneeAvatar
-                              displayName={assignee.displayName}
-                              avatar={assignee.avatar}
-                            />
-                            <span className="hidden min-w-0 truncate text-small text-muted @min-[840px]:block">
-                              {assignee.displayName}
-                            </span>
-                          </>
-                        );
-                        return href ? (
-                          <Link
-                            href={href}
-                            onClick={(event) => event.stopPropagation()}
-                            className="flex min-w-0 items-center gap-1.5 rounded transition-colors hover:text-text"
-                          >
-                            {face}
-                          </Link>
-                        ) : (
-                          <span className="flex min-w-0 items-center gap-1.5">{face}</span>
-                        );
-                      })()
-                    ) : issue.assignees.length > 1 ? (
-                      <span
-                        title={issue.assignees.map((assignee) => assignee.displayName).join(", ")}
-                        className="flex min-w-0 items-center gap-1.5"
-                      >
-                        <AssigneeStack assignees={issue.assignees} max={2} hrefFor={assigneeHref} />
-                        <span className="hidden min-w-0 truncate text-small text-muted @min-[840px]:block">
-                          {issue.assignees.map((assignee) => assignee.displayName).join(", ")}
-                        </span>
-                      </span>
-                    ) : null}
-                  </span>
-                ) : null}
-                {show("dueDate") && columns.due ? (
-                  <span data-task-column="due" className="hidden w-[76px] shrink-0 truncate whitespace-nowrap text-small text-muted @min-[820px]:block">
-                    {issue.dueDate ?? ""}
-                  </span>
-                ) : null}
-                {show("labels") && columns.labels ? (
-                  <span data-task-column="labels" className="hidden w-[clamp(76px,10cqw,112px)] shrink-0 items-center gap-1 overflow-hidden @min-[960px]:flex">
-                    {issue.labels.slice(0, 2).map((label) => (
-                      <LabelPill key={label.id} name={label.name} color={label.color} small maxWidth={72} />
-                    ))}
-                    {issue.labels.length > 2 && (
-                      <span className="text-caption text-faint">+{issue.labels.length - 2}</span>
-                    )}
-                  </span>
-                ) : null}
-                {(show("dates") || columns.source) && <span data-task-column="updated" className={`hidden shrink-0 items-center justify-end gap-1 @min-[560px]:flex ${show("dates") ? columns.source ? "w-[78px]" : "w-[58px]" : "w-4"}`}>
-                  <ViaBadge via={issue.createdVia} />
-                  {show("dates") ? (
-                    <span suppressHydrationWarning className="whitespace-nowrap text-right text-small text-faint">
-                      {timeAgo(issue.updatedAt, locale)}
-                    </span>
-                  ) : null}
-                </span>}
+                {(() => { const cell = cellFor(renameField); return columns.map((column) => <Fragment key={column}>{cell[column]}</Fragment>); })()}
               </div>}
               </EntityRow>
               </div>
             );
     }}/>
+    </>
   );
 }

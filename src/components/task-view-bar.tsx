@@ -5,7 +5,9 @@ import { DebouncedInput } from "./ui/debounced-input";
 import { TaskFieldManager } from "@/components/task-field-manager";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { FloatingPanel } from "@/components/ui/suggestion-menu";
-import { ArrowDownUp, ChevronLeft, ChevronRight, Filter, MoreHorizontal, SlidersHorizontal, Plus, Trash2, X } from "lucide-react";
+import { ArrowDownUp, ChevronLeft, ChevronRight, Filter, ListFilter, MoreHorizontal, SlidersHorizontal, Plus, Trash2, X } from "lucide-react";
+import { PageHead, PRIMARY_BTN, type PageTab } from "@/components/ui/page-head";
+import { createPortal } from "react-dom";
 import { createTaskFieldAction, deleteTaskFieldAction, taskFieldImpactAction, restoreTaskFieldAction } from "@/app/actions";
 import { useUI } from "@/components/ui-context";
 import { Menu, MenuItem } from "@/components/menu";
@@ -106,6 +108,17 @@ export function filterSummary(
   t: (text: string) => string,
   choices?:{projects:string[];members:{id:string;displayName:string}[]}
 ): string {
+  return filterLabels(view, fields, issues, t, choices).join("; ");
+}
+
+/** One line per filter, "Assignee is Mia Park": the chips over the list and the summary above. */
+export function filterLabels(
+  view: TaskView,
+  fields: TaskField[],
+  issues: IssueWithLabels[],
+  t: (text: string) => string,
+  choices?:{projects:string[];members:{id:string;displayName:string}[]}
+): string[] {
   return view.filters
     .map((filter) => {
       const field = fields.find((candidate) => fieldKey(candidate.id) === filter.key);
@@ -113,8 +126,7 @@ export function filterSummary(
       if (filter.op === "empty" || filter.op === "not_empty") return `${name} ${t(OP_LABEL[filter.op])}`;
       const value = choicesFor(filter.key, fields, issues, t, choices)?.find((choice) => choice.value === filter.value)?.label ?? filter.value ?? "";
       return `${name} ${t(OP_LABEL[filter.op])} ${value}`;
-    })
-    .join("; ");
+    });
 }
 
 export type TaskToolbarMenu = "actions" | "filter" | "sort" | "display" | null;
@@ -130,8 +142,10 @@ type DirectTool = {
 
 // One panel for the three triggers, so closing the old panel cannot cancel a
 // new hover. The short close delay bridges the gap from the button to the panel.
-function TaskDirectTools({ tools, menu, onMenuChange }: {
+function TaskDirectTools({ tools, menu, onMenuChange, compact = false }: {
   tools: readonly DirectTool[];
+  /** Icons only, when a task panel narrows the page (design-final p02/01). */
+  compact?: boolean;
   menu: TaskToolbarMenu;
   onMenuChange: Dispatch<SetStateAction<TaskToolbarMenu>>;
 }) {
@@ -211,8 +225,8 @@ function TaskDirectTools({ tools, menu, onMenuChange }: {
           setFromKeyboard(event.detail === 0);
           onMenuChange(key);
         }}
-        className={`flex h-[26px] items-center gap-1 rounded-md px-1.5 text-small hover:bg-elevated hover:text-text ${activeKey === key || count ? "bg-elevated text-text" : "text-muted"}`}>
-        <Icon size={13} aria-hidden /><span className="max-[600px]:sr-only">{t(label)}</span>
+        className={`flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small hover:bg-elevated hover:text-text ${activeKey === key || count ? "bg-elevated text-text" : "text-muted"}`}>
+        <Icon size={14} aria-hidden /><span className={compact ? "sr-only" : "max-[600px]:sr-only"}>{t(label)}</span>
         {count > 0 && <span className="text-caption tabular-nums text-accent">{count}</span>}
       </button>
     ))}
@@ -226,7 +240,7 @@ function TaskDirectTools({ tools, menu, onMenuChange }: {
             onMenuChange((current) => current === shown.key ? null : current);
           }
         }}>
-        <div className="px-2 py-1 text-small font-medium text-muted">{t(shown.label)}</div>
+        {shown.key !== "display" && <div className="px-2 py-1 text-small font-medium text-muted">{t(shown.label)}</div>}
         {shown.panel}
       </div>
     </FloatingPanel>}
@@ -235,7 +249,7 @@ function TaskDirectTools({ tools, menu, onMenuChange }: {
 
 const EMPTY_FILTER: ViewFilter = { key: "status", op: "is", value: "" };
 
-function isActiveFilter(filter: ViewFilter) {
+export function isActiveFilter(filter: ViewFilter) {
   return filter.op === "empty" || filter.op === "not_empty" || Boolean(filter.value?.trim());
 }
 
@@ -262,7 +276,14 @@ export function TaskViewBar({
   exportDisabled,
   onToggleSelection,
   selecting,
+  pageHead,
+  headSlot,
 }: {
+  /** The Tasks page header (design-final p02, p05): title and actions, then the view tabs with
+   * Filter, Sort and Display on the right. */
+  pageHead?: { title: string; tabs: PageTab[] };
+  /** A slot outside the list (the project's tabs row) to portal the tools into; null until it mounts. */
+  headSlot?: HTMLElement | null;
   phoneCollapsed?: boolean;
   workspaceId: string;
   view: TaskView;
@@ -436,32 +457,27 @@ export function TaskViewBar({
   const activeFilters = view.filters.filter(isActiveFilter);
   const activeFilterView = { ...view, filters: activeFilters };
   const directTools = [
-    { key: "filter", label: "Filter", icon: Filter, width: 344, panel: filterOptions, count: activeFilters.length },
+    { key: "filter", label: "Filter", icon: pageHead ? ListFilter : Filter, width: 344, panel: filterOptions, count: 0 }, // the chips under the bar show the filters (p19/02)
     { key: "sort", label: "Sort", icon: ArrowDownUp, width: 300, panel: sortOptions, count: view.sort.length },
-    { key: "display", label: "Display", icon: SlidersHorizontal, width: 340, panel: displayOptions, count: 0 },
+    { key: "display", label: "Display", icon: SlidersHorizontal, width: 300, panel: displayOptions, count: 0 },
   ] as const;
   const filters = inlineViewTools && activeFilters.length ? filterSummary(activeFilterView, fields, issues, t, filterChoices) : null;
   const compactFilters = filters && activeFilters.length > 1
     ? `${filterSummary({ ...view, filters: activeFilters.slice(0, 1) }, fields, issues, t, filterChoices)} +${activeFilters.length - 1}`
     : filters;
 
-  return (
-    <div data-task-view-bar style={{ maxWidth: visibleWidth ?? undefined }} className={`flex ${headerStart ? "min-h-12" : "min-h-10"} shrink-0 flex-wrap items-center gap-1 ${projectInset ? `${PAGE_INSET} py-3.5` : `border-b border-border py-1 ${HEADER_INSET}`} ${phoneCollapsed && !phoneTaskToolsOpen && view.filters.length === 0 ? spaceCollapsed ? "hidden" : "max-[600px]:hidden" : ""}`}>
-      {headerStart}
-      {inlineViewTools && <TaskDirectTools tools={directTools} menu={menu} onMenuChange={onMenuChange} />}
-      {filters && <div data-task-active-filters title={filters}
+  const filtersChip = filters && (
+    <div data-task-active-filters title={filters}
         className="flex min-w-0 max-w-[min(100%,220px)] items-center gap-1 rounded-md bg-elevated pl-1.5 text-caption text-muted">
         <button type="button" className="min-w-0 truncate py-1 text-left hover:text-text"
           onClick={() => onMenuChange("filter")}>{compactFilters}</button>
         <button type="button" title={t("Clear filters")} aria-label={t("Clear filters")}
           onClick={() => { onMenuChange(null); onChange({ ...view, filters: [] }); }}
           className="flex size-6 shrink-0 items-center justify-center rounded hover:bg-active hover:text-text"><X size={12} aria-hidden /></button>
-      </div>}
-      {leading}
-      <span className="flex-1" />
-      {headerEnd}
-      {trailing}
-      {manageFields&&<TaskFieldManager workspaceId={workspaceId} open={fieldManagerOpen} onOpenChange={setFieldManagerOpen}/>}
+    </div>
+  );
+  const fieldManager = manageFields && <TaskFieldManager workspaceId={workspaceId} open={fieldManagerOpen} onOpenChange={setFieldManagerOpen}/>;
+  const moreMenu = (
         <Menu
           width={menu === "filter" ? 420 : menu === "display" ? 340 : 300}
           align="right"
@@ -486,7 +502,7 @@ export function TaskViewBar({
             <MenuItem onSelect={() => onMenuChange("display")}><SlidersHorizontal size={14} aria-hidden />{t("Display")}<ChevronRight className="ml-auto text-faint" size={13} aria-hidden /></MenuItem>
             <div className="my-1 border-t border-border" />
             </>}
-            {onNewTask && <MenuItem onSelect={() => { close(); onNewTask(); }}><Plus size={14} aria-hidden />{t("New task")}</MenuItem>}
+            {onNewTask && headSlot === undefined && <MenuItem onSelect={() => { close(); onNewTask(); }}><Plus size={14} aria-hidden />{t("New task")}</MenuItem>}
             {onToggleSelection && <MenuItem onSelect={() => { close(); onToggleSelection(); }}>{t(selecting ? "Exit selection" : "Select tasks")}</MenuItem>}
             {onExport && <MenuItem disabled={exportDisabled} onSelect={() => { close(); onExport(); }}>{t("Export all filtered tasks")}</MenuItem>}
             {manageFields && <MenuItem onSelect={() => { close(); setFieldManagerOpen(true); }}>{t("Manage fields")}</MenuItem>}
@@ -547,6 +563,39 @@ export function TaskViewBar({
             </div>}
           </>)}
         </Menu>
+  );
+  if (headSlot !== undefined) {
+    // design-final p07/01: in a project the tools sit in the project's tabs row, Sort only once used.
+    return headSlot ? createPortal(
+      <div data-task-view-bar data-task-tab-tools className="flex min-w-0 items-center gap-1">
+        {headerStart}{filtersChip}{leading}
+        <TaskDirectTools tools={directTools.filter((tool) => tool.key !== "sort" || tool.count > 0)} menu={menu} onMenuChange={onMenuChange} />
+        {headerEnd}{trailing}{fieldManager}{moreMenu}
+        {onNewTask && <button type="button" data-testid="project-new-task" onClick={onNewTask} className={`${PRIMARY_BTN} ml-1`}><Plus />{t("New task")}</button>}
+      </div>, headSlot) : null;
+  }
+  if (pageHead) {
+    const compact = visibleWidth !== null && visibleWidth < 760;
+    return (
+      <div data-task-view-bar data-task-page-head style={{ maxWidth: visibleWidth ?? undefined }}>
+        <PageHead title={pageHead.title} tabs={pageHead.tabs}
+          actions={<>{headerEnd}{trailing}{fieldManager}{moreMenu}</>}
+          tabsRight={<>{leading}<TaskDirectTools tools={compact ? directTools.filter((tool) => tool.key !== "sort" || tool.count > 0) : directTools} menu={menu} onMenuChange={onMenuChange} compact={compact} /></>} />
+      </div>
+    );
+  }
+
+  return (
+    <div data-task-view-bar style={{ maxWidth: visibleWidth ?? undefined }} className={`flex ${headerStart ? "min-h-12" : "min-h-10"} shrink-0 flex-wrap items-center gap-1 ${projectInset ? `${PAGE_INSET} py-3.5` : `border-b border-border py-1 ${HEADER_INSET}`} ${phoneCollapsed && !phoneTaskToolsOpen && view.filters.length === 0 ? spaceCollapsed ? "hidden" : "max-[600px]:hidden" : ""}`}>
+      {headerStart}
+      {inlineViewTools && <TaskDirectTools tools={directTools} menu={menu} onMenuChange={onMenuChange} />}
+      {filtersChip}
+      {leading}
+      <span className="flex-1" />
+      {headerEnd}
+      {trailing}
+      {fieldManager}
+      {moreMenu}
     </div>
   );
 }

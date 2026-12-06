@@ -1,39 +1,30 @@
 "use client";
 
 import { useState } from "react";
-import { RotateCw } from "lucide-react";
+import { CloudOff, RefreshCw } from "lucide-react";
 import { useT } from "@/components/i18n-context";
 import { EmptyState } from "@/components/ui/empty-state";
+import { PRIMARY_BTN } from "@/components/ui/page-head";
 
-// The one shape for "this did not load": what failed, what to try, and the raw error on request.
+// The one shape for "this did not load" (design-final p19/03): what failed, Reload and Retry,
+// and the raw error with the time it happened on one quiet line under them.
 export function LoadError({ title, hint, error, onRetry, testId, retryTestId }: {
   title: string; hint: string; error?: string; onRetry: () => void; testId?: string; retryTestId?: string;
 }) {
   const t = useT();
-  const [details, setDetails] = useState(false);
+  const [at] = useState(() => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }));
+  const detail = error?.split("\n")[0]?.trim();
   return (
-    <div className="flex min-h-0 flex-1" data-testid={testId}>
-      <EmptyState icon={<RotateCw size={16} />} title={title} hint={hint}>
-        <button
-          type="button"
-          onClick={onRetry}
-          data-testid={retryTestId}
-          className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white transition-colors hover:bg-accent-hover"
-        >
-          {t("Retry")}
+    <div className="flex min-h-0 flex-1 flex-col" data-testid={testId}>
+      <EmptyState boxed className="flex-none pt-[150px]" icon={<CloudOff />} title={title} hint={<span className="text-body">{hint}</span>}>
+        <button type="button" onClick={() => window.location.reload()} className="inline-flex h-[30px] items-center rounded-lg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text">
+          {t("Reload")}
         </button>
-        {error ? (
-          <button
-            type="button"
-            aria-expanded={details}
-            onClick={() => setDetails((open) => !open)}
-            className="rounded-md px-2 py-1.5 text-small text-muted transition-colors hover:bg-elevated hover:text-text"
-          >
-            {t("Technical details")}
-          </button>
-        ) : null}
-        {details && error ? (
-          <p className="w-full max-w-[420px] break-words rounded-md bg-surface px-2 py-1 text-caption text-muted">{error}</p>
+        <button type="button" onClick={onRetry} data-testid={retryTestId} className={PRIMARY_BTN}>
+          <RefreshCw aria-hidden />{t("Retry")}
+        </button>
+        {detail ? (
+          <p className="mt-2 w-full max-w-[460px] truncate font-mono text-small text-faint" title={error}>{detail} · {at}</p>
         ) : null}
       </EmptyState>
     </div>

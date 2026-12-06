@@ -4,6 +4,7 @@ import { EMPTY_VIEW, type FieldValues } from "@/lib/task-view";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
+import { recordOpened } from "@/lib/org/sidebar-rows";
 import {
   countIssuesByStatus,
   countUnseenDocEdits,
@@ -25,6 +26,7 @@ import {
 import { ProjectWorkspace } from "@/components/project-workspace";
 import { referencedIssueIds } from "@/lib/markdown";
 import {
+  listPageOwners,
   listPageRefs,
   listProjectPageTree,
   pageEmbedSources,
@@ -61,6 +63,7 @@ export async function ProjectPage({
 
   const project = await getProject(workspaceId, projectId, user.id);
   if (!project) redirect(`/${workspaceId}`);
+  recordOpened(workspaceId, user.id, "project", project.id);
 
   const access=await getOverviewAccess(workspaceId,project.id,user.id);
   if(!access.canView)initialTab="issues";
@@ -159,6 +162,7 @@ export async function ProjectPage({
       workspaceMembers={members}
       issues={issues}
       documents={documents}
+      documentOwners={listPageOwners(workspaceId, documents.map((page) => page.id))}
       pages={pages}
       currentUserId={user.id}
       shareOrigin={publicEntityOrigin()}

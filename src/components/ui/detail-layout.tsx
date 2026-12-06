@@ -10,10 +10,11 @@ import { useT } from "@/components/i18n-context";
 const DetailVisibleWidthContext = createContext<number | null>(null);
 const LIST_MIN = 360;
 const DETAIL_MIN = 320;
-const DETAIL_MAX = 800;
-const SEPARATOR_WIDTH = 4;
+// The kit's gap between the list card and the panel card (`.split`, 8px).
+const SEPARATOR_WIDTH = 8;
 const SPLIT_MIN = LIST_MIN + DETAIL_MIN + SEPARATOR_WIDTH + 32;
-const DEFAULT_DETAIL_WIDTH = 520;
+// 0 means "half the area" (annotation p02-2, 2026-12-05); a dragged width is kept in pixels.
+const HALF = 0;
 
 export function useDetailVisibleWidth() {
   return useContext(DetailVisibleWidthContext);
@@ -24,11 +25,10 @@ export function DetailLayout({ children, detail }: { children: ReactNode; detail
   const t = useT();
   const path = usePathname();
   const projectPath = /^\/[^/]+\/projects\/[^/]+(?:\/issues)?\/?$/.test(path);
-  // Task details always split the workspace content area in half, including
-  // task links opened from a project Overview. The global sidebar is outside it.
-  const equalTaskSplit = Boolean(openIssueId);
+  // A task opens in half the area beside the list (annotation p02-2, 2026-12-05); you can drag it
+  // and the width is remembered until a reset. A project's document always opens in half the area.
   const balancedProjectSplit = projectPath && Boolean(openPageId);
-  const defaultHalf = equalTaskSplit || balancedProjectSplit;
+  const defaultHalf = balancedProjectSplit;
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const panel = usePanelRef();
@@ -48,7 +48,8 @@ export function DetailLayout({ children, detail }: { children: ReactNode; detail
   const split = active && rootWidth >= (defaultHalf ? Math.max(SPLIT_MIN, LIST_MIN * 2 + SEPARATOR_WIDTH) : SPLIT_MIN) && !panelExpanded;
   const sheet = active && !split;
   const detailKind = openIssueId ? "task" : "document";
-  const [width, remember] = useStoredJson(`tacos.panel.width.v2.${scope}.${detailKind}`, DEFAULT_DETAIL_WIDTH);
+  const [width, remember] = useStoredJson(`tacos.panel.width.v3.${scope}.${detailKind}`, HALF);
+  const half = balancedProjectSplit || width === HALF;
 
   useEffect(() => {
     const observer = new ResizeObserver((entries) => {
@@ -74,9 +75,18 @@ export function DetailLayout({ children, detail }: { children: ReactNode; detail
     return () => cancelAnimationFrame(frame);
   }, [split, balancedProjectSplit, openIssueId, openPageId, panel]);
 
+  // The list track mounted at 100%, so the new panel would get a squeezed share; give it its width.
+  useEffect(() => {
+    if (!split || balancedProjectSplit) return;
+    const frame = requestAnimationFrame(() => panel.current?.resize(width === HALF ? "50%" : Math.max(DETAIL_MIN, width)));
+    return () => cancelAnimationFrame(frame);
+    // Only when the panel opens or changes kind; a drag changes `width` and must not be undone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [split, balancedProjectSplit, detailKind, panel]);
+
   function reset() {
-    if (balancedProjectSplit) panel.current?.resize("50%");
-    else { remember(DEFAULT_DETAIL_WIDTH); panel.current?.resize(DEFAULT_DETAIL_WIDTH); }
+    if (!balancedProjectSplit) remember(HALF);
+    panel.current?.resize("50%");
   }
 
   return <div ref={root} data-detail-layout={split ? "split" : sheet ? "sheet" : "list"} className={`relative flex min-h-0 min-w-0 flex-1 ${split ? "bg-surface" : ""}`}>
@@ -85,7 +95,7 @@ export function DetailLayout({ children, detail }: { children: ReactNode; detail
       const size = panel.current?.getSize().inPixels;
       if (size && size >= DETAIL_MIN) remember(Math.round(size));
     }}>
-      <Panel id="workspace-list" minSize={split ? (equalTaskSplit ? "50%" : LIST_MIN) : 0} defaultSize="100%">
+      <Panel id="workspace-list" minSize={split ? LIST_MIN : 0} defaultSize="100%">
         <DetailVisibleWidthContext.Provider value={listWidth}>
           <div ref={list} data-detail-list inert={sheet} className={`@container flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg ${split ? "rounded-xl border border-border" : ""}`}>
             {children}
@@ -94,18 +104,18 @@ export function DetailLayout({ children, detail }: { children: ReactNode; detail
       </Panel>
       {/* Remove the sizing track itself when no split is visible. A collapsed panel
           can retain its previous allocation; the sole list track must fill the group. */}
-      {split && <Separator disabled={equalTaskSplit} onDoubleClick={equalTaskSplit ? undefined : reset} onKeyDown={(e) => { if (!equalTaskSplit && e.key === "Home") reset(); }}
+      {split && <Separator onDoubleClick={reset} onKeyDown={(e) => { if (e.key === "Home") reset(); }}
         aria-label={t("Resize detail panel")}
         style={{ width: SEPARATOR_WIDTH }}
-        className={`shrink-0 rounded ${equalTaskSplit ? "" : "hover:bg-accent/20 focus-visible:bg-accent/20"}`} />}
-      {split && <Panel key={equalTaskSplit ? "equal-task" : balancedProjectSplit ? `balanced-${detailKind}` : detailKind} id="workspace-detail" panelRef={panel}
-        defaultSize={defaultHalf ? "50%" : Math.max(DETAIL_MIN, Math.min(DETAIL_MAX, width))}
-        minSize={equalTaskSplit ? "50%" : DETAIL_MIN} maxSize={equalTaskSplit ? "50%" : balancedProjectSplit ? "100%" : DETAIL_MAX}>
+        className="shrink-0 rounded hover:bg-accent/20 focus-visible:bg-accent/20" />}
+      {split && <Panel key={balancedProjectSplit ? `balanced-${detailKind}` : detailKind} id="workspace-detail" panelRef={panel}
+        defaultSize={half ? "50%" : Math.max(DETAIL_MIN, width)}
+        minSize={DETAIL_MIN} maxSize="100%">
         <div ref={panelSlot} data-detail-column className="flex h-full min-h-0 min-w-0 flex-col" />
       </Panel>}
     </Group>
     {sheet && <div ref={overlaySlot} className="absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col" />}
     {host && createPortal(detail, host)}
-    {split && !equalTaskSplit && <button type="button" onClick={reset} aria-label={t("Reset panel width")} title={t("Reset panel width")} className="absolute bottom-1 right-2 z-40 rounded bg-bg px-1 text-small text-faint">↔</button>}
+    {split && !defaultHalf && width !== HALF && <button type="button" onClick={reset} aria-label={t("Reset panel width")} title={t("Reset panel width")} className="absolute bottom-1 right-2 z-40 rounded bg-bg px-1 text-small text-faint">↔</button>}
   </div>;
 }

@@ -21,6 +21,9 @@ export type NotificationData = {
   replyToName?: string;
   // U-11 review decisions: approved | changes_requested.
   decision?: string;
+  // Agent org: a mention of the reader's personal agent, forwarded to the reader.
+  agentName?: string;
+  suggestion?: string;
 };
 
 export function parseNotificationData(raw: string | null | undefined): NotificationData | null {
@@ -29,7 +32,7 @@ export function parseNotificationData(raw: string | null | undefined): Notificat
     const value = JSON.parse(raw) as unknown;
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const data: NotificationData = {};
-    for (const key of ["actorName", "title", "task", "date", "workspaceName", "ownerName", "viewName", "statusLabel", "ruleName", "note", "commentId", "projectId", "replyToId", "replyToName", "decision"] as const) {
+    for (const key of ["actorName", "title", "task", "date", "workspaceName", "ownerName", "viewName", "statusLabel", "ruleName", "note", "commentId", "projectId", "replyToId", "replyToName", "decision", "agentName", "suggestion"] as const) {
       const item = (value as Record<string, unknown>)[key];
       if (typeof item === "string" && item) data[key] = item;
     }
@@ -71,6 +74,7 @@ export function parseLegacyNotificationBody(type: string, body: string): Notific
     case "delegation_review":
     case "delegation_failed":
     case "delegation_changes_requested":
+    case "squad_handoff_limit":
       return body ? { task: body } : null;
     default:
       return null;

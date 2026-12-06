@@ -3,13 +3,15 @@ import { safeAction } from "@/lib/ui/safe-action";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, Check, Copy, KeyRound, RefreshCw, Server, Upload } from "lucide-react";
+import Link from "next/link";
+import { Check, Copy, Ellipsis, Plus, RefreshCw, Terminal, TriangleAlert, Upload, X } from "lucide-react";
 import {
   createApiKeyAction,
   createProjectAction,
   revokeApiKeyAction,
   rotateApiKeyAction,
   saveWorkspaceIconAction,
+  renameWorkspaceAction,
   setMembersSeeAllTasksAction,
   trashProjectAction,
   updateProjectAction,
@@ -19,6 +21,7 @@ import {
   rotateJoinCodeAction,
   saveAvatarAction,
   saveDisplayNameAction,
+  saveEmailAction,
   setMemberRoleAction,
   deleteWorkspaceAction,
   saveLocaleAction,
@@ -31,10 +34,14 @@ import {
 } from "@/app/ai-actions";
 import type { AiSettingsView, ModelKeysView } from "@/lib/ai-constants";
 import { SettingsPanel, useSettingsPage } from "@/components/settings-shell";
+import { Segmented, SettingsField, SettingsGroup, SettingsRow, SETTINGS_GHOST_BTN, SETTINGS_INPUT, SETTINGS_PRIMARY_BTN, SETTINGS_SELECT } from "@/components/settings-parts";
+import { Modal } from "@/components/ui/modal";
+import { Menu, MenuItem } from "@/components/menu";
 import { useUI } from "@/components/ui-context";
-import { SETTINGS_PAGE, SETTINGS_SCROLL } from "@/lib/page-chrome";
+import { ICON_BTN, SETTINGS_PAGE, SETTINGS_SCROLL } from "@/lib/page-chrome";
 import { ModelKeysSection } from "@/components/model-keys-section";
-import { AgentSettingsSection } from "@/components/agent-settings-section";
+import { AgentSettingsSection, type SkillChoice } from "@/components/agent-settings-section";
+import type { TeamAgent } from "@/lib/org/team";
 import { AgentUsageSection } from "@/components/agent-usage-section";
 import { Switch } from "@/components/ui/switch";
 import { HarnessSubscription } from "@/components/harness-subscription";
@@ -55,10 +62,12 @@ import { BUILTIN_AVATARS, BUILTIN_AVATAR_LABELS, builtinAvatarId } from "@/lib/a
 import { formatDate, timeAgo } from "@/lib/format";
 import { LOCALES, LOCALE_LABELS, type Locale } from "@/lib/i18n";
 import { interpolate, useLocale, useT } from "@/components/i18n-context";
+import { ROLE_LABEL, workspaceRole } from "@/lib/org/roles";
+import { PluginsSettings } from "@/components/plugins-settings";
+import type { PluginSettingsView } from "@/lib/plugins";
 
 const ROW_BUTTON =
   "shrink-0 rounded-md border border-border px-2 py-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40";
-const ROW_BADGE = "shrink-0 rounded-full bg-elevated px-2 py-0.5 text-caption text-muted";
 
 function CopyButton({ text, label }: { text: string; label?: string }) {
   const t = useT();
@@ -72,9 +81,9 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
           setTimeout(() => setCopied(false), 1500);
         });
       }}
-      className={label ? ROW_BUTTON : "inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-caption text-muted transition-colors hover:text-text"}
+      className={SETTINGS_GHOST_BTN}
     >
-      {!label && (copied ? <Check size={11} /> : <Copy size={11} />)}
+      {copied ? <Check /> : <Copy />}
       {copied ? t("Copied") : label ?? t("Copy")}
     </button>
   );
@@ -152,10 +161,15 @@ export function SettingsView({
   serverMode,
   harness,
   isOwner,
+  canTransfer,
+  isInstanceAdmin,
+  plugins,
   nextWorkspaceHref,
   pageTemplates,
   canManagePageTemplates,
   agents,
+  teamAgents,
+  skills,
   agentUsage,
   automations,
   cycleSettings,
@@ -163,7 +177,7 @@ export function SettingsView({
 }: {
   workspace: { id: string; name: string; key: string; icon: string | null; createdBy: string | null };
   role: string;
-  currentUser: { id: string; username: string; displayName: string; avatar: string | null };
+  currentUser: { id: string; username: string; displayName: string; avatar: string | null; email: string | null };
   members: Member[];
   projects: Project[];
   labels: Array<Label & { issueCount: number }>;
@@ -177,10 +191,15 @@ export function SettingsView({
   serverMode: boolean;
   harness: HarnessSettingsView;
   isOwner: boolean;
+  canTransfer: boolean;
+  isInstanceAdmin: boolean;
+  plugins: PluginSettingsView;
   nextWorkspaceHref: string;
   pageTemplates: PageTemplate[];
   canManagePageTemplates: boolean;
   agents: AgentView[];
+  teamAgents: TeamAgent[];
+  skills: SkillChoice[];
   agentUsage: AgentUsageSummary;
   automations: AutomationSettingsView;
   cycleSettings: CycleSettings;
@@ -194,6 +213,7 @@ export function SettingsView({
   const settingsPage=useSettingsPage();
   useEffect(()=>{root.current?.scrollTo({top:0});},[settingsPage]);
   const memberLocks=useRef(new Set<string>());
+  const [workspaceName,setWorkspaceName]=useState(workspace.name),[workspaceNameError,setWorkspaceNameError]=useState<string|null>(null);
   const [memberBusy,setMemberBusy]=useState<string[]>([]),[memberErrors,setMemberErrors]=useState<Record<string,string>>({}),[visibilityError,setVisibilityError]=useState<string|null>(null),[visibilityBusy,setVisibilityBusy]=useState(false);
   async function memberChange(id:string,work:()=>Promise<{ok:boolean;error?:string}>){if(memberLocks.current.has(id))return;memberLocks.current.add(id);setMemberBusy([...memberLocks.current]);try{const result=await work();if(!result.ok)throw new Error(result.error);setMemberErrors(old=>{const next={...old};delete next[id];return next;});router.refresh();}catch(error){setMemberErrors(old=>({...old,[id]:error instanceof Error?error.message:"Could not save. Retry."}));}finally{memberLocks.current.delete(id);setMemberBusy([...memberLocks.current]);}}
   const isAdmin = role === "admin";
@@ -201,7 +221,7 @@ export function SettingsView({
   const [code, setCode] = useState(joinCode);
   const [keyFormOpen, setKeyFormOpen] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
-  const [newKey, setNewKey] = useState<string | null>(null);
+  const [newKey, setNewKey] = useState<{ key: string; name: string; line: string } | null>(null);
   const [keyError, setKeyError] = useState<string | null>(null);
   const [newKeyScopes, setNewKeyScopes] = useState({ read: true, write: true });
   const [newKeyExpiry, setNewKeyExpiry] = useState("90");
@@ -216,6 +236,8 @@ export function SettingsView({
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState(currentUser.displayName);
   const [nameError, setNameError] = useState<string | null>(null);
+  const [email, setEmail] = useState(currentUser.email ?? "");
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [icon, setIcon] = useState(workspace.icon);
   const [iconError, setIconError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -383,7 +405,8 @@ export function SettingsView({
     }));
     setBusy(false);
     if (result.ok) {
-      setNewKey(result.data.key);
+      setNewKey({ key: result.data.key, name: newKeyName.trim(), line: keyLine(scopes, newKeyProjectMode === "selected" ? newKeyProjectIds : null, newKeyExpiry === "never" ? null : new Date(Date.now() + Number(newKeyExpiry) * 86_400_000).toISOString()) });
+      setKeyFormOpen(false);
       setNewKeyName("");
       setNewKeyProjectIds([]);
       setNewKeyProjectMode("all");
@@ -404,9 +427,17 @@ export function SettingsView({
       setKeyError(result.error);
       return;
     }
-    setNewKey(result.data.key);
+    setNewKey({ key: result.data.key, name: key.name, line: keyLine(key.scopes, key.projectIds, key.expiresAt) });
     setKeyError(null);
     router.refresh();
+  }
+
+  /** "Read and write · Field Study · Expires Mar 3, 2027" (design-final p15/05). */
+  function keyLine(scopes: ApiKeyScope[] | null, projectIds: string[] | null, expiresAt: string | null) {
+    const scope = scopes === null ? t("Full access (legacy)") : scopes.includes("write") ? t("Read and write") : t("Read only");
+    const names = projectIds === null ? t("All projects") : projectIds.map((id) => projects.find((project) => project.id === id)?.name ?? t("Removed project")).join(", ");
+    const expiry = expiresAt === null ? t("Never expires") : expiresAt <= now ? t("Expired {date}", { date: formatDate(expiresAt, locale) }) : t("Expires {date}", { date: formatDate(expiresAt, locale) });
+    return `${scope} · ${names} · ${expiry}`;
   }
 
   async function revokeKey(key: ApiKeyRecord) {
@@ -523,6 +554,25 @@ export function SettingsView({
     }
   }
 
+  async function saveEmail() {
+    const value = email.trim().toLowerCase();
+    if (value === (currentUser.email ?? "")) {
+      setEmail(value);
+      setEmailError(null);
+      return;
+    }
+    setBusy(true);
+    setEmailError(null);
+    const result = await saveEmailAction(value);
+    setBusy(false);
+    if (result.ok) {
+      setEmail(value);
+      router.refresh();
+    } else {
+      setEmailError(result.error);
+    }
+  }
+
   async function clearAvatar() {
     setBusy(true);
     setAvatarError(null);
@@ -546,6 +596,23 @@ export function SettingsView({
       router.refresh();
     } else {
       setAvatarError(result.error);
+    }
+  }
+
+  async function saveWorkspaceName() {
+    const name = workspaceName.trim();
+    if (!name || name === workspace.name) {
+      setWorkspaceName(workspace.name);
+      setWorkspaceNameError(name ? null : "Workspace name can't be empty");
+      return;
+    }
+    setWorkspaceNameError(null);
+    const result = await safeAction(async()=>renameWorkspaceAction(workspace.id, name));
+    if (result.ok) {
+      setWorkspaceName(result.data);
+      router.refresh();
+    } else {
+      setWorkspaceNameError(result.error);
     }
   }
 
@@ -594,175 +661,198 @@ export function SettingsView({
 
   return (
     <div ref={root} className={SETTINGS_SCROLL}>
-      <div className={`max-w-[720px] ${SETTINGS_PAGE}`}>
-        <SettingsPanel id="profile" title={t("Your profile")}>
-        <section className="space-y-2.5">
-          <h2 className="text-body font-semibold">{t("Avatar")}</h2>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <AssigneeAvatar displayName={currentUser.displayName} avatar={avatar} size={64} />
-            <label
-              className={`inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 py-1 text-small text-muted transition-colors hover:text-text ${
-                busy ? "pointer-events-none opacity-50" : ""
-              }`}
-            >
-              <Upload size={12} /> {avatar ? t("Change image") : t("Upload image")}
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => {
-                  void uploadAvatar(e.target.files?.[0]);
-                  e.target.value = "";
-                }}
-              />
-            </label>
-            {avatar && !builtinAvatarId(avatar) && (
-              <button
-                type="button"
-                onClick={() => void clearAvatar()}
-                className="rounded-md px-2 py-1 text-small text-faint transition-colors hover:text-danger"
+      <div className={`max-w-[864px] ${SETTINGS_PAGE}`}>
+        <SettingsPanel id="profile" title={t("Your profile")} description={t("Applies to this account on every device.")}>
+        <div>
+          <SettingsField label={t("Avatar")} align="start">
+            <div role="radiogroup" aria-label={t("Avatar library")} className="flex flex-wrap gap-2">
+              {avatar && !builtinAvatarId(avatar) && (
+                <span className="rounded-full shadow-[0_0_0_2px_var(--color-bg),0_0_0_3.5px_var(--color-text)]" title={t("Your picture")}>
+                  <AssigneeAvatar displayName={currentUser.displayName} avatar={avatar} size={36} />
+                </span>
+              )}
+              {BUILTIN_AVATARS.map((id) => {
+                const active = builtinAvatarId(avatar) === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    disabled={busy}
+                    title={t(BUILTIN_AVATAR_LABELS[id])}
+                    aria-label={t(BUILTIN_AVATAR_LABELS[id])}
+                    aria-checked={active}
+                    onClick={() => void chooseAvatar(`builtin:${id}`)}
+                    className={`rounded-full transition ${active ? "shadow-[0_0_0_2px_var(--color-bg),0_0_0_3.5px_var(--color-text)]" : "hover:opacity-80"} ${busy ? "opacity-50" : ""}`}
+                  >
+                    <AssigneeAvatar displayName={t(BUILTIN_AVATAR_LABELS[id])} avatar={`builtin:${id}`} size={36} />
+                  </button>
+                );
+              })}
+              <label
+                title={t("Upload image")}
+                aria-label={t("Upload image")}
+                className={`grid size-9 cursor-pointer place-items-center rounded-full border border-dashed border-border-strong text-faint transition-colors hover:text-text ${busy ? "pointer-events-none opacity-50" : ""}`}
               >
+                <Upload size={14} />
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    void uploadAvatar(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+            {avatar && !builtinAvatarId(avatar) && (
+              <button type="button" onClick={() => void clearAvatar()} className="mt-1.5 text-small text-faint transition-colors hover:text-danger">
                 {t("Remove image")}
               </button>
             )}
-          </div>
-          {avatarError && <div className="text-small text-danger">{t(avatarError)}</div>}
-          <p className="text-small leading-relaxed text-faint">
-            {t("Your picture shows as a circle next to your name in issue rows, timelines and the member list. Uploaded images are cropped to a square and resized to 128×128 in the browser before being saved.")}
-          </p>
-        </section>
-        <section className="space-y-2.5">
-          <h2 className="text-body font-semibold">{t("Avatar library")}</h2>
-          <div className="flex flex-wrap gap-1.5">
-            {BUILTIN_AVATARS.map((id) => {
-              const active = builtinAvatarId(avatar) === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  disabled={busy}
-                  title={t(BUILTIN_AVATAR_LABELS[id])}
-                  aria-label={t(BUILTIN_AVATAR_LABELS[id])}
-                  aria-pressed={active}
-                  onClick={() => void chooseAvatar(`builtin:${id}`)}
-                  className={`rounded-lg p-0.5 transition ${
-                    active ? "ring-2 ring-accent" : "hover:bg-elevated"
-                  } ${busy ? "opacity-50" : ""}`}
-                >
-                  <AssigneeAvatar
-                    displayName={t(BUILTIN_AVATAR_LABELS[id])}
-                    avatar={`builtin:${id}`}
-                    size={30}
-                  />
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-small leading-relaxed text-faint">
-            {t("Every account starts with its own taco ingredient. Pick another one, or upload a picture above.")}
-          </p>
-        </section>
-        <section className="space-y-2.5">
-          <h2 className="text-body font-semibold">{t("Display name")}</h2>
-          <div className="flex items-center gap-2">
+            {avatarError && <div className="mt-1.5 text-small text-danger">{t(avatarError)}</div>}
+          </SettingsField>
+          <SettingsField label={t("Display name")} htmlFor="settings-display-name">
             <input
+              id="settings-display-name"
               value={displayName}
               maxLength={40}
-              disabled={busy}
-              aria-label={t("Display name")}
               onChange={(e) => setDisplayName(e.target.value)}
+              onBlur={() => void saveDisplayName()}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void saveDisplayName();
+                if (e.key === "Enter") e.currentTarget.blur();
               }}
-              className="h-[34px] rounded-lg px-2.5 min-w-0 flex-1 border border-border-strong bg-bg text-body text-text focus:border-border-strong focus:outline-none"
+              className={SETTINGS_INPUT}
             />
-            <button
-              type="button"
-              disabled={busy || displayName.trim() === currentUser.displayName}
-              onClick={() => void saveDisplayName()}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 bg-accent font-medium text-white hover:bg-accent-hover disabled:opacity-40"
+            {nameError && <div className="mt-1.5 text-small text-danger">{t(nameError)}</div>}
+          </SettingsField>
+          <SettingsField label={t("Email")} htmlFor="settings-email">
+            <input
+              id="settings-email"
+              type="email"
+              value={email}
+              maxLength={254}
+              placeholder="you@example.com"
+              onChange={(e) => setEmail(e.target.value)}
+              onBlur={() => void saveEmail()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
+              className={`${SETTINGS_INPUT} text-muted focus:text-text`}
+            />
+            {emailError && <div className="mt-1.5 text-small text-danger">{t(emailError)}</div>}
+          </SettingsField>
+        </div>
+        <SettingsGroup title={t("Profile and display")}>
+          <SettingsRow title={t("Interface language")} description={t("Dates and numbers follow this too.")}>
+            <select
+              value={locale}
+              aria-label={t("Interface language")}
+              onChange={(e) => void chooseLocale(e.target.value as Locale)}
+              className={`${SETTINGS_SELECT} h-[30px] w-auto rounded-lg text-small`}
             >
-              {t("Save")}
-            </button>
-          </div>
-          {nameError && <div className="text-small text-danger">{t(nameError)}</div>}
-          <div className="text-caption text-faint">@{currentUser.username}</div>
-        </section>
-        <section className="space-y-3"><h2 className="text-body font-semibold">{t("Display density")}</h2><div className="flex gap-1 text-small">{(["comfortable","compact"] as const).map(value=><button key={value} aria-pressed={density===value} onClick={()=>setDensity(value)} className={`rounded-md px-3 py-1 transition-colors ${density===value?"bg-elevated font-medium text-text":"text-muted hover:bg-elevated hover:text-text"}`}>{t(value==="compact"?"Compact":"Comfortable")}</button>)}</div></section>
-        <section className="space-y-3">
-          <h2 className="text-body font-semibold">{t("Language")}</h2>
-          <div>
-            <div role="radiogroup" aria-label={t("Interface language")} className="flex gap-1">
-              {LOCALES.map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  role="radio"
-                  aria-checked={locale === code}
-                  onClick={() => void chooseLocale(code)}
-                  className={`rounded-md px-3 py-1 text-small transition-colors ${
-                    locale === code
-                      ? "bg-elevated font-medium text-text"
-                      : "text-muted hover:bg-elevated hover:text-text"
-                  }`}
-                >
-                  {LOCALE_LABELS[code]}
-                </button>
-              ))}
-            </div>
-          </div>
-          {localeError && <div className="text-small text-danger">{t(localeError)}</div>}
-          <p className="text-small leading-relaxed text-faint">
-            {t("Applies to this account on every device.")} {t("Task content, documents and replies from the API or MCP server are not translated.")}
-          </p>
-        </section>
+              {LOCALES.map((code) => <option key={code} value={code}>{LOCALE_LABELS[code]}</option>)}
+            </select>
+          </SettingsRow>
+          <SettingsRow title={t("Display density")} description={t("Compact fits about 30% more rows.")}>
+            <Segmented
+              label={t("Display density")}
+              value={density}
+              onChange={setDensity}
+              options={[{ value: "comfortable", label: t("Comfortable") }, { value: "compact", label: t("Compact") }]}
+            />
+          </SettingsRow>
+        </SettingsGroup>
+        {localeError && <div className="text-small text-danger">{t(localeError)}</div>}
         </SettingsPanel>
 
-        <SettingsPanel id="general" title={t("Basics and icon")}>
-        <section className="space-y-3">
-          <h2 className="text-body font-semibold">{t("Workspace icon")}</h2>
-          <div className="flex items-center gap-3">
-            <WorkspaceMark icon={icon} className="h-10 w-10" />
-            <div className="min-w-0 flex-1">
-              <div className="text-body font-medium">{workspace.name}</div>
+        <SettingsPanel id="general" title={t("General")} description={t("Basics and icon for this workspace.")}>
+        <div>
+          <SettingsField label={t("Workspace icon")}>
+            <span className="flex items-center gap-3">
+              <span className="grid size-10 place-items-center rounded-[10px] bg-bg shadow-[0_0_0_1px_var(--color-border)]">
+                <WorkspaceMark icon={icon} className="h-[30px] w-[30px]" />
+              </span>
               {isAdmin && (
-                <div className="mt-1.5 flex items-center gap-2">
-                  <label
-                    className={`inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-small text-muted transition-colors hover:text-text ${
-                      busy ? "pointer-events-none opacity-50" : ""
-                    }`}
-                  >
-                    <Upload size={12} /> {icon ? t("Change image") : t("Upload image")}
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      className="hidden"
-                      onChange={(e) => {
-                        void uploadIcon(e.target.files?.[0]);
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-                  {icon && (
-                    <button
-                      type="button"
-                      onClick={() => void clearIcon()}
-                      className="rounded-md px-2 py-1 text-small text-faint transition-colors hover:text-danger"
-                    >
-                      {t("Remove")}
-                    </button>
-                  )}
-                </div>
+                <label className={`inline-flex h-[30px] cursor-pointer items-center rounded-lg px-2.5 text-small text-muted transition-colors hover:bg-elevated hover:text-text ${busy ? "pointer-events-none opacity-50" : ""}`}>
+                  {t("Change image")}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      void uploadIcon(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
               )}
-              {iconError && <div className="mt-1 text-small text-danger">{t(iconError)}</div>}
+              {isAdmin && icon && (
+                <button type="button" onClick={() => void clearIcon()} className="text-small text-faint transition-colors hover:text-danger">
+                  {t("Remove")}
+                </button>
+              )}
+            </span>
+            {iconError && <div className="mt-1.5 text-small text-danger">{t(iconError)}</div>}
+          </SettingsField>
+          <SettingsField label={t("Name")} htmlFor="settings-workspace-name">
+            <input
+              id="settings-workspace-name"
+              value={workspaceName}
+              maxLength={80}
+              disabled={!isAdmin}
+              onChange={(e) => setWorkspaceName(e.target.value)}
+              onBlur={() => void saveWorkspaceName()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") setWorkspaceName(workspace.name);
+              }}
+              className={SETTINGS_INPUT}
+              data-testid="settings-workspace-name"
+            />
+            {workspaceNameError && <div className="mt-1.5 text-small text-danger">{t(workspaceNameError)}</div>}
+          </SettingsField>
+          <SettingsField label={t("Task visibility")} htmlFor="settings-visibility">
+            <select
+              id="settings-visibility"
+              value={seeAll ? "all" : "projects"}
+              disabled={!isAdmin || visibilityBusy}
+              onChange={(e) => void toggleSeeAll(e.target.value === "all")}
+              title={t("Agents using API keys or MCP always see everything.")}
+              className={`${SETTINGS_SELECT} w-auto rounded-lg text-small`}
+              data-testid="settings-visibility"
+            >
+              <option value="all">{t("Everyone sees all tasks")}</option>
+              <option value="projects">{t("Members only see their projects")}</option>
+            </select>
+            {visibilityError && <p role="alert" className="mt-1.5 text-small text-danger">{t(visibilityError)}</p>}
+          </SettingsField>
+        </div>
+        {isOwner && (
+          <section id="settings-danger" className="scroll-mt-6 pt-2">
+            <h2 className="mb-2.5 text-body font-semibold">{t("Danger zone")}</h2>
+            <div className="flex items-center gap-4 rounded-xl border border-border px-4 py-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-body font-medium">{t("Delete this workspace")}</div>
+                <div className="text-small text-faint">{t("Tasks, documents and agent history go to Trash for 30 days, then are removed.")}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteError(null);
+                  setDeleteWord("");
+                  setDeleteOpen(true);
+                }}
+                disabled={busy}
+                className={SETTINGS_GHOST_BTN}
+                data-testid="settings-delete-workspace"
+              >
+                {t("Delete workspace")}
+              </button>
             </div>
-          </div>
-          <p className="text-small leading-relaxed text-faint">
-            {isAdmin
-              ? t("Shown next to the workspace name in the sidebar and the switcher. Without an image, the otter is used. Cropped to a square and resized to 128×128 in the browser.")
-              : t("Only workspace admins can change this icon. Without an image, the otter is used.")}
-          </p>
-        </section>
+          </section>
+        )}
         </SettingsPanel>
 
         <SettingsPanel id="members" title={t("Members")}>
@@ -795,7 +885,7 @@ export function SettingsView({
                     </select>
                 ) : (
                   <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap ml-auto bg-elevated text-caption text-muted">
-                    {member.id === workspace.createdBy ? t("Owner") : member.role === "admin" ? t("Co-admin") : t("Member")}
+                    {t(ROLE_LABEL[workspaceRole(member.id, member.role, workspace.createdBy)])}
                   </span>
                 )}
                 {isAdmin && member.id !== currentUser.id && member.id !== workspace.createdBy && (isOwner || member.role !== "admin") && (
@@ -846,40 +936,10 @@ export function SettingsView({
         </section>
         </SettingsPanel>
 
-        <SettingsPanel id="visibility" title={t("Task visibility")}>
-        <section className="space-y-2.5">
-          {visibilityError&&<p role="alert" className="text-small text-danger">{t(visibilityError)}</p>}
-          <div role="radiogroup" aria-label={t("Task visibility")} className="divide-y divide-border rounded-lg border border-border">
-            {([
-              [true, t("Everyone sees all tasks"), t("Every workspace member can open every project and its tasks.")],
-              [false, t("Members only see their projects"), t("A member only sees tasks in projects they created or joined. Owners and admins still see everything.")],
-            ] as const).map(([value, title, hint]) => (
-              <label key={String(value)} className="flex items-start gap-2.5 px-4 py-2.5">
-                <input
-                  type="radio"
-                  name="task-visibility"
-                  className="mt-1 accent-[var(--color-accent)]"
-                  checked={seeAll === value}
-                  disabled={!isAdmin || visibilityBusy}
-                  onChange={() => void toggleSeeAll(value)}
-                />
-                <span className="min-w-0">
-                  <span className="block text-body">{title}</span>
-                  <span className="block text-small leading-relaxed text-faint">{hint}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-          <p className="text-small leading-relaxed text-faint">
-            {isAdmin
-              ? t("Turn this off to hand out tasks per project. Agents using API keys or MCP always see everything.")
-              : t("Only workspace admins can change who sees tasks.")}
-          </p>
-        </section>
-        </SettingsPanel>
 
-        <SettingsPanel id="projects" title={t("Projects")}>
-        <section className="space-y-3">
+        <SettingsPanel id="advanced" title={t("Advanced")} description={t("Projects, cycles, automations, and moving this workspace in or out.")}>
+        <section id="settings-projects" className="scroll-mt-6 space-y-3">
+          <h2 className="text-body font-semibold">{t("Projects")}</h2>
           <div className="flex items-center gap-2">
             <input
               value={projName}
@@ -959,20 +1019,8 @@ export function SettingsView({
           </div>
           {projError && <div className="text-small text-danger">{t(projError)}</div>}
         </section>
-        </SettingsPanel>
-
-        <SettingsPanel id="page-templates" title={t("Page templates")}>
-        <section id="page-templates" className="scroll-mt-6 space-y-3">
-          <PageTemplatesManager
-            workspaceId={workspace.id}
-            initialTemplates={pageTemplates}
-            canManage={canManagePageTemplates}
-          />
-        </section>
-        </SettingsPanel>
-
-        <SettingsPanel id="cycles" title={t("Cycle settings")}>
-        <section id="cycles" className="scroll-mt-6 space-y-3">
+        <section id="settings-cycles" className="scroll-mt-6 space-y-3">
+          <h2 className="text-body font-semibold">{t("Cycle settings")}</h2>
           <CycleSettingsSection
             workspaceId={workspace.id}
             settings={cycleSettings}
@@ -980,10 +1028,8 @@ export function SettingsView({
             isAdmin={isAdmin}
           />
         </section>
-        </SettingsPanel>
-
-        <SettingsPanel id="automations" title={t("Automations")}>
-        <section id="automations" className="scroll-mt-6 space-y-3" data-testid="automation-settings">
+        <section id="settings-automations" className="scroll-mt-6 space-y-3" data-testid="automation-settings">
+          <h2 className="text-body font-semibold">{t("Automations")}</h2>
           <AutomationSettingsSection
             workspaceId={workspace.id}
             currentUserId={currentUser.id}
@@ -997,7 +1043,37 @@ export function SettingsView({
             agents={agents}
           />
         </section>
+        {(canTransfer || isInstanceAdmin) && (
+          <SettingsGroup title={t("Move data")}>
+            {canTransfer && (
+              <SettingsRow title={t("Export")} description={t("Download this workspace as one file.")}>
+                <Link href={`/${workspace.id}/settings/export`} className={SETTINGS_GHOST_BTN} data-testid="settings-export-link">{t("Export")}</Link>
+              </SettingsRow>
+            )}
+            {canTransfer && (
+              <SettingsRow title={t("Import")} description={t("Bring in a workspace exported from TaCos.")}>
+                <Link href={`/${workspace.id}/settings/import`} className={SETTINGS_GHOST_BTN} data-testid="settings-import-link">{t("Import")}</Link>
+              </SettingsRow>
+            )}
+            {isInstanceAdmin && (
+              <SettingsRow title={t("System")} description={t("Server-wide settings for site admins.")}>
+                <Link href={`/${workspace.id}/settings/system`} className={SETTINGS_GHOST_BTN}>{t("Open")}</Link>
+              </SettingsRow>
+            )}
+          </SettingsGroup>
+        )}
         </SettingsPanel>
+
+        <SettingsPanel id="page-templates" title={t("Page templates")}>
+        <section id="page-templates" className="scroll-mt-6 space-y-3">
+          <PageTemplatesManager
+            workspaceId={workspace.id}
+            initialTemplates={pageTemplates}
+            canManage={canManagePageTemplates}
+          />
+        </section>
+        </SettingsPanel>
+
 
         <SettingsPanel id="labels" title={t("Labels")}>
         <section id="labels" className="scroll-mt-6 space-y-3">
@@ -1008,123 +1084,237 @@ export function SettingsView({
         </section>
         </SettingsPanel>
 
-        <SettingsPanel id="agent" title={t("Agent")}>
-        <section className="space-y-3" data-testid="harness-settings">
-          <h2 className="text-body font-semibold">
-            {t("Harness")} · {t("{count} ready", { count: String(harnessRows.filter((row) => row.enabled && row.ready).length) })}
-          </h2>
-          <div className="flex items-start gap-3">
-            <p className="min-w-0 flex-1 text-small leading-relaxed text-faint">
-              {t("Local CLI harnesses for the Agent tab. Turn each one on or off for this workspace. The list shows version, ready state, and the last detect error.")}
-            </p>
-            {isAdmin && harnessRows.some((row) => row.installed) && (
-              <button
-                type="button"
-                disabled={Boolean(harnessBusy)}
-                onClick={() => void checkHarnessUpdates()}
-                className={ROW_BUTTON}
-              >
-                {harnessBusy === "check-updates" ? t("Checking…") : t("Check for updates")}
-              </button>
-            )}
-          </div>
-          {!harnessGateView.agentAllowed && (
-            <div className="rounded-md border border-border bg-elevated px-3 py-2 text-small text-muted" data-testid="harness-agent-disabled">
-              {t("The Agent tab is disabled. Enable at least one ready harness to use Agent.")}
-            </div>
+        <SettingsPanel id="agent" title={t("Harness and model API")} description={t("Local harnesses run on this computer through the desktop runner. The model API is used for inline edits and task drafts.")}>
+        <div data-testid="harness-settings">
+        <SettingsGroup
+          id="settings-harness"
+          title={t("Local harness")}
+          action={isAdmin && harnessRows.some((row) => row.installed) && (
+            <button type="button" disabled={Boolean(harnessBusy)} onClick={() => void checkHarnessUpdates()} className="inline-flex h-[26px] items-center gap-1.5 rounded-lg px-2 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40">
+              <RefreshCw size={13} aria-hidden />{harnessBusy === "check-updates" ? t("Checking…") : t("Check for updates")}
+            </button>
           )}
-          <div className="overflow-hidden rounded-lg border border-border">
-            {harnessRows.map((row, index) => (
-              <div
-                key={row.id}
-                className={`flex flex-wrap items-center gap-3 px-4 py-3 ${
-                  index > 0 ? "border-t border-border" : ""
-                }`}
-              >
-                <Bot size={14} className="shrink-0" aria-hidden="true" />
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="text-body font-medium text-text">{row.label}</div>
-                  <div className="flex flex-wrap items-center gap-x-1.5 text-small text-faint" title={row.binary ?? undefined}>
-                    <span>{t("Version:")}{row.version ?? "—"}</span>
-                    {row.updateAvailable ? (
-                      <span>
-                        · {t("Update available")}
-                        {row.latestVersion ? ` (${t("Latest:")}${row.latestVersion})` : ""}
-                      </span>
-                    ) : null}
-                    {row.updateCheckFailed ? <span>· {t("Could not check for updates")}</span> : null}
-                    <span aria-hidden="true">·</span>
-                    <HarnessSubscription workspaceId={workspace.id} harnessId={row.id} />
-                  </div>
-                  {(row.error || row.hint) && (
-                    <div className="text-small text-faint">
-                      {row.error ? <span className="text-danger">{t(row.error)}. </span> : null}
-                      {row.hint ? t(row.hint) : null}
-                    </div>
-                  )}
+        >
+          {harnessRows.map((row) => (
+            <div key={row.id} className="grid grid-cols-[28px_1fr_auto] items-center gap-3 border-b border-border py-3" data-testid="harness-row">
+              <span className="grid size-7 place-items-center rounded-lg border border-border bg-surface text-muted"><Terminal size={15} aria-hidden /></span>
+              <div className="min-w-0">
+                <div className="text-body font-medium text-text">{row.label}</div>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-small text-faint" title={[row.binary, row.error ? t(row.error) : null].filter(Boolean).join("\n") || undefined}>
+                  <span>{t("Version {version}", { version: row.version?.match(/\d+\.\d+[\w.+-]*/)?.[0] ?? row.version ?? "—" })}</span>
+                  {row.updateAvailable ? <span>· {t("Update available")}{row.latestVersion ? ` ${row.latestVersion}` : ""}</span> : null}
+                  {row.updateCheckFailed ? <span>· {t("Could not check for updates")}</span> : null}
+                  {row.hint ? <span className="min-w-0 truncate">· {t(row.hint)}</span> : null}
+                  <HarnessSubscription workspaceId={workspace.id} harnessId={row.id} compact />
                 </div>
-                <span className={row.ready ? "shrink-0 rounded-full bg-accent/10 px-2 py-0.5 text-caption font-medium text-accent" : ROW_BADGE}>
-                  {row.ready ? t("Ready") : row.installed ? t("Not ready") : t("Not installed")}
-                </span>
+                {/* Antigravity's terms (section 6) forbid sharing one person's plan across users. */}
+                {row.id === "agy" && (
+                  <p className="mt-1 text-small text-faint" data-testid="agy-terms-note">
+                    {t("Antigravity's terms do not allow one person's plan to serve other people. A shared agent or automation on agy spends its manager's plan for everyone's tasks and can get that person's Antigravity access suspended.")}
+                  </p>
+                )}
+              </div>
+              <span className="flex items-center gap-2.5">
                 {isAdmin && !serverMode && !row.installed && (
-                  <button
-                    type="button"
-                    disabled={Boolean(harnessBusy)}
-                    onClick={() => void runHarnessRecipe(row.id, "install")}
-                    className={ROW_BUTTON}
-                  >
+                  <button type="button" disabled={Boolean(harnessBusy)} onClick={() => void runHarnessRecipe(row.id, "install")} className={SETTINGS_GHOST_BTN}>
                     {harnessBusy === `${row.id}:install` ? t("Installing…") : t("Install")}
                   </button>
                 )}
                 {isAdmin && !serverMode && row.installed && row.updateAvailable && (
-                  <button
-                    type="button"
-                    disabled={Boolean(harnessBusy)}
-                    onClick={() => void runHarnessRecipe(row.id, "upgrade")}
-                    className={ROW_BUTTON}
-                  >
+                  <button type="button" disabled={Boolean(harnessBusy)} onClick={() => void runHarnessRecipe(row.id, "upgrade")} className={SETTINGS_GHOST_BTN}>
                     {harnessBusy === `${row.id}:upgrade` ? t("Upgrading…") : t("Upgrade")}
                   </button>
                 )}
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-small text-muted">
+                  <i className={`inline-block size-[7px] rounded-full ${row.ready && row.enabled ? "bg-[#4cb782]" : "bg-[#8a8f98]"}`} aria-hidden />
+                  {!row.enabled ? t("Off") : row.ready ? t("Ready") : row.installed ? t("Not set up") : t("Not installed")}
+                </span>
                 <Switch
                   checked={row.enabled}
-                  disabled={!isAdmin || harnessBusy === `${row.id}` || Boolean(harnessBusy)}
+                  disabled={!isAdmin || Boolean(harnessBusy)}
                   onChange={(enabled) => void toggleHarness(row.id, enabled)}
                   label={t("Turn on {name}", { name: row.label })}
                 />
-              </div>
-            ))}
+              </span>
+            </div>
+          ))}
+        </SettingsGroup>
+        </div>
+        {!harnessGateView.agentAllowed && (
+          <div className="rounded-md border border-border bg-elevated px-3 py-2 text-small text-muted" data-testid="harness-agent-disabled">
+            {t("The Agent tab is disabled. Enable at least one ready harness to use Agent.")}
           </div>
-          {harnessError && <div className="text-small text-danger">{t(harnessError)}</div>}
-          {harnessNotice && <div className="text-small text-muted">{t(harnessNotice)}</div>}
-          {!isAdmin && (
-            <p className="text-small text-faint">{t("Only a workspace admin can change harness toggles.")}</p>
-          )}
-        </section>
+        )}
+        {harnessError && <div className="text-small text-danger">{t(harnessError)}</div>}
+        {harnessNotice && <div className="text-small text-muted">{t(harnessNotice)}</div>}
+        {!isAdmin && <p className="text-small text-faint">{t("Only a workspace admin can change harness toggles.")}</p>}
         <ModelKeysSection workspaceId={workspace.id} view={modelKeys} serverMode={serverMode} />
+        </SettingsPanel>
+
+        <SettingsPanel id="shared-agents" title={t("Shared agents")} bare>
         <AgentSettingsSection
           workspaceId={workspace.id}
+          viewerId={currentUser.id}
           agents={agents}
+          team={teamAgents}
+          members={members}
+          skills={skills}
           projects={projects}
           isAdmin={isAdmin}
+          serverMode={serverMode}
         />
-        <section className="space-y-3">
-          <h2 className="text-body font-semibold">{t("Advanced")}</h2>
-          <p className="text-small leading-relaxed text-faint">
-            {t("Proxy, REST API keys and the MCP server. Only needed to connect other tools or when your network needs a proxy.")}
-          </p>
-          <a href="#access" className={`inline-block ${ROW_BUTTON}`}>{t("Open advanced settings")}</a>
-        </section>
+        </SettingsPanel>
+
+        <SettingsPanel id="plugins" title={t("Plugins")} description={t("Extra features on top of tasks and agents. Only official TaCos plugins for now.")}>
+          <PluginsSettings workspaceId={workspace.id} view={plugins} />
         </SettingsPanel>
 
         <SettingsPanel id="usage" title={t("Agent usage")}>
         <AgentUsageSection usage={agentUsage} />
         </SettingsPanel>
 
-        <SettingsPanel id="access" title={t("Agent access: REST and MCP")}>
-          <p className="text-small leading-relaxed text-faint">{t("Only needed to connect other tools to TaCos or to get through a filtered network.")}</p>
+        <SettingsPanel id="access" title={t("Agent access: REST and MCP")} description={t("Let scripts and other tools read and write tasks in this workspace.")}
+          actions={<button type="button" onClick={() => { setKeyError(null); setKeyFormOpen(true); }} className={SETTINGS_PRIMARY_BTN} data-testid="key-new"><Plus />{t("New key")}</button>}>
+            <section className="space-y-3">
+              {keyError && !keyFormOpen && <div className="text-small text-danger">{t(keyError)}</div>}
+              <table className="w-full border-collapse text-body" data-testid="key-table">
+                <thead>
+                  <tr className="text-left text-small text-faint">
+                    {[t("Name"), t("Scope"), t("Last used"), t("Expiry"), ""].map((head, index) => (
+                      <th key={index} className={`h-9 whitespace-nowrap border-b border-border font-normal ${index ? "px-3" : "pr-3"}`}>{head}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {keys.length === 0 && (
+                    <tr><td colSpan={5} className="h-11 text-faint">{t("No keys yet.")}</td></tr>
+                  )}
+                  {keys.map((key) => {
+                    const expired = key.expiresAt !== null && key.expiresAt <= now;
+                    const scopeLabel = key.scopes === null ? t("Full access (legacy)") : key.scopes.includes("write") ? t("Read and write") : t("Read only");
+                    const where = key.projectIds === null ? t("All projects") : key.projectIds.map((id) => projects.find((project) => project.id === id)?.name ?? t("Removed project")).join(", ");
+                    return (
+                      <tr key={key.id} className="[&:last-child>td]:border-b-0" data-testid="key-row"
+                        title={`${key.keyPrefix && key.last4 ? `${key.keyPrefix}…${key.last4}` : "tac_…"} · ${t("created {date}", { date: formatDate(key.createdAt, locale) })}${key.lastUsedIp ? ` · ${t("Last used from {ip}", { ip: key.lastUsedIp })}` : ""}`}>
+                        <td className="h-11 whitespace-nowrap border-b border-border pr-3">{key.name}</td>
+                        <td className="h-11 whitespace-nowrap border-b border-border px-3 text-muted">{scopeLabel} · {where}</td>
+                        <td className="h-11 whitespace-nowrap border-b border-border px-3 text-muted" suppressHydrationWarning>{key.lastUsedAt ? timeAgo(key.lastUsedAt, locale) : t("Never used")}</td>
+                        <td className="h-11 whitespace-nowrap border-b border-border px-3 text-muted" suppressHydrationWarning>
+                          {key.revokedAt ? t("Revoked") : key.expiresAt === null ? t("Never expires") : expired ? t("Expired {date}", { date: formatDate(key.expiresAt, locale) }) : t("Expires {date}", { date: formatDate(key.expiresAt, locale) })}
+                        </td>
+                        <td className="h-11 border-b border-border pl-3 text-right">
+                          {!key.revokedAt && (
+                            <Menu align="right" width={180} ariaLabel={t("More for {name}", { name: key.name })} triggerClassName={`${ICON_BTN} -mr-1.5`} trigger={<Ellipsis size={16} />}>
+                              {(close) => (
+                                <>
+                                  <MenuItem disabled={rotatingKeyId !== null} onSelect={() => { close(); void rotateKey(key); }}>{rotatingKeyId === key.id ? t("Rotating…") : t("Rotate")}</MenuItem>
+                                  <MenuItem danger onSelect={() => { close(); void revokeKey(key); }}>{t("Revoke")}</MenuItem>
+                                </>
+                              )}
+                            </Menu>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <details className="text-small text-muted">
+                <summary className="cursor-pointer select-none text-faint hover:text-text">{t("Setup details")}</summary>
+                <div className="mt-2 space-y-3">
+              <p className="text-body leading-relaxed text-muted">
+                {interpolate(
+                  t(
+                    "AI agents and scripts read and write issues at {path} with a Bearer token scoped to this workspace ({key}). Agent activity is attributed in every issue timeline."
+                  ),
+                  {
+                    path: (
+                      <code className="rounded bg-elevated px-1 font-mono text-small text-text">
+                        /api/v1/*
+                      </code>
+                    ),
+                    key: workspace.key,
+                  }
+                )}
+              </p>
+              <Snippet code={curlExample} />
+                </div>
+              </details>
+            </section>
+
+            <section className="space-y-3">
+              <h2 className="text-body font-semibold">{t("MCP server")}</h2>
+              <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3.5">
+                <span className="min-w-0 flex-1 text-body text-muted">{t("Connect TaCos to tools that support MCP")}</span>
+                <CopyButton
+                  label={t("Copy config")}
+                  text={JSON.stringify(
+                    { mcpServers: { tacos: { type: "http", url: `${origin}/api/mcp`, headers: { Authorization: "Bearer tac_YOUR_KEY" } } } },
+                    null,
+                    2
+                  )}
+                />
+              </div>
+              <details className="text-small text-muted">
+                <summary className="cursor-pointer select-none text-faint hover:text-text">{t("Setup details")}</summary>
+                <div className="mt-2 space-y-3">
+              <p className="text-body leading-relaxed text-muted">
+                {interpolate(
+                  t(
+                    "Use the local MCP server beside the database, or the remote endpoint at {path} from any machine that can reach this workspace. Both expose {tools} and use the same API keys; a read-only key only gets the read tools."
+                  ),
+                  {
+                    path: (
+                      <code className="rounded bg-elevated px-1 font-mono text-small text-text">
+                        /api/mcp
+                      </code>
+                    ),
+                    tools: (
+                      <code className="font-mono text-small text-text">
+                        list/get/create/update/delete issue, add_comment, list/create label, list projects and members
+                      </code>
+                    ),
+                  }
+                )}
+              </p>
+              {mcpCommand ? (
+                <>
+                  <div className="text-small font-medium text-muted">{t("Local server (stdio)")}</div>
+                  <Snippet code={`claude mcp add tacos -- ${mcpCommand}`} />
+                  <p className="text-small text-faint">
+                    {interpolate(
+                      t("For Claude Desktop, add an equivalent {entry} entry with {command} in {file}. See README for details."),
+                      {
+                        entry: <code className="font-mono">mcpServers.tacos</code>,
+                        command: <code className="font-mono">{mcpCommand}</code>,
+                        file: <code className="font-mono">claude_desktop_config.json</code>,
+                      }
+                    )}
+                  </p>
+                  <p className="text-small text-faint">
+                    {interpolate(
+                      t("Set {readOnly} to hide write tools, or {tools} to register only the named tools. Both work on the stdio server."),
+                      {
+                        readOnly: <code className="font-mono">TACOS_MCP_READ_ONLY=1</code>,
+                        tools: <code className="font-mono">TACOS_MCP_TOOLS=list_issues,get_issue</code>,
+                      }
+                    )}
+                  </p>
+                </>
+              ) : (
+                <p className="text-small text-faint">{t("This install does not include the local MCP server. See README to run it from the source code; the remote endpoint at /api/mcp still works.")}</p>
+              )}
+              <div className="text-small font-medium text-muted">{t("Remote server (Streamable HTTP)")}</div>
+              <Snippet code={`claude mcp add --transport http tacos ${origin}/api/mcp --header "Authorization: Bearer tac_YOUR_KEY"`} />
+              <p className="text-small text-faint">
+                {t("The remote endpoint is stateless: every request carries the Bearer key, and the key's scopes and project allowlist apply to every tool call.")}
+              </p>
+                </div>
+              </details>
+            </section>
+
               {isAdmin && (
-                <section className="space-y-3">
+                <section className="space-y-3" id="settings-proxy">
                   <h2 className="text-body font-semibold">{t("Proxy (optional)")}</h2>
                   <div className="flex items-center gap-2">
                     <input
@@ -1151,42 +1341,30 @@ export function SettingsView({
                   {aiNotice && <div className="text-small text-muted">{aiNotice}</div>}
                 </section>
               )}
-            <section className="space-y-3">
-              <div className="flex items-center gap-2">
-                <h2 className="min-w-0 flex-1 text-body font-semibold">{t("REST API keys")}</h2>
-                <button
-                  type="button"
-                  onClick={() => setKeyFormOpen((open) => !open)}
-                  aria-expanded={keyFormOpen}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 bg-accent font-medium text-white transition-colors hover:bg-accent-hover"
-                >
-                  {t("New key")}
-                </button>
-              </div>
 
-              {keyFormOpen && (
-              <div className="space-y-3 rounded-lg border border-border p-3">
-                <div className="flex items-center gap-2">
-                  <input
-                    value={newKeyName}
-                    onChange={(e) => setNewKeyName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void createKey();
-                    }}
-                    placeholder={t("Key name (e.g. claude-code, triage-bot)")}
-                    aria-label={t("Key name")}
-                    className="h-[34px] rounded-lg px-2.5 w-full border border-border-strong bg-elevated/50 text-body placeholder:text-faint focus:border-border-strong"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void createKey()}
-                    disabled={!newKeyName.trim() || busy}
-                    className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 bg-accent font-medium text-white hover:bg-accent-hover disabled:opacity-40"
-                  >
-                    {busy ? t("Creating…") : t("Generate")}
-                  </button>
-                </div>
-
+            {(keyFormOpen || newKey) && (
+              <Modal open onClose={() => { setKeyFormOpen(false); setNewKey(null); }} title={newKey ? t("New key · {name}", { name: newKey.name }) : t("New key")} className="!top-[170px] max-w-[520px]" bare>
+                <div data-testid="key-dialog">
+                  <div className="flex h-12 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
+                    <span>{newKey ? t("New key · {name}", { name: newKey.name }) : t("New key")}</span>
+                    <button type="button" aria-label={t("Close")} onClick={() => { setKeyFormOpen(false); setNewKey(null); }} className={`${ICON_BTN} ml-auto`}><X size={16} /></button>
+                  </div>
+                  {newKey ? (
+                    <div className="flex flex-col gap-3 px-5 pb-4">
+                      <div className="flex items-start gap-2 text-small text-muted"><TriangleAlert size={14} className="mt-0.5 shrink-0 text-[#f2994a]" aria-hidden />{t("Copy this key now — it is shown only once.")}</div>
+                      <div className="flex items-center gap-2 rounded-[9px] border border-border bg-surface px-3 py-2.5 font-mono text-small" data-testid="key-value">
+                        <span className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap">{newKey.key}</span>
+                        <CopyButton text={newKey.key} />
+                      </div>
+                      <div className="text-small text-faint">{newKey.line}</div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-3.5 px-5 pb-4">
+                      <label>
+                        <span className="mb-1.5 block text-small text-faint">{t("Key name")}</span>
+                        <input autoFocus value={newKeyName} onChange={(e) => setNewKeyName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void createKey(); }}
+                          placeholder={t("Key name (e.g. claude-code, triage-bot)")} className={SETTINGS_INPUT} data-testid="key-name" />
+                      </label>
                 <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
                   <fieldset className="space-y-1">
                     <legend className="text-small text-muted">{t("Scope")}</legend>
@@ -1279,218 +1457,26 @@ export function SettingsView({
                     </div>
                   )}
                 </fieldset>
-              </div>
-              )}
-              {keyError && <div className="text-small text-danger">{t(keyError)}</div>}
 
-              {newKey && (
-                <div className="space-y-2 rounded-lg border border-accent/50 bg-accent/10 p-3">
-                  <div className="text-small font-medium text-text">
-                    {t("Copy this key now — it is shown only once.")}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <code className="min-w-0 flex-1 overflow-x-auto rounded-md bg-bg px-2 py-1.5 font-mono text-small text-text">
-                      {newKey}
-                    </code>
-                    <CopyButton text={newKey} />
-                  </div>
-                </div>
-              )}
-
-              <div className="divide-y divide-border rounded-lg border border-border">
-                {keys.length === 0 && (
-                  <div className="p-4 text-body text-faint">{t("No keys yet.")}</div>
-                )}
-                {keys.map((key) => {
-                  const expired = key.expiresAt !== null && key.expiresAt <= now;
-                  const scopeLabel =
-                    key.scopes === null
-                      ? t("Full access (legacy)")
-                      : key.scopes.includes("write")
-                        ? t("Read and write")
-                        : t("Read only");
-                  return (
-                    <div
-                      key={key.id}
-                      className="flex flex-wrap items-center gap-3 px-4 py-3"
-                      title={`${key.keyPrefix && key.last4 ? `${key.keyPrefix}…${key.last4}` : "tac_…"} · ${t("created {date}", { date: formatDate(key.createdAt, locale) })}${key.lastUsedIp ? ` · ${t("Last used from {ip}", { ip: key.lastUsedIp })}` : ""}`}
-                    >
-                      <KeyRound size={14} className="shrink-0" aria-hidden="true" />
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="text-body font-medium text-text">{key.name}</div>
-                        <div className="text-small text-faint" suppressHydrationWarning>
-                          {scopeLabel}
-                          {" · "}
-                          {key.projectIds === null
-                            ? t("All projects")
-                            : key.projectIds.length === 1
-                              ? t("1 project")
-                              : t("{count} projects", { count: key.projectIds.length })}
-                          {" · "}
-                          {key.expiresAt === null
-                            ? t("Never expires")
-                            : expired
-                              ? t("Expired {date}", { date: formatDate(key.expiresAt, locale) })
-                              : t("Expires {date}", { date: formatDate(key.expiresAt, locale) })}
-                          {" · "}
-                          {key.lastUsedAt
-                            ? t("last used {time}", { time: timeAgo(key.lastUsedAt, locale) })
-                            : t("never used")}
-                        </div>
-                      </div>
-                      {key.revokedAt ? (
-                        <span className={ROW_BADGE}>{t("Revoked")}</span>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void rotateKey(key)}
-                            disabled={rotatingKeyId !== null}
-                            aria-label={t("Rotate {name}", { name: key.name })}
-                            className={ROW_BUTTON}
-                          >
-                            {rotatingKeyId === key.id ? t("Rotating…") : t("Rotate")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void revokeKey(key)}
-                            aria-label={t("Revoke {name}", { name: key.name })}
-                            className={ROW_BUTTON}
-                          >
-                            {t("Revoke")}
-                          </button>
-                        </>
-                      )}
+                      {keyError && <div className="text-small text-danger">{t(keyError)}</div>}
                     </div>
-                  );
-                })}
-              </div>
-
-              <details className="text-small text-muted">
-                <summary className="cursor-pointer select-none text-faint hover:text-text">{t("Setup details")}</summary>
-                <div className="mt-2 space-y-3">
-              <p className="text-body leading-relaxed text-muted">
-                {interpolate(
-                  t(
-                    "AI agents and scripts read and write issues at {path} with a Bearer token scoped to this workspace ({key}). Agent activity is attributed in every issue timeline."
-                  ),
-                  {
-                    path: (
-                      <code className="rounded bg-elevated px-1 font-mono text-small text-text">
-                        /api/v1/*
-                      </code>
-                    ),
-                    key: workspace.key,
-                  }
-                )}
-              </p>
-              <Snippet code={curlExample} />
-                </div>
-              </details>
-            </section>
-
-            <section className="space-y-3">
-              <h2 className="text-body font-semibold">{t("MCP server")}</h2>
-              <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3">
-                <Server size={14} className="shrink-0" aria-hidden="true" />
-                <span className="min-w-0 flex-1 text-body text-text">{t("Connect TaCos to tools that support MCP")}</span>
-                <CopyButton
-                  label={t("Copy config")}
-                  text={JSON.stringify(
-                    { mcpServers: { tacos: { type: "http", url: `${origin}/api/mcp`, headers: { Authorization: "Bearer tac_YOUR_KEY" } } } },
-                    null,
-                    2
                   )}
-                />
-              </div>
-              <details className="text-small text-muted">
-                <summary className="cursor-pointer select-none text-faint hover:text-text">{t("Setup details")}</summary>
-                <div className="mt-2 space-y-3">
-              <p className="text-body leading-relaxed text-muted">
-                {interpolate(
-                  t(
-                    "Use the local MCP server beside the database, or the remote endpoint at {path} from any machine that can reach this workspace. Both expose {tools} and use the same API keys; a read-only key only gets the read tools."
-                  ),
-                  {
-                    path: (
-                      <code className="rounded bg-elevated px-1 font-mono text-small text-text">
-                        /api/mcp
-                      </code>
-                    ),
-                    tools: (
-                      <code className="font-mono text-small text-text">
-                        list/get/create/update/delete issue, add_comment, list/create label, list projects and members
-                      </code>
-                    ),
-                  }
-                )}
-              </p>
-              {mcpCommand ? (
-                <>
-                  <div className="text-small font-medium text-muted">{t("Local server (stdio)")}</div>
-                  <Snippet code={`claude mcp add tacos -- ${mcpCommand}`} />
-                  <p className="text-small text-faint">
-                    {interpolate(
-                      t("For Claude Desktop, add an equivalent {entry} entry with {command} in {file}. See README for details."),
-                      {
-                        entry: <code className="font-mono">mcpServers.tacos</code>,
-                        command: <code className="font-mono">{mcpCommand}</code>,
-                        file: <code className="font-mono">claude_desktop_config.json</code>,
-                      }
+                  <div className="flex items-center gap-2 border-t border-border py-3 pl-5 pr-4">
+                    <span className="flex-1" />
+                    {newKey ? (
+                      <button type="button" onClick={() => setNewKey(null)} className={SETTINGS_PRIMARY_BTN} data-testid="key-done">{t("Done")}</button>
+                    ) : (
+                      <>
+                        <button type="button" onClick={() => setKeyFormOpen(false)} className={SETTINGS_GHOST_BTN}>{t("Cancel")}</button>
+                        <button type="button" onClick={() => void createKey()} disabled={!newKeyName.trim() || busy} className={SETTINGS_PRIMARY_BTN} data-testid="key-create">{busy ? t("Creating…") : t("Create key")}</button>
+                      </>
                     )}
-                  </p>
-                  <p className="text-small text-faint">
-                    {interpolate(
-                      t("Set {readOnly} to hide write tools, or {tools} to register only the named tools. Both work on the stdio server."),
-                      {
-                        readOnly: <code className="font-mono">TACOS_MCP_READ_ONLY=1</code>,
-                        tools: <code className="font-mono">TACOS_MCP_TOOLS=list_issues,get_issue</code>,
-                      }
-                    )}
-                  </p>
-                </>
-              ) : (
-                <p className="text-small text-faint">{t("This install does not include the local MCP server. See README to run it from the source code; the remote endpoint at /api/mcp still works.")}</p>
-              )}
-              <div className="text-small font-medium text-muted">{t("Remote server (Streamable HTTP)")}</div>
-              <Snippet code={`claude mcp add --transport http tacos ${origin}/api/mcp --header "Authorization: Bearer tac_YOUR_KEY"`} />
-              <p className="text-small text-faint">
-                {t("The remote endpoint is stateless: every request carries the Bearer key, and the key's scopes and project allowlist apply to every tool call.")}
-              </p>
+                  </div>
                 </div>
-              </details>
-            </section>
+              </Modal>
+            )}
         </SettingsPanel>
 
-        <SettingsPanel id="danger" title={t("Danger zone")}>
-          {isOwner && (
-          <section className="space-y-3">
-            <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3">
-              <div className="min-w-0 flex-1">
-                <div className="text-body font-medium">{t("Delete this workspace")}</div>
-                <p className="mt-0.5 text-small leading-relaxed text-muted">
-                  {t(
-                    "{name} moves to your recycle bin and every member is notified. You can restore it for 30 days; after that its projects, issues, members and API keys are gone for good.",
-                    { name: workspace.name }
-                  )}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setDeleteError(null);
-                  setDeleteWord("");
-                  setDeleteOpen(true);
-                }}
-                disabled={busy}
-                className="shrink-0 rounded-md border border-danger px-3 py-1.5 text-body font-medium text-danger transition-colors hover:bg-danger hover:text-white disabled:opacity-40"
-              >
-                {t("Delete workspace")}
-              </button>
-            </div>
-          </section>
-          )}
-        </SettingsPanel>
       </div>
 
       {deleteOpen && (

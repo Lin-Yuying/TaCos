@@ -1,7 +1,6 @@
 "use client";
 
 import type { ProjectLinkEntry } from "@/lib/ui/entity-actions";
-import { READING_PAGE_STYLE } from "@/lib/page-chrome";
 import { indexAt, normalizeWithMap } from "@/lib/ui/markdown-text-map";
 
 
@@ -26,6 +25,7 @@ import { isParagraphSpacing, OVERVIEW_LINE_HEIGHTS, type OverviewSpacing, type P
 import { MarkdownSelectionToolbar } from "./ui/markdown-selection-toolbar";
 import { SelectionFormatActions, SelectionTool, SELECTION_TOOLBAR_CLASS } from "./ui/selection-format";
 import { OverviewOutline } from "./overview-outline";
+import { ProjectIcon } from "@/components/icons";
 import { HistoryUpdatesBadge } from "@/components/ui/history-updates-badge";
 import { historyWatermarks } from "@/lib/ui/use-history-unread";
 import { INLINE_COMMENT_FRAME, InlineCommentCard, InlineCommentLine } from "./ui/inline-comment-card";
@@ -204,8 +204,6 @@ const subscribeToOrigin = () => () => {};
 const readOrigin = () => location.origin;
 const serverOrigin = () => null;
 
-const OVERVIEW_CAPTION = "text-small font-normal text-muted";
-
 export type ProjectOverviewControls = { openComments: () => void; showComments: (rows: OverviewComment[]) => void };
 
 export function ProjectOverview({
@@ -222,6 +220,7 @@ export function ProjectOverview({
   unseenDocEdits,
   currentUserId,
   metadata,
+  resources,
   cover,
   latestUpdate,
   controlsRef,
@@ -241,6 +240,8 @@ export function ProjectOverview({
   unseenDocEdits: number;
   currentUserId: string;
   metadata?: ReactNode;
+  /** design-final p03/01: the Resources block, between the latest update and the description. */
+  resources?: ReactNode;
   cover?: ReactNode;
   latestUpdate?: ReactNode;
   controlsRef?: Ref<ProjectOverviewControls>;
@@ -1402,11 +1403,12 @@ export function ProjectOverview({
 
   const focusedThread = inlineThread ? threads.find((group) => anchorKey(group.anchor) === inlineThread.key) : undefined;
 
-  // Threads whose passage is gone (or was never anchored) have no marker on the page.
+  // Threads whose passage is gone have no marker on the page. A comment that was never
+  // anchored (posted from the latest update's composer) is a plain comment, not one of these.
   const orphanThreads = useMemo(
     () =>
       threads.filter(
-        ({ anchor }) => !anchor.quote || missing.has(anchorKey(anchor))
+        ({ anchor }) => Boolean(anchor.quote) && missing.has(anchorKey(anchor))
       ),
     [threads, missing]
   );
@@ -1491,19 +1493,24 @@ export function ProjectOverview({
     <div className="@container relative min-h-0 min-w-0 flex-1">
       {!descriptionFolded && <OverviewOutline content={descRef} scroll={scrollRef} dockOpen={commentsOpen || historyOpen} />}
       <div ref={scrollRef} className={`@container h-full overflow-y-auto ${commentsOpen || historyOpen ? "@min-[800px]:pr-[420px]" : ""}`}>
-        <div data-reading-sheet="overview" className="pt-4" style={{ ...READING_PAGE_STYLE, paddingInline: "calc(var(--page-gutter, 48px) + 10px)", minHeight: descriptionFolded ? foldedScrollFloor : undefined }}>
+        {/* design-final p03/01: one 760 px column, every block on the same left edge, 28 px apart;
+            "On this page" sits in the 160 px beside it. */}
+        <div data-reading-sheet="overview" className="relative pb-12 pl-14 pr-8 pt-7 @min-[1100px]:pr-[216px]" style={{ minHeight: descriptionFolded ? foldedScrollFloor : undefined }}>
+          <div className="flex max-w-[760px] flex-col gap-7">
           {cover}
-          <header className={`mb-4 min-w-0 ${access.canEdit ? "px-2" : ""}`}>
-            <p className={`mb-1 ${OVERVIEW_CAPTION}`}>{t("Project name")}</p>
-            <h1 data-testid="project-overview-title" className="break-words text-heading font-semibold text-text">{project.name}</h1>
+          <header className="min-w-0">
+            <h1 data-testid="project-overview-title" className="m-0 flex min-w-0 items-center gap-2.5 break-words text-heading font-semibold text-text">
+              <ProjectIcon color={project.color} icon={project.icon} size={22} />{project.name}
+            </h1>
+            {metadata}
           </header>
-          {metadata}
           {latestUpdate}
+          {resources}
           <div data-testid="project-description-heading" className="relative">
             {descriptionFolded && <div aria-hidden className="pointer-events-none absolute -inset-x-1 -top-1 bottom-0 rounded-lg bg-elevated/60" />}
-            <h2 className={`relative mb-2 ${OVERVIEW_CAPTION} ${access.canEdit ? "px-2" : ""}`}>
+            <h2 className="relative m-0 mb-2.5 text-body font-semibold text-text">
               <button type="button" data-testid="project-description-toggle" aria-controls={descriptionId}
-                aria-expanded={!descriptionFolded} className="inline-flex items-center gap-1.5 rounded hover:text-text"
+                aria-expanded={!descriptionFolded} className="group/fold inline-flex items-center gap-1.5 rounded"
                 onClick={() => {
                   const scroll = scrollRef.current;
                   if (scroll) toggleScrollTop.current = scroll.scrollTop;
@@ -1519,7 +1526,7 @@ export function ProjectOverview({
                   }
                   setDescriptionFolded(!descriptionFolded);
                 }}>
-                {t("Description")}{descriptionFolded ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
+                {t("Description")}{descriptionFolded ? <ChevronRight size={12} aria-hidden className="text-faint" /> : <ChevronDown size={12} aria-hidden className="text-faint opacity-0 transition-opacity group-hover/fold:opacity-100 group-focus-visible/fold:opacity-100" />}
               </button>
             </h2>
             {error && <div className="relative mb-2 text-small text-danger">{t(error)}</div>}
@@ -1528,7 +1535,7 @@ export function ProjectOverview({
                   the standalone reader's different block spacing. */}
               <FadedPreview folded={descriptionFolded} height={104}>
                 <div className="relative flex items-start gap-6">
-                  <div ref={wrapRef} className="relative min-w-0 flex-1">
+                  <div ref={wrapRef} className={`relative min-w-0 flex-1 ${access.canEdit ? "-ml-2" : ""}`}>
                     <div
                       ref={descRef}
                       data-overview-typography
@@ -1627,6 +1634,7 @@ export function ProjectOverview({
               )}
             </div>
 
+          </div>
           </div>
           {(selection || draftSelection || rangeSelection || spacingMenu) && (
             <MarkdownSelectionToolbar editorRoot={descRef} keepAnchor={!!spacingMenu} selectionKey={draftSelection ?? rangeSelection ?? selection}

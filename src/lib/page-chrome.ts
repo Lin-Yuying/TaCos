@@ -63,10 +63,20 @@ export const PAGE_HINT = `shrink-0 border-b border-border py-2.5 text-small text
 
 // Settings pages sit beside the settings navigation: left-aligned, title in the scroll area.
 export const SETTINGS_SCROLL = "min-h-0 min-w-0 flex-1 overflow-auto";
-export const SETTINGS_PAGE = `space-y-6 pb-10 pt-6 ${PAGE_INSET}`;
+export const SETTINGS_PAGE = "space-y-6 px-8 pb-10 pt-6";
 export const SETTINGS_TITLE = "text-title font-semibold";
 
 // Sign-in, registration, onboarding and invite screens: one card centered on the surface color.
 export const GATE = "flex h-full justify-center overflow-auto bg-surface p-6 [align-items:safe_center]";
 export const GATE_CARD = "flex w-full max-w-[380px] flex-col gap-4 rounded-[14px] border border-border bg-bg p-7";
-export const GATE_INPUT = "w-full rounded-md border border-border bg-bg px-2.5 py-2 text-body text-text placeholder:text-faint focus:border-border-strong focus:outline-none";
+export const GATE_INPUT = "h-9 w-full rounded-[9px] border border-border bg-bg px-3 text-body text-text placeholder:text-faint focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)] focus:outline-none aria-[invalid=true]:border-danger aria-[invalid=true]:shadow-[0_0_0_3px_rgba(217,48,37,0.08)]";
+// design-final p18: the sign-in family of cards.
+export const GATE_TITLE = "text-heading font-semibold leading-tight text-text";
+export const GATE_TEXT = "text-body leading-relaxed text-muted";
+export const GATE_LABEL = "mb-1.5 block text-small text-muted";
+/** The card's main action: full width, white with a border. */
+export const GATE_BTN = "inline-flex h-9 w-full items-center justify-center rounded-[9px] border border-border-strong bg-bg text-body font-medium text-text transition-colors hover:bg-active disabled:opacity-40";
+/** A smaller bordered action at the right of the card's last row. */
+export const GATE_SMALL_BTN = "inline-flex h-[30px] shrink-0 items-center justify-center rounded-lg border border-border-strong bg-bg px-3 text-small font-medium text-text transition-colors hover:bg-active disabled:opacity-40";
+/** Footer links: dark text over a thin underline. */
+export const GATE_LINK = "border-b border-text/50 font-medium text-text transition-colors hover:border-text";

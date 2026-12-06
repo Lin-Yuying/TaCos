@@ -11,6 +11,7 @@ import {
   pageLevel,
   pageLookup,
 } from "@/lib/pages";
+import { pageByline } from "@/lib/page-links";
 
 type Ctx = { params: Promise<{ workspaceId: string; id: string }> };
 
@@ -21,7 +22,7 @@ export async function GET(_req: Request, ctx: Ctx) {
     const page = await getPage(workspaceId, id, user.id);
     if (!page) throw new TacosError("Not found", 404);
 
-    const [subpages, refs, embeds, author, level, ancestors, favorite] = await Promise.all([
+    const [subpages, refs, embeds, author, level, ancestors, favorite, byline] = await Promise.all([
       listChildPages(workspaceId, page.id, user.id),
       listPageRefs(workspaceId, user.id),
       pageEmbedSources(workspaceId, user.id, page.doc),
@@ -29,6 +30,7 @@ export async function GET(_req: Request, ctx: Ctx) {
       pageLevel(page, user.id),
       pageAncestors(workspaceId, page, user.id),
       isPageFavorite(page.id, user.id),
+      pageByline(workspaceId, page, user.id),
     ]);
 
     return Response.json({
@@ -37,6 +39,7 @@ export async function GET(_req: Request, ctx: Ctx) {
       level: level ?? "view",
       ancestors,
       favorite,
+      byline,
       isOwner: page.createdBy === user.id,
       viewerId: user.id,
       subpages,

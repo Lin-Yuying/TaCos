@@ -1,5 +1,5 @@
 /**
- * H-P3-17 static E2E: composer harness + model + approval.
+ * H-P3-17 static E2E: composer harness + model; approval follows My agent (design-final p04).
  * Run: npx tsx scripts/check-composer-harness-model-approval.ts
  */
 import fs from "node:fs";
@@ -24,12 +24,11 @@ assert(page.includes("listAgentHarnessOptions"), "agent page must load harness o
 assert(!page.includes("agentCliEngineOptions"), "agent page must not use CLI-only engine list");
 
 const chat = read("src/components/agent-chat.tsx");
-assert(
-  chat.includes("<SectionLabel>Harness</SectionLabel>") || chat.includes('<SectionLabel>{t("Harness")}</SectionLabel>'),
-  "composer must label Harness",
-);
-assert(chat.includes("ApprovalChip"), "composer must keep ApprovalChip");
-assert(chat.includes("approval: draftApproval"), "start must send approval for every harness");
+// design-final p04/06: "Harness for this chat"; approval follows My agent, so a new chat sends
+// none and the server takes the agent's (agent-actions.ts).
+assert(chat.includes('t("Harness for this chat")'), "composer must label the harness menu");
+assert(!chat.includes("ApprovalChip"), "approval follows My agent: no approval chip");
+assert(read("src/app/agent-actions.ts").includes("input.approval ?? asAgentApproval(agent.approval)"), "a new chat takes My agent's approval");
 assert(chat.includes("rememberHarness"), "composer must persist harness cookie");
 
 const client = read("src/lib/ai-client.ts");

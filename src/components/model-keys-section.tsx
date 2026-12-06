@@ -8,11 +8,14 @@ import { removeModelEndpointAction, saveEditModelAction, saveModelEndpointAction
 import type { ModelEndpointView, ModelKeysView } from "@/lib/ai-constants";
 import { desktopRunner, type DesktopResult } from "@/components/runner-bridge";
 import { useT } from "@/components/i18n-context";
+import { Segmented, SettingsField, SettingsGroup, SETTINGS_GHOST_BTN, SETTINGS_INPUT, SETTINGS_PRIMARY_BTN, SETTINGS_SELECT } from "@/components/settings-parts";
 
-const BUTTON =
-  "rounded-md border border-border px-2.5 py-1 text-small font-medium text-muted transition-colors hover:border-border-strong hover:text-text disabled:opacity-40";
-const INPUT =
-  "w-full rounded-md border border-border bg-elevated/50 px-2.5 py-1.5 text-small text-text placeholder:text-faint focus:border-border-strong";
+// design-final p15/04: Source picks the address; Other lets you type any OpenAI-style one.
+const SOURCE_URL = { anthropic: "https://api.anthropic.com/v1", openai: "https://api.openai.com/v1" } as const;
+function sourceOf(baseUrl: string): "anthropic" | "openai" | "other" {
+  const url = baseUrl.trim().replace(/\/+$/, "");
+  return url === SOURCE_URL.anthropic ? "anthropic" : url === SOURCE_URL.openai ? "openai" : "other";
+}
 
 // Connected to a server, keys live in a file on this computer and the page reaches them through
 // the desktop app. They never pass through the server.
@@ -140,41 +143,32 @@ export function ModelKeysSection({
     router.refresh();
   }
 
+  const intro = serverMode
+    ? t("Your own APIs, for you only. Each member fills in their own. They are saved on this computer, in a file only your account can read, not encrypted, and they never reach the server. Pi and DeepSeek Harness have no subscription, so they need an API, and DeepSeek Harness only runs on a DeepSeek address.")
+    : t("Your own APIs, for you only. Each member fills in their own. Any service that speaks the OpenAI API works, and its models appear in every harness's model menu. A harness needs something to spend: its own subscription or your API. Pi and DeepSeek Harness have no subscription, so they need an API, and DeepSeek Harness only runs on a DeepSeek address. Other members cannot see or use your API. Keys are stored encrypted and never reach the browser.");
+
   if (onThisComputer !== true) {
     return (
-      <section className="space-y-3" data-testid="model-keys-settings">{dialog}
-        <h2 className="text-body font-semibold">{t("Model API")}</h2>
-        <p className="text-small leading-relaxed text-faint">
+      <SettingsGroup title={t("Model API")} padded>{dialog}
+        <p className="text-small leading-relaxed text-faint" data-testid="model-keys-settings">
           {t("Your APIs stay on your own computer. Open the TaCos desktop app to add or change them.")}
         </p>
-      </section>
+      </SettingsGroup>
     );
   }
 
+  const source = sourceOf(form.baseUrl);
   return (
-    <section className="space-y-3" data-testid="model-keys-settings">{dialog}
-      <h2 className="text-body font-semibold">{t("Model API")}</h2>
-      {serverMode ? (
-        <p className="text-small leading-relaxed text-faint">
-          {t(
-            "Your own APIs, for you only. Each member fills in their own. They are saved on this computer, in a file only your account can read, not encrypted, and they never reach the server. Pi and DeepSeek Harness have no subscription, so they need an API, and DeepSeek Harness only runs on a DeepSeek address."
-          )}
-        </p>
-      ) : (
-      <p className="text-small leading-relaxed text-faint">
-        {t(
-          "Your own APIs, for you only. Each member fills in their own. Any service that speaks the OpenAI API works, and its models appear in every harness's model menu. A harness needs something to spend: its own subscription or your API. Pi and DeepSeek Harness have no subscription, so they need an API, and DeepSeek Harness only runs on a DeepSeek address. Other members cannot see or use your API. Keys are stored encrypted and never reach the browser."
-        )}
-      </p>
-      )}
-      {view.endpoints.length > 0 && (
-        <div className="divide-y divide-border rounded-lg border border-border">
+    <div data-testid="model-keys-settings">{dialog}
+    <SettingsGroup title={t("Model API")} padded>
+      {formId === null ? (
+        <>
           {view.endpoints.map((endpoint) => (
             <div
               key={endpoint.id}
               data-testid="model-endpoint"
               title={`${endpoint.baseUrl}\n${endpoint.models.slice(0, 6).join(" · ")}`}
-              className="flex flex-wrap items-center gap-3 px-4 py-3"
+              className="mb-3.5 flex items-center gap-3"
             >
               <div className="min-w-0 flex-1">
                 <div className="text-body font-medium">{endpoint.label}</div>
@@ -182,81 +176,78 @@ export function ModelKeysSection({
                   {t("{count} models", { count: endpoint.models.length })} · <span className="font-mono">{endpoint.keyHint}</span>
                 </div>
               </div>
-              <button type="button" onClick={() => openForm(endpoint)} disabled={busy} className={BUTTON}>
-                {t("Edit")}
-              </button>
-              <button type="button" onClick={() => void remove(endpoint)} disabled={busy} className={BUTTON}>
-                {t("Delete")}
-              </button>
+              <button type="button" onClick={() => openForm(endpoint)} disabled={busy} className={SETTINGS_GHOST_BTN}>{t("Edit")}</button>
+              <button type="button" onClick={() => void remove(endpoint)} disabled={busy} className={SETTINGS_GHOST_BTN}>{t("Delete")}</button>
             </div>
           ))}
-        </div>
-      )}
-      {formId === null ? (
-        <button type="button" onClick={() => openForm()} disabled={busy} className={BUTTON}>
-          {t("Add API")}
-        </button>
-      ) : (
-        <div className="space-y-2 rounded-lg border border-border p-3" data-testid="model-endpoint-form">
-          {(
-            [
-              { field: "baseUrl", label: "Base URL", placeholder: "https://api.deepseek.com/v1" },
-              { field: "key", label: "API key", placeholder: formId ? t("Leave blank to keep the saved one") : "" },
-              { field: "models", label: t("Models"), placeholder: t("Leave blank to read them from the API") },
-              { field: "label", label: t("Name"), placeholder: t("Leave blank to use the address") },
-            ] as const
-          ).map((input) => (
-            <label key={input.field} className="block space-y-1 text-small text-muted">
-              <span>{input.label}</span>
-              <input
-                type={input.field === "key" ? "password" : "text"}
-                autoComplete={input.field === "key" ? "new-password" : "off"}
-                spellCheck={false}
-                value={form[input.field]}
-                onChange={(event) => setForm({ ...form, [input.field]: event.target.value })}
-                placeholder={input.placeholder}
-                className={`${INPUT} ${input.field === "label" ? "" : "font-mono"}`}
-              />
-            </label>
-          ))}
+          {view.endpoints.length > 0 && (
+            <SettingsField label={t("Model")} htmlFor="model-keys-edit-model">
+              <select
+                id="model-keys-edit-model"
+                value={view.editProvider ? `${view.editProvider}/${view.editModel}` : ""}
+                onChange={(event) => void pickEditModel(event.target.value)}
+                disabled={busy}
+                title={t("Model for inline edits and task drafts")}
+                className={SETTINGS_SELECT}
+              >
+                {view.endpoints.flatMap((endpoint) =>
+                  endpoint.models.map((model) => (
+                    <option key={`${endpoint.id}/${model}`} value={`${endpoint.id}/${model}`}>{endpoint.label} · {model}</option>
+                  ))
+                )}
+              </select>
+            </SettingsField>
+          )}
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void save()}
-              disabled={busy || !form.baseUrl.trim() || (!formId && !form.key.trim())}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
-            >
+            {error ? <span className="text-small text-danger">{t(error)}</span> : notice ? <span className="text-small text-[#17694a]">{notice}</span> : null}
+            <span className="flex-1" />
+            <button type="button" onClick={() => openForm()} disabled={busy} className={SETTINGS_GHOST_BTN}>{t("Add API")}</button>
+          </div>
+        </>
+      ) : (
+        <div data-testid="model-endpoint-form">
+          <SettingsField label={t("Source")}>
+            <Segmented
+              label={t("Source")}
+              value={source}
+              onChange={(next) => setForm({ ...form, baseUrl: next === "other" ? "" : SOURCE_URL[next] })}
+              options={[{ value: "anthropic", label: "Anthropic" }, { value: "openai", label: "OpenAI" }, { value: "other", label: t("Other") }]}
+            />
+          </SettingsField>
+          {source === "other" && (
+            <SettingsField label={t("Base URL")} htmlFor="model-keys-base-url">
+              <input id="model-keys-base-url" spellCheck={false} value={form.baseUrl} onChange={(event) => setForm({ ...form, baseUrl: event.target.value })}
+                placeholder="https://api.deepseek.com/v1" className={`${SETTINGS_INPUT} font-mono`} />
+            </SettingsField>
+          )}
+          <SettingsField label={t("API key")} htmlFor="model-keys-key">
+            <input id="model-keys-key" type="password" autoComplete="new-password" spellCheck={false} value={form.key} onChange={(event) => setForm({ ...form, key: event.target.value })}
+              placeholder={formId ? t("Leave blank to keep the saved one") : ""} className={`${SETTINGS_INPUT} font-mono`} />
+          </SettingsField>
+          <SettingsField label={t("Model")} htmlFor="model-keys-models">
+            <input id="model-keys-models" spellCheck={false} value={form.models} onChange={(event) => setForm({ ...form, models: event.target.value })}
+              placeholder={t("Leave empty for the default")} className={SETTINGS_INPUT} />
+          </SettingsField>
+          {source === "other" && (
+            <SettingsField label={t("Name")} htmlFor="model-keys-label">
+              <input id="model-keys-label" value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })}
+                placeholder={t("Leave blank to use the address")} className={SETTINGS_INPUT} />
+            </SettingsField>
+          )}
+          <div className="flex items-center gap-2">
+            {error && <span className="text-small text-danger">{t(error)}</span>}
+            <span className="flex-1" />
+            {view.endpoints.length > 0 && (
+              <button type="button" onClick={() => setFormId(null)} disabled={busy} className={SETTINGS_GHOST_BTN}>{t("Cancel")}</button>
+            )}
+            <button type="button" onClick={() => void save()} disabled={busy || !form.baseUrl.trim() || (!formId && !form.key.trim())} className={SETTINGS_PRIMARY_BTN}>
               {busy ? t("Saving…") : t("Save")}
             </button>
-            {view.endpoints.length > 0 && (
-              <button type="button" onClick={() => setFormId(null)} disabled={busy} className={BUTTON}>
-                {t("Cancel")}
-              </button>
-            )}
           </div>
         </div>
       )}
-      {error && <div className="text-small text-danger">{t(error)}</div>}
-      {notice && <div className="text-small text-muted">{notice}</div>}
-      {view.endpoints.length > 0 && (
-        <label className="block space-y-1 text-small text-muted">
-          <span>{t("Model for inline edits and task drafts")}</span>
-          <select
-            value={view.editProvider ? `${view.editProvider}/${view.editModel}` : ""}
-            onChange={(event) => void pickEditModel(event.target.value)}
-            disabled={busy}
-            className="h-[26px] rounded-[7px] px-2 block w-full border border-border bg-elevated/50 text-small text-text"
-          >
-            {view.endpoints.flatMap((endpoint) =>
-              endpoint.models.map((model) => (
-                <option key={`${endpoint.id}/${model}`} value={`${endpoint.id}/${model}`}>
-                  {endpoint.label} · {model}
-                </option>
-              ))
-            )}
-          </select>
-        </label>
-      )}
-    </section>
+    </SettingsGroup>
+    <p className="mt-2.5 text-small leading-relaxed text-faint">{intro}</p>
+    </div>
   );
 }

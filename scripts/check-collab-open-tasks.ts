@@ -18,7 +18,7 @@ async function main() {
   const [user] = await db.select().from(users).limit(1);
   const ws = project.workspaceId;
   const web = { kind: "user", userId: user.id };
-  const agent = { kind: "agent", label: "codex", via: "mcp", publishedBy: user.id };
+  const agent = { kind: "key", label: "codex", via: "mcp", publishedBy: user.id };
   const mk = async (title: string, actor: unknown, extra: Record<string, unknown> = {}) =>
     ((await lib.createIssue(ws, { title, project: project.key, ...extra }, actor)) as { issue: { id: string } }).issue.id;
   const open = await mk("Open one", web);

@@ -18,7 +18,7 @@ async function main() {
   const [project] = await db.select().from(projects).limit(1);
   const [user] = await db.select().from(users).limit(1);
   const ws = project.workspaceId;
-  const agent = { kind: "agent", label: "codex", via: "mcp", publishedBy: user.id };
+  const agent = { kind: "key", label: "codex", via: "mcp", publishedBy: user.id };
   const a = (await lib.createIssue(ws, { title: "Agent A", project: project.key }, agent)) as { issue: { id: string } };
   const b = (await lib.createIssue(ws, { title: "Agent B", project: project.key }, agent)) as { issue: { id: string } };
 
@@ -38,7 +38,7 @@ async function main() {
     { kind: "user", userId: user.id, displayName: user.displayName });
   assert(!(await reviews()).rows.some(row => row.issueId === manual.issue.id), "manual tasks do not request review");
   await saveNotificationPrefs(ws, user.id, { reviews: false });
-  const muted = await createIssue(ws, { title: "Muted review", project: project.key }, { kind: "agent", label: "codex", via: "mcp", publishedBy: user.id });
+  const muted = await createIssue(ws, { title: "Muted review", project: project.key }, { kind: "key", label: "codex", via: "mcp", publishedBy: user.id });
   assert(!(await reviews()).rows.some(row => row.issueId === muted.issue.id), "review preferences are respected");
   await lib.reviewIssue(ws, muted.issue.id, user.id, "reject");
 

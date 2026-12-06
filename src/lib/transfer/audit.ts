@@ -4,7 +4,7 @@ import { events } from "@/db/schema";
 
 export type TransferAuditActor =
   | { kind: "user"; userId: string; displayName: string }
-  | { kind: "agent"; label: string };
+  | { kind: "key"; label: string };
 
 /**
  * U-05 audit. Exports and imports are workspace-level actions, so they land in the

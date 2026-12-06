@@ -2,6 +2,7 @@ import {
   addComment,
   claimIssue,
   createIssue,
+  createProject,
   deleteIssue,
   getIssueDetail,
   getProject,
@@ -22,6 +23,15 @@ import { searchWorkspace } from "./search";
 import { listFieldValues, listTaskFields } from "./task-fields";
 import { createPage, getPage, listPages, undoAgentEdit, updatePage } from "./pages";
 import { PRIORITY_NAMES, STATUS_META } from "./constants";
+import {
+  addMemory,
+  assertOwnAgentCall,
+  deleteMemory,
+  listMemories,
+  updateMemory,
+  type CommitmentStatus,
+  type MemoryKind,
+} from "@/lib/org/memories";
 
 // Tools the Agent can call through the TaCos MCP bridge. Delete tools always wait for
 // a card, even when approval is Full (H-P3-19). Each call is scoped to the project the
@@ -48,7 +58,14 @@ export type AgentToolSpec = {
   write: boolean;
   // Delete tools always wait for a card, even when approval is Full (H-P3-19).
   delete?: boolean;
+  // Personal memory (decision 16): stays in this conversation's workspace, names no target,
+  // and adding or changing a memory needs no card. Forgetting one is a delete and asks.
+  memory?: boolean;
+  // Plan item 11: a suggestion to the person's Inbox; only a proactive run may make one.
+  suggest?: boolean;
 };
+
+const MEMORY_KIND_HELP = "preference (how the person likes things done), fact (about the person's work), commitment (something the person promised)";
 
 const PRIORITY_LIST = Object.values(PRIORITY_NAMES).join(", ");
 const STATUS_HELP = (Object.keys(STATUS_META) as Status[])
@@ -299,6 +316,21 @@ const TOOLS: AgentToolSpec[] = [
     },
   },
   {
+    name: "create_project",
+    description:
+      "Create a project in a workspace. Anyone in the workspace can, as on the New project page; the person becomes its lead. Call list_projects first so you do not make a duplicate.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Project name" },
+        description: { type: "string", description: "One line on what the project is for" },
+        key: { type: "string", description: "Task prefix such as CORE. Left out, one is made from the name." },
+      },
+      required: ["name"],
+    },
+  },
+  {
     name: "create_doc",
     description: "Create a standalone document in this project's Documents list.",
     write: true,
@@ -377,15 +409,93 @@ const TOOLS: AgentToolSpec[] = [
       required: ["id"],
     },
   },
+  {
+    name: "list_memories",
+    description:
+      "List what you remember about this person in this workspace: preferences, facts and commitments. Only the person's own agent can call it.",
+    write: false,
+    memory: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", description: `Only this kind: ${MEMORY_KIND_HELP}` },
+        status: { type: "string", description: "Commitments only: open, done or dropped" },
+      },
+    },
+  },
+  {
+    name: "remember",
+    description:
+      "Keep something about this person for later. Use it when they state a preference, a fact about their work, or make a commitment. Say where you learned it.",
+    write: true,
+    memory: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", description: MEMORY_KIND_HELP },
+        body: { type: "string", description: "One sentence, in the person's language" },
+        due_at: { type: "string", description: "Commitments only: due date, e.g. 2026-12-05" },
+        source_type: { type: "string", description: "task, comment or message" },
+        source_id: { type: "string", description: "Id of that task, comment or message" },
+      },
+      required: ["kind", "body"],
+    },
+  },
+  {
+    name: "update_memory",
+    description: "Correct a memory, or mark a commitment done or dropped.",
+    write: true,
+    memory: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Memory id from list_memories" },
+        body: { type: "string" },
+        status: { type: "string", description: "Commitments only: open, done or dropped" },
+        due_at: { type: "string", description: "Commitments only: new due date, or empty to clear it" },
+      },
+      required: ["id"],
+    },
+  },
+  {
+    name: "suggest",
+    description:
+      "Proactive runs only: suggest one thing you could do for the person on a task. It goes to their Inbox with Dismiss and Let it do it; nothing runs until they press it.",
+    write: false,
+    suggest: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string", description: "Task identifier, e.g. FIELD-6" },
+        title: { type: "string", description: "What you would do, short, e.g. \"Reply to Rain about the site C permit\"" },
+        detail: { type: "string", description: "One or two sentences: what you found and what you would do" },
+        because: { type: "string", description: "Optional: the memory or notice that led to it, e.g. remembered: \"Reply to Rain, due today\"" },
+      },
+      required: ["task", "title", "detail"],
+    },
+  },
+  {
+    name: "forget_memory",
+    description: "Delete a memory. The person is always asked first.",
+    write: true,
+    delete: true,
+    memory: true,
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string", description: "Memory id from list_memories" } },
+      required: ["id"],
+    },
+  },
 ];
 
 // Documents are found by id, so editing one needs no project.
-const WORKSPACE_ONLY_WRITES = new Set(["edit_doc", "undo_doc_edit", "update_doc"]);
+// A new project names only its workspace.
+const WORKSPACE_ONLY_WRITES = new Set(["edit_doc", "undo_doc_edit", "update_doc", "create_project"]);
 
 // A write always says where it goes, so nothing lands in a workspace by assumption, and the
 // approval card shows the target.
 function withWriteTarget(tool: AgentToolSpec): AgentToolSpec {
-  if (!tool.write) return tool;
+  if (!tool.write || tool.memory) return tool;
   return {
     ...tool,
     inputSchema: {
@@ -474,11 +584,14 @@ function taskSummary(issue: {
 
 const SEARCH_RESULT_LIMIT = 40;
 
-const AGENT_ACTOR = { kind: "agent" as const, label: "codex", via: "mcp" as const };
+// The conversation is with the person's own agent, so its writes show as "<person>'s agent".
+function chatActor(ctx: AgentToolContext) {
+  return { kind: "key" as const, label: "codex", via: "mcp" as const, onBehalfOf: ctx.userId, byAgent: true };
+}
 
 // Tasks that an agent publishes name the person who ran it and wait for review (H-COLLAB-02).
 function publishingActor(ctx: AgentToolContext) {
-  return { ...AGENT_ACTOR, publishedBy: ctx.userId, sourceThreadId: ctx.threadId };
+  return { ...chatActor(ctx), publishedBy: ctx.userId, sourceThreadId: ctx.threadId };
 }
 
 // One approval covers a whole batch, so a batch is capped rather than trusted.
@@ -553,7 +666,7 @@ async function updateOne(ctx: AgentToolContext, args: ToolArgs): Promise<string>
   if (args.parent !== undefined) patch.parent = str(args.parent) || null;
   if (Object.keys(patch).length === 0) throw new TacosError("Nothing to change");
   const { issue } = await requireProjectTask(ctx, str(args.id));
-  const detail = await updateIssue(ctx.workspaceId, issue.identifier, patch, AGENT_ACTOR);
+  const detail = await updateIssue(ctx.workspaceId, issue.identifier, patch, chatActor(ctx));
   return `Updated ${detail.issue.identifier} — ${detail.issue.title}`;
 }
 
@@ -668,7 +781,8 @@ export async function executeAgentTool(
   const spec = AGENT_TOOLS.find((tool) => tool.name === name);
   if (!spec) throw new TacosError(`Unknown tool "${name}"`, 400);
   // Reads say where they look through their own scope; every write below uses the named target.
-  const ctx = spec.write ? await writeScope(bound, name, args) : bound;
+  const ctx = spec.write && !spec.memory ? await writeScope(bound, name, args) : bound;
+  if (spec.memory) await assertOwnAgentCall(ctx);
 
   switch (name) {
     case "list_workspaces": {
@@ -857,7 +971,7 @@ export async function executeAgentTool(
       const body = str(args.body);
       if (!body) throw new TacosError("Comment body is required");
       const { issue } = await requireProjectTask(ctx, str(args.id));
-      await addComment(ctx.workspaceId, issue.identifier, body, AGENT_ACTOR);
+      await addComment(ctx.workspaceId, issue.identifier, body, chatActor(ctx));
       return { text: `Commented on ${issue.identifier}` };
     }
     case "update_overview": {
@@ -867,6 +981,19 @@ export async function executeAgentTool(
       // itself edit rights the person does not have.
       await updateProject(ctx.workspaceId, ctx.projectId, { doc: markdown }, ctx.userId);
       return { text: `Replaced the ${ctx.projectKey} overview (${markdown.length} characters)` };
+    }
+    case "create_project": {
+      const name = str(args.name);
+      if (!name) throw new TacosError("Project name is required");
+      const key = str(args.key);
+      const project = await createProject({
+        workspaceId: ctx.workspaceId,
+        name,
+        description: str(args.description),
+        createdBy: ctx.userId || null,
+        ...(key ? { key } : {}),
+      });
+      return { text: JSON.stringify({ key: project.key, name: project.name, created: true }, null, 2) };
     }
     case "create_doc": {
       const title = str(args.title);
@@ -912,6 +1039,47 @@ export async function executeAgentTool(
       // updatePage applies the person's own page permissions to the agent's write.
       const page = await updatePage(ctx.workspaceId, id, ctx.userId, { doc: markdown }, { via: "mcp" });
       return { text: `Replaced document "${page.title}" (${markdown.length} characters)` };
+    }
+    case "list_memories": {
+      const kind = str(args.kind);
+      const status = str(args.status);
+      const rows = await listMemories(ctx.workspaceId, ctx.userId, {
+        ...(kind ? { kind: kind as MemoryKind } : {}),
+        ...(status ? { status: status as CommitmentStatus } : {}),
+      });
+      return { text: JSON.stringify(rows, null, 2) };
+    }
+    case "remember": {
+      const memory = await addMemory({
+        workspaceId: ctx.workspaceId,
+        userId: ctx.userId,
+        writtenBy: "agent",
+        kind: args.kind,
+        body: args.body,
+        dueAt: args.due_at,
+        sourceType: args.source_type,
+        sourceId: args.source_id,
+      });
+      return { text: `Remembered (${memory.kind}, id ${memory.id})` };
+    }
+    case "update_memory": {
+      const memory = await updateMemory({
+        workspaceId: ctx.workspaceId,
+        userId: ctx.userId,
+        id: str(args.id),
+        writtenBy: "agent",
+        patch: { body: args.body, status: args.status, dueAt: args.due_at },
+      });
+      return { text: `Updated memory ${memory.id}` };
+    }
+    case "suggest": {
+      const { addSuggestion } = await import("@/lib/org/proactive");
+      const suggestion = await addSuggestion(ctx, { task: str(args.task), title: str(args.title), detail: str(args.detail), because: str(args.because) });
+      return { text: `Suggested in the person's Inbox: ${suggestion.title}` };
+    }
+    case "forget_memory": {
+      await deleteMemory(ctx.workspaceId, ctx.userId, str(args.id));
+      return { text: `Forgot memory ${str(args.id)}` };
     }
     case "delete_task": {
       const { issue } = await requireProjectTask(ctx, str(args.id));

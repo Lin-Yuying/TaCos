@@ -2,7 +2,7 @@
 import type { CodexPhase } from "../codex-chat-timing";
 
 
-export type HarnessId = "codex" | "pi" | "opencode" | "dsh" | "codebuddy" | "acp";
+export type HarnessId = "codex" | "pi" | "opencode" | "dsh" | "codebuddy" | "agy" | "acp";
 
 export type ApprovalMode = "ask" | "auto" | "full";
 
@@ -73,6 +73,8 @@ export type TurnInput = {
   /** Delete tools never auto-approve, even when approval is Full (H-P3-19). */
   neverAutoApproveTools?: string[];
   skills?: { name: string; path: string }[];
+  /** Plan item 22: folders of the skills mounted on the agent, written into `cwd` for this run. */
+  skillDirs?: string[];
   isTurnApproved: () => boolean;
   /** Wait for the browser card after the adapter yields an approval event. */
   waitForApproval: (request: ApprovalRequest) => Promise<ApprovalDecision>;
@@ -83,6 +85,12 @@ export type TurnInput = {
   timeoutMs?: number;
   /** #79: the harness's own session for this thread, when it has one to resume. */
   nativeSessionId?: string | null;
+  /**
+   * Plan item 12: the adapter hands over a way to add an instruction to the turn once the
+   * harness says the turn started, and null when the turn ends. Harnesses that cannot take an
+   * instruction mid-turn never call it.
+   */
+  onSteer?: (steer: ((text: string) => Promise<void>) | null) => void;
 };
 
 /** Tokens one turn reported. Observe-only: no limit reads this. */
@@ -162,6 +170,8 @@ export type HarnessStatus = DetectResult & {
 
 export type HarnessGate = {
   enabledReady: HarnessStatus[];
+  /** design-final p04/06: harnesses that are on but not ready, listed as "Not set up". */
+  enabledNotReady?: HarnessStatus[];
   anyReady: boolean;
   agentAllowed: boolean;
 };

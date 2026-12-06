@@ -13,6 +13,7 @@ import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessio
 import { findHarnessBinary } from "../detect-bin";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
+import { writeBriefFile } from "../brief-file";
 
 const TURN_TIMEOUT_MS = 300_000;
 const PROXY_KEYS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
@@ -102,11 +103,9 @@ function writePatch(cwd: string, input: TurnInput): string {
   return file;
 }
 
+// Decision 8: the brief reaches the harness through its instruction file, not the message.
 function messageText(input: TurnInput): string {
-  const system = input.prompt.system?.trim() ?? "";
-  const body = input.prompt.body?.trim() ?? "";
-  if (system && body) return `${system}\n\n${body}`;
-  return body || system || "Hello";
+  return input.prompt.body?.trim() || "Hello";
 }
 
 function errorText(value: unknown): string | null {
@@ -165,6 +164,8 @@ export async function* openDshTurn(input: TurnInput, log?: TurnLog): AsyncGenera
   }
 
   const patchFile = writePatch(input.cwd, input);
+  // Decision 8: dsh reads the brief from AGENTS.md in its working directory.
+  writeBriefFile(input.cwd, "dsh", input.prompt.system);
   const args = ["--profile", "headless", "--patch", patchFile, "--json"];
   // #79: prefer the saved dsh session; the TaCos thread id only matches for old rows.
   const nativeSession = input.nativeSessionId ?? (/^session-/.test(input.sessionId) ? input.sessionId : null);

@@ -1,6 +1,7 @@
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import { aggregateInsights, buildInsightsCsv, insightExportName, resolveInsightRequest } from "@/lib/insights";
 import { insightQuery } from "@/lib/insights.shared";
+import { personalPluginInstalled } from "@/lib/plugins";
 import { TacosError } from "@/lib/tacos-error";
 
 /**
@@ -19,6 +20,7 @@ export async function GET(
   }
   try {
     await requireWorkspace(workspaceId);
+    if (!personalPluginInstalled(workspaceId, user.id, "insights")) return new Response("Insights is not installed", { status: 404 });
   } catch (error) {
     const status = error instanceof TacosError ? error.status : 500;
     return new Response(status === 403 ? "Forbidden" : "Workspace not found", { status });

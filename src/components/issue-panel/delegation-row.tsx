@@ -363,17 +363,18 @@ export function DelegationRow({
     <Menu
       width={400}
       align="right"
-      className="absolute bottom-4 right-[var(--task-panel-gutter)] z-10"
+      className="shrink-0"
       onOpenChange={(isOpen) => {
         if (!isOpen && !busy) setForm(false);
       }}
-      triggerClassName="relative flex size-10 items-center justify-center rounded-full border border-border bg-bg text-accent shadow-md transition-colors hover:bg-elevated focus-visible:outline-2 focus-visible:outline-accent"
+      // An icon in the panel's top line; design-final p02 draws no agent control, runs show in Activity.
+      triggerClassName="relative inline-flex size-[30px] items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
       trigger={
         <span data-testid="task-agent-fab" title={t("Agent")} className="flex items-center">
-          <Bot size={19} aria-hidden />
+          <Bot size={15} aria-hidden />
           <span className="sr-only">{t("Agent")}{panel?.agent ? ` · ${t(STATE_PILL[state])}` : ""}</span>
           {(needsAttention || open) && (
-            <span aria-hidden className={`absolute right-0.5 top-0.5 size-2.5 rounded-full border-2 border-bg ${needsAttention ? "bg-danger" : "bg-accent"}`} />
+            <span aria-hidden className={`absolute right-1 top-1 size-2 rounded-full border border-bg ${needsAttention ? "bg-danger" : "bg-accent"}`} />
           )}
         </span>
       }

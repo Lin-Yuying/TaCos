@@ -1,13 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Bell, Check, ChevronDown, ChevronRight, Clock, Inbox, MoreHorizontal, Search, X } from "lucide-react";
+import {
+  ArrowUpRight, AtSign, Bell, BellOff, Check, CheckCheck, ChevronRight, CircleAlert, CircleX, CornerDownLeft, Ellipsis,
+  Eye, Info, Inbox, ListFilter, MessageSquare, OctagonPause, Settings, Sparkles, Trash2, User, Users, X,
+} from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
+import { AgentFace } from "@/components/team-view";
+import { OtterMark } from "@/components/icons";
+import { Markdown } from "@/components/markdown";
 import { useUI, NOTIFICATIONS_READ } from "@/components/ui-context";
 import { Menu, MenuItem } from "@/components/menu";
 import { Modal } from "@/components/ui/modal";
+import { PRIMARY_BTN } from "@/components/ui/page-head";
 import {
   archiveInboxMatchesAction,
   previewInboxArchiveAction,
@@ -24,75 +30,77 @@ import {
   snoozeNotificationAction,
   unmuteNotificationScopeAction,
 } from "@/app/workspace-misc-actions";
-import type {
-  NotificationCounts,
-  NotificationMute,
-  NotificationRow,
-  NotificationTab,
-} from "@/lib/issues";
+import { inboxPaneAction, inboxReviewsAction } from "@/app/inbox-actions";
+import { addCommentAction, reviewIssueAction } from "@/app/actions";
+import { answerDelegationAction, reviewDelegationAction } from "@/app/agent-actions";
+import { assignSquadAction } from "@/app/squad-actions";
+import type { InboxShow, NotificationCounts, NotificationMute, NotificationRow } from "@/lib/issues";
+import type { InboxFace, InboxPane, InboxReview, PaneCard, PaneEvent } from "@/lib/org/inbox";
 import { parseLegacyNotificationBody, type NotificationData } from "@/lib/notification-data";
 import { isReviewNotification } from "@/lib/notification-constants";
-import { timeAgo } from "@/lib/format";
-import { useLocale, useT } from "@/components/i18n-context";
-import { EmptyState } from "@/components/ui/empty-state";
-import { BTN, BTN_GHOST, FILTER_BAR, ICON_BTN, LINE, LINE_SUB, PAGE_HEADER, PAGE_INSET, PAGE_TITLE, SEARCH_FIELD, SEGMENTED, segment } from "@/lib/page-chrome";
+import { useT } from "@/components/i18n-context";
 
+/**
+ * Inbox (design-final-20261204 p01, p05/03–04): a list on the left with Unread, Review and All,
+ * and the selected row's task on the right with the card the reader acts on — a run to review,
+ * an approval an agent waits on, a squad that hit its handoff limit. 3.0's snooze, mute,
+ * delete, preferences and batch archive (Clear all) stay, in the row menu and the more menu.
+ */
+export type InboxViewName = "unread" | "review" | "all";
 type EventGroup = { id: string; label: string };
 type Props = {
   workspaceId: string;
   items: NotificationRow[];
   nextCursor: string | null;
-  initialTab: NotificationTab;
+  view: InboxViewName;
+  show: InboxShow;
   initialQuery: string;
   counts: NotificationCounts;
+  reviews: InboxReview[];
+  faces: Record<string, string | null>;
   prefs: Record<string, boolean>;
   mutes: NotificationMute[];
   eventGroups: EventGroup[];
 };
-type Undo = { message: string; run: () => Promise<{ok: boolean; error?: string}> };
+type InboxRow = { key: string; review: InboxReview | null; item: NotificationRow | null };
+type Undo = { message: string; run: () => Promise<{ ok: boolean; error?: string }> };
+type T = ReturnType<typeof useT>;
 
-// Rows read while Unread is open stay where they are until the reader opens another row, and
-// the list is only re-read from the server at that point. This has to outlive the component:
-// a server refresh re-mounts the view, and a ref would come back empty — dropping the row the
-// reader had just opened, which is exactly the flicker we are avoiding.
-type InboxMemory = { kept: Set<string>; pending: boolean };
+// A row read here stays in Unread until the reader opens another row; this has to outlive the
+// component, because a server refresh re-mounts the view.
+type InboxMemory = { kept: Set<string> };
 const inboxMemory = new Map<string, InboxMemory>();
 function memoryFor(workspaceId: string): InboxMemory {
   let memory = inboxMemory.get(workspaceId);
   if (!memory) {
-    memory = { kept: new Set(), pending: false };
+    memory = { kept: new Set() };
     inboxMemory.set(workspaceId, memory);
   }
   return memory;
 }
 
-const TABS: { id: NotificationTab; key: keyof NotificationCounts; label: string }[] = [
-  { id: "unread", key: "unread", label: "Unread" },
-  { id: "mentions", key: "mentions", label: "Mentions" },
-  { id: "assigned", key: "assigned", label: "Assigned" },
-  { id: "reviews", key: "reviews", label: "Reviews" },
-  { id: "all", key: "all", label: "All" },
+const SHOW: { id: InboxShow; label: string; icon: ReactNode }[] = [
+  { id: "everything", label: "Everything", icon: <Inbox /> },
+  { id: "decision", label: "Needs your decision", icon: <CircleAlert /> },
+  { id: "suggestions", label: "Suggestions", icon: <Sparkles /> },
+  { id: "reviews", label: "Reviews", icon: <Eye /> },
+  { id: "mentions", label: "Mentions", icon: <AtSign /> },
+  { id: "assigned", label: "Assigned", icon: <User /> },
 ];
+
+const AGENT_TYPES = new Set(["handoff_done", "handoff_failed", "handoff_waiting", "delegation_started", "delegation_review", "delegation_failed", "delegation_changes_requested", "squad_handoff_limit", "agent_suggestion"]);
+const GHOST = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text disabled:opacity-40 [&>svg]:size-3.5";
+const PRIMARY = `${PRIMARY_BTN} disabled:opacity-40`;
+const ICON = "grid size-[30px] place-items-center rounded-lg text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-4";
+const TAB = "inline-flex h-[26px] items-center gap-1.5 rounded-md px-2 text-small transition-colors";
+const MENU_ICON = "[&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted";
 
 function dataFor(item: NotificationRow): NotificationData {
   return item.data ?? parseLegacyNotificationBody(item.type, item.body) ?? {};
 }
 
-function resourceKey(item: NotificationRow): string {
-  if (item.type === "project_commented" && item.data?.projectId) return `project:${item.data.projectId}`;
-  if (item.pageId) return `page:${item.pageId}`;
-  if (item.issueId) return `issue:${item.issueId}`;
-  return `row:${item.id}`;
-}
-
-function groupTitle(item: NotificationRow, t: ReturnType<typeof useT>): string {
-  if (item.type === "project_commented") return item.data?.title ?? t("Project");
-  if (item.pageId) return item.pageTitle ?? t("Deleted document");
-  if (item.issueId) return `${item.issueIdentifier} · ${item.issueTitle}`;
-  return t("Workspace");
-}
-
-function sentence(item: NotificationRow, t: ReturnType<typeof useT>): string {
+/** The 3.0 sentence: the row's tooltip, and its headline when there is no shorter one. */
+function sentence(item: NotificationRow, t: T): string {
   const data = dataFor(item);
   const name = data.actorName ?? "";
   const title = data.title ?? item.issueTitle;
@@ -100,21 +108,17 @@ function sentence(item: NotificationRow, t: ReturnType<typeof useT>): string {
     case "assigned":
       return t("{name} assigned you to “{title}”", { name, title });
     case "mentioned":
-      return t("{name} mentioned you", { name });
+      return data.agentName ? t("{name} mentioned your agent {agent}", { name, agent: data.agentName }) : t("{name} mentioned you", { name });
     case "review_request":
       return t("{name} created “{title}” and needs your review", { name: name || t("An agent"), title });
     case "review_decision":
-      return data.decision === "approved"
-        ? t("{name} approved “{title}”", { name, title })
-        : t("{name} requested changes on “{title}”", { name, title });
+      return data.decision === "approved" ? t("{name} approved “{title}”", { name, title }) : t("{name} requested changes on “{title}”", { name, title });
     case "commented":
-      return data.replyToName
-        ? t("{name} replied to your comment on “{title}”", { name, title })
-        : t("{name} commented on “{title}”", { name, title });
+      return data.replyToName ? t("{name} replied to your comment on “{title}”", { name, title }) : t("{name} commented on “{title}”", { name, title });
     case "project_commented":
       return t("{name} commented on “{title}”", { name, title });
     case "doc_mentioned":
-      return t("{name} mentioned you in a document", { name });
+      return data.agentName ? t("{name} mentioned your agent {agent} in a document", { name, agent: data.agentName }) : t("{name} mentioned you in a document", { name });
     case "doc_commented":
       return t("{name} commented on your document", { name });
     case "claimed":
@@ -126,23 +130,11 @@ function sentence(item: NotificationRow, t: ReturnType<typeof useT>): string {
     case "blocker":
       return t("{name} reported a blocker", { name });
     case "view_added":
-      return t("{name} added “{title}” to {view}", {
-        name,
-        title,
-        view: data.viewName ?? t("a view you follow"),
-      });
+      return t("{name} added “{title}” to {view}", { name, title, view: data.viewName ?? t("a view you follow") });
     case "view_completed":
-      return t("{name} moved “{title}” to {status} in {view}", {
-        name,
-        title,
-        status: data.statusLabel ?? "",
-        view: data.viewName ?? t("a view you follow"),
-      });
+      return t("{name} moved “{title}” to {status} in {view}", { name, title, status: data.statusLabel ?? "", view: data.viewName ?? t("a view you follow") });
     case "automation":
-      return t("{name}: {note}", {
-        name: data.ruleName ?? data.actorName ?? t("Automation"),
-        note: data.note ?? "",
-      });
+      return t("{name}: {note}", { name: data.ruleName ?? data.actorName ?? t("Automation"), note: data.note ?? "" });
     case "due_soon":
       return t("Due {date}: reminder", { date: data.date ?? item.body });
     case "handoff_done":
@@ -154,25 +146,119 @@ function sentence(item: NotificationRow, t: ReturnType<typeof useT>): string {
     case "delegation_started":
       return t("{name} started on {task}", { name: name || t("An agent"), task: data.task ?? item.body });
     case "delegation_review":
-      return t("{name} finished {task} and needs your review", {
-        name: name || t("An agent"),
-        task: data.task ?? item.body,
-      });
+      return t("{name} finished {task} and needs your review", { name: name || t("An agent"), task: data.task ?? item.body });
     case "delegation_failed":
       return t("{name} could not finish {task}", { name: name || t("An agent"), task: data.task ?? item.body });
     case "delegation_changes_requested":
       return t("Changes requested on {task}", { task: data.task ?? item.body });
+    case "squad_handoff_limit":
+      return t("{name} hit the handoff limit", { name: name || t("The leader") });
     case "workspace_deleted":
-      return t("{name} deleted the workspace “{workspace}”", {
-        name: data.ownerName ?? t("The owner"),
-        workspace: data.workspaceName ?? "",
-      });
+      return t("{name} deleted the workspace “{workspace}”", { name: data.ownerName ?? t("The owner"), workspace: data.workspaceName ?? "" });
     default:
       return item.body;
   }
 }
 
-function snoozePresets(t: ReturnType<typeof useT>) {
+/** A row's first line: who in bold, then what (p01). */
+function headline(item: NotificationRow, t: T): { actor: string | null; rest: string } {
+  const data = dataFor(item);
+  const name = data.actorName ?? "";
+  switch (item.type) {
+    case "handoff_waiting": return { actor: t("My agent"), rest: t("needs your approval") };
+    case "handoff_done": return { actor: t("My agent"), rest: t("finished") };
+    case "handoff_failed": return { actor: t("My agent"), rest: t("could not finish") };
+    case "delegation_started": return { actor: name || t("An agent"), rest: t("started") };
+    case "delegation_review": return { actor: name || t("An agent"), rest: t("finished · needs your review") };
+    case "delegation_failed": return { actor: name || t("An agent"), rest: t("run failed") };
+    case "delegation_changes_requested": return { actor: null, rest: t("Changes requested") };
+    case "squad_handoff_limit": return { actor: name || t("The leader"), rest: t("hit the handoff limit") };
+    case "agent_suggestion": return { actor: name || t("My agent"), rest: data.suggestion ? t("suggests {what}", { what: data.suggestion }) : t("has a suggestion") };
+    case "mentioned": return { actor: name, rest: data.agentName ? t("mentioned {agent}", { agent: data.agentName }) : t("mentioned you") };
+    case "assigned": return { actor: name, rest: t("assigned a task to you") };
+    case "commented": return { actor: name, rest: data.replyToName ? t("replied to your comment") : t("commented") };
+    case "project_commented": return { actor: name, rest: t("commented on the project") };
+    case "review_request": return { actor: name || t("An agent"), rest: t("published a task for review") };
+    case "review_decision": return { actor: name, rest: data.decision === "approved" ? t("approved your task") : t("requested changes") };
+    case "doc_mentioned": return { actor: name, rest: t("mentioned you in a document") };
+    case "doc_commented": return { actor: name, rest: t("commented on your document") };
+    default: {
+      const text = sentence(item, t);
+      return name && text.startsWith(name) ? { actor: name, rest: text.slice(name.length).trim() } : { actor: null, rest: text };
+    }
+  }
+}
+
+function subline(item: NotificationRow, t: T): string {
+  if (item.type === "project_commented") return item.data?.title ?? t("Project");
+  if (item.pageId) return item.pageTitle ?? t("Deleted document");
+  if (item.issueId) return `${item.issueIdentifier} · ${item.issueTitle}`;
+  return t("Workspace");
+}
+
+function kindIcon(type: string): ReactNode {
+  switch (type) {
+    case "handoff_waiting": case "blocker": return <CircleAlert />;
+    case "delegation_review": case "review_request": case "review_decision": return <Eye />;
+    case "mentioned": case "doc_mentioned": return <AtSign />;
+    case "assigned": case "claim_transferred": case "claimed": case "released": return <User />;
+    case "delegation_failed": case "handoff_failed": return <CircleX />;
+    case "commented": case "doc_commented": case "project_commented": return <MessageSquare />;
+    case "squad_handoff_limit": return <OctagonPause />;
+    case "agent_suggestion": return <Sparkles />;
+    default: return <Bell />;
+  }
+}
+
+/** The kit avatar with the small kind badge at its lower right. */
+function Face({ face, size, kind }: { face: InboxFace; size: number; kind?: ReactNode }) {
+  return (
+    <span className="relative grid shrink-0 place-items-center" style={{ width: size, height: size }}>
+      {face.agent ? <AgentFace size={size} /> : <AssigneeAvatar displayName={face.name} avatar={face.avatar} size={size} />}
+      {kind && <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-bg text-muted shadow-[0_0_0_1px_var(--color-border)] [&>svg]:size-2.5 [&>svg]:stroke-[2.25]">{kind}</span>}
+    </span>
+  );
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const clock = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function dayKey(iso: string): string {
+  const date = new Date(iso);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+function dayLabel(iso: string, t: T): string {
+  const date = new Date(iso);
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (dayKey(iso) === dayKey(today.toISOString())) return t("Today");
+  if (dayKey(iso) === dayKey(yesterday.toISOString())) return t("Yesterday");
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}`;
+}
+/** Row time: the clock for today and yesterday (they sit under a day heading), else the date. */
+function rowTime(iso: string, t: T): string {
+  const label = dayLabel(iso, t);
+  const date = new Date(iso);
+  return label === t("Today") || label === t("Yesterday") ? clock(date) : `${MONTHS[date.getMonth()]} ${date.getDate()}`;
+}
+/** Pane time: "09:05" today, "Yesterday 18:10", else "Dec 2, 18:31". */
+function paneTime(iso: string, t: T): string {
+  const date = new Date(iso);
+  const label = dayLabel(iso, t);
+  if (label === t("Today")) return clock(date);
+  if (label === t("Yesterday")) return `${t("Yesterday")} ${clock(date)}`;
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${clock(date)}`;
+}
+/** How long a review has waited: "35m", "14h", "2d". */
+function waited(iso: string): string {
+  const minutes = Math.max(1, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
+}
+
+function snoozePresets(t: T) {
   const now = new Date();
   const tomorrow = new Date(now);
   tomorrow.setDate(now.getDate() + 1);
@@ -188,33 +274,38 @@ function snoozePresets(t: ReturnType<typeof useT>) {
   ];
 }
 
+function Kbd({ children }: { children: ReactNode }) {
+  return <span className="mr-1 inline-grid h-4 min-w-4 place-items-center rounded border border-border px-[3px] text-caption text-faint">{children}</span>;
+}
+
 export function NotificationsView({
   workspaceId,
   items: initialItems,
   nextCursor: initialNextCursor,
-  initialTab,
+  view,
+  show,
   initialQuery,
   counts: initialCounts,
+  reviews: initialReviews,
+  faces,
   prefs: initialPrefs,
   mutes: initialMutes,
   eventGroups,
 }: Props) {
   const t = useT();
-  const locale = useLocale();
   const router = useRouter();
-  const { openIssue, openPage, confirm } = useUI();
+  const { openIssue, openPage, confirm, toast } = useUI();
   const [items, setItems] = useState(initialItems);
   const [nextCursor, setNextCursor] = useState(initialNextCursor);
   const [counts, setCounts] = useState(initialCounts);
+  const [reviews, setReviews] = useState(initialReviews);
   const [prefs, setPrefs] = useState(initialPrefs);
   const [mutes, setMutes] = useState(initialMutes);
-  const [tab, setTab] = useState<NotificationTab>(initialTab);
-  const [query, setQuery] = useState(initialQuery);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [selected, setSelected] = useState(-1);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [pane, setPane] = useState<{ key: string; data: InboxPane | null } | null>(null);
+  const [draft, setDraft] = useState("");
   const [snoozing, setSnoozing] = useState<string | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
-  const [phoneSearch, setPhoneSearch] = useState(false);
   const [mutedOpen, setMutedOpen] = useState(false);
   const [busy, setBusy] = useState<string[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -223,21 +314,40 @@ export function NotificationsView({
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef(new Set<string>());
   const memory = useRef(memoryFor(workspaceId));
+  const composer = useRef<HTMLInputElement | null>(null);
 
-  // Re-sync after router.refresh(): the server owns the authoritative rows and counts.
+  // Re-sync after router.refresh(): the server owns the rows and counts.
   useEffect(() => {
     setItems((old) => keepReadRows(old, initialItems, memory.current.kept));
     setNextCursor(initialNextCursor);
     setCounts(initialCounts);
+    setReviews(initialReviews);
     setPrefs(initialPrefs);
     setMutes(initialMutes);
-  }, [initialItems, initialNextCursor, initialCounts, initialPrefs, initialMutes]);
+  }, [initialItems, initialNextCursor, initialCounts, initialReviews, initialPrefs, initialMutes]);
 
   useEffect(() => () => {
     if (undoTimer.current) clearTimeout(undoTimer.current);
   }, []);
 
-  function showUndo(message: string, run: () => Promise<{ok: boolean; error?: string}>) {
+  // The rows in the list, in order, keyed so the selection survives a refresh.
+  const rows = useMemo((): InboxRow[] => view === "review"
+    ? reviews.map((review) => ({ key: review.key, review, item: null }))
+    : items.map((item) => ({ key: item.id, review: null, item })), [view, reviews, items]);
+  const selected = rows.find((row) => row.key === selectedKey) ?? rows[0] ?? null;
+  const selectedIndex = selected ? rows.indexOf(selected) : -1;
+  // A picked row still unread when the page closes is read then.
+  const openUnread = useRef<string | null>(null);
+  useEffect(() => () => {
+    if (openUnread.current) void markNotificationReadAction(workspaceId, openUnread.current);
+  }, [workspaceId]);
+
+  const targetOf = useCallback((row: InboxRow) => row.review
+    ? { issueId: row.review.issueId }
+    : row.item?.issueId && row.item.type !== "workspace_deleted" ? { notificationId: row.item.id } : null, []);
+
+
+  function showUndo(message: string, run: () => Promise<{ ok: boolean; error?: string }>) {
     if (undoTimer.current) clearTimeout(undoTimer.current);
     setUndo({ message, run });
     undoTimer.current = setTimeout(() => setUndo(null), 8000);
@@ -269,11 +379,7 @@ export function NotificationsView({
     router.refresh();
   }
 
-  function patch(id: string, values: Partial<NotificationRow>) {
-    setItems((old) => old.map((item) => (item.id === id ? { ...item, ...values } : item)));
-  }
-
-  function applyCounts(delta: { unread?: number; mentions?: number; assigned?: number; reviews?: number; all?: number }) {
+  function applyCounts(delta: Partial<NotificationCounts>) {
     setCounts((old) => ({
       unread: Math.max(0, old.unread + (delta.unread ?? 0)),
       mentions: Math.max(0, old.mentions + (delta.mentions ?? 0)),
@@ -283,48 +389,40 @@ export function NotificationsView({
     }));
   }
 
-  async function toggleRead(item: NotificationRow) {
-    const unread = item.state === "unread";
-    const ok = await perform(item.id, () =>
-      unread ? markNotificationReadAction(workspaceId, item.id) : markNotificationUnreadAction(workspaceId, item.id)
-    );
+  /** Reading a row keeps it in Unread until the next row is opened, so it does not slide away. */
+  async function markRead(item: NotificationRow) {
+    const ok = await perform(item.id, () => markNotificationReadAction(workspaceId, item.id));
     if (!ok) return;
-    if (unread && tab === "unread") {
-      memory.current.kept.add(item.id);
-      memory.current.pending = true;
-    } else {
-      memory.current.kept.delete(item.id);
-    }
-    patch(item.id, { state: unread ? "read" : "unread", readAt: unread ? new Date().toISOString() : null });
-    applyCounts({
-      unread: unread ? -1 : 1,
-      mentions: item.type === "mentioned" || item.type === "doc_mentioned" ? (unread ? -1 : 1) : 0,
-      assigned: item.type === "assigned" ? (unread ? -1 : 1) : 0,
-    });
-    // The badge updates now; the Unread list itself is re-read when the reader opens another
-    // row, so the row they just clicked does not slide out from under them.
-    window.dispatchEvent(new Event(NOTIFICATIONS_READ));
-    if (!unread) refreshed();
+    memory.current.kept = new Set([item.id]);
+    setItems((old) => old.map((row) => (row.id === item.id ? { ...row, state: "read", readAt: new Date().toISOString() } : row)));
+    applyCounts({ unread: -1 });
+    refreshed();
+  }
+
+  async function toggleRead(item: NotificationRow) {
+    if (item.state === "unread") return markRead(item);
+    if (openUnread.current === item.id) openUnread.current = null;
+    const ok = await perform(item.id, () => markNotificationUnreadAction(workspaceId, item.id));
+    if (!ok) return;
+    setItems((old) => old.map((row) => (row.id === item.id ? { ...row, state: "unread", readAt: null } : row)));
+    applyCounts({ unread: 1 });
+    refreshed();
   }
 
   async function markDone(item: NotificationRow) {
     const previous = item.state === "unread" || item.state === "read" ? item.state : "read";
-    const ok = await perform(`done:${item.id}`, () =>
-      setNotificationStateAction(workspaceId, item.id, "done")
-    );
+    const ok = await perform(`done:${item.id}`, () => setNotificationStateAction(workspaceId, item.id, "done"));
     if (!ok) return;
-    removeLocally(item, { unread: item.state === "unread" ? -1 : 0, all: -1, reviews: isReviewNotification(item.type) ? -1 : 0 });
+    removeLocally(item);
     showUndo(t("Notification archived"), () => setNotificationStateAction(workspaceId, item.id, previous));
     refreshed();
   }
 
   async function snooze(item: NotificationRow, at: Date | null) {
-    const ok = await perform(`snooze:${item.id}`, () =>
-      snoozeNotificationAction(workspaceId, item.id, at ? at.toISOString() : null)
-    );
+    const ok = await perform(`snooze:${item.id}`, () => snoozeNotificationAction(workspaceId, item.id, at ? at.toISOString() : null));
     if (!ok) return;
     setSnoozing(null);
-    removeLocally(item, { unread: item.state === "unread" ? -1 : 0, all: -1, reviews: isReviewNotification(item.type) ? -1 : 0 });
+    removeLocally(item);
     showUndo(t("Snooze removed"), () => snoozeNotificationAction(workspaceId, item.id, item.snoozedUntil));
     refreshed();
   }
@@ -332,28 +430,29 @@ export function NotificationsView({
   async function remove(item: NotificationRow) {
     const ok = await perform(`delete:${item.id}`, () => deleteNotificationAction(workspaceId, item.id));
     if (!ok) return;
-    removeLocally(item, { unread: item.state === "unread" ? -1 : 0, all: -1, mentions: item.type === "mentioned" || item.type === "doc_mentioned" ? (item.state === "unread" ? -1 : 0) : 0, assigned: item.type === "assigned" ? (item.state === "unread" ? -1 : 0) : 0, reviews: isReviewNotification(item.type) ? -1 : 0 });
+    removeLocally(item);
     showUndo(t("Notification deleted"), () => restoreNotificationsAction(workspaceId, [item.id]));
     refreshed();
   }
 
-  function removeLocally(item: NotificationRow, delta: { unread?: number; mentions?: number; assigned?: number; reviews?: number; all?: number }) {
+  function removeLocally(item: NotificationRow) {
+    memory.current.kept.delete(item.id);
     setItems((old) => old.filter((row) => row.id !== item.id));
-    applyCounts(delta);
-    setUndo((old) => old);
+    applyCounts({ unread: item.state === "unread" ? -1 : 0, all: -1, reviews: isReviewNotification(item.type) ? -1 : 0 });
   }
 
   async function markAll() {
     const ok = await perform("all", () => markNotificationsReadAction(workspaceId));
     if (!ok) return;
     setItems((old) => old.map((item) => (item.state === "unread" ? { ...item, state: "read", readAt: new Date().toISOString() } : item)));
-    setCounts({ unread: 0, mentions: 0, assigned: 0, reviews: counts.reviews, all: counts.all });
+    setCounts((old) => ({ ...old, unread: 0, mentions: 0, assigned: 0 }));
     refreshed();
   }
 
-  async function archiveMatches() {
-    if (!items.length || pending.current.has("archive-matches")) return;
-    const filter = { tab: initialTab, q: initialQuery };
+  /** Clear all: 3.0's batch archive, over every page of the current list and filter. */
+  async function clearAll() {
+    if (pending.current.has("archive-matches")) return;
+    const filter = { tab: view === "all" ? "all" as const : "unread" as const, q: initialQuery, show };
     markBusy("archive-matches", true);
     setError(null);
     try {
@@ -363,17 +462,15 @@ export function NotificationsView({
         setError(t("No active notifications match this filter."));
         return;
       }
-      if (!(await confirm(t("Archive {count} matching notifications?", { count: preview.data.count }), {
-        body: t("Applies to all pages of this filter. Snoozed and already archived notifications are unchanged."),
-        action: t("Archive matches"),
+      if (!(await confirm(t("Clear {count} notifications?", { count: preview.data.count }), {
+        body: t("They move out of the Inbox. Snoozed notifications and reviews waiting for you stay."),
+        action: t("Clear all"),
         tone: "primary",
       }))) return;
       const result = await archiveInboxMatchesAction(workspaceId, filter, preview.data);
       if (!result.ok) throw new Error(result.error);
       memory.current.kept.clear();
-      memory.current.pending = false;
-      showUndo(t("Archived {count} notifications", { count: result.data.count }), () =>
-        undoInboxArchiveAction(workspaceId, result.data.receipt));
+      showUndo(t("Cleared {count} notifications", { count: result.data.count }), () => undoInboxArchiveAction(workspaceId, result.data.receipt));
       refreshed();
     } catch (err) {
       setError(t(err instanceof Error ? err.message : "Failed"));
@@ -386,7 +483,7 @@ export function NotificationsView({
   async function loadMore() {
     if (!nextCursor || loadingMore) return;
     setLoadingMore(true);
-    const result = await loadNotificationsAction(workspaceId, { tab, q: initialQuery, cursor: nextCursor });
+    const result = await loadNotificationsAction(workspaceId, { tab: view === "all" ? "all" : "unread", q: initialQuery, cursor: nextCursor, show });
     setLoadingMore(false);
     if (!result.ok) {
       setError(result.error);
@@ -397,65 +494,47 @@ export function NotificationsView({
     setNextCursor(result.data.nextCursor);
   }
 
-  function open(item: NotificationRow) {
-    // Rows read earlier leave the Unread list here, one click later than the read itself.
-    const flush = memory.current.pending;
-    memory.current.pending = false;
-    const reading = item.state === "unread" ? toggleRead(item) : null;
-    if (item.type === "review_request" && item.issueId) router.push(`/${workspaceId}/review#review-${item.issueId}`);
-    else if (item.type === "project_commented" && item.data?.projectId) {
+  /** Picking a row shows it on the right; a picked row is read when you leave it (p01: the open row
+   * stays bold). The first row shown on arrival was not picked and stays unread. */
+  function select(key: string) {
+    if (selected && selected.key !== key && selectedKey === selected.key && selected.item?.state === "unread") void markRead(selected.item);
+    setSelectedKey(key);
+    setDraft("");
+    const item = items.find((row) => row.id === key);
+    openUnread.current = item?.state === "unread" ? item.id : null;
+  }
+
+  /** E / Open task: the task's panel, or the document or project the notice is about. */
+  function openTarget() {
+    if (!selected) return;
+    const item = selected.item;
+    if (selected.review) openIssue(selected.review.issueId);
+    else if (item?.type === "project_commented" && item.data?.projectId) {
       const query = new URLSearchParams({ tab: "overview" });
       if (item.data.commentId) query.set("overviewComment", item.data.commentId);
       router.push(`/${workspaceId}/projects/${encodeURIComponent(item.data.projectId)}?${query}`);
-    }
-    else if (item.pageId) openPage(item.pageId);
-    else if (item.type !== "workspace_deleted" && item.issueId) openIssue(item.issueId);
-    if (!flush) return;
-    // Wait for this read to land, then take the server's list as it is: everything read so
-    // far drops out, including the row just opened.
-    void Promise.resolve(reading).then(() => {
-      memory.current.kept.clear();
-      memory.current.pending = false;
-      refreshed();
-    });
+    } else if (item?.pageId) openPage(item.pageId);
+    else if (item?.issueId && item.type !== "workspace_deleted") openIssue(item.issueId);
   }
 
-  function goTab(next: NotificationTab) {
+  function go(next: InboxViewName, nextShow: InboxShow = show) {
     memory.current.kept.clear();
-    memory.current.pending = false;
-    setTab(next);
-    setSelected(-1);
+    setSelectedKey(null);
+    setPane(null);
     const params = new URLSearchParams({ tab: next });
-    if (initialQuery) params.set("q", initialQuery);
-    router.push(`/${workspaceId}/notifications?${params.toString()}`);
-  }
-
-  function submitSearch(event: React.FormEvent) {
-    event.preventDefault();
-    const next = query.trim();
-    const params = new URLSearchParams();
-    if (next) {
-      params.set("q", next);
-      params.set("tab", "all");
-    } else {
-      params.set("tab", tab);
-    }
+    if (nextShow !== "everything" && next !== "review") params.set("show", nextShow);
     router.push(`/${workspaceId}/notifications?${params.toString()}`);
   }
 
   async function mute(item: NotificationRow, scopeType: "issue" | "page" | "project", scopeId: string, label: string) {
-    const ok = await perform(`mute:${item.id}`, () =>
-      muteNotificationScopeAction(workspaceId, scopeType, scopeId, label)
-    );
+    const ok = await perform(`mute:${item.id}`, () => muteNotificationScopeAction(workspaceId, scopeType, scopeId, label));
     if (!ok) return;
     setMutes((old) => [...old, { scopeType, scopeId, label }]);
     refreshed();
   }
 
   async function unmute(muteRow: NotificationMute) {
-    const ok = await perform(`unmute:${muteRow.scopeId}`, () =>
-      unmuteNotificationScopeAction(workspaceId, muteRow.scopeType, muteRow.scopeId)
-    );
+    const ok = await perform(`unmute:${muteRow.scopeId}`, () => unmuteNotificationScopeAction(workspaceId, muteRow.scopeType, muteRow.scopeId));
     if (!ok) return;
     setMutes((old) => old.filter((row) => !(row.scopeType === muteRow.scopeType && row.scopeId === muteRow.scopeId)));
     refreshed();
@@ -471,305 +550,297 @@ export function NotificationsView({
     refreshed();
   }
 
-  const groups = useMemo(() => {
-    const map = new Map<string, NotificationRow[]>();
-    for (const item of items) {
-      const key = resourceKey(item);
-      const list = map.get(key) ?? [];
-      list.push(item);
-      map.set(key, list);
-    }
-    return [...map.entries()].map(([key, rows]) => ({ key, rows }));
-  }, [items]);
-
-  const visibleRows = useMemo(() => {
-    const rows: NotificationRow[] = [];
-    for (const group of groups) {
-      if (group.rows.length === 1 || expanded[group.key]) rows.push(...group.rows);
-    }
-    return rows;
-  }, [groups, expanded]);
-
-  // Read the latest values inside the window listener without re-registering it.
-  const latest = useRef({ visibleRows, selected, prefsOpen, mutedOpen });
+  // The pane follows the selection (the first row until the reader picks one).
+  const shownKey = selected?.key ?? null;
   useEffect(() => {
-    latest.current = { visibleRows, selected, prefsOpen, mutedOpen };
-  });
+    if (!selected) return;
+    const target = targetOf(selected);
+    let stale = false;
+    if (target) void inboxPaneAction(workspaceId, target).then((result) => { if (!stale) setPane({ key: selected.key, data: result.ok ? result.data : null }); });
+    return () => { stale = true; };
+    // Only a new selection loads the pane; the row object changes on every refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownKey, workspaceId]);
 
+  // --- acting on the card ----------------------------------------------------------------
+
+  const data = pane && pane.key === selected?.key ? pane.data : null;
+
+  async function afterDecision() {
+    const next = await inboxReviewsAction(workspaceId);
+    if (next.ok) setReviews(next.data);
+    const target = selected ? targetOf(selected) : null;
+    if (selected && target) {
+      const result = await inboxPaneAction(workspaceId, target);
+      setPane({ key: selected.key, data: result.ok ? result.data : null });
+    }
+    setDraft("");
+    refreshed();
+  }
+
+  async function approve() {
+    const card = data?.card;
+    if (!data || !card) return;
+    if (card.kind === "review" && card.canReview) {
+      if (await perform("decide", () => reviewDelegationAction(workspaceId, data.issueId, "approve"))) await afterDecision();
+    } else if (card.kind === "published") {
+      if (await perform("decide", () => reviewIssueAction(workspaceId, data.issueId, "approve"))) await afterDecision();
+    }
+  }
+
+  // Annotations 2026-12-05 (p05): a box at the left of each review row; ticking it approves
+  // the run or the published task without opening it. Request changes still needs the pane.
+  async function approveRow(review: InboxReview) {
+    const done = await perform(`approve:${review.key}`, () => review.kind === "run"
+      ? reviewDelegationAction(workspaceId, review.issueId, "approve")
+      : reviewIssueAction(workspaceId, review.issueId, "approve"));
+    if (!done) return;
+    toast(t("Approved {task}", { task: review.identifier }));
+    if (selected?.key === review.key) await afterDecision();
+    else {
+      const next = await inboxReviewsAction(workspaceId);
+      if (next.ok) setReviews(next.data);
+      refreshed();
+    }
+  }
+
+  async function requestChanges() {
+    const card = data?.card;
+    if (!data || !card) return;
+    if (card.kind === "published") {
+      if (await perform("decide", () => reviewIssueAction(workspaceId, data.issueId, "reject"))) await afterDecision();
+      return;
+    }
+    if (card.kind !== "review" || !card.canReview) return;
+    if (!draft.trim()) {
+      composer.current?.focus();
+      return;
+    }
+    const note = draft.trim();
+    if (await perform("decide", () => reviewDelegationAction(workspaceId, data.issueId, "request_changes", note))) await afterDecision();
+  }
+
+  async function answer(requestId: string, allow: boolean) {
+    const card = data?.card;
+    if (!data || card?.kind !== "approval") return;
+    if (await perform(`answer:${requestId}`, () => answerDelegationAction(workspaceId, data.issueId, card.runId, requestId, allow))) await afterDecision();
+  }
+
+  async function send() {
+    if (!data || !draft.trim() || pending.current.has("send")) return;
+    if (data.composer.mode === "changes") return requestChanges();
+    const body = draft.trim();
+    if (await perform("send", () => addCommentAction(workspaceId, data.issueId, body, { parentId: data.composer.replyTo }))) await afterDecision();
+  }
+
+  async function reassign() {
+    if (!data || data.card?.kind !== "limit") return;
+    if (await perform("reassign", () => assignSquadAction(workspaceId, data.issueId, null))) await afterDecision();
+  }
+
+  // --- keyboard ------------------------------------------------------------------------------
+
+  const latest = useRef({ rows, selectedIndex, data, prefsOpen, mutedOpen, view });
+  useEffect(() => {
+    latest.current = { rows, selectedIndex, data, prefsOpen, mutedOpen, view };
+  });
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-      if (latest.current.prefsOpen || latest.current.mutedOpen) return;
-      const rows = latest.current.visibleRows;
-      const item = latest.current.selected >= 0 ? rows[latest.current.selected] : null;
-      if (event.key === "j" || event.key === "ArrowDown") {
+      if (event.metaKey || event.ctrlKey || document.querySelector("[role=dialog], [role=menu]")) return;
+      const now = latest.current;
+      if (now.prefsOpen || now.mutedOpen) return;
+      const item = now.rows[now.selectedIndex]?.item ?? null;
+      const move = (step: number) => {
+        const next = now.rows[Math.min(now.rows.length - 1, Math.max(0, now.selectedIndex + step))];
+        if (next) select(next.key);
+      };
+      if (event.key === "ArrowDown" || event.key === "j" || event.key === "J") { event.preventDefault(); move(1); return; }
+      if (event.key === "ArrowUp" || event.key === "k" || event.key === "K") { event.preventDefault(); move(-1); return; }
+      if (event.altKey && (event.key === "u" || event.key === "U")) { event.preventDefault(); void markAll(); return; }
+      if (event.key === "e" || event.key === "E") { event.preventDefault(); openTarget(); return; }
+      if (event.key === "Enter") {
         event.preventDefault();
-        setSelected((old) => Math.min(rows.length - 1, old + 1));
+        const card = now.data?.card;
+        if (card?.kind === "approval" && card.cards[0]) void answer(card.cards[0].requestId, true);
+        else if (card?.kind === "review" || card?.kind === "published") void approve();
+        else composer.current?.focus();
         return;
       }
-      if (event.key === "k" || event.key === "ArrowUp") {
-        event.preventDefault();
-        setSelected((old) => Math.max(0, old - 1));
-        return;
-      }
-      if (event.altKey && (event.key === "u" || event.key === "U")) {
-        event.preventDefault();
-        void markAll();
-        return;
-      }
+      if (now.view === "review" && (event.key === "a" || event.key === "A")) { event.preventDefault(); void approve(); return; }
+      if (now.view === "review" && (event.key === "r" || event.key === "R")) { event.preventDefault(); void requestChanges(); return; }
       if (!item) return;
-      if (event.key === "u" || event.key === "U") {
-        event.preventDefault();
-        void toggleRead(item);
-      } else if (event.key === "h" || event.key === "H") {
-        event.preventDefault();
-        setSnoozing(item.id);
-      } else if (event.key === "Backspace" || event.key === "Delete") {
-        event.preventDefault();
-        void remove(item);
-      } else if (event.shiftKey && (event.key === "s" || event.key === "S")) {
+      if (event.key === "u" || event.key === "U") { event.preventDefault(); void toggleRead(item); }
+      else if (event.key === "h" || event.key === "H") { event.preventDefault(); setSnoozing(item.id); }
+      else if (event.key === "Backspace" || event.key === "Delete") { event.preventDefault(); void remove(item); }
+      else if (event.shiftKey && (event.key === "s" || event.key === "S")) {
         event.preventDefault();
         if (item.pageId) void mute(item, "page", item.pageId, item.pageTitle ?? t("Document"));
         else if (item.issueId) void mute(item, "issue", item.issueId, `${item.issueIdentifier} · ${item.issueTitle}`);
-        else if (item.type === "project_commented" && item.data?.projectId) void mute(item, "project", item.data.projectId, groupTitle(item, t));
+        else if (item.type === "project_commented" && item.data?.projectId) void mute(item, "project", item.data.projectId, item.data.title ?? t("Project"));
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-    // The handlers close over the latest render; the listener is cheap to re-register.
+    // The handlers read the latest render through `latest`; the listener is cheap to re-register.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, initialQuery, counts.all]);
+  }, [items, reviews, pane]);
 
   const busySet = new Set(busy);
+  const reviewCount = reviews.length;
+  const empty = rows.length === 0;
+  const zero = empty && view === "unread" && show === "everything" && !initialQuery;
+
+  // --- render --------------------------------------------------------------------------------
+
+  const tabClass = (on: boolean) => `${TAB} ${on ? "bg-elevated font-medium text-text" : "text-muted hover:text-text"}`;
+  const tabs = (
+    <div className="flex h-11 shrink-0 items-center gap-0.5 pr-3 pl-4" data-inbox-tabs>
+      <button type="button" data-testid="inbox-tab-unread" onClick={() => go("unread")} className={tabClass(view === "unread")}>
+        {t("Unread")}{counts.unread > 0 && <span className="font-normal tabular-nums text-faint">{counts.unread}</span>}
+      </button>
+      {(reviewCount > 0 || view === "review") && (
+        <button type="button" data-testid="inbox-tab-review" onClick={() => go("review")} className={tabClass(view === "review")}>
+          {t("Review")}{reviewCount > 0 && <span className="font-normal tabular-nums text-faint">{reviewCount}</span>}
+        </button>
+      )}
+      <button type="button" data-testid="inbox-tab-all" onClick={() => go("all")} className={tabClass(view === "all")}>{t("All")}</button>
+      <span className="flex-1" />
+      {!(empty && show === "everything") && (
+        <Menu width={220} align="right" ariaLabel={t("Show")} triggerClassName={`${ICON} ${show !== "everything" ? "bg-elevated text-text" : ""}`} trigger={<ListFilter />}>
+          {(close) => (
+            <>
+              <div className="px-2 pt-1.5 pb-1 text-small text-faint">{t("Show")}</div>
+              {SHOW.map((entry) => (
+                <MenuItem key={entry.id} active={show === entry.id} onSelect={() => { close(); go(view === "review" ? "all" : view, entry.id); }}>
+                  <span className={`flex items-center gap-2.5 ${MENU_ICON}`}>{entry.icon}{t(entry.label)}</span>
+                </MenuItem>
+              ))}
+            </>
+          )}
+        </Menu>
+      )}
+    </div>
+  );
 
   return (
-    <div className="flex-1 overflow-y-auto">
-      <header className={`${PAGE_HEADER} max-[600px]:min-h-11`}>
-        <h1 className={`${PAGE_TITLE} max-[600px]:flex-1`}>{t("Inbox")}</h1>
-        <span className="tabular-nums text-small text-faint">
-          {t("{count} unread", { count: counts.unread })}
-        </span>
-        <div className="hidden max-[600px]:block">
-          <Menu
-            width={220}
-            align="right"
-            triggerClassName="flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-text"
-            trigger={<span aria-label={t("More")} title={t("More")}><MoreHorizontal size={15} /></span>}
-          >
-            {(close) => (
-              <>
-                <MenuItem disabled={counts.unread === 0 || busySet.has("all")} onSelect={() => { close(); void markAll(); }}>{t("Mark all read")}</MenuItem>
-                {items.length > 0 && <MenuItem disabled={busySet.has("archive-matches")} onSelect={() => { close(); void archiveMatches(); }}>{t("Archive matches")}</MenuItem>}
-                <div className="my-1 h-px bg-border" />
-                <MenuItem onSelect={() => { close(); setPhoneSearch((open) => !open); }}>{t("Search notifications…")}</MenuItem>
-                <MenuItem onSelect={() => { close(); setPrefsOpen((open) => !open); }}>{t("Notification preferences")}</MenuItem>
-                <MenuItem onSelect={() => { close(); setMutedOpen(true); }}>{t("Muted tasks and documents")}</MenuItem>
-                <MenuItem onSelect={() => { close(); router.push(`/${workspaceId}/review`); }}>{t("Open the review queue")}</MenuItem>
-                <p className="px-2 py-1 text-caption text-faint">{t("Notifications are kept for 90 days.")}</p>
-              </>
-            )}
-          </Menu>
-        </div>
-        <div className="ml-auto flex items-center gap-2 max-[600px]:hidden">
-          <button
-            type="button"
-            onClick={() => void markAll()}
-            disabled={counts.unread === 0 || busySet.has("all")}
-            className={BTN}
-          >
-            {t("Mark all read")}
-          </button>
-          {items.length > 0 && (
-            <button
-              type="button"
-              onClick={() => void archiveMatches()}
-              disabled={busySet.has("archive-matches")}
-              className={BTN}
-            >
-              {t("Archive matches")}
-            </button>
+    <div className="flex min-h-0 flex-1 flex-col" data-inbox>
+      <header className="flex min-h-[52px] shrink-0 items-center gap-2 border-b border-border pr-3 pl-5 max-[600px]:min-h-14 max-[600px]:border-b-0 max-[600px]:pl-4">
+        <h1 className="m-0 text-lead font-semibold max-[600px]:text-heading">{t("Inbox")}</h1>
+        <span className="flex-1" />
+        <button type="button" aria-label={t("Mark all read")} title={t("Mark all read")} disabled={counts.unread === 0 || busySet.has("all")} onClick={() => void markAll()} className={ICON}><CheckCheck /></button>
+        <Menu width={248} align="right" ariaLabel={t("More")} triggerClassName={ICON} trigger={<Ellipsis />}>
+          {(close) => (
+            <>
+              <MenuItem disabled={counts.unread === 0 || busySet.has("all")} onSelect={() => { close(); void markAll(); }}><span className={`flex items-center gap-2.5 ${MENU_ICON}`}><CheckCheck />{t("Mark all read")}</span></MenuItem>
+              <MenuItem onSelect={() => { close(); setMutedOpen(true); }}><span className={`flex items-center gap-2.5 ${MENU_ICON}`}><BellOff />{t("Muted tasks and documents")}</span></MenuItem>
+              <MenuItem onSelect={() => { close(); setPrefsOpen(true); }}><span className={`flex items-center gap-2.5 ${MENU_ICON}`}><Settings />{t("Notification preferences")}</span></MenuItem>
+              <div className="-mx-1.5 my-1.5 h-px bg-border" />
+              <MenuItem disabled={view === "review" || busySet.has("archive-matches")} onSelect={() => { close(); void clearAll(); }}><span className={`flex items-center gap-2.5 ${MENU_ICON}`}><Trash2 />{t("Clear all")}</span></MenuItem>
+              <p className="m-0 px-2 pt-2 pb-1 text-small text-faint">{t("Notifications are kept for 90 days.")}</p>
+            </>
           )}
-          <button
-            type="button"
-            onClick={() => setPrefsOpen((open) => !open)}
-            aria-label={t("Notification preferences")}
-            aria-pressed={prefsOpen}
-            className={`${ICON_BTN} ${prefsOpen ? "bg-elevated text-text" : ""}`}
-          >
-            <Bell size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setMutedOpen(true)}
-            aria-label={t("Muted tasks and documents")}
-            data-inbox-muted-open
-            className={ICON_BTN}
-          >
-            <MoreHorizontal size={14} />
-          </button>
-        </div>
+        </Menu>
       </header>
 
-      <div className={`${FILTER_BAR} max-[600px]:flex-nowrap max-[600px]:overflow-x-auto max-[600px]:px-3`} data-inbox-tabs>
-        <div className={SEGMENTED} role="group">
-        {TABS.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            onClick={() => goTab(entry.id)}
-            data-testid={`inbox-tab-${entry.id}`}
-            className={segment(tab === entry.id)}
-          >
-            {t(entry.label)} {counts[entry.key]}
-          </button>
-        ))}
-        </div>
-        <div className="ml-auto max-[600px]:hidden">
-          <form onSubmit={submitSearch} className={`${SEARCH_FIELD} w-52`}>
-            <Search size={13} className="shrink-0 text-faint" />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t("Search notifications…")}
-              aria-label={t("Search notifications…")}
-              className="min-w-0 flex-1 bg-transparent text-small text-text placeholder:text-faint"
-            />
-          </form>
-        </div>
-      </div>
+      {error && <p role="alert" className="m-0 border-b border-border px-5 py-2 text-small text-danger">{t(error)}</p>}
 
-      {(phoneSearch || query) && (
-        <form onSubmit={submitSearch} className="relative hidden items-center border-b border-border px-3 py-2 max-[600px]:flex">
-          <Search size={13} className="pointer-events-none absolute left-5 text-faint" />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t("Search notifications…")}
-            className="h-[34px] rounded-lg px-2.5 h-8 w-full border border-border-strong bg-elevated/40 pl-7 pr-2 text-text placeholder:text-faint focus:border-border-strong text-body"
-          />
-        </form>
+      {zero ? (
+        <>
+          {tabs}
+          <div className="flex flex-1 flex-col items-center pt-[150px] text-center" data-inbox-zero>
+            <OtterMark className="mb-4 size-[72px] opacity-90" />
+            <p className="m-0 mb-1.5 text-lead font-semibold">{t("You’re all caught up")}</p>
+            <p className="m-0 mb-4 max-w-[360px] text-body leading-[1.6] text-muted">{t("Agents show up here when they need a decision or a review. Turn on proactive mode and My agent sends suggestions too.")}</p>
+            <button type="button" onClick={() => go("all")} className={GHOST}>{t("See everything")}</button>
+          </div>
+        </>
+      ) : empty && view === "review" ? (
+        <>
+          <div className="border-b border-border">{tabs}</div>
+          <div className="flex flex-1 flex-col items-center pt-[176px] text-center" data-inbox-review-empty>
+            <OtterMark className="mb-4 size-[72px] opacity-90" />
+            <p className="m-0 mb-1.5 text-lead font-semibold">{t("No tasks wait for review")}</p>
+            <p className="m-0 max-w-[360px] text-body leading-[1.6] text-muted">{t("When a task you assigned, or an agent you manage, finishes a run, it lands here with the result.")}</p>
+          </div>
+        </>
+      ) : (
+        <div className="grid min-h-0 flex-1 grid-cols-[400px_minmax(0,1fr)]">
+          <div className="flex min-h-0 flex-col border-r border-border">
+            {tabs}
+            {snoozing && (
+              <div className="flex flex-wrap items-center gap-1.5 border-y border-border px-4 py-2 text-small" data-inbox-snooze>
+                <span className="text-muted">{t("Snooze until")}</span>
+                {snoozePresets(t).map((preset) => (
+                  <button key={preset.label} type="button" className={GHOST} onClick={() => {
+                    const item = items.find((row) => row.id === snoozing);
+                    if (item) void snooze(item, preset.at);
+                  }}>{preset.label}</button>
+                ))}
+                <button type="button" onClick={() => setSnoozing(null)} className="ml-auto text-small text-faint hover:text-text">{t("Cancel")}</button>
+              </div>
+            )}
+            <div className="min-h-0 flex-1 overflow-y-auto pb-2" data-inbox-list>
+              {empty && <p className="m-0 px-5 py-3 text-body text-faint">{t("Nothing here.")}</p>}
+              {view === "review"
+                ? <>
+                  {!empty && <div className="px-5 pt-3 pb-1 text-small text-faint">{t("Waiting longest first")}</div>}
+                  {reviews.map((review) => renderReview(review))}
+                </>
+                : items.map((item, index) => (
+                  <div key={item.id}>
+                    {(index === 0 || dayKey(items[index - 1].createdAt) !== dayKey(item.createdAt)) && <div className="px-5 pt-3 pb-1 text-small text-faint" suppressHydrationWarning>{dayLabel(item.createdAt, t)}</div>}
+                    {renderRow(item)}
+                  </div>
+                ))}
+              {nextCursor && view !== "review" && (
+                <div className="px-5 pt-3">
+                  <button type="button" onClick={() => void loadMore()} disabled={loadingMore} className={GHOST}>{loadingMore ? t("Loading…") : t("Load more")}</button>
+                </div>
+              )}
+            </div>
+            <div className="flex shrink-0 gap-3 px-5 py-3 text-caption text-faint max-[600px]:hidden" data-inbox-keys>
+              {view === "review"
+                ? <><span><Kbd>A</Kbd>{t("Approve")}</span><span><Kbd>R</Kbd>{t("Request changes")}</span><span><Kbd>J</Kbd><Kbd>K</Kbd>{t("Next")}</span></>
+                : <><span><Kbd>↑</Kbd><Kbd>↓</Kbd>{t("Move")}</span><span><Kbd>⏎</Kbd>{t("Post")}</span><span><Kbd>E</Kbd>{t("Open task")}</span></>}
+            </div>
+          </div>
+          {renderPane()}
+        </div>
       )}
 
-      {error && <p role="alert" className={`py-2 text-small text-danger ${PAGE_INSET}`}>{error}</p>}
-
-      {prefsOpen && (
-        <div className={`space-y-3 border-b border-border py-3 text-small ${PAGE_INSET}`} data-inbox-preferences>
-          <div className="flex items-center justify-between">
-            <span className="font-medium">{t("Notifications")}</span>
-            <button type="button" onClick={() => setPrefsOpen(false)} className="text-caption text-faint hover:text-text">{t("Close")}</button>
+      <Modal open={prefsOpen} onClose={() => setPrefsOpen(false)} title={t("Notification preferences")} className="max-w-[440px]">
+        <div className="rounded-xl border border-border bg-overlay shadow-2xl shadow-black/15" data-inbox-preferences>
+          <div className="flex items-center justify-between border-b border-border px-4 py-3">
+            <h2 className="m-0 text-lead font-semibold text-text">{t("Notification preferences")}</h2>
+            <button type="button" aria-label={t("Close")} onClick={() => setPrefsOpen(false)} className={ICON}><X /></button>
           </div>
-          <div className="flex flex-wrap gap-x-5 gap-y-2">
+          <div className="flex flex-col gap-2.5 px-4 py-3 text-body">
             {eventGroups.map((group) => (
-              <label key={group.id} className="flex items-center gap-1.5 text-muted">
-                <input
-                  type="checkbox"
-                  checked={prefs[group.id] !== false}
-                  onChange={(event) => void savePrefs({ ...prefs, [group.id]: event.target.checked })}
-                />
+              <label key={group.id} className="flex items-center gap-2 text-text">
+                <input type="checkbox" checked={prefs[group.id] !== false} onChange={(event) => void savePrefs({ ...prefs, [group.id]: event.target.checked })} />
                 {t(group.label)}
               </label>
             ))}
           </div>
         </div>
-      )}
-
-      {snoozing && (
-        <div className={`flex flex-wrap items-center gap-2 border-b border-border py-2 text-small ${PAGE_INSET}`} data-inbox-snooze>
-          <Clock size={13} className="text-muted" />
-          <span className="text-muted">{t("Snooze until")}:</span>
-          {snoozePresets(t).map((preset) => (
-            <button
-              key={preset.label}
-              type="button"
-              onClick={() => {
-                const item = items.find((row) => row.id === snoozing);
-                if (item) void snooze(item, preset.at);
-              }}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border bg-bg text-text hover:bg-active"
-            >
-              {preset.label}
-            </button>
-          ))}
-          <button type="button" onClick={() => setSnoozing(null)} className="ml-auto text-caption text-faint hover:text-text">{t("Cancel")}</button>
-        </div>
-      )}
-
-      <div>
-        {items.length === 0 && (
-          <EmptyState
-            icon={initialQuery ? <Search size={16} /> : <Inbox size={16} />}
-            title={initialQuery ? t("No notifications match this search.") : t("Your inbox is empty")}
-            hint={initialQuery ? undefined : t("Nothing yet — you'll see mentions, assignments, and comments here.")}
-          />
-        )}
-        {groups.map((group) => {
-          const head = group.rows[0];
-          if (group.rows.length === 1) return renderRow(head);
-          const open = Boolean(expanded[group.key]);
-          return (
-            <div key={group.key} data-inbox-group>
-              {/* The header names the task or document; the notifications sit under it, so the
-                  newest one is not shown twice when the group is open. */}
-              <button
-                type="button"
-                onClick={() => setExpanded((old) => ({ ...old, [group.key]: !open }))}
-                className={`${LINE} ${PAGE_INSET} w-full text-left focus-visible:bg-active focus-visible:outline-none`}
-              >
-                {open ? <ChevronDown size={13} className="shrink-0 text-faint" /> : <ChevronRight size={13} className="shrink-0 text-faint" />}
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: group.rows.some((row) => row.state === "unread") ? "var(--color-accent)" : "transparent" }} />
-                <span className="min-w-0 flex-1">
-                  <span className={`block truncate text-body ${group.rows.some((row) => row.state === "unread") ? "text-text" : "text-muted"}`}>{groupTitle(head, t)}</span>
-                  <span className={`block truncate ${LINE_SUB}`}>
-                    {open ? t("{count} updates", { count: String(group.rows.length) }) : sentence(head, t)}
-                  </span>
-                </span>
-                <span className="shrink-0 text-small tabular-nums text-faint max-[600px]:hidden" suppressHydrationWarning>{timeAgo(head.createdAt, locale)}</span>
-                <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap bg-elevated text-caption text-muted">{group.rows.length}</span>
-              </button>
-              {open && <div className="[&>div]:!pl-12">{group.rows.map((item) => renderRow(item, true))}</div>}
-            </div>
-          );
-        })}
-        {nextCursor && (
-          <div className={`pt-4 ${PAGE_INSET}`}>
-            <button
-              type="button"
-              onClick={() => void loadMore()}
-              disabled={loadingMore}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border disabled:opacity-40 bg-bg text-text hover:bg-active"
-            >
-              {loadingMore ? t("Loading…") : t("Load more")}
-            </button>
-          </div>
-        )}
-      </div>
-
-      <div className={`flex min-h-11 flex-wrap items-center gap-2.5 py-2 text-small text-faint ${PAGE_INSET} max-[600px]:hidden`}>
-        <span>{t("Notifications are kept for 90 days.")}</span>
-        <Link
-          href={`/${workspaceId}/review`}
-          data-testid="inbox-review-queue-link"
-          className={`${BTN_GHOST} ml-auto`}
-        >
-          {t("Open the review queue")}
-        </Link>
-      </div>
+      </Modal>
 
       <Modal open={mutedOpen} onClose={() => setMutedOpen(false)} title={t("Muted tasks and documents")} className="max-w-[440px]">
         <div className="rounded-xl border border-border bg-overlay shadow-2xl shadow-black/15" data-inbox-muted>
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
-            <h2 className="text-lead font-semibold text-text">{t("Muted tasks and documents")}</h2>
-            <button type="button" aria-label={t("Close")} onClick={() => setMutedOpen(false)} className="rounded p-1 text-faint transition-colors hover:bg-elevated hover:text-text"><X size={14} /></button>
+            <h2 className="m-0 text-lead font-semibold text-text">{t("Muted tasks and documents")}</h2>
+            <button type="button" aria-label={t("Close")} onClick={() => setMutedOpen(false)} className={ICON}><X /></button>
           </div>
           <div className="max-h-[60dvh] divide-y divide-border overflow-y-auto">
             {mutes.length === 0 ? (
-              <p className="px-4 py-3 text-body text-faint">{t("Nothing muted.")}</p>
+              <p className="m-0 px-4 py-3 text-body text-faint">{t("Nothing muted.")}</p>
             ) : (
               mutes.map((muteRow) => (
                 <div key={`${muteRow.scopeType}:${muteRow.scopeId}`} className="flex items-center gap-2 px-4 py-2">
                   <span className="min-w-0 flex-1 truncate text-body text-text">{muteRow.label || muteRow.scopeId}</span>
-                  <button type="button" onClick={() => void unmute(muteRow)} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 border border-border transition-colors bg-bg text-text hover:bg-active">{t("Unmute")}</button>
+                  <button type="button" onClick={() => void unmute(muteRow)} className={GHOST}>{t("Unmute")}</button>
                 </div>
               ))
             )}
@@ -787,12 +858,12 @@ export function NotificationsView({
               if (pending.current.has("undo")) return;
               void perform("undo", action).then((ok) => {
                 if (!ok) return;
-                setUndo((current) => current?.run === action ? null : current);
+                setUndo((current) => (current?.run === action ? null : current));
                 refreshed();
               });
             }}
             disabled={busySet.has("undo")}
-            className="font-medium text-accent hover:underline"
+            className="font-medium text-text underline underline-offset-2"
           >
             {t("Undo")}
           </button>
@@ -801,84 +872,230 @@ export function NotificationsView({
     </div>
   );
 
-  // Rows inside an open group skip the task line: the group header above already names the task.
-  function renderRow(item: NotificationRow, inGroup = false) {
+  function renderRow(item: NotificationRow) {
     const unread = item.state === "unread";
-    const flatIndex = visibleRows.indexOf(item);
-    const isSelected = flatIndex >= 0 && flatIndex === selected;
-    const noticeProjectId = item.type === "project_commented" ? item.data?.projectId : null;
-    const projectId = item.issueProjectId || noticeProjectId;
+    const on = selected?.key === item.id;
+    const head = headline(item, t);
+    const actorName = dataFor(item).actorName ?? "";
+    const agent = AGENT_TYPES.has(item.type);
+    const face: InboxFace = { name: agent ? head.actor ?? "Agent" : actorName, agent, avatar: agent ? null : faces[actorName] ?? null };
+    const projectId = item.issueProjectId || (item.type === "project_commented" ? item.data?.projectId : null);
     const muted = mutes.some((muteRow) =>
       (item.pageId && muteRow.scopeType === "page" && muteRow.scopeId === item.pageId) ||
       (item.issueId && muteRow.scopeType === "issue" && muteRow.scopeId === item.issueId) ||
-      (projectId && muteRow.scopeType === "project" && muteRow.scopeId === projectId)
-    );
+      (projectId && muteRow.scopeType === "project" && muteRow.scopeId === projectId));
     return (
       <div
-        key={item.id}
+        role="button"
+        tabIndex={-1}
+        onClick={() => select(item.id)}
+        title={sentence(item, t)}
         data-inbox-read={unread ? "false" : "true"}
-        className={`group ${LINE} ${PAGE_INSET} ${isSelected ? "bg-active" : ""}`}
+        data-inbox-row={item.type}
+        className={`group mx-2 grid cursor-default grid-cols-[32px_minmax(0,1fr)_auto] gap-3 rounded-[10px] px-3 py-2.5 ${on ? "bg-active" : "hover:bg-surface"}`}
       >
-        <button
-          type="button"
-          title={unread ? t("Mark read") : t("Mark unread")}
-          disabled={busySet.has(item.id)}
-          onClick={(event) => {
-            event.stopPropagation();
-            void toggleRead(item);
-          }}
-          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-transparent hover:text-faint"
-          data-inbox-dot
-        >
-          {unread ? <span className="h-1.5 w-1.5 rounded-full bg-accent" /> : <Check size={10} />}
+        <Face face={face} size={32} kind={kindIcon(item.type)} />
+        <div className="min-w-0">
+          <div className={`truncate text-body leading-5 ${unread ? "text-text" : "text-muted"}`}>
+            {head.actor && <span className={unread ? "font-semibold" : "font-medium"}>{head.actor} </span>}{head.rest}
+          </div>
+          <div className="truncate text-small leading-[18px] text-faint">{subline(item, t)}{muted ? ` · ${t("Muted")}` : ""}</div>
+        </div>
+        <div className="relative flex items-start">
+          <span className="text-small leading-5 tabular-nums text-faint group-hover:invisible" suppressHydrationWarning>{rowTime(item.createdAt, t)}</span>
+          <div className="absolute top-[-4px] right-[-6px] hidden group-hover:block" onClick={(event) => event.stopPropagation()}>
+            <Menu width={200} align="right" ariaLabel={t("Notification options")} triggerClassName="grid size-7 place-items-center rounded-md text-faint hover:bg-elevated hover:text-text [&>svg]:size-4" trigger={<Ellipsis />}>
+              {(close) => (
+                <>
+                  <MenuItem onSelect={() => { close(); void toggleRead(item); }}>{unread ? t("Mark read") : t("Mark unread")}</MenuItem>
+                  <MenuItem onSelect={() => { close(); setSnoozing(item.id); }}>{t("Snooze…")}</MenuItem>
+                  {item.pageId && <MenuItem onSelect={() => { close(); void mute(item, "page", item.pageId!, item.pageTitle ?? t("Document")); }}>{t("Mute this document")}</MenuItem>}
+                  {item.issueId && <MenuItem onSelect={() => { close(); void mute(item, "issue", item.issueId, `${item.issueIdentifier} · ${item.issueTitle}`); }}>{t("Mute this task")}</MenuItem>}
+                  {projectId && <MenuItem onSelect={() => { close(); void mute(item, "project", projectId, item.issueProjectName ?? item.data?.title ?? t("Project")); }}>{t("Mute this project")}</MenuItem>}
+                  <MenuItem onSelect={() => { close(); void markDone(item); }}>{t("Done")}</MenuItem>
+                  <MenuItem danger onSelect={() => { close(); void remove(item); }}>{t("Delete")}</MenuItem>
+                </>
+              )}
+            </Menu>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function renderReview(review: InboxReview) {
+    const on = selected?.key === review.key;
+    const approving = busySet.has(`approve:${review.key}`);
+    const reason = review.reason === "assigned" ? t("You assigned it")
+      : review.reason === "manage" ? t("You manage {agent}", { agent: review.agentName })
+      : review.reason === "created" ? t("You created it")
+      : t("Published through an agent");
+    return (
+      <div key={review.key} role="button" tabIndex={-1} onClick={() => select(review.key)} data-inbox-review={review.identifier}
+        className={`mx-2 grid cursor-default grid-cols-[16px_32px_minmax(0,1fr)_auto] items-center gap-3 rounded-[10px] px-3 py-2.5 ${on ? "bg-active" : "hover:bg-surface"}`}>
+        <button type="button" role="checkbox" aria-checked={approving} disabled={approving}
+          aria-label={t("Approve {task}", { task: review.identifier })} title={t("Approve")} data-review-approve
+          onClick={(event) => { event.stopPropagation(); void approveRow(review); }}
+          className={`grid size-4 place-items-center rounded-[4px] border transition-colors [&>svg]:size-3 ${approving ? "border-text bg-text text-bg" : "border-border-strong text-transparent hover:border-text hover:text-faint"}`}>
+          <Check strokeWidth={3} />
         </button>
-        <span className="flex size-[22px] shrink-0 items-center justify-center">
-          {dataFor(item).actorName && <AssigneeAvatar displayName={dataFor(item).actorName ?? ""} size={22} />}
-        </span>
-        <button type="button" onClick={() => open(item)} className="min-w-0 flex-1 text-left">
-          <span className={`block truncate text-body ${unread ? "text-text" : "text-muted"}`}>
-            {sentence(item, t)}
-          </span>
-          <span className={`${inGroup && !muted ? "hidden max-[600px]:block" : "block"} truncate ${LINE_SUB}`}>
-            {inGroup ? (muted ? t("Muted") : "") : groupTitle(item, t)}
-            {!inGroup && muted ? ` · ${t("Muted")}` : ""}
-            <span className="hidden max-[600px]:inline" suppressHydrationWarning>{inGroup && !muted ? "" : " · "}{timeAgo(item.createdAt, locale)}</span>
-          </span>
-        </button>
-        <span className="shrink-0 text-small tabular-nums text-faint max-[600px]:hidden" suppressHydrationWarning>{timeAgo(item.createdAt, locale)}</span>
-        {item.state === "done" && <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap mt-1 bg-elevated text-caption text-muted">{t("Done")}</span>}
-        <Menu
-          width={200}
-          align="right"
-          trigger={<span className="text-muted">…</span>}
-          triggerClassName="shrink-0 rounded p-1 text-faint opacity-0 transition-opacity hover:bg-elevated hover:text-text focus-visible:opacity-100 group-hover:opacity-100 max-[600px]:opacity-100"
-        >
-          {(close) => (
-            <>
-              <MenuItem onSelect={() => { close(); void toggleRead(item); }}>
-                {unread ? t("Mark read") : t("Mark unread")}
-              </MenuItem>
-              <MenuItem onSelect={() => { close(); setSnoozing(item.id); }}>{t("Snooze…")}</MenuItem>
-              {item.pageId && (
-                <MenuItem onSelect={() => { close(); void mute(item, "page", item.pageId!, item.pageTitle ?? t("Document")); }}>
-                  {t("Mute this document")}
-                </MenuItem>
-              )}
-              {item.issueId && (
-                <MenuItem onSelect={() => { close(); void mute(item, "issue", item.issueId, `${item.issueIdentifier} · ${item.issueTitle}`); }}>
-                  {t("Mute this task")}
-                </MenuItem>
-              )}
-              {projectId && (
-                <MenuItem onSelect={() => { close(); void mute(item, "project", projectId, item.issueProjectName ?? item.data?.title ?? t("Project")); }}>
-                  {t("Mute this project")}
-                </MenuItem>
-              )}
-              <MenuItem onSelect={() => { close(); void markDone(item); }}>{t("Done")}</MenuItem>
-              <MenuItem danger onSelect={() => { close(); void remove(item); }}>{t("Delete")}</MenuItem>
-            </>
+        <Face face={{ ...review.actor, avatar: review.actor.agent ? null : review.actor.avatar ?? faces[review.actor.name] ?? null }} size={32} kind={<Eye />} />
+        <div className="min-w-0">
+          <div className="truncate text-body leading-5 text-text"><span className="font-semibold">{review.actor.name}</span> · {review.title}</div>
+          <div className="truncate text-small leading-[18px] text-faint">{review.identifier} · {reason}</div>
+        </div>
+        <span className="text-small leading-5 tabular-nums text-faint" suppressHydrationWarning>{waited(review.since)}</span>
+      </div>
+    );
+  }
+
+  function renderPane() {
+    if (!selected) return <div />;
+    const item = selected.item;
+    if (!data) {
+      // Still loading, or a notice without a task (a document, a project, a deleted workspace).
+      if (targetOf(selected) && pane?.key !== selected.key) return <div className="min-w-0" data-inbox-pane="loading" />;
+      return (
+        <div className="flex min-w-0 flex-col px-10 pt-14" data-inbox-pane="notice">
+          <p className="m-0 max-w-[640px] text-body leading-[1.7] text-text">{item ? sentence(item, t) : ""}</p>
+          {item && (item.pageId || item.type === "project_commented") && (
+            <div className="mt-4"><button type="button" onClick={openTarget} className={GHOST}>{item.pageId ? t("Open document") : t("Open project")}<ArrowUpRight /></button></div>
           )}
-        </Menu>
+        </div>
+      );
+    }
+    const canSend = !(data.card?.kind === "review" && !data.card.canReview);
+    return (
+      <div className="flex min-h-0 min-w-0 flex-col" data-inbox-pane={data.card?.kind ?? "events"}>
+        <div className="flex h-11 shrink-0 items-center gap-2 pr-4 pl-10">
+          <span className="flex items-center gap-1.5 text-small text-faint">{data.projectName}<ChevronRight size={12} />{data.identifier}</span>
+          <span className="flex-1" />
+          <button type="button" onClick={openTarget} className={GHOST}>{t("Open task")}<ArrowUpRight /></button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-10 pt-3">
+          <div className="flex max-w-[640px] flex-col">
+            <h2 className="m-0 mb-7 text-title font-semibold">{data.title}</h2>
+            <div className="flex flex-col gap-4">
+              {data.events.map((event) => renderEvent(event))}
+              {data.card && renderCard(data.card)}
+            </div>
+          </div>
+        </div>
+        {canSend && (
+          <form className="mt-3 mr-10 mb-5 ml-20 flex h-11 max-w-[600px] shrink-0 items-center gap-2 rounded-xl border border-border pr-2 pl-3.5 shadow-[0_1px_2px_rgba(0,0,0,.04)] focus-within:border-border-strong"
+            onSubmit={(event) => { event.preventDefault(); void send(); }} data-inbox-composer={data.composer.mode}>
+            <input ref={composer} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={t(data.composer.placeholder)} aria-label={t(data.composer.placeholder)}
+              className="min-w-0 flex-1 bg-transparent text-body text-text outline-none placeholder:text-faint" />
+            <button type="submit" aria-label={t("Send")} disabled={!draft.trim() || busySet.has("send") || busySet.has("decide")} className="grid size-7 place-items-center rounded-lg bg-elevated text-muted [&>svg]:size-3.5"><CornerDownLeft /></button>
+          </form>
+        )}
+      </div>
+    );
+  }
+
+  function renderEvent(event: PaneEvent) {
+    const who = event.actor === "You" ? t("You") : event.actor;
+    if (event.kind === "line") {
+      return (
+        <div key={event.id} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
+          <Face face={event.face} size={28} />
+          <div className="text-small leading-7 text-muted">
+            <span className="font-medium text-text">{who}</span> {t(event.text)} {event.target && <span className="font-medium text-text">{event.target === "you" ? t("you") : event.target}</span>}
+            <span className="ml-3 text-faint" suppressHydrationWarning>{paneTime(event.at, t)}</span>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div key={event.id} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
+        <Face face={event.face} size={28} />
+        <div className="min-w-0">
+          <div className="flex h-7 items-center gap-2 text-body">
+            <span><span className="font-semibold">{who}</span>{event.leader && <span className="text-faint"> {t("leader")}</span>} {t(event.verb)}</span>
+            <span className="ml-0.5 text-small text-faint" suppressHydrationWarning>{paneTime(event.at, t)}</span>
+          </div>
+          <div className="text-body leading-[1.7] text-text [&_p]:m-0"><Markdown source={event.body} /></div>
+        </div>
+      </div>
+    );
+  }
+
+  function renderCard(card: PaneCard) {
+    if (card.kind === "note") {
+      return <div className="-mt-2 ml-10 flex items-center gap-2 text-small text-faint [&>svg]:size-3.5"><Info />{t(card.text)}</div>;
+    }
+    if (card.kind === "limit") {
+      return (
+        <div className="ml-10 flex flex-col gap-2 rounded-[10px] border border-border px-3.5 py-3" data-inbox-limit>
+          <div className="flex items-center gap-2 text-body font-medium [&>svg]:size-[15px] [&>svg]:text-[#f2994a]"><OctagonPause />{t("Handoff limit reached")}</div>
+          <p className="m-0 text-small leading-[1.6] text-muted">
+            {card.a && card.b
+              ? t("{a} and {b} went back and forth {rounds} times on this task. No new run was started; the task is back with {leader}.", { a: card.a, b: card.b, rounds: card.rounds, leader: card.leader })
+              : `${card.detail} ${t("No new run was started; the task is back with {leader}.", { leader: card.leader })}`}
+            {card.youManage ? ` ${t("You get this because you manage {leader}.", { leader: card.leader })}` : ""}
+          </p>
+          <div className="flex gap-1">
+            <button type="button" onClick={() => void reassign()} disabled={busySet.has("reassign")} className={GHOST}><User />{t("Reassign")}</button>
+            <button type="button" onClick={() => router.push(`/${workspaceId}/team/squads/${card.squadId}`)} className={GHOST}><Users />{t("Open squad")}</button>
+          </div>
+        </div>
+      );
+    }
+    if (card.kind === "published") {
+      return (
+        <div className="ml-10 overflow-hidden rounded-xl border border-border" data-inbox-card="published">
+          <div className="px-4 py-3.5 text-body leading-[1.7] [&_p]:m-0">{card.description.trim() ? <Markdown source={card.description} /> : <span className="text-faint">{t("No description.")}</span>}</div>
+          <div className="flex items-center gap-2 border-t border-border bg-surface py-2.5 pr-3 pl-4">
+            <span className="text-small text-faint">{t("Published by {name} through an agent · approving puts it in the pool", { name: card.publisherName })}</span>
+            <span className="flex-1" />
+            <button type="button" onClick={() => void requestChanges()} disabled={busySet.has("decide")} className={GHOST}>{t("Reject")}</button>
+            <button type="button" onClick={() => void approve()} disabled={busySet.has("decide")} className={PRIMARY}><Check />{t("Approve")}</button>
+          </div>
+        </div>
+      );
+    }
+    const head = card.kind === "review" ? t("finished · needs your review") : card.cards.length ? t("wants your approval") : t("asked for approval");
+    return (
+      <div className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
+        <Face face={card.face} size={28} />
+        <div className="min-w-0">
+          <div className="flex h-7 items-center gap-2 text-body">
+            <span><span className="font-semibold">{card.agentName === "My agent" ? t("My agent") : card.agentName}</span> {head}</span>
+            <span className="ml-0.5 text-small text-faint" suppressHydrationWarning>{paneTime(card.at, t)}</span>
+          </div>
+          {card.kind === "review" ? (
+            <div className="mt-2 overflow-hidden rounded-xl border border-border" data-inbox-card="review">
+              <div className="px-4 py-3.5 text-body leading-[1.7] [&_p]:m-0">{card.body.trim() ? <Markdown source={card.body} /> : <span className="text-faint">{t("The run left no reply.")}</span>}</div>
+              <div className="flex items-center gap-2 border-t border-border bg-surface py-2.5 pr-3 pl-4">
+                <span className="text-small text-faint">
+                  {[t("Ran {n} min", { n: card.minutes }), card.managerName ? t("managed by {name}", { name: card.managerName === "you" ? t("you") : card.managerName }) : null, t("approving sets Done")].filter(Boolean).join(" · ")}
+                </span>
+                <span className="flex-1" />
+                {card.canReview ? (
+                  <>
+                    <button type="button" onClick={() => void requestChanges()} disabled={busySet.has("decide")} className={GHOST}>{t("Request changes")}</button>
+                    <button type="button" onClick={() => void approve()} disabled={busySet.has("decide")} className={PRIMARY}><Check />{t("Approve")}</button>
+                  </>
+                ) : <span className="text-small text-faint">{t("Decided")}</span>}
+              </div>
+            </div>
+          ) : (
+            <div className="mt-2 overflow-hidden rounded-xl border border-border" data-inbox-card="approval">
+              {card.cards.length === 0 && <div className="px-4 py-3.5 text-body leading-[1.7] text-faint">{t("Nothing is waiting any more: the request was answered or timed out.")}</div>}
+              {card.cards.map((request) => (
+                <div key={request.requestId}>
+                  <div className="px-4 py-3.5 text-body leading-[1.7]">{request.message}{request.description ? <div className="mt-1 text-small text-muted">{request.description}</div> : null}</div>
+                  <div className="flex items-center gap-2 border-t border-border bg-surface py-2.5 pr-3 pl-4">
+                    <span className="text-small text-faint">{request.tool}</span>
+                    <span className="flex-1" />
+                    <button type="button" onClick={() => void answer(request.requestId, false)} disabled={busySet.has(`answer:${request.requestId}`)} className={GHOST}>{t("Deny")}</button>
+                    <button type="button" onClick={() => void answer(request.requestId, true)} disabled={busySet.has(`answer:${request.requestId}`)} className={PRIMARY}><Check />{t("Allow")}</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     );
   }

@@ -9,18 +9,22 @@ export function actorName(
   entry: {
     actor: { displayName: string } | null;
     agentActor: string | null;
+    agentOwner?: string | null;
   },
   t: Translate
 ): string {
   if (entry.actor) return entry.actor.displayName;
+  if (entry.agentOwner) return t("{name}'s agent", { name: entry.agentOwner });
   if (entry.agentActor === "mcp") return t("MCP agent");
   if (entry.agentActor?.startsWith("api:")) return `API · ${entry.agentActor.slice(4)}`;
+  // A personal agent whose owner is gone (or not on this server after an import).
+  if (entry.agentActor?.startsWith("personal:")) return t("Agent");
   // Named agents (delegation) keep their name; older rows only say "codex"/"pi".
   return entry.agentActor ? entry.agentActor : t("Deleted user");
 }
 
 export function commentAuthorName(comment: Comment, t: Translate): string {
-  return actorName({ actor: comment.author, agentActor: comment.agentAuthor }, t);
+  return actorName({ actor: comment.author, agentActor: comment.agentAuthor, agentOwner: comment.agentOwner }, t);
 }
 
 export function fullTimestamp(iso: string, locale: Locale): string {
@@ -95,6 +99,25 @@ export function eventText(event: ActivityEvent, t: Translate, locale: Locale): s
       return t("asked the agent for changes");
     case "agent_undelegated":
       return t("removed the agent from this task");
+    // Squads (design-final p22): the leader routes, members do their parts.
+    case "squad_assigned":
+      return t("assigned this to {squad}", { squad: String(event.data.squad ?? "") });
+    case "squad_unassigned":
+      return t("took this off its squad");
+    case "squad_dispatched": {
+      const members = Array.isArray(event.data.members) ? (event.data.members as string[]) : [];
+      return t("@mentioned {names}", { names: members.join(members.length > 2 ? ", " : " and ") });
+    }
+    case "squad_part_done":
+      return event.data.summary ? t("finished: {summary}", { summary: String(event.data.summary) }) : t("finished its part");
+    case "squad_leader_woke":
+      return t("woke up: {note}", { note: String(event.data.note ?? "") });
+    case "squad_to_review":
+      return t("moved this to review");
+    case "squad_handoff_limit":
+      return t("hit the handoff limit: {detail}", { detail: String(event.data.detail ?? "") });
+    case "squad_reply":
+      return null;
     case "claimed":
       return t("claimed the task");
     case "released":

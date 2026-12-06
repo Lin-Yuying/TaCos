@@ -10,6 +10,7 @@ import { findHarnessBinary } from "../detect-bin";
 import { startCodexGateway, type CodexGateway } from "../codex-gateway";
 import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
 import { thinkingStep } from "../thinking";
+import { writeBriefFile } from "../brief-file";
 import { isolateCodexMcpArgs } from "./codex-ambient-mcp";
 
 const TURN_TIMEOUT_MS = 300_000;
@@ -128,7 +129,8 @@ function reasoningStep(
 ): Extract<TurnEvent, { type: "step" }> {
   const step = thinkingStep(id, text);
   if (step) return { ...step, status };
-  return { type: "step", id, kind: "thinking", title: "Thinking…", status };
+  // No summary (yet): an untitled step, which the chat leaves out until it has text to show.
+  return { type: "step", id, kind: "thinking", title: "", status };
 }
 
 function stepFromItem(item: CodexItem, completed: boolean): Extract<TurnEvent, { type: "step" }> | null {
@@ -213,6 +215,8 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     return;
   }
   fs.mkdirSync(input.cwd, { recursive: true });
+  // Decision 8: Codex reads the brief from AGENTS.md and keeps its own base instructions.
+  writeBriefFile(input.cwd, "codex", input.prompt.system);
 
   const queue: TurnEvent[] = [];
   let queuedBytes=0;
@@ -220,6 +224,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
   let finished = false;
   let failed: string | null = null;
   let text = "";
+  let messageItemId: string | undefined;
   let stderr = "";
   let lastError = "";
   let child: ChildProcess | null = null;
@@ -237,9 +242,11 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     notify?.();
   };
 
+  let steers = 0;
   const finish = (error?: string) => {
     if (finished) return;
     finished = true;
+    input.onSteer?.(null);
     input.markCodexPhase?.("codex_finished");
     if (timer) clearTimeout(timer);
     if (error) failed = connectionHint(error);
@@ -439,6 +446,15 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
       }
       if (method === "turn/started") {
         if (submitted) input.markCodexPhase?.("turn_started");
+        // Plan item 12: from here Codex takes an instruction into this turn (turn/steer).
+        const turnId = (params.turn as { id?: string } | undefined)?.id;
+        const steerThread = typeof params.threadId === "string" ? params.threadId : "";
+        if (turnId && steerThread && input.onSteer) {
+          input.onSteer(async (text) => {
+            if (finished) throw new Error("The turn already ended.");
+            send({ jsonrpc: "2.0", id: `steer-${++steers}`, method: "turn/steer", params: { threadId: steerThread, input: [{ type: "text", text }], expectedTurnId: turnId } });
+          });
+        }
         return;
       }
       if (method === "item/started" || method === "item/completed") {
@@ -462,8 +478,13 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
         const delta = params.delta;
         if (typeof delta === "string" && delta) {
           if (delta.trim()) input.markCodexPhase?.("first_answer_delta");
-          text += delta;
-          push({ type: "delta", text: delta });
+          // A turn can hold several agent messages. Without a break between them the last word
+          // of one runs into the next ("done.@sam"), which hides a leading @mention.
+          const itemId = typeof params.itemId === "string" ? params.itemId : messageItemId;
+          const joined = messageItemId !== undefined && itemId !== messageItemId && text.trim() && !/\s$/.test(text) ? `\n\n${delta}` : delta;
+          messageItemId = itemId;
+          text += joined;
+          push({ type: "delta", text: joined });
         }
         return;
       }
@@ -576,7 +597,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
           jsonrpc: "2.0",
           id: 2,
           method: "thread/start",
-          params: { ...common, ephemeral: false, baseInstructions: input.prompt.system },
+          params: { ...common, ephemeral: false },
         });
       }
       return;
@@ -597,7 +618,6 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
             sandbox: input.approval === "full" ? "danger-full-access" : "workspace-write",
             approvalPolicy: "on-request",
             ephemeral: false,
-            baseInstructions: input.prompt.system,
           },
         });
         return;

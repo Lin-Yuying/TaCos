@@ -16,8 +16,10 @@ import { codexSubscription } from "@/lib/harness/adapters/codex-subscription";
 import { FIRST_CLASS_HARNESS_IDS, getHarnessAdapter, listHarnessDetect } from "@/lib/harness/registry";
 import { acpAdapter } from "@/lib/harness/adapters/acp";
 import { attachTurnFiles, fileName, type TurnFile } from "@/lib/harness/turn-files";
+import { writeRunSkills } from "@/lib/harness/run-skills";
 import { turnTimer, writeTurnTiming, type TurnTimer } from "@/lib/harness/turn-timing";
 import type { TurnEvent } from "@/lib/harness/types";
+import { BACKGROUND_LIMITS, guardTurn, NO_TOTAL_LIMIT_MS } from "@/lib/harness/watchdog";
 import { keysForHarness } from "@/lib/model-endpoint";
 import type { ClaimedRun, EditPayload, RunnerCapabilities, TurnPayload } from "@/lib/runner/protocol";
 import { readConfig } from "./keys";
@@ -65,6 +67,7 @@ async function capabilities(): Promise<RunnerCapabilities> {
     models: await listComposerModels(ready, accessFor(keysForHarness(config.endpoints, "pi"))),
     skills: await listCodexSkills(),
     editModel: config.editProvider ? config.editModel : null,
+    platform: os.platform(),
     codexDefaults: codexDefaults(),
     subscriptions: { codex: await codexSubscription().catch(() => ({
       source: "none" as const,
@@ -115,9 +118,24 @@ function eventSender(runId: string, abort: AbortController, clock: TurnTimer) {
   return {async push(event:TurnEvent){if(terminalFailure)throw terminalFailure;pending.push(event);bytes+=Buffer.byteLength(JSON.stringify(event));if(bytes>=256*1024||pending.length>=128||sending)await flush();else if(!timer)timer=setTimeout(()=>{void flush().catch(error=>{log(String(error));abort.abort();});},FLUSH_MS);},flush};
 }
 
-function watchCancel(runId: string, abort: AbortController): () => void {
-  const stopped=new AbortController();let timer:ReturnType<typeof setTimeout>|null=null;
-  const tick=async()=>{try{const response=await serverFetch(`/api/runner/control?runId=${encodeURIComponent(runId)}`,{signal:AbortSignal.any([stopped.signal,AbortSignal.timeout(8000)])});if(response.ok&&((await response.json()) as {cancelled?:boolean}).cancelled)abort.abort();}catch{/* next single flight retries */}finally{if(!stopped.signal.aborted)timer=setTimeout(tick,CONTROL_MS);}};
+/** Plan item 12: set by the adapter once the harness takes instructions into the running turn. */
+type Steering = { steer: ((text: string) => Promise<void>) | null };
+
+function watchCancel(runId: string, abort: AbortController, steering: Steering, push: (event: TurnEvent) => Promise<void>): () => void {
+  const stopped=new AbortController();let timer:ReturnType<typeof setTimeout>|null=null;let added=0;
+  const tick=async()=>{try{
+    const response=await serverFetch(`/api/runner/control?runId=${encodeURIComponent(runId)}&steerable=${steering.steer?1:0}`,{signal:AbortSignal.any([stopped.signal,AbortSignal.timeout(8000)])});
+    if(response.ok){
+      const control=(await response.json()) as {cancelled?:boolean;instructions?:string[]};
+      if(control.cancelled)abort.abort();
+      // The server hands an instruction over only while this computer says the turn takes one.
+      for(const text of control.instructions??[]){
+        const id=`instruction-${++added}`;
+        try{if(!steering.steer)throw new Error("The turn ended before the instruction arrived.");await steering.steer(text);await push({type:"step",id,kind:"info",title:`Instruction added: ${text.slice(0,200)}`,status:"done"});}
+        catch(error){await push({type:"step",id,kind:"info",title:`Instruction not added: ${error instanceof Error?error.message:"the harness refused it"}`,status:"error"});}
+      }
+    }
+  }catch{/* next single flight retries */}finally{if(!stopped.signal.aborted)timer=setTimeout(tick,CONTROL_MS);}};
   timer=setTimeout(tick,CONTROL_MS);return()=>{stopped.abort();if(timer)clearTimeout(timer);};
 }
 
@@ -158,7 +176,8 @@ async function* turnEvents(
   run: ClaimedRun,
   payload: TurnPayload,
   abort: AbortController,
-  timingFile: string
+  timingFile: string,
+  steering: Steering
 ): AsyncGenerator<TurnEvent> {
   const adapter = getHarnessAdapter(payload.harness);
   if (!adapter) throw new Error(`${payload.harness} is not available on this computer`);
@@ -168,10 +187,14 @@ async function* turnEvents(
     ".tacos",
     "agent",
     safeName(run.workspaceId, "workspace"),
-    safeName(payload.projectId, "general")
+    safeName(payload.projectId, "general"),
+    // One folder per conversation, so its brief file (decision 8) is never another thread's.
+    safeName(payload.threadId, "thread")
   );
   // A missing cwd makes spawn report ENOENT for the binary, on every harness's first turn here.
   fs.mkdirSync(cwd, { recursive: true });
+  // Plan item 22: the agent's mounted skills, and none it no longer has.
+  const mounted = writeRunSkills(cwd, payload.mountedSkills ?? []);
   const keys = keysForHarness(config.endpoints, payload.harness);
   const access = accessFor(keysForHarness(config.endpoints, "pi"));
   const turnModel = await resolveTurnModel(payload.harness, payload.model, payload.effort, access);
@@ -194,6 +217,7 @@ async function* turnEvents(
     effort: turnModel.effort || defaults.effort || null,
     approval: payload.approval,
     skills: skills.length > 0 ? skills : undefined,
+    skillDirs: mounted.length > 0 ? mounted.map((skill) => skill.dir) : undefined,
     autoApproveTools: payload.autoApproveTools,
     neverAutoApproveTools: payload.neverAutoApproveTools,
     isTurnApproved: () => turnApproved || payload.approval !== "ask",
@@ -215,8 +239,10 @@ async function* turnEvents(
     signal: abort.signal,
     proxy: config.proxy || payload.proxy,
     keys,
-    timeoutMs: payload.timeoutMs,
+    // A background run stops when it is stuck (guardTurn), not after a total time.
+    timeoutMs: payload.watchdog ? NO_TOTAL_LIMIT_MS : payload.timeoutMs,
     nativeSessionId: payload.nativeSessionId ?? null,
+    onSteer: (steer) => { steering.steer = steer; },
     mcp: run.toolToken ? mcpShim(run.toolToken, timingFile) : null,
   });
   } finally {
@@ -296,12 +322,15 @@ async function execute(run: ClaimedRun): Promise<void> {
   const timer = turnTimer();
   const timingFile = path.join(os.tmpdir(), `tacos-tool-timing-${safeName(run.id, "run")}.jsonl`);
   const sender = eventSender(run.id, abort, timer);
-  const stopWatching = watchCancel(run.id, abort);
+  const steering: Steering = { steer: null };
+  const stopWatching = watchCancel(run.id, abort, steering, (event) => sender.push(event));
   log(`run ${run.id}: ${run.payload.kind} started`);
   try {
     const events =
       run.payload.kind === "turn"
-        ? turnEvents(run, run.payload, abort, timingFile)
+        ? run.payload.watchdog
+          ? guardTurn(turnEvents(run, run.payload, abort, timingFile, steering), abort, BACKGROUND_LIMITS)
+          : turnEvents(run, run.payload, abort, timingFile, steering)
         : run.payload.kind === "edit"
           ? editEvents(run.payload, abort)
           : (async function* () {

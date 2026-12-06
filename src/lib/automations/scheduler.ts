@@ -75,8 +75,13 @@ let scheduler: ReturnType<typeof setInterval> | null = null;
 /** Starts the single automation interval once per server process. */
 export function startAutomationScheduler(intervalMs = 60_000) {
   if (scheduler) return;
-  const tick = () =>
+  const tick = () => {
     void runDueAutomationRules().catch((err) => console.error("automation scheduler:", err));
+    // Plan item 13: personal automations run at their time of day.
+    void import("@/lib/org/personal-automations")
+      .then(({ runDuePersonalAutomations }) => runDuePersonalAutomations())
+      .catch((err) => console.error("personal automations:", err));
+  };
   tick();
   scheduler = setInterval(tick, intervalMs);
   scheduler.unref?.();

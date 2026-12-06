@@ -8,292 +8,185 @@
     />
     <title>Connect to TaCos</title>
     <style>
+      /* design-final p20/02: one card — the server address with Connect beside it, recent servers,
+         how to find an address, and Connect over SSH as a quiet link. */
       :root {
         color-scheme: light;
         --bg: #ffffff;
         --surface: #f9f9f9;
-        --elevated: #f0f0f0;
-        --border: #e5e5e5;
-        --border-strong: #d0d0d0;
+        --elevated: #f3f3f3;
+        --active: #ececec;
         --text: #0d0d0d;
         --muted: #5d5d5d;
         --faint: #8f8f8f;
-        --accent: #0d0d0d;
-        --accent-hover: #2f2f2f;
-        --danger: #d93025;
-        --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+        --border: #e5e5e5;
+        --border-strong: #d4d4d4;
+        --danger: #e5484d;
+        --mono: ui-monospace, "SF Mono", Menlo, monospace;
       }
-      * {
-        box-sizing: border-box;
-        margin: 0;
-      }
-      html,
-      body {
-        height: 100%;
-      }
+      * { box-sizing: border-box; margin: 0; }
+      [hidden] { display: none !important; }
+      html, body { height: 100%; }
       body {
         display: flex;
-        align-items: flex-start;
+        align-items: center;
         justify-content: center;
-        background: #f9f9f9;
-        padding: 24px;
-        overflow: auto;
+        background: var(--surface);
         color: var(--text);
-        font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font: 14px/1.45 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         letter-spacing: -0.005em;
-        -webkit-user-select: none;
-        user-select: none;
       }
-      .drag {
-        position: fixed;
-        inset: 0 0 auto 0;
-        height: 44px;
-        -webkit-app-region: drag;
-      }
+      .drag { position: fixed; inset: 0 0 auto 0; height: 44px; -webkit-app-region: drag; }
       .wrap {
-        width: 480px;
-        max-width: 100%;
-        margin: auto;
+        width: 440px;
+        max-width: 92vw;
         padding: 28px;
         border: 1px solid var(--border);
         border-radius: 14px;
         background: var(--bg);
       }
-      .brand {
-        display: flex;
+      .brand { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+      .brand img { width: 28px; height: 28px; display: block; }
+      h1 { margin-top: 14px; font-size: 23px; font-weight: 600; letter-spacing: -0.01em; }
+      label, .recent-label { display: block; margin: 16px 0 6px; font-size: 12.5px; color: var(--muted); }
+      input, textarea {
+        width: 100%;
+        height: 36px;
+        padding: 0 12px;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        background: var(--bg);
+        color: var(--text);
+        font: inherit;
+        outline: none;
+      }
+      input:focus { border-color: #b4b4b4; box-shadow: 0 0 0 3px rgba(13, 13, 13, 0.06); }
+      button { font: inherit; cursor: pointer; }
+      .btn {
+        display: inline-flex;
         align-items: center;
-        gap: 8px;
-        margin-bottom: 16px;
-      }
-      .logo { width: 28px; height: 28px; }
-      .logo img { width: 100%; height: 100%; display: block; }
-      .brand span {
-        font-size: 14px;
-        font-weight: 600;
-      }
-      h1 {
-        margin-bottom: 16px;
-        font-size: 18px;
-        font-weight: 600;
-      }
-      .lede {
-        margin-top: 6px;
-        margin-bottom: 24px;
-        font-size: 14px;
-        color: var(--muted);
-      }
-      form {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-      }
-      label {
+        gap: 6px;
+        height: 36px;
+        padding: 0 12px;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        background: var(--bg);
+        color: var(--text);
         font-size: 12.5px;
         font-weight: 500;
-        color: var(--muted);
+        white-space: nowrap;
       }
-      input {
-        width: 100%;
-        padding: 9px 11px;
-        border: 1px solid var(--border);
-        border-radius: 7px;
-        outline: none;
-        background: #ffffff;
-        color: var(--text);
-        font: 13px var(--mono);
-        -webkit-user-select: text;
-        user-select: text;
-        transition: border-color 120ms ease;
-      }
-      input:focus {
-        border-color: var(--accent);
-      }
-      input::placeholder {
-        color: var(--faint);
-      }
-      .field {
-        position: relative;
-      }
+      .btn:hover:not(:disabled) { background: var(--elevated); }
+      .btn:disabled { opacity: 0.5; cursor: default; }
+      .row { display: flex; gap: 8px; }
+      .field { position: relative; flex: 1; min-width: 0; }
       .server-menu {
         position: absolute;
+        z-index: 2;
         top: calc(100% + 4px);
         left: 0;
         right: 0;
-        z-index: 20;
-        max-height: 192px;
-        overflow-y: auto;
         padding: 4px;
         border: 1px solid var(--border);
-        border-radius: 8px;
-        background: #ffffff;
-        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.06);
-      }
-      .server-menu[hidden] {
-        display: none;
+        border-radius: 10px;
+        background: var(--bg);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
       }
       .server-menu .item {
-        display: flex;
-        align-items: center;
+        display: block;
         width: 100%;
-        margin: 0;
-        padding: 7px 9px;
+        padding: 6px 8px;
         border: 0;
         border-radius: 6px;
         background: transparent;
         color: var(--text);
-        font: 12px var(--mono);
+        font-size: 12.5px;
         text-align: left;
-        cursor: pointer;
       }
-      .server-menu .item span {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .server-menu .item:hover,
-      .server-menu .item[aria-selected="true"] {
-        background: var(--elevated);
-        color: var(--text);
-      }
-      button {
-        margin-top: 4px;
-        padding: 9px 14px;
-        border: 0;
-        border-radius: 7px;
-        background: var(--accent);
-        color: #fff;
-        font: 500 13px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
-        cursor: pointer;
-        transition: background 120ms ease, opacity 120ms ease;
-      }
-      button:hover:not(:disabled) {
-        background: var(--accent-hover);
-      }
-      button:disabled {
-        cursor: default;
-        opacity: 0.5;
-      }
-      .error {
-        min-height: 18px;
-        font-size: 12.5px;
-        color: var(--danger);
-      }
-      .hint {
-        margin-top: 16px;
-        font-size: 12.5px;
-        line-height: 1.7;
-        color: var(--faint);
-      }
-      .recent {
-        display: flex;
-        flex-wrap: wrap;
+      .server-menu .item:hover, .server-menu .item[aria-selected="true"] { background: var(--active); }
+      .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      .chips button {
+        display: inline-flex;
+        align-items: center;
         gap: 6px;
-        margin-top: -2px;
-      }
-      .recent[hidden] {
-        display: none;
-      }
-      .recent-label {
-        width: 100%;
-        font-size: 11px;
-        color: var(--faint);
-      }
-      .recent button {
-        margin: 0;
-        padding: 3px 9px;
+        height: 26px;
+        padding: 0 8px;
         border: 1px solid var(--border);
-        border-radius: 999px;
-        background: #ffffff;
-        color: var(--muted);
-        font: 11px var(--mono);
-        cursor: pointer;
-      }
-      .recent button:hover {
-        border-color: var(--border-strong);
-        background: #ffffff;
+        border-radius: 6px;
+        background: var(--bg);
         color: var(--text);
+        font-size: 12.5px;
       }
-      .hint b {
-        font-weight: 500;
-        color: var(--muted);
-      }
+      .chips button:hover { background: var(--elevated); }
+      .chips svg { width: 12px; height: 12px; color: var(--muted); flex: none; }
+      .ssh-history-heading { display: flex; align-items: center; justify-content: space-between; }
+      .ssh-history-heading .recent-label { margin-bottom: 6px; }
+      .help { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 12.5px; line-height: 20px; color: var(--muted); }
+      .help p + p { margin-top: 10px; }
+      .help b { color: var(--text); font-weight: 500; }
       code {
         padding: 1px 4px;
+        border: 1px solid var(--border);
         border-radius: 4px;
-        background: var(--elevated);
+        background: var(--surface);
         color: var(--muted);
         font: 11px var(--mono);
       }
-    </style>
-    <style>
-      details { margin-top: 12px; }
-      summary { font-size: 12.5px; color: var(--faint); cursor: pointer; }
-      [hidden] { display: none !important; }
-      .connection-modes { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 16px 0; }
-      .connection-modes button { width: 100%; margin: 0; background: var(--surface); color: var(--text); border: 1px solid var(--border); }
-      .connection-modes button:hover:not(:disabled), .connection-modes button[aria-pressed="true"] { background: var(--elevated); border-color: var(--border-strong); }
-      .connection-modes button:focus-visible { outline: 2px solid var(--border-strong); outline-offset: 2px; }
-      #ssh-form { margin-top: 8px; }
-      #ssh-form input { width: 100%; box-sizing: border-box; margin-bottom: 10px; }
-      #ssh-form button { margin-right: 8px; margin-top: 4px; }
-      #ssh-recent[hidden] { display: none; }
-      .ssh-history-heading { display: flex; align-items: center; justify-content: space-between; }
-      .ssh-history-heading .recent-label { width: auto; }
-      #ssh-form #ssh-clear-history {
-        margin: 0;
-        padding: 2px 0;
+      .links { display: flex; gap: 16px; margin-top: 16px; }
+      .link {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0;
+        border: 0;
         background: transparent;
-        color: var(--faint);
-        font: 11px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: var(--muted);
+        font-size: 12.5px;
       }
-      #ssh-form #ssh-clear-history:hover:not(:disabled),
-      #ssh-form #ssh-clear-history:focus-visible {
-        background: transparent;
-        color: var(--text);
-      }
-      #ssh-form #ssh-clear-history:focus-visible { outline: 2px solid var(--border-strong); outline-offset: 2px; }
-      #ssh-key-text { width: 100%; box-sizing: border-box; margin-top: 10px; font: 12px ui-monospace, monospace; }
+      .link:hover:not(:disabled) { color: var(--text); }
+      .link svg { width: 13px; height: 13px; }
+      .error { margin-top: 8px; font-size: 12.5px; color: var(--danger); }
+      .error:empty { display: none; }
+      .actions { display: flex; gap: 8px; margin-top: 16px; }
+      #ssh-key-text { height: auto; margin-top: 10px; padding: 8px 12px; font: 11px var(--mono); resize: none; }
     </style>
   </head>
   <body>
     <div class="drag"></div>
     <div class="wrap">
-      <div class="brand">
-        <div class="logo"><img src="assets/otter-line.png" alt="" /></div>
-        <span>TaCos</span>
-      </div>
-      <h1>How do you want to use TaCos?</h1>
-      <div class="connection-modes" role="group" aria-label="Connection options">
-        <button id="local-choice" type="button" hidden>Use locally</button>
-        <button id="join-choice" type="button" aria-controls="form" aria-pressed="false">Join a server</button>
-        <button id="ssh-choice" type="button" aria-controls="ssh-form" aria-pressed="false">Connect via SSH</button>
-      </div>
+      <div class="brand"><img src="assets/otter-line.png" alt="" /><span>TaCos</span></div>
+      <h1>Connect to TaCos</h1>
       <div class="error" id="local-error" role="alert"></div>
-      <form id="form" novalidate hidden>
+      <form id="form" novalidate>
         <label for="server">Server address</label>
-        <div class="field">
-          <input
-            id="server"
-            name="server"
-            type="text"
-            inputmode="url"
-            spellcheck="false"
-            autocomplete="off"
-            role="combobox"
-            aria-autocomplete="list"
-            aria-controls="server-menu"
-            aria-expanded="false"
-            placeholder="http://localhost:3000"
-          />
-          <div class="server-menu" id="server-menu" role="listbox" aria-label="Recent servers" hidden></div>
-        </div>
-        <div class="recent" id="recent" hidden>
-          <span class="recent-label">Recent servers</span>
-          <div class="recent" id="recent-list"></div>
+        <div class="row">
+          <div class="field">
+            <input
+              id="server"
+              name="server"
+              type="text"
+              inputmode="url"
+              spellcheck="false"
+              autocomplete="off"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-controls="server-menu"
+              aria-expanded="false"
+              placeholder="http://localhost:3000"
+            />
+            <div class="server-menu" id="server-menu" role="listbox" aria-label="Recent servers" hidden></div>
+          </div>
+          <button class="btn" id="submit" type="submit">Connect</button>
         </div>
         <div class="error" id="error" role="alert"></div>
-        <button id="submit" type="submit">Connect</button>
+        <div id="recent" hidden>
+          <span class="recent-label">Recent servers</span>
+          <div class="chips" id="recent-list"></div>
+        </div>
+        <div class="help">
+          <p><b>Running TaCos on this computer?</b> Start it with <code>npm start</code>, then use <code>http://localhost:3000</code>.</p>
+          <p><b>Joining a teammate?</b> Use the LAN address they shared, e.g. <code>http://192.168.1.24:3000</code>.</p>
+        </div>
       </form>
       <form id="ssh-form" novalidate hidden>
         <label for="ssh-target">SSH address</label>
@@ -303,16 +196,28 @@
         <div id="ssh-recent" hidden>
           <div class="ssh-history-heading">
             <span class="recent-label">Recent SSH connections</span>
-            <button id="ssh-clear-history" type="button">Clear history</button>
+            <button class="link" id="ssh-clear-history" type="button">Clear history</button>
           </div>
-          <div class="recent" id="ssh-history-list"></div>
+          <div class="chips" id="ssh-history-list"></div>
         </div>
         <div class="error" id="ssh-error" role="alert"></div>
-        <button id="ssh-submit" type="submit">Connect over SSH</button>
-        <button id="ssh-key" type="button">Show my SSH key for the admin</button>
+        <div class="actions">
+          <button class="btn" id="ssh-submit" type="submit">Connect over SSH</button>
+          <button class="link" id="ssh-key" type="button">Show my SSH key for the admin</button>
+        </div>
         <textarea id="ssh-key-text" rows="3" readonly hidden></textarea>
       </form>
-      <div class="hint">Joining a team? Use the server address or SSH details provided by your admin.</div>
+      <div class="links">
+        <button class="link" id="ssh-choice" type="button" aria-controls="ssh-form">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>Connect over SSH
+        </button>
+        <button class="link" id="join-choice" type="button" aria-controls="form" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>Use a server address
+        </button>
+        <button class="link" id="local-choice" type="button" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>Use locally
+        </button>
+      </div>
     </div>
     <script src="./setup.js"></script>
   </body>

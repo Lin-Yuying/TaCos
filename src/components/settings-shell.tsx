@@ -1,13 +1,16 @@
 "use client";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { rememberTabHash } from "@/lib/ui/tabs";
 import { useT } from "@/components/i18n-context";
+import { PageHead } from "@/components/ui/page-head";
 
-// Hash values double as deep links (#labels, #cycles, #automations, #page-templates).
-const SETTINGS_PAGES = ["profile", "general", "members", "visibility", "projects", "page-templates", "cycles", "automations", "labels", "agent", "usage", "access", "danger"] as const;
+// Hash values double as deep links (#labels, #plugins, #page-templates).
+const SETTINGS_PAGES = ["profile", "general", "members", "labels", "page-templates", "plugins", "shared-agents", "agent", "access", "usage", "advanced"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
+// Sections that live inside a page (design-final p15): the hash opens the page and scrolls to them.
+const SECTION_PAGE: Record<string, SettingsPage> = { visibility: "general", danger: "general", projects: "advanced", cycles: "advanced", automations: "advanced" };
 
 // Browsers without the Navigation API report a pushState by nothing at all, so one shared
 // timer watches the hash for them while a settings page is open.
@@ -64,16 +67,34 @@ function subscribeHash(listener: () => void) {
 export function useSettingsPage(): SettingsPage {
   // A soft navigation back to a page first loaded with a hash can add to the old one
   // (#labels#cycles); the last fragment is the one just asked for.
-  const hash = useSyncExternalStore(subscribeHash, () => window.location.hash.split("#").pop() ?? "", () => "");
+  const hash = useSettingsHash();
+  if (SECTION_PAGE[hash]) return SECTION_PAGE[hash];
   return (SETTINGS_PAGES as readonly string[]).includes(hash) ? (hash as SettingsPage) : "profile";
 }
 
-export function SettingsPanel({ id, title, children }: { id: SettingsPage; title: string; children: ReactNode }) {
+function useSettingsHash() {
+  return useSyncExternalStore(subscribeHash, () => window.location.hash.split("#").pop() ?? "", () => "");
+}
+
+/** One settings page: an 18px title, a line under it, then its fields (design-final p15). */
+export function SettingsPanel({ id, title, description, actions, bare, children }: { id: SettingsPage; title: string; description?: ReactNode; actions?: ReactNode; /** The page draws its own title. */ bare?: boolean; children: ReactNode }) {
   const active = useSettingsPage() === id;
+  const hash = useSettingsHash();
+  // A section's hash (#cycles) scrolls to it once its page shows.
+  useEffect(() => {
+    if (!active || SECTION_PAGE[hash] !== id) return;
+    document.getElementById(`settings-${hash}`)?.scrollIntoView({ block: "start" });
+  }, [active, hash, id]);
   return (
-    <div hidden={!active} data-settings-page={id} className="space-y-6">
-      <h1 className="text-title font-semibold">{title}</h1>
-      {children}
+    <div hidden={!active} data-settings-page={id}>
+      {!bare && <div className="flex items-start gap-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="mb-1 text-title font-semibold">{title}</h1>
+          {description && <p className="mb-5 text-body text-muted">{description}</p>}
+        </div>
+        {actions}
+      </div>}
+      <div className="space-y-7">{children}</div>
     </div>
   );
 }
@@ -82,19 +103,16 @@ type NavItem = { key: string; label: string; href: string; page?: SettingsPage; 
 
 export function SettingsShell({
   workspaceId,
-  canTransfer,
-  isOwner,
-  isInstanceAdmin,
+  isAdmin = true,
   children,
 }: {
   workspaceId: string;
-  canTransfer: boolean;
-  isOwner: boolean;
-  isInstanceAdmin: boolean;
+  isAdmin?: boolean;
   children: ReactNode;
 }) {
   const t = useT();
   const pathname = usePathname();
+  const router = useRouter();
   const hashPage = useSettingsPage();
   const base = `/${workspaceId}/settings`;
   const onMain = pathname === base;
@@ -107,50 +125,43 @@ export function SettingsShell({
   });
   const page = (id: SettingsPage, label: string): NavItem => ({ key: id, label, href: `${base}#${id}`, page: id });
   const route = (segment: string, label: string, testId?: string): NavItem => ({ key: segment, label, href: `${base}/${segment}`, testId });
+  const away = (key: string, label: string, href: string): NavItem => ({ key, label, href });
+  // design-final p15: four groups. My agent, Squads and Skills open their own pages; Projects,
+  // Cycle settings, Automations, Export, Import and System sit under Advanced.
   const groups: { title: string; items: NavItem[] }[] = [
-    { title: t("Personal"), items: [page("profile", t("Profile and display"))] },
+    { title: t("Personal"), items: [page("profile", t("Your profile")), away("my-agent", t("My agent"), `/${workspaceId}/agent?settings=general`)] },
     {
       title: t("Workspace"),
-      items: [
-        page("general", t("Basics and icon")),
-        page("members", t("Members")),
-        page("visibility", t("Task visibility")),
-        page("projects", t("Projects")),
-        page("page-templates", t("Page templates")),
-        page("cycles", t("Cycle settings")),
-        page("automations", t("Automations")),
-        page("labels", t("Labels")),
-      ],
+      items: [page("general", t("General")), page("members", t("Members")), page("labels", t("Labels")), page("page-templates", t("Page templates")), page("plugins", t("Plugins"))],
     },
     {
       title: t("Agent"),
       items: [
+        page("shared-agents", t("Shared agents")),
+        away("squads", t("Squads"), `/${workspaceId}/team/squads`),
+        away("skills", t("Skills"), `/${workspaceId}/team/skills`),
         page("agent", t("Harness and model API")),
+        page("access", t("REST and MCP")),
         page("usage", t("Agent usage")),
-        page("access", t("Agent access: REST and MCP")),
       ],
     },
-    {
-      title: t("Data"),
-      items: [
-        route("storage", t("Storage and recovery")),
-        ...(canTransfer ? [route("export", t("Export"), "settings-export-link"), route("import", t("Import"), "settings-import-link")] : []),
-        ...(isInstanceAdmin ? [route("system", t("System"))] : []),
-      ],
-    },
-    ...(isOwner ? [{ title: t("Other"), items: [page("danger", t("Danger zone"))] }] : []),
+    // design-final p19/05: a member's Settings ends at Agent; System is for the owner and admins.
+    ...(isAdmin ? [{ title: t("System"), items: [route("storage", t("Storage and recovery")), page("advanced", t("Advanced"))] }] : []),
   ];
+  const advancedRoutes = ["export", "import", "system"].some((segment) => pathname === `${base}/${segment}`);
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 max-[760px]:flex-col" data-testid="settings-shell">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="settings-shell">
+      <PageHead title={t("Settings")} />
+      <div className="flex min-h-0 min-w-0 flex-1 max-[760px]:flex-col">
       <nav
         aria-label={t("Settings sections")}
-        className="flex w-[216px] shrink-0 flex-col gap-px overflow-auto border-r border-border px-2 py-3 max-[760px]:w-full max-[760px]:flex-row max-[760px]:border-b max-[760px]:border-r-0"
+        className="flex w-[220px] shrink-0 flex-col gap-px overflow-auto border-r border-border px-2 py-3 max-[760px]:w-full max-[760px]:flex-row max-[760px]:border-b max-[760px]:border-r-0"
       >
-        {groups.map((group) => (
+        {groups.map((group, index) => (
           <div key={group.title} className="flex flex-col gap-px max-[760px]:flex-row">
-            <h2 className="mx-2 mb-1 mt-3 text-small font-medium text-faint max-[760px]:hidden">{group.title}</h2>
+            <h2 className={`px-2.5 pb-1 text-small font-normal text-faint max-[760px]:hidden ${index ? "pt-3" : "pt-0.5"}`}>{group.title}</h2>
             {group.items.map((item) => {
-              const active = item.page ? onMain && hashPage === item.page : pathname === item.href;
+              const active = item.page ? (onMain && hashPage === item.page) || (item.page === "advanced" && advancedRoutes) : pathname === item.href;
               return (
                 <Link
                   key={item.key}
@@ -160,9 +171,11 @@ export function SettingsShell({
                   onClick={(event) => {
                     if (!item.page || !onMain || event.metaKey || event.ctrlKey) return;
                     event.preventDefault();
-                    window.location.hash = item.page;
+                    // Through the router, so its URL has the new hash too: setting location.hash
+                    // directly would be undone by the next refresh of the layout (a workspace rename).
+                    router.push(item.href, { scroll: false });
                   }}
-                  className={`flex h-7 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-small transition-colors hover:bg-elevated ${active ? "bg-elevated font-medium text-text" : "text-muted"}`}
+                  className={`flex h-[30px] shrink-0 items-center truncate whitespace-nowrap rounded-[7px] px-2.5 text-body transition-colors hover:bg-elevated ${active ? "bg-elevated font-medium text-text" : "text-muted"}`}
                 >
                   {item.label}
                 </Link>
@@ -172,6 +185,7 @@ export function SettingsShell({
         ))}
       </nav>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+      </div>
     </div>
   );
 }

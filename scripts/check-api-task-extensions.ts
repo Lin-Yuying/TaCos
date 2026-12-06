@@ -109,7 +109,7 @@ async function main() {
   ] as never);
 
   const owner = { kind: "user" as const, userId: "owner", displayName: "Owner" };
-  const agent = { kind: "agent" as const, label: "codex", via: "mcp" as const, publishedBy: "owner" };
+  const agent = { kind: "key" as const, label: "codex", via: "mcp" as const, publishedBy: "owner" };
   const stage = await createTaskField("ext-ws", "owner", {
     name: "Stage",
     type: "select",

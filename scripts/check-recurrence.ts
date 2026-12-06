@@ -23,7 +23,7 @@ async function main() {
   const [user] = await db.select().from(users).limit(1);
   const ws = project.workspaceId;
   const actor = { kind: "user" as const, userId: user.id, displayName: user.displayName };
-  const agent = { kind: "agent" as const, label: "check", via: "mcp" as const };
+  const agent = { kind: "key" as const, label: "check", via: "mcp" as const };
 
   const created = await createIssue(
     ws,

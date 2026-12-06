@@ -34,6 +34,8 @@ export type SearchHit = {
   createdAt: string;
   target: SearchTarget;
   href: string | null;
+  /** A task's status, for its icon (design-final p10/01). */
+  status?: string | null;
 };
 
 export type SearchOptions = {
@@ -68,6 +70,7 @@ type Row = {
   updated_at: string;
   target?: SearchTarget;
   href?: string | null;
+  status?: string | null;
 };
 
 type Ctx = {
@@ -133,16 +136,51 @@ function matchClause(words: string[]) {
   return { where: sql.join(likes, sql` AND `), order: sql`search_fts.rowid DESC` };
 }
 
+/** Markdown markup out of a body, so a snippet reads as text (design-final p10/01). */
+function plainText(body: string): string {
+  return body
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)/gm, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|`|~~)/g, "");
+}
+
+/**
+ * Text around the first match, a whole-word one when there is one. It starts where that
+ * sentence starts, or after a comma or semicolon ("…never paste an API key"), within 60
+ * characters before the match; "…" marks a cut in the middle of a sentence.
+ */
 function snippetOf(body: string, words: string[]): string {
   if (!body) return "";
-  const lower = body.toLowerCase();
-  const found = words
-    .map((word) => lower.indexOf(word.toLowerCase()))
+  // Line breaks end a sentence too (a heading, a list item); they become spaces at the end.
+  const text = plainText(body).replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+  // A short body reads whole, like a one-line comment.
+  if (text.length <= 140) return text.replace(/\s+/g, " ");
+  const lower = text.toLowerCase();
+  const first = (whole: boolean) => words
+    .map((word) => {
+      const needle = word.toLowerCase();
+      if (!whole) return lower.indexOf(needle);
+      const match = new RegExp(`(^|[^\\p{L}\\p{N}])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").exec(lower);
+      return match ? match.index + match[1].length : -1;
+    })
     .filter((at) => at >= 0);
+  // The whole query as a phrase first ("never paste an API key"), then any whole word, then any substring.
+  const phrase = words.length > 1 ? lower.indexOf(words.join(" ").toLowerCase()) : -1;
+  const found = phrase >= 0 ? [phrase] : first(true).length ? first(true) : first(false);
   const at = found.length ? Math.min(...found) : 0;
-  const start = Math.max(0, at - SNIPPET_BEFORE);
-  const piece = body.slice(start, at + SNIPPET_AFTER).replace(/\s+/g, " ").trim();
-  return `${start > 0 ? "…" : ""}${piece}${at + SNIPPET_AFTER < body.length ? "…" : ""}`;
+  const window = text.slice(Math.max(0, at - 60), at);
+  const stop = Math.max(window.lastIndexOf(". "), window.lastIndexOf("? "), window.lastIndexOf("! "), window.lastIndexOf("\n") - 1);
+  const pause = Math.max(window.lastIndexOf(", "), window.lastIndexOf("; "), window.lastIndexOf(": "));
+  const base = Math.max(0, at - 60);
+  let start: number;
+  let cut: boolean;
+  if (at - 60 <= 0 && stop < 0 && pause < 0) { start = 0; cut = false; }
+  else if (stop >= pause && stop >= 0) { start = base + stop + 2; cut = false; }
+  else if (pause >= 0) { start = base + pause + 2; cut = true; }
+  else { start = Math.max(0, at - SNIPPET_BEFORE); cut = start > 0; }
+  const piece = text.slice(start, at + SNIPPET_AFTER).replace(/\s+/g, " ").trim();
+  return `${cut ? "…" : ""}${piece}${at + SNIPPET_AFTER < text.length ? "…" : ""}`;
 }
 
 /** A number for "relevance": title matches count far more than body repeats. */
@@ -250,6 +288,7 @@ const toHit = (kind: SearchKind, row: Row, words: string[]): SearchHit => ({
   createdAt: row.created_at,
   target: row.target ?? "link",
   href: row.href ?? null,
+  ...(row.status ? { status: row.status } : {}),
 });
 
 // --- entity adapters -------------------------------------------------------------
@@ -306,7 +345,7 @@ function taskRows(ctx: Ctx): Row[] {
   const rows = getDb().all<Row & { project_name: string | null; number: number; identifier: string }>(sql`
     SELECT i.id, i.id AS open_id, i.title, i.identifier, i.number, pr.name AS project_name,
            i.description AS body, u.display_name AS byline, pr.name AS context,
-           i.created_at, i.updated_at
+           i.status, i.created_at, i.updated_at
     FROM search_fts
     JOIN issues i ON i.id = search_fts.ref_id
     LEFT JOIN projects pr ON pr.id = i.project_id
@@ -347,7 +386,7 @@ function taskCommentRows(ctx: Ctx): Row[] {
   if (ctx.projectId) conds.push(sql`i.project_id = ${ctx.projectId}`);
   const rows = getDb().all<Row & { project_name: string | null; number: number; identifier: string }>(sql`
     SELECT c.id, i.id AS open_id, i.title, i.identifier, i.number, pr.name AS project_name,
-           c.body, u.display_name AS byline, pr.name AS context,
+           c.body, coalesce(c.agent_author, u.display_name) AS byline, pr.name AS context,
            c.created_at, c.created_at AS updated_at
     FROM search_fts
     JOIN comments c ON c.id = search_fts.ref_id
@@ -476,7 +515,7 @@ function personRows(ctx: Ctx): Row[] {
            '' AS body, '@' || u.username AS context, NULL AS byline,
            wm.created_at, wm.created_at AS updated_at
     FROM search_fts
-    JOIN users u ON u.id = search_fts.ref_id
+    JOIN users u ON u.id = search_fts.ref_id AND u.kind = 'person'
     JOIN workspace_members wm ON wm.user_id = u.id AND wm.workspace_id = ${ctx.workspaceId}
     WHERE ${join(conds)}
     ORDER BY ${orderClause(ctx, "wm.created_at", "wm.created_at", "u.id")} LIMIT ${ctx.limit}`).map(
@@ -492,7 +531,7 @@ function personCount(ctx: Ctx): number {
     ...dateConditions("wm.created_at", "wm.created_at", ctx.filters),
   ];
   return countOf(sql`SELECT COUNT(*) AS n FROM search_fts
-    JOIN users u ON u.id = search_fts.ref_id
+    JOIN users u ON u.id = search_fts.ref_id AND u.kind = 'person'
     JOIN workspace_members wm ON wm.user_id = u.id AND wm.workspace_id = ${ctx.workspaceId}
     WHERE ${join(conds)}`);
 }

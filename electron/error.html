@@ -8,180 +8,110 @@
     />
     <title>TaCos — Server unreachable</title>
     <style>
+      /* design-final p20/03: what happened, the raw error in a box, how to fix it, and
+         Open logs · Change server… · Retry along the bottom. */
       :root {
         color-scheme: light;
         --bg: #ffffff;
-        --elevated: #f4f4f4;
-        --border: #e5e5e5;
+        --surface: #f9f9f9;
+        --elevated: #f3f3f3;
         --text: #0d0d0d;
         --muted: #5d5d5d;
         --faint: #8f8f8f;
-        --accent: #0d0d0d;
-        --accent-hover: #2f2f2f;
-        --danger: #d93025;
-        --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+        --border: #e5e5e5;
+        --border-strong: #d4d4d4;
+        --danger: #e5484d;
+        --mono: ui-monospace, "SF Mono", Menlo, monospace;
       }
-      * {
-        box-sizing: border-box;
-        margin: 0;
-      }
-      html,
-      body {
-        height: 100%;
-      }
+      * { box-sizing: border-box; margin: 0; }
+      html, body { height: 100%; }
       body {
         display: flex;
         align-items: center;
         justify-content: center;
-        background: #f9f9f9;
-        padding: 24px;
-        overflow: auto;
+        background: var(--surface);
         color: var(--text);
-        font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font: 14px/1.45 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         letter-spacing: -0.005em;
-        -webkit-user-select: none;
-        user-select: none;
       }
-      .drag {
-        position: fixed;
-        inset: 0 0 auto 0;
-        height: 44px;
-        -webkit-app-region: drag;
-      }
-      .wrap {
-        width: 480px;
-        max-width: 100%;
-        margin: auto;
-        padding: 28px;
+      .drag { position: fixed; inset: 0 0 auto 0; height: 44px; -webkit-app-region: drag; }
+      .wrap { width: 440px; max-width: 92vw; padding: 28px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); }
+      .brand { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+      .brand img { width: 28px; height: 28px; display: block; }
+      h1 { margin-top: 14px; font-size: 23px; font-weight: 600; letter-spacing: -0.01em; }
+      .lede { margin-top: 8px; color: var(--muted); line-height: 22px; }
+      .reason {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 16px;
+        padding: 9px 12px;
         border: 1px solid var(--border);
-        border-radius: 14px;
-        background: var(--bg);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--muted);
+        font: 12.5px var(--mono);
+        overflow-wrap: anywhere;
       }
-      .badge {
+      .reason svg { width: 13px; height: 13px; flex: none; color: var(--danger); }
+      .hint { margin-top: 16px; color: var(--muted); line-height: 22px; }
+      code { padding: 1px 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); font: 11px var(--mono); }
+      .actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+      button { font: inherit; cursor: pointer; }
+      .link {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        margin-bottom: 16px;
-        padding: 4px 9px;
-        border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
-        border-radius: 999px;
-        background: color-mix(in srgb, var(--danger) 12%, transparent);
-        font-size: 11px;
-        font-weight: 500;
-        color: var(--danger);
-      }
-      .dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: var(--danger);
-      }
-      h1 {
-        font-size: 18px;
-        font-weight: 600;
-      }
-      .lede {
-        margin-top: 6px;
-        margin-bottom: 16px;
-        font-size: 14px;
-        color: var(--muted);
-      }
-      .server {
-        padding: 8px 12px;
-        border: 1px solid var(--border);
-        border-radius: 8px;
-      }
-      .server .label {
-        font-size: 12.5px;
-        color: var(--text);
-      }
-      .server .value {
-        margin-top: 4px;
-        font: 12px var(--mono);
-        color: var(--text);
-        word-break: break-all;
-        -webkit-user-select: text;
-        user-select: text;
-      }
-      .reason {
-        margin-top: 8px;
-        font-size: 11px;
-        color: var(--faint);
-      }
-      .actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-top: 16px;
-      }
-      button {
-        flex: 1;
-        padding: 9px 14px;
-        border-radius: 7px;
-        font: 500 13px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
-        cursor: pointer;
-        transition: background 120ms ease, opacity 120ms ease;
-      }
-      button:disabled {
-        cursor: default;
-        opacity: 0.5;
-      }
-      .primary {
+        height: 30px;
+        padding: 0 8px;
         border: 0;
-        background: var(--accent);
-        color: #fff;
-      }
-      .primary:hover:not(:disabled) {
-        background: var(--accent-hover);
-      }
-      .secondary {
-        border: 1px solid var(--border);
+        border-radius: 8px;
         background: transparent;
         color: var(--muted);
-      }
-      .secondary:hover:not(:disabled) {
-        background: var(--elevated);
-        color: var(--text);
-      }
-      .hint {
-        margin-top: 16px;
         font-size: 12.5px;
-        line-height: 1.7;
-        color: var(--faint);
       }
-      .logpath {
-        margin-top: 8px;
-        font: 11px var(--mono);
-        color: var(--faint);
-        word-break: break-all;
-        -webkit-user-select: text;
-        user-select: text;
+      .link:first-child { margin-left: -8px; margin-right: auto; }
+      .link:hover:not(:disabled) { background: var(--elevated); color: var(--text); }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 12px;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        background: var(--bg);
+        color: var(--text);
+        font-size: 12.5px;
+        font-weight: 500;
       }
+      .btn:hover:not(:disabled) { background: var(--elevated); }
+      .btn:disabled, .link:disabled { opacity: 0.5; cursor: default; }
+      svg { width: 13px; height: 13px; }
     </style>
   </head>
   <body>
     <div class="drag"></div>
     <div class="wrap">
-      <div class="badge"><span class="dot"></span> Offline</div>
+      <div class="brand"><img src="assets/otter-line.png" alt="" /><span>TaCos</span></div>
       <h1>Can’t reach TaCos</h1>
       <p class="lede">
         The desktop app couldn’t connect to your server. Make sure the server is running and that both
         devices are on the same network.
       </p>
-      <div class="server">
-        <div class="label">Server</div>
-        <div class="value" id="url">—</div>
-        <div class="reason" id="reason"></div>
+      <div class="reason" title="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+        <span id="reason"></span>
       </div>
+      <p class="hint">If this computer is hosting TaCos, start it with <code>npm start</code> in the project folder.</p>
       <div class="actions">
-        <button class="primary" id="retry" type="button">Retry</button>
-        <button class="secondary" id="change" type="button">Change server…</button>
-        <button class="secondary" id="logs" type="button">Open logs</button>
-      </div>
-      <div class="hint">
-        If this computer is hosting TaCos, start it with <code>npm start</code> in the project folder.
-        Ask a teammate for the LAN address if the server lives on another machine.
-        <div class="logpath" id="log"></div>
+        <button class="link" id="logs" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>Open logs
+        </button>
+        <button class="link" id="change" type="button">Change server…</button>
+        <button class="btn" id="retry" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span id="retry-label">Retry</span>
+        </button>
       </div>
     </div>
     <script src="./error.js"></script>

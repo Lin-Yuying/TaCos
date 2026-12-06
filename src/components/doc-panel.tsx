@@ -1,4 +1,5 @@
 "use client";
+import type { PageByline } from "@/lib/page-links";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -15,6 +16,7 @@ type PageDetail = {
   level: PageLevel;
   ancestors: PageRef[];
   favorite: boolean;
+  byline?: PageByline;
   isOwner: boolean;
   viewerId: string;
   subpages: PageSummary[];
@@ -133,6 +135,7 @@ function DocPanel({
       level={detail.level}
       ancestors={detail.ancestors}
       favorite={detail.favorite}
+      byline={detail.byline}
       isOwner={detail.isOwner}
       viewerId={detail.viewerId}
       subpages={detail.subpages}

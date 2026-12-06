@@ -22,7 +22,7 @@ export type PageComment = {
   editedAt: string | null;
   deletedAt: string | null;
   createdAt: string;
-  author: PageAuthor | null;
+  author: (PageAuthor & { agent?: boolean }) | null;
 };
 
 async function readablePage(workspaceId: string, pageId: string, viewerId: string): Promise<DocPage> {
@@ -54,16 +54,18 @@ export async function listPageComments(
       authorId: users.id,
       displayName: users.displayName,
       avatar: users.avatar,
+      username: users.username,
     })
     .from(pageComments)
     .leftJoin(users, eq(users.id, pageComments.authorId))
     .where(and(eq(pageComments.pageId, pageId),read.ids?inArray(pageComments.id,read.ids):undefined))
     .orderBy(asc(pageComments.createdAt));
-  return rows.map(({ authorId, displayName, avatar, ...row }) => ({
+  return rows.map(({ authorId, displayName, avatar, username, ...row }) => ({
     ...row,
     body: row.deletedAt ? "" : row.body,
     bodyLoaded:!read.summary,
-    author: authorId ? { id: authorId, displayName: displayName ?? "", avatar } : null,
+    // Agents sign in as agent.<id> users; the comments panel shows them with the agent face.
+    author: authorId ? { id: authorId, displayName: displayName ?? "", avatar, agent: Boolean(username?.startsWith("agent.")) } : null,
   }));
 }
 

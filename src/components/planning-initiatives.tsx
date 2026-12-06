@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
-import Link from "next/link";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ExternalLink, Search, Trash2, X } from "lucide-react";
+import { ChevronDown, CircleDot, Plus, Search, Trash2, User, X } from "lucide-react";
+import { AssigneeAvatar } from "@/components/issue-table";
+import { Menu, MenuItem } from "@/components/menu";
+import { ICON_BTN, PageHead, PRIMARY_BTN, type PageTab } from "@/components/ui/page-head";
 import { ProjectIcon } from "@/components/icons";
 import { Modal } from "@/components/ui/modal";
 import { useT, useLocale } from "@/components/i18n-context";
@@ -21,12 +22,9 @@ import type { Initiative, InitiativeInput } from "@/lib/planning/initiatives";
 import { formatDay } from "@/lib/planning/dates";
 import {
   FieldLabel,
-  Pill,
-  PriorityText,
   inputClass,
   primaryButton,
   quietButton,
-  selectClass,
 } from "@/components/planning-ui";
 import {
   createInitiativeAction,
@@ -49,6 +47,9 @@ type Draft = {
   projectIds: string[];
   resources: Array<{ title: string; url: string }>;
 };
+
+// design-final p12/03: Name / Projects / Owner / Target date / Progress.
+const ROW_GRID = "grid grid-cols-[1fr_150px_120px_110px_80px] items-center gap-4 rounded-lg px-3";
 
 const COMPACT_FIELD =
   "rounded-md border border-border bg-bg px-2 py-1 text-small text-text";
@@ -91,8 +92,10 @@ export function PlanningInitiatives({
   members,
   projects,
   labels,
+  tabs,
 }: {
   workspaceId: string;
+  tabs: PageTab[];
   currentUserId: string;
   isAdmin: boolean;
   initiatives: Initiative[];
@@ -110,7 +113,7 @@ export function PlanningInitiatives({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [toolsHost, setToolsHost] = useState<HTMLElement | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -154,10 +157,6 @@ export function PlanningInitiatives({
     router.refresh();
   }
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setToolsHost(document.getElementById("planning-header-tools"));
-  }, []);
 
   async function remove() {
     if (!draft?.id) return;
@@ -176,171 +175,102 @@ export function PlanningInitiatives({
   }
 
 
-  return (
-    <div className="mx-auto max-w-[880px] space-y-4">
-      {toolsHost && createPortal(
-        <button
-          type="button"
-          onClick={() => {
-            setDraft(emptyDraft());
-            setError(null);
-          }}
-          className={`${primaryButton} ml-2`}
-          data-testid="initiative-new"
-        >
-          {t("New initiative")}
-        </button>,
-        toolsHost,
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex min-w-[180px] flex-1 items-center gap-2 rounded-md border border-border bg-elevated/40 px-2 py-1.5 focus-within:border-border-strong">
-          <Search size={13} className="shrink-0 text-faint" />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t("Search initiatives…")}
-            aria-label={t("Search initiatives")}
-            data-testid="initiative-search"
-            className="w-full min-w-0 bg-transparent text-body text-text placeholder:text-faint"
-          />
-        </div>
-        <select
-          value={status}
-          onChange={(event) => setStatus(event.target.value as InitiativeStatus | "all")}
-          aria-label={t("Filter by status")}
-          data-testid="initiative-status-filter"
-          className={selectClass}
-        >
-          <option value="all">{t("All statuses")}</option>
-          {INITIATIVE_STATUSES.map((value) => (
-            <option key={value} value={value}>
-              {t(INITIATIVE_STATUS_META[value].label)}
-            </option>
-          ))}
-        </select>
-        <select
-          value={owner}
-          onChange={(event) => setOwner(event.target.value)}
-          aria-label={t("Filter by owner")}
-          data-testid="initiative-owner-filter"
-          className={selectClass}
-        >
-          <option value="">{t("All owners")}</option>
-          {members.map((member) => (
-            <option key={member.id} value={member.id}>
-              {member.displayName}
-            </option>
-          ))}
-        </select>
-      </div>
+  const ownerOf = members.find((member) => member.id === owner);
+  const firstName = (initiative: Initiative) =>
+    initiative.ownerId === currentUserId ? t("You") : (initiative.ownerName ?? "").split(" ")[0];
+  const filterTrigger = "inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5";
 
-      {shown.length === 0 ? (
-        <div className="rounded-lg border border-border p-6 text-center" data-testid="initiative-empty">
-          <p className="text-body text-faint">
-            {initiatives.length === 0
-              ? t("No initiatives yet. Group projects under one objective to report progress upward.")
-              : t("No initiatives match these filters.")}
-          </p>
-          {initiatives.length === 0 && (
-            <button
-              type="button"
-              onClick={() => setDraft(emptyDraft())}
-              className={`${primaryButton} mt-3`}
-            >
-              {t("New initiative")}
-            </button>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-3" data-testid="initiative-list">
-          {shown.map((initiative) => (
-            <article
-              key={initiative.id}
-              data-testid="initiative-row"
-              className="rounded-lg border border-border p-4"
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="min-w-0 text-body font-semibold">{initiative.name}</h2>
-                <Pill color={INITIATIVE_STATUS_META[initiative.status].color}>
-                  {t(INITIATIVE_STATUS_META[initiative.status].label)}
-                </Pill>
-                <PriorityText priority={initiative.priority} />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraft(draftFrom(initiative));
-                    setError(null);
-                  }}
-                  aria-label={t("Edit {name}", { name: initiative.name })}
-                  className={`${quietButton} ml-auto !px-2 !py-0.5 !text-small`}
-                  data-testid="initiative-edit"
-                >
-                  {t("Edit")}
-                </button>
-              </div>
-              <p className="mt-1 text-small text-faint">
-                {initiative.targetDate
-                  ? t("Target {date}", { date: formatDay(initiative.targetDate, locale) })
-                  : t("No target date")}
-                {initiative.ownerName && ` · ${t("Owner {name}", { name: initiative.ownerName })}`}
-              </p>
-              {initiative.description && (
-                <p className="mt-1.5 line-clamp-2 text-body leading-relaxed text-text">
-                  {initiative.description}
-                </p>
-              )}
-              {initiative.projects.length === 0 ? (
-                <p className="mt-1.5 text-small text-faint">{t("No projects linked")}</p>
-              ) : (
-                <div className="mt-2 divide-y divide-border border-t border-border">
-                  {initiative.projects.map((project) => (
-                    <Link
-                      key={project.id}
-                      href={`/${workspaceId}/projects/${project.id}?tab=timeline`}
-                      className="flex items-center gap-2 py-1.5 text-body transition-colors hover:text-text"
-                    >
-                      <span className="flex w-4 shrink-0 items-center justify-center">
-                        <ProjectIcon color={project.color} icon={project.icon} size={13} />
-                      </span>
-                      <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                      <span className="shrink-0 text-small text-faint tabular-nums">
-                        {t("{done}/{total} done", {
-                          done: project.progress.done,
-                          total: project.progress.total,
-                        })}
-                      </span>
-                    </Link>
+  return (
+    <>
+      <PageHead
+        title={t("Planning")}
+        tabs={tabs}
+        actions={
+          <>
+            {searchOpen ? (
+              <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onBlur={() => { if (!query) setSearchOpen(false); }}
+                onKeyDown={(event) => { if (event.key === "Escape") { setQuery(""); setSearchOpen(false); } }}
+                placeholder={t("Search initiatives…")} aria-label={t("Search initiatives")} data-testid="initiative-search"
+                className="h-[30px] w-[220px] rounded-lg border border-border-strong bg-bg px-2.5 text-small text-text placeholder:text-faint" />
+            ) : (
+              <button type="button" onClick={() => setSearchOpen(true)} aria-label={t("Search initiatives")} className={ICON_BTN} data-testid="initiative-search-open"><Search aria-hidden /></button>
+            )}
+            <button type="button" onClick={() => { setDraft(emptyDraft()); setError(null); }} className={PRIMARY_BTN} data-testid="initiative-new"><Plus />{t("New initiative")}</button>
+          </>
+        }
+        tabsRight={
+          <>
+            <Menu width={220} align="right" ariaLabel={t("Filter by owner")} triggerClassName={filterTrigger}
+              trigger={<span className="inline-flex items-center gap-1.5" data-testid="initiative-owner-filter"><User size={14} aria-hidden />{ownerOf ? ownerOf.displayName : t("All owners")}<ChevronDown size={12} className="text-faint" aria-hidden /></span>}>
+              {(close) => (
+                <>
+                  <MenuItem active={!owner} onSelect={() => { setOwner(""); close(); }}>{t("All owners")}</MenuItem>
+                  {members.map((member) => (
+                    <MenuItem key={member.id} active={owner === member.id} onSelect={() => { setOwner(member.id); close(); }}>
+                      <AssigneeAvatar displayName={member.displayName} avatar={member.avatar} size={18} />{member.id === currentUserId ? t("You") : member.displayName}
+                    </MenuItem>
                   ))}
-                </div>
+                </>
               )}
-              {(initiative.labels.length > 0 || initiative.resources.length > 0) && (
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {initiative.labels.map((label) => (
-                    <span
-                      key={label.id}
-                      className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border text-caption"
-                      style={{ borderColor: `${label.color}55`, color: label.color }}
-                    >
-                      {label.name}
-                    </span>
+            </Menu>
+            <Menu width={200} align="right" ariaLabel={t("Filter by status")} triggerClassName={filterTrigger}
+              trigger={<span className="inline-flex items-center gap-1.5" data-testid="initiative-status-filter"><CircleDot size={14} aria-hidden />{status === "all" ? t("All statuses") : t(INITIATIVE_STATUS_META[status].label)}<ChevronDown size={12} className="text-faint" aria-hidden /></span>}>
+              {(close) => (
+                <>
+                  <MenuItem active={status === "all"} onSelect={() => { setStatus("all"); close(); }}>{t("All statuses")}</MenuItem>
+                  {INITIATIVE_STATUSES.map((value) => (
+                    <MenuItem key={value} active={status === value} onSelect={() => { setStatus(value); close(); }}>{t(INITIATIVE_STATUS_META[value].label)}</MenuItem>
                   ))}
-                  {initiative.resources.map((resource) => (
-                    <a
-                      key={resource.url}
-                      href={resource.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-0.5 text-caption text-muted underline decoration-border underline-offset-2 hover:text-text"
-                    >
-                      {resource.title} <ExternalLink size={10} />
-                    </a>
-                  ))}
-                </div>
+                </>
               )}
-            </article>
-          ))}
-        </div>
-      )}
+            </Menu>
+          </>
+        }
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto p-2" data-testid="initiative-list">
+        {shown.length === 0 ? (
+          <div className="mt-[120px] text-center" data-testid="initiative-empty">
+            <p className="text-body text-faint">
+              {initiatives.length === 0
+                ? t("No initiatives yet. Group projects under one objective to report progress upward.")
+                : t("No initiatives match these filters.")}
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className={`${ROW_GRID} h-9 text-small text-faint`}>
+              <span>{t("Name")}</span><span>{t("Projects")}</span><span>{t("Owner")}</span><span>{t("Target date")}</span><span className="text-right">{t("Progress")}</span>
+            </div>
+            {shown.map((initiative) => (
+              <button key={initiative.id} type="button" data-testid="initiative-row" onClick={() => { setDraft(draftFrom(initiative)); setError(null); }}
+                aria-label={t("Edit {name}", { name: initiative.name })}
+                className={`${ROW_GRID} h-14 w-full text-left text-body hover:bg-active`}>
+                <span className="min-w-0">
+                  <span className="block truncate font-medium text-text">{initiative.name}</span>
+                  {initiative.description && <span className="block truncate text-small text-faint">{initiative.description}</span>}
+                </span>
+                {initiative.projects.length === 0 ? (
+                  <span className="text-small text-faint">{t("No projects linked")}</span>
+                ) : (
+                  <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted">
+                    {initiative.projects.slice(0, 3).map((project) => <ProjectIcon key={project.id} color={project.color} icon={project.icon} size={13} />)}
+                    {initiative.projects.length === 1 ? t("1 project") : t("{count} projects", { count: initiative.projects.length })}
+                  </span>
+                )}
+                <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted">
+                  {initiative.ownerName ? <><AssigneeAvatar displayName={initiative.ownerName} avatar={initiative.ownerAvatar} size={20} /><span className="truncate">{firstName(initiative)}</span></> : <span className="text-faint">{t("No owner")}</span>}
+                </span>
+                <span className={`whitespace-nowrap text-small ${initiative.targetDate ? "text-muted" : "text-faint"}`}>
+                  {initiative.targetDate ? formatDay(initiative.targetDate, locale) : t("No target date")}
+                </span>
+                <span className={`text-right text-small tabular-nums ${initiative.projects.length ? "text-muted" : "text-faint"}`}>
+                  {initiative.projects.length ? `${initiative.progress.percent}%` : "—"}
+                </span>
+              </button>
+            ))}
+          </>
+        )}
+      </div>
 
       <Modal
         open={draft !== null}
@@ -582,6 +512,6 @@ export function PlanningInitiatives({
           </div>
         )}
       </Modal>
-    </div>
+    </>
   );
 }

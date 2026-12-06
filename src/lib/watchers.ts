@@ -293,7 +293,10 @@ export async function followIssueAssigneesByIds(
   issueId: string,
   userIds: string[]
 ): Promise<void> {
+  // An agent assignee works through its runs, not through notices.
+  const agents = new Set(userIds.length ? (getDb().$client.prepare(`SELECT id FROM users WHERE kind = 'agent' AND id IN (${userIds.map(() => "?").join(",")})`).all(...userIds) as { id: string }[]).map((row) => row.id) : []);
   for (const userId of [...new Set(userIds)]) {
+    if (agents.has(userId)) continue;
     await autoFollow(workspaceId, userId, "issue", issueId, "assignee");
   }
 }

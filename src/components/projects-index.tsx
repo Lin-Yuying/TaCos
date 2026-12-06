@@ -2,131 +2,184 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { MoreHorizontal, Plus, Search } from "lucide-react";
+import { ArrowDownUp, ChevronDown, ChevronRight, ListFilter, Plus, Search, X } from "lucide-react";
 import { PinnedIcon } from "@/components/ui/pinned-icon";
 import { useLocale, useT } from "@/components/i18n-context";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { ProjectIcon } from "@/components/icons";
 import { Menu, MenuItem } from "@/components/menu";
 import { EntityRow } from "@/components/ui/entity-row";
+import { ICON_BTN, PageHead, PRIMARY_BTN } from "@/components/ui/page-head";
+import { ProjectStatusGlyph } from "@/components/project-meta";
+import { HEALTH_DOT } from "@/components/project-latest-update";
 import { usePins, useUI } from "@/components/ui-context";
-import { PAGE_HEADER, PAGE_INSET, PAGE_LEFT, PAGE_TITLE, SEARCH_FIELD } from "@/lib/page-chrome";
+import { PROJECT_HEALTH, PROJECT_PHASES, type ProjectHealth, type ProjectProperties } from "@/lib/project-overview-details";
+import { SEARCH_FIELD } from "@/lib/page-chrome";
 
+type Person = { id: string; displayName: string; avatar: string | null };
 type ProjectRow = {
   id: string;
   name: string;
   key: string;
-  members: { id: string; displayName: string; avatar: string | null }[];
-  updatedAt: string | null;
   icon: string | null;
   color: string;
-  tasks: number;
+  summary: string;
+  status: ProjectProperties["status"];
+  health: ProjectHealth | null;
+  targetDate: string | null;
+  done: number;
+  total: number;
+  lead: Person | null;
+  updatedAt: string | null;
   createdAt: string | null;
 };
+type Tab = "active" | "completed" | "all";
+type Sort = "target" | "name" | "updated" | "created";
+const SORTS: [Sort, string][] = [["target", "Target date"], ["name", "Name"], ["updated", "Last updated"], ["created", "Created"]];
+const HEALTH_TEXT = { on_track: "text-[#17694a]", at_risk: "text-muted", off_track: "text-muted" } as const;
+const GRID = "grid grid-cols-[minmax(0,1fr)_148px_136px_166px_126px_96px] items-center @max-[900px]:grid-cols-[minmax(0,1fr)_148px_92px]";
+const WIDE = "@max-[900px]:hidden";
+const TOOL = "flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small hover:bg-elevated hover:text-text [&>svg]:size-3.5";
 
-const GRID = "grid grid-cols-[minmax(0,1fr)_96px_clamp(125px,18cqw,210px)_94px_94px] items-center gap-2 @max-[650px]:grid-cols-[minmax(0,1fr)_46px]";
-const ROW_INSET = `${PAGE_LEFT} pr-[calc(var(--page-gutter,24px)+34px)]`;
-const DATE = "text-small tabular-nums text-faint";
-const LINK = "rounded text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-accent";
-
-export function ProjectsIndex({ workspaceId, projects }: { workspaceId: string; projects: ProjectRow[] }) {
+/**
+ * design-final p08/01, All projects: Active / Completed / All, one row per project with its
+ * summary, status, the health of its latest update, progress (done of all tasks), lead and target
+ * date. On Active the completed projects fold into a "Completed" group at the bottom.
+ */
+export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: string; projects: ProjectRow[]; tab: Tab }) {
   const t = useT(), locale = useLocale();
   const { setProjectComposerOpen } = useUI();
   const { pins } = usePins();
   const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [sort, setSort] = useState<Sort>("target");
+  const [leadFilter, setLeadFilter] = useState<string | null>(null);
+  const [healthFilter, setHealthFilter] = useState<ProjectHealth | "none" | null>(null);
+  const [completedOpen, setCompletedOpen] = useState(false);
   const needle = query.trim().toLocaleLowerCase();
-  const matching = needle ? projects.filter((project) =>
-    [project.name, project.key].some((part) => part.toLocaleLowerCase().includes(needle))) : projects;
   const projectPins = new Map(pins.filter((pin) => pin.kind === "project").map((pin) => [pin.id, pin.pinnedAt]));
-  // A newly pinned project takes the first row; unpinned rows retain server order.
-  const shown = [...matching].sort((a, b) => (projectPins.get(b.id) ?? "").localeCompare(projectPins.get(a.id) ?? ""));
-  const format = (iso: string, details = false) => new Date(iso).toLocaleString(locale === "zh" ? "zh-CN" : "en", {
-    year: "numeric", month: "short", day: "numeric", ...(details ? { hour: "numeric", minute: "2-digit" } : {}),
-  });
-  const date = (iso: string | null, kind: "created" | "updated") => iso
-    ? <time data-project-date={kind} dateTime={iso} title={`${t(kind === "created" ? "Created" : "Updated")}: ${format(iso, true)}`} className="whitespace-nowrap" suppressHydrationWarning>{format(iso)}</time>
-    : <span data-project-date={kind} title={t(kind === "created" ? "Created" : "No recorded update")}>–</span>;
+  const matching = projects.filter((project) =>
+    (!needle || [project.name, project.key, project.summary].some((part) => part.toLocaleLowerCase().includes(needle))) &&
+    (!leadFilter || project.lead?.id === leadFilter) &&
+    (!healthFilter || (healthFilter === "none" ? !project.health : project.health === healthFilter)));
+  const compare = (a: ProjectRow, b: ProjectRow) => {
+    const pinned = (projectPins.get(b.id) ?? "").localeCompare(projectPins.get(a.id) ?? "");
+    if (pinned) return pinned;
+    if (sort === "name") return a.name.localeCompare(b.name, locale);
+    if (sort === "updated") return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
+    if (sort === "created") return (b.createdAt ?? "").localeCompare(a.createdAt ?? "");
+    return (a.targetDate ?? "9999").localeCompare(b.targetDate ?? "9999") || a.name.localeCompare(b.name, locale);
+  };
+  const completed = (project: ProjectRow) => project.status === "done";
+  const active = matching.filter((project) => !completed(project)).sort(compare);
+  const done = matching.filter(completed).sort(compare);
+  const counts = { active: projects.filter((project) => !completed(project)).length, completed: projects.filter(completed).length, all: projects.length };
+  const shown = tab === "completed" ? done : tab === "all" ? [...matching].sort(compare) : active;
+  const leads = [...new Map(projects.flatMap((project) => project.lead ? [[project.lead.id, project.lead] as const] : [])).values()];
+  const filters = (leadFilter ? 1 : 0) + (healthFilter ? 1 : 0);
+  const href = (key: Tab) => `/${workspaceId}/projects${key === "active" ? "" : `?tab=${key}`}`;
+  const date = (day: string | null) => day
+    ? new Date(`${day}T00:00:00`).toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric" })
+    : t("No date");
+
+  const row = (project: ProjectRow) => {
+    const link = `/${workspaceId}/projects/${project.id}`;
+    const percent = project.total ? Math.round((project.done / project.total) * 100) : 0;
+    return (
+      <li key={project.id} data-project-row={project.id}>
+        <EntityRow kind="project" id={project.id} title={project.name} placement="overlay" inlinePin>
+          {(renameField) => (
+            <div className={`${GRID} min-h-[52px] rounded-lg px-3 transition-colors hover:bg-active`}>
+              <div className="relative flex min-w-0 items-center gap-2.5">
+                {projectPins.has(project.id) && <span data-project-pin role="img" aria-label={t("Pinned")} className="pointer-events-none absolute -left-4 top-1/2 -translate-y-1/2"><PinnedIcon /></span>}
+                <span className="shrink-0"><ProjectIcon color={project.color} icon={project.icon} size={16} /></span>
+                {renameField ? <span className="relative h-6 min-w-0 flex-1">{renameField}</span> : (
+                  <Link href={link} className="flex min-w-0 flex-1 flex-col py-1.5" title={project.name}>
+                    <span className="truncate text-body font-medium text-text">{project.name}</span>
+                    {project.summary && <span className="truncate text-small text-muted">{project.summary}</span>}
+                  </Link>
+                )}
+              </div>
+              <span className="flex min-w-0 items-center gap-1.5 text-small text-text">
+                <ProjectStatusGlyph status={project.status} />{project.status ? t(PROJECT_PHASES[project.status]) : <span className="text-faint">{t("No status")}</span>}
+              </span>
+              <span className={`flex items-center gap-1.5 text-small ${WIDE} ${project.health ? HEALTH_TEXT[project.health] : "text-faint"}`}>
+                {project.health ? <><i aria-hidden className="inline-block size-1.5 rounded-full" style={{ background: HEALTH_DOT[project.health] }} />{t(PROJECT_HEALTH[project.health])}</> : t("No update")}
+              </span>
+              <span className={`flex items-center gap-2 text-small tabular-nums text-faint ${WIDE}`} data-project-progress>
+                <span className="relative inline-block h-1 w-16 rounded-sm bg-elevated"><i className="absolute inset-y-0 left-0 rounded-sm bg-[#4cb782]" style={{ width: `${percent}%` }} /></span>
+                {t("{done} of {total}", { done: String(project.done), total: String(project.total) })}
+              </span>
+              <span className={`flex min-w-0 items-center gap-1.5 text-small text-text ${WIDE}`}>
+                {project.lead ? <><AssigneeAvatar displayName={project.lead.displayName} avatar={project.lead.avatar} size={18} /><span className="truncate">{project.lead.displayName.split(" ")[0]}</span></> : <span className="text-faint">—</span>}
+              </span>
+              <span className={`text-small tabular-nums ${project.targetDate ? "text-muted" : "text-faint"}`}>{date(project.targetDate)}</span>
+            </div>
+          )}
+        </EntityRow>
+      </li>
+    );
+  };
+
   return (
     <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className={PAGE_HEADER}>
-        <h1 className={PAGE_TITLE}>{t("All projects")}</h1>
-        <span className="text-small tabular-nums text-faint">{needle ? `${shown.length} / ${projects.length}` : projects.length}</span>
-        <div className="ml-auto flex min-w-0 max-w-[58%] items-center gap-2">
-        <label className={`${SEARCH_FIELD} w-[260px] flex-1`}>
-          <Search size={13} className="shrink-0" aria-hidden />
-          <input aria-label={t("Search projects")} placeholder={t("Search projects")} value={query} onChange={(event) => setQuery(event.target.value)}
-            className="min-w-0 flex-1 border-0 bg-transparent text-small text-text outline-none placeholder:text-faint" />
-        </label>
-        <Menu align="right" width={175} ariaLabel={t("Projects actions")}
-          triggerClassName="inline-flex size-[30px] items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-text"
-          trigger={<MoreHorizontal size={15} aria-hidden />}>
-          {(close) => <MenuItem onSelect={() => { close(); setProjectComposerOpen(true); }}><Plus size={14} aria-hidden />{t("New project")}</MenuItem>}
-        </Menu>
+      <PageHead title={t("Projects")} count={shown.length}
+        tabs={(["active", "completed", "all"] as Tab[]).map((key) => ({ label: t(key === "active" ? "Active" : key === "completed" ? "Completed" : "All"), count: counts[key], href: href(key), on: tab === key }))}
+        actions={<>
+          {searching || query ? (
+            <label className={`${SEARCH_FIELD} w-[220px]`}>
+              <Search size={13} className="shrink-0" aria-hidden />
+              <input autoFocus={!query} aria-label={t("Search projects")} placeholder={t("Search projects")} value={query} onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Escape" && !query) setSearching(false); }}
+                className="min-w-0 flex-1 border-0 bg-transparent text-small text-text outline-none placeholder:text-faint" />
+              <button type="button" aria-label={t("Clear search")} onClick={() => { setQuery(""); setSearching(false); }} className="shrink-0 text-faint hover:text-text"><X size={12} /></button>
+            </label>
+          ) : <button type="button" aria-label={t("Search projects")} title={t("Search projects")} onClick={() => setSearching(true)} className={ICON_BTN}><Search /></button>}
+          <button type="button" data-testid="projects-new" onClick={() => setProjectComposerOpen(true)} className={`${PRIMARY_BTN} ml-1`}><Plus />{t("New project")}</button>
+        </>}
+        tabsRight={<>
+          <Menu ariaLabel={t("Filter")} width={220} align="right" triggerClassName={`${TOOL} ${filters ? "bg-elevated text-text" : "text-muted"}`}
+            trigger={<><ListFilter aria-hidden />{t("Filter")}{filters > 0 && <span className="text-caption text-accent">{filters}</span>}</>}>
+            {(close) => <>
+              <div className="px-2 py-1 text-caption font-medium text-faint">{t("Health")}</div>
+              {([...Object.keys(PROJECT_HEALTH), "none"] as (ProjectHealth | "none")[]).map((value) => (
+                <MenuItem key={value} active={healthFilter === value} onSelect={() => { setHealthFilter(healthFilter === value ? null : value); close(); }}>
+                  {value === "none" ? t("No update") : t(PROJECT_HEALTH[value])}
+                </MenuItem>
+              ))}
+              <div className="my-1 border-t border-border" />
+              <div className="px-2 py-1 text-caption font-medium text-faint">{t("Lead")}</div>
+              {leads.map((person) => (
+                <MenuItem key={person.id} active={leadFilter === person.id} onSelect={() => { setLeadFilter(leadFilter === person.id ? null : person.id); close(); }}>
+                  <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={16} />{person.displayName}
+                </MenuItem>
+              ))}
+              {filters > 0 && <><div className="my-1 border-t border-border" /><MenuItem onSelect={() => { setLeadFilter(null); setHealthFilter(null); close(); }}>{t("Clear filters")}</MenuItem></>}
+            </>}
+          </Menu>
+          <Menu ariaLabel={t("Sort")} width={200} align="right" triggerClassName={`${TOOL} text-muted`}
+            trigger={<><ArrowDownUp aria-hidden />{t(SORTS.find(([value]) => value === sort)![1])}</>}>
+            {(close) => SORTS.map(([value, label]) => <MenuItem key={value} active={sort === value} onSelect={() => { setSort(value); close(); }}>{t(label)}</MenuItem>)}
+          </Menu>
+        </>} />
+      <div className="min-h-0 flex-1 overflow-auto px-2 pb-6 pt-1">
+        <div aria-hidden className={`${GRID} h-9 px-3 text-small text-faint`}>
+          <span>{t("Name")}</span><span>{t("Status")}</span><span className={WIDE}>{t("Health")}</span>
+          <span className={WIDE}>{t("Progress")}</span><span className={WIDE}>{t("Lead")}</span><span>{t("Target")}</span>
         </div>
-      </header>
-      <div className="min-h-0 flex-1 overflow-auto">
-        {shown.length === 0 ? (
-          <p className={`${PAGE_INSET} py-5 text-small text-muted`}>{t(needle ? "No matching projects" : "No projects to show.")}</p>
+        {shown.length === 0 && (tab !== "active" || done.length === 0) ? (
+          <p className="px-3 py-5 text-small text-muted">{t(needle || filters ? "No matching projects" : "No projects to show.")}</p>
         ) : (
-          <>
-          <div aria-hidden className={`${GRID} ${ROW_INSET} border-b border-border py-2 text-small text-muted @max-[650px]:hidden`}>
-            <span className="-translate-x-[2px]">{t("Project")}</span><span>{t("Tasks")}</span><span>{t("Members")}</span><span>{t("Created")}</span><span>{t("Updated")}</span>
+          <ul aria-label={t("Projects")} className="flex flex-col">{shown.map(row)}</ul>
+        )}
+        {tab === "active" && done.length > 0 && (
+          <div className="mt-2">
+            <button type="button" aria-expanded={completedOpen} onClick={() => setCompletedOpen(!completedOpen)} data-testid="projects-completed-group"
+              className="flex h-9 items-center gap-1.5 rounded-md px-3 text-small text-muted hover:text-text">
+              {completedOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}{t("Completed")}<span className="tabular-nums text-faint">{done.length}</span>
+            </button>
+            {completedOpen && <ul aria-label={t("Completed")} className="flex flex-col">{done.map(row)}</ul>}
           </div>
-          <ul aria-label={t("All projects")} className="flex flex-col gap-[2px] pb-4">
-            {shown.map((project) => {
-              const href = `/${workspaceId}/projects/${project.id}`;
-              const pin = projectPins.has(project.id) ? (
-                <span data-project-pin role="img" aria-label={t("Pinned")} className="pointer-events-none absolute -left-4 top-1/2 -translate-y-1/2">
-                  <PinnedIcon />
-                </span>
-              ) : null;
-              return (
-                <li key={project.id} data-project-row={project.id} className="hover:bg-active">
-                  <EntityRow kind="project" id={project.id} title={project.name} placement="directory" inlinePin>
-                    {(renameField) => <div className={`${GRID} ${ROW_INSET} min-h-11 py-1`}>
-                      {renameField ? (
-                        <div className="relative flex min-w-0 items-center gap-2 text-body font-medium">
-                          {pin}
-                          <span className="shrink-0"><ProjectIcon color={project.color} icon={project.icon} size={16} /></span>
-                          <span className="relative h-6 min-w-0 flex-1">{renameField}</span>
-                        </div>
-                      ) : (
-                        <Link href={href} className={`${LINK} relative flex min-w-0 items-center gap-2 py-1.5 !text-text`} title={project.name}>
-                          {pin}
-                          <span className="shrink-0"><ProjectIcon color={project.color} icon={project.icon} size={16} /></span>
-                          <span className="truncate text-body font-medium">{project.name}</span>
-                        </Link>
-                      )}
-                  <Link href={`${href}?tab=issues`} title={t("Tasks")} aria-label={`${t("Tasks")}: ${project.tasks}`}
-                    className={`${LINK} py-1.5 text-small tabular-nums`}>
-                    {project.tasks}
-                  </Link>
-                  <div data-project-members className="min-w-0 text-small text-muted @max-[650px]:col-span-full @max-[650px]:pl-6">
-                    <span className="sr-only">{t("Members")}</span>
-                    {project.members.length ? (
-                      <ul className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 py-1">
-                        {project.members.map((person) => (
-                          <li key={person.id} className="flex min-w-0 max-w-full items-center gap-1.5" title={person.displayName}>
-                            <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={16} />
-                            <span className="min-w-0 truncate">{person.displayName}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : <span className="text-faint">–</span>}
-                  </div>
-                  <div className={`${DATE} @max-[650px]:hidden`}>{date(project.createdAt, "created")}</div>
-                  <div className={`${DATE} @max-[650px]:hidden`}>{date(project.updatedAt, "updated")}</div>
-                  <div className={`${DATE} col-span-full flex flex-wrap gap-x-3 gap-y-0.5 pb-1 pl-6 @min-[650px]:hidden`}>
-                    <span>{t("Created")}: {date(project.createdAt, "created")}</span>
-                    <span>{t("Updated")}: {date(project.updatedAt, "updated")}</span>
-                  </div>
-                    </div>}
-                  </EntityRow>
-                </li>
-              );
-            })}
-          </ul>
-          </>
         )}
       </div>
     </div>

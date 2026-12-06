@@ -53,7 +53,7 @@ import {
 } from "../src/lib/pages";
 import { pageLimit, paginateList, paginateListDesc } from "../src/lib/pagination";
 
-export type McpActor = { kind: "agent"; label: string; via: "api" | "mcp" };
+export type McpActor = { kind: "key"; label: string; via: "api" | "mcp" };
 
 export type CreateMcpServerOptions = {
   workspaceId: string;

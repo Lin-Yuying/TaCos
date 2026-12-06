@@ -1,4 +1,7 @@
-// H-FIX-31: the composer shows three separate controls: harness, model, approval.
+// design-final p04/01–06: every composer on the My agent page (a new chat and an open one) has
+// one chip for harness, model and reasoning effort ("Harness for this chat"). Approval follows
+// My agent's settings, so there is no approval chip. Switching the harness in an open chat
+// keeps its session (H-P3-18).
 import fs from "node:fs";
 
 function assert(ok: unknown, message: string): asserts ok {
@@ -6,14 +9,12 @@ function assert(ok: unknown, message: string): asserts ok {
 }
 
 const chat = fs.readFileSync("src/components/agent-chat.tsx", "utf8");
-assert(chat.includes("function HarnessChip("), "HarnessChip component required");
-assert((chat.match(/<HarnessChip\b/g) ?? []).length >= 2, "HarnessChip must show in the new and the open composer");
-assert((chat.match(/<ModelChip\b/g) ?? []).length >= 2, "ModelChip must show in both composers");
-assert((chat.match(/<ApprovalChip\b/g) ?? []).length >= 2, "ApprovalChip must show in both composers");
+assert((chat.match(/<ChatHarnessChip\b/g) ?? []).length >= 2, "the one harness chip shows in the new and the open composer");
+assert(!/<(HarnessChip|ModelChip|ApprovalChip)\b/.test(chat), "no separate harness, model or approval chips");
 assert(chat.includes('data-testid="composer-harness"'), "harness chip needs data-testid composer-harness");
-assert(chat.includes('data-testid="composer-model"'), "model chip needs data-testid composer-model");
-const model = chat.slice(chat.indexOf("function ModelChip("), chat.indexOf("function ApprovalChip("));
-assert(!model.includes('t("Harness")'), "ModelChip must not list harnesses; HarnessChip does");
-// Switching harness on an open thread updates the same thread (H-P3-18).
+const one = chat.slice(chat.indexOf("function ChatHarnessChip("), chat.indexOf("function TemporaryToggle("));
+for (const label of ["Harness for this chat", "Model", "Reasoning effort", "Change the default in My agent settings", "Not set up"]) {
+  assert(one.includes(`t("${label}")`), `the harness chip's menu has "${label}"`);
+}
 assert(chat.includes("setAgentThreadEngineAction(workspaceId, active.id, next)"), "harness switch must keep the session");
 console.log("check-composer-harness-chip: pass");

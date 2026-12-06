@@ -22,18 +22,32 @@ function slice(source: string, start: string, end: string): string {
 
 function main() {
   const shell = read("src/components/workspace-shell.tsx");
-  const sidebar = slice(shell, "function SidebarNav(", "// A group heading in the folded sidebar");
+  const sidebar = slice(shell, "function SidebarNav(", "// Polled once by the shell");
   const rail = slice(shell, "function SidebarRail(", "function useSidebarWidth(");
 
+  // Snapshot design-final-20261204 p25: the sidebar has one Tasks row (its views are tabs on
+  // the Tasks page). Annotation p01-1 (2026-12-05): Review is a branch of the Inbox, so its
+  // only row opens the Inbox's Review tab and sits right under Inbox.
+  const main = slice(sidebar, "<SidebarSearchButton />", "data-sidebar-scroll");
+  assert(main.includes('t("Tasks")'), "sidebar must keep the Tasks row");
+  for (const gone of ['t("My Tasks")', 't("Open Tasks")']) {
+    assert(!main.includes(gone), `sidebar must not list ${gone} as its own row`);
+  }
+  assert(main.split('t("Review")').length === 2, "the sidebar has one Review row");
+  const inboxAt = main.indexOf('{t("Inbox")}');
+  const reviewAt = main.indexOf("/notifications?tab=review");
+  assert(inboxAt >= 0 && reviewAt > inboxAt && reviewAt < main.indexOf('t("Tasks")'),
+    "the Review row opens Inbox › Review and sits between Inbox and Tasks");
+  assert(!sidebar.includes('tasks: (<div data-sidebar-section="tasks"'), "the old Tasks group stays out of the sidebar");
   for (const [name, body] of [
     ["sidebar", sidebar],
     ["rail", rail],
   ] as const) {
-    // The four queues that stay in the navigation.
-    assert(body.includes("My Tasks"), `${name} must keep My Tasks`);
-    assert(body.includes("Open Tasks"), `${name} must keep Open Tasks`);
-    assert(body.includes("All Tasks"), `${name} must keep All Tasks`);
-    assert(body.includes("Review"), `${name} must keep Review`);
+    // p25/04: the 56 px rail has one Tasks icon too; no task queues. Only the full sidebar
+    // has the Review branch under Inbox.
+    for (const gone of name === "rail" ? ['t("My Tasks")', 't("Open Tasks")', 't("Review")'] : ['t("My Tasks")', 't("Open Tasks")']) {
+      assert(!body.includes(gone), `${name} must not list ${gone}`);
+    }
     // The three filters that moved to the list header must not come back as rows.
     assert(
       !body.includes('link({ view: "active" })') && !body.includes("?view=active"),
@@ -50,10 +64,8 @@ function main() {
       `${name} must not list the Agent tasks view`,
     );
   }
-  assert(
-    shell.includes("allTasksActive"),
-    "All Tasks must stay highlighted for the quick-filter views",
-  );
+  // The quick filters live on the Tasks page, so the one Tasks row is active on every one of them.
+  assert(sidebar.includes("active={pathname === `/${workspaceId}`}"), "the Tasks row is active on the Tasks page whatever the filter");
 
   const header = read("src/components/list-header.tsx");
   assert(header.includes("<h1 data-task-quick-views"), "the title itself is the quick-filter control");
@@ -96,12 +108,14 @@ function main() {
   assert(menu.includes("aria-label={ariaLabel}"), "menu triggers must support an explicit accessible name");
 
   // Badge counts for the two queues that carry work to do.
-  assert(shell.includes("badge={openTasks || null}"), "Open Tasks must show its count");
-  assert(shell.includes("badge={reviewTasks || null}"), "Review must show its count");
-  assert(shell.includes("tag={openTasks ? openTasks : undefined}"), "the rail flyout must show the Open Tasks count");
-  assert(shell.includes("tag={reviewTasks ? reviewTasks : undefined}"), "the rail flyout must show the Review count");
+  // p25: neither the sidebar nor the rail has queue rows; review requests count in the Inbox.
+  assert(rail.includes("const inboxCount = (unread ?? 0) + reviewTasks;"), "the rail's Inbox dot includes review requests");
   const layout = read("src/app/[workspaceId]/layout.tsx");
-  assert(layout.includes("countOpenTasks") && layout.includes("countPendingReview"), "the layout must count both queues");
+  // Review requests (runs waiting for this member plus agent-published tasks) feed the Inbox count.
+  assert(layout.includes("countOpenTasks") && layout.includes("reviewRequestCount"), "the layout must count both queues");
+  // Inbox › Review (p05/03) is the one list; the sidebar counts it, agent-published tasks included.
+  assert(read("src/lib/org/sidebar-counts.ts").includes("inboxReviewCount") && read("src/lib/org/inbox.ts").includes("listPendingReview"), "review requests include agent-published tasks");
+  assert(sidebar.includes("const inboxCount = (unread ?? 0) + reviewTasks"), "the Inbox number adds review requests to unread notices");
   const issues = read("src/lib/issues.ts");
   assert(
     issues.includes("export async function countOpenTasks") &&

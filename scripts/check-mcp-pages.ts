@@ -111,7 +111,7 @@ async function main() {
 
   const baseOptions: CreateMcpServerOptions = {
     workspaceId: "mcp-pages-ws",
-    actor: { kind: "agent", label: "api:check", via: "mcp" },
+    actor: { kind: "key", label: "api:check", via: "mcp" },
     readOnly: false,
     allowedProjectIds: null,
     toolFilter: null,

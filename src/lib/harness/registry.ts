@@ -1,4 +1,5 @@
 import { acpAdapter } from "./adapters/acp";
+import { agyAdapter } from "./adapters/agy";
 import { codebuddyAdapter } from "./adapters/codebuddy";
 import { codexAdapter } from "./adapters/codex";
 import { dshAdapter } from "./adapters/dsh";
@@ -13,10 +14,11 @@ const ADAPTERS: HarnessAdapter[] = [
   opencodeAdapter,
   dshAdapter,
   codebuddyAdapter,
+  agyAdapter,
 ];
 
-// #79: ACP is an opt-in extra, not one of the five built-in harnesses. It only reaches the
-// composer when TACOS_ACP_BIN is set, so listHarnessAdapters/listHarnessDetect stay the five.
+// #79: ACP is an opt-in extra, not one of the six built-in harnesses. It only reaches the
+// composer when TACOS_ACP_BIN is set, so listHarnessAdapters/listHarnessDetect stay the six.
 const EXTRA_ADAPTERS: HarnessAdapter[] = [acpAdapter];
 const BY_ID = new Map<HarnessId, HarnessAdapter>([...ADAPTERS, ...EXTRA_ADAPTERS].map((a) => [a.id, a]));
 
@@ -59,6 +61,7 @@ export const FIRST_CLASS_HARNESS_IDS: HarnessId[] = [
   "opencode",
   "dsh",
   "codebuddy",
+  "agy",
 ];
 
 

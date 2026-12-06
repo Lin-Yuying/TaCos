@@ -3,8 +3,10 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
-import { listMembers, listProjects, type Status } from "@/lib/issues";
-import { TaskListHeading, TaskListTools } from "@/components/list-header";
+import { listIssuesPage, listMembers, listProjects, type ListFilters, type Status } from "@/lib/issues";
+import { TasksActions } from "@/components/list-header";
+import { getDb } from "@/db/client";
+import { inboxReviews } from "@/lib/org/inbox";
 import { IssueLayout } from "@/components/issue-layout";
 import { queryTaskView,type TaskQuery } from "@/lib/task-query";
 import { defaultTaskView, getTaskView, type TaskViewSummary } from "@/lib/task-views";
@@ -40,6 +42,10 @@ async function IssuesView({
 
   const sp = await searchParams;
   const view = typeof sp.view === "string" ? sp.view : "all";
+  // design-final p02, p05: one Tasks page with five views as tabs. The old ?assignee=me|none
+  // links open Assigned and Unassigned; any other ?view= or person filter stays on All.
+  const tabParam = typeof sp.tab === "string" ? sp.tab : sp.assignee === "me" ? "assigned" : sp.assignee === "none" ? "unassigned" : "all";
+  const tab = (TABS as readonly string[]).includes(tabParam) ? tabParam as Tab : "all";
   const q = typeof sp.q === "string" ? sp.q : "";
   const label = typeof sp.label === "string" ? sp.label : "";
   const projectId = typeof sp.project === "string" ? sp.project : undefined;
@@ -59,7 +65,7 @@ async function IssuesView({
       ? members.find((m) => m.id === assigneeParam)
       : undefined;
 
-  const query:TaskQuery = {
+  const query:TaskQuery = tab !== "all" ? { ...TAB_QUERY(tab, user.id), q: q || undefined, label: label || undefined, projectId: project?.id } : {
     status:
       view === "active"
         ? "active"
@@ -105,24 +111,31 @@ async function IssuesView({
   const issues=result.items;
 
   const {fields,values}=result;
+  const counts = await Promise.all(TABS.map(async (key) =>
+    (await listIssuesPage(workspaceId, { ...TAB_QUERY(key, user.id), viewerId: user.id, summary: true, limit: 1 })).total));
+  // Assigned groups what waits on you first (p05/01): runs you asked for that wait for review,
+  // and My agent asking before an action.
+  const asks = tab === "assigned" || tab === "all" ? (getDb().$client.prepare(`SELECT DISTINCT issue_id AS id FROM notifications
+    WHERE workspace_id = ? AND user_id = ? AND type = 'handoff_waiting' AND read_at IS NULL AND deleted_at IS NULL`).all(workspaceId, user.id) as { id: string }[]).map((row) => row.id) : [];
+  const needsYou = tab === "assigned"
+    ? [...new Set([...asks, ...(await inboxReviews(workspaceId, user.id)).filter((row) => row.kind === "run" && row.reason === "assigned").map((row) => row.issueId)])]
+    : undefined;
+  const tabHref = (key: Tab) => `/${workspaceId}${key === "all" ? "" : `?tab=${key}`}`;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <IssueLayout
-        toolbarStart={
-          <TaskListHeading
-            view={view === "all" || view === "active" || view === "open" || view === "agent" || view === "delegated" ? view : (view as Status)}
-            label={label}
-            count={result.total}
-            projectName={project?.name}
-            assigneeParam={assigneeParam}
-            assigneeName={assigneeParam === "me" ? user.displayName : assigneeMember?.displayName}
-          />
-        }
-        toolbarEnd={<TaskListTools q={q} />}
-        newTaskInMenu
-        inlineViewTools={(view === "all" && !assigneeParam) || view === "active"}
-        key={JSON.stringify([workspaceId, view, assigneeParam, project?.id, label, delegatedParam, activeView?.id])}
+        pageHead={{
+          title: "Tasks",
+          tabs: TABS.map((key, index) => ({ label: TAB_LABEL[key], count: counts[index], href: tabHref(key), on: key === tab })),
+        }}
+        toolbarEnd={<TasksActions q={q} />}
+        listVariant={tab === "assigned" ? "mine" : tab === "unassigned" ? "claim" : "all"}
+        listNote={tab === "unassigned" ? "Unassigned tasks in projects you belong to. Claim one to make it yours, or assign it to an agent or a squad. Agents don’t pick tasks up on their own." : undefined}
+        needsYou={needsYou}
+        asks={asks}
+        inlineViewTools
+        key={JSON.stringify([workspaceId, tab, view, assigneeParam, project?.id, label, delegatedParam, activeView?.id])}
         serverQuery={query}
         initialPage={result}
         issues={issues}
@@ -136,4 +149,19 @@ async function IssuesView({
       />
     </div>
   );
+}
+
+const TABS = ["assigned", "created", "subscribed", "unassigned", "all"] as const;
+type Tab = (typeof TABS)[number];
+const TAB_LABEL: Record<Tab, string> = { assigned: "Assigned", created: "Created", subscribed: "Subscribed", unassigned: "Unassigned", all: "All" };
+/** What each tab lists. Assigned and Unassigned are open work; Created, Subscribed and All keep
+ * finished tasks, which the Display menu can hide. */
+function TAB_QUERY(tab: Tab, userId: string): TaskQuery & Pick<ListFilters, "status"> {
+  switch (tab) {
+    case "assigned": return { assignedTo: userId, status: "active" };
+    case "created": return { createdByUserId: userId };
+    case "subscribed": return { watcherId: userId };
+    case "unassigned": return { assigneeId: null, status: "open" };
+    default: return {};
+  }
 }

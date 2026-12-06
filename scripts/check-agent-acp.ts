@@ -65,7 +65,7 @@ async function main() {
   }, 20_000).unref();
   const { getHarnessAdapter, listHarnessAdapters } = await import("../src/lib/harness");
   const adapters = listHarnessAdapters();
-  assert(adapters.length === 5, "the five built-in harnesses stay first-class");
+  assert(adapters.length === 6, "the six built-in harnesses stay first-class");
   const adapter = getHarnessAdapter("acp");
   assert(adapter, "getHarnessAdapter('acp') is available");
   const detect = adapter!.detect();

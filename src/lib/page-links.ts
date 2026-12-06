@@ -258,3 +258,23 @@ export async function pageLinkCounts(
     GROUP BY l.target_page_id`);
   return Object.fromEntries(rows.map((row) => [row.target, Number(row.count)]));
 }
+
+/**
+ * design-final p09/02, the line under a document's title: who saved it last and when, its project,
+ * and how many documents the reader can see link to it ("You · Edited yesterday · Core · Linked from 2").
+ */
+export type PageByline = {
+  editor: import("./pages").PageEditor | null;
+  project: { id: string; name: string; color: string; icon: string | null } | null;
+  linkedFrom: number;
+};
+export async function pageByline(workspaceId: string, page: { id: string; projectId: string | null }, viewerId: string): Promise<PageByline> {
+  const { listPageEditors } = await import("./pages");
+  const { getProject } = await import("./issues");
+  const project = page.projectId ? await getProject(workspaceId, page.projectId, viewerId) : null;
+  return {
+    editor: listPageEditors(workspaceId, [page.id])[page.id] ?? null,
+    project: project ? { id: project.id, name: project.name, color: project.color, icon: project.icon ?? null } : null,
+    linkedFrom: (await pageLinkCounts(workspaceId, viewerId))[page.id] ?? 0,
+  };
+}

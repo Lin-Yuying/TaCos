@@ -1,7 +1,7 @@
 // #80: persistence and permissions for automation rules, runs and configuration history.
 // The evaluator/actions live elsewhere; this module knows the database and the workspace.
 import crypto from "node:crypto";
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import {
   automationAudit,
@@ -192,9 +192,10 @@ export async function getAutomationSettingsView(
     .select()
     .from(automationRules)
     .where(
+      // A person's own automations (plan item 13) are not workspace rules: they stay out of this list.
       canManage
-        ? eq(automationRules.workspaceId, workspaceId)
-        : and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.enabled, 1))
+        ? and(eq(automationRules.workspaceId, workspaceId), isNull(automationRules.ownerUserId))
+        : and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.enabled, 1), isNull(automationRules.ownerUserId))
     )
     .orderBy(desc(automationRules.createdAt));
   const runRows = await db
@@ -236,7 +237,7 @@ export async function getAutomationRule(workspaceId: string, ruleId: string): Pr
   const [row] = await getDb()
     .select()
     .from(automationRules)
-    .where(and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.id, ruleId)))
+    .where(and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.id, ruleId), isNull(automationRules.ownerUserId)))
     .limit(1);
   if (!row) return null;
   return toRuleView(row, await memberNames(workspaceId));
@@ -391,7 +392,7 @@ export async function updateAutomationRule(
       updatedAt: nowIso(),
       version: before.version + 1,
     })
-    .where(and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.id, ruleId)));
+    .where(and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.id, ruleId), isNull(automationRules.ownerUserId)));
   const after = await getAutomationRule(workspaceId, ruleId);
   if (!after) throw new TacosError("Rule not found", 404);
   await writeAudit({
@@ -418,7 +419,7 @@ export async function setAutomationRuleEnabled(
   await getDb()
     .update(automationRules)
     .set({ enabled: enabled ? 1 : 0, updatedBy: actor.id, updatedAt: nowIso(), version: before.version + 1 })
-    .where(and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.id, ruleId)));
+    .where(and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.id, ruleId), isNull(automationRules.ownerUserId)));
   const after = await getAutomationRule(workspaceId, ruleId);
   if (!after) throw new TacosError("Rule not found", 404);
   await writeAudit({
@@ -443,7 +444,7 @@ export async function deleteAutomationRule(
   if (!before) throw new TacosError("Rule not found", 404);
   await getDb()
     .delete(automationRules)
-    .where(and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.id, ruleId)));
+    .where(and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.id, ruleId), isNull(automationRules.ownerUserId)));
   // Runs stay: the log is history, and rule_name is stored on each row.
   await writeAudit({
     workspaceId,
@@ -476,7 +477,8 @@ export async function hasEnabledAutomationRules(
       and(
         eq(automationRules.workspaceId, workspaceId),
         eq(automationRules.enabled, 1),
-        triggerCondition(trigger)
+        triggerCondition(trigger),
+        isNull(automationRules.ownerUserId)
       )
     )
     .limit(1);
@@ -494,7 +496,8 @@ export async function listEnabledAutomationRules(
       and(
         eq(automationRules.workspaceId, workspaceId),
         eq(automationRules.enabled, 1),
-        triggerCondition(trigger)
+        triggerCondition(trigger),
+        isNull(automationRules.ownerUserId)
       )
     )
     .orderBy(automationRules.createdAt);

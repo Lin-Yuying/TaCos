@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
+import { personalAgentOwner } from "@/lib/org/personal-agents";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { agentRuns, agentThreads, issueAssignees, issues, users, workspaceMembers, workspaces } from "@/db/schema";
+import { agentRuns, agentThreads, issueAssignees, issues, users, workspaceAgents, workspaceMembers, workspaces } from "@/db/schema";
 import { agentContext, agentMessages, agentRuntime } from "@/lib/ai";
 import {
   answerAgentApproval,
@@ -28,7 +29,7 @@ import { recordAgentUsage, usageForRun, type UsageTotals } from "@/lib/agent-usa
 import { formatTokens } from "@/lib/agent-usage.shared";
 import { turnEventsToSse } from "@/lib/harness";
 import type { HarnessId, SubscriptionInfo, TurnEvent } from "@/lib/harness/types";
-import { addComment, getIssueDetail, notify, recordEvent, TacosError } from "@/lib/issues";
+import { addComment, getIssueDetail, notify, recordEvent, TacosError, updateIssue } from "@/lib/issues";
 import { emitAutomationEvent } from "@/lib/automations/dispatch";
 import { orderAgentApiEndpoints, resolveAgentApiEndpoints } from "@/lib/agent-api-config";
 import {
@@ -41,6 +42,9 @@ import {
   runnerViewFor,
 } from "@/lib/runner/hub";
 import type { TurnPayload } from "@/lib/runner/protocol";
+import { skillsForRun } from "@/lib/org/skills";
+import { afterSquadRun, squadBrief } from "@/lib/org/squads";
+import { skillsBrief, skillsInline } from "@/lib/harness/run-skills";
 import { isServerMode } from "@/lib/server-mode";
 import {
   agentCoversProject,
@@ -198,31 +202,16 @@ export async function delegationPanel(workspaceId: string, issueId: string, user
   };
 }
 
-async function setIssueDelegation(
-  issueId: string,
-  patch: {
-    agentId?: string | null;
-    by?: string | null;
-    status?: string | null;
-    runId?: string | null;
-    at?: string | null;
-  }
-): Promise<void> {
-  await getDb()
-    .update(issues)
-    .set({
-      ...(patch.agentId !== undefined ? { delegatedAgentId: patch.agentId } : {}),
-      ...(patch.by !== undefined ? { delegatedBy: patch.by } : {}),
-      ...(patch.status !== undefined ? { delegationStatus: patch.status } : {}),
-      ...(patch.runId !== undefined ? { delegationRunId: patch.runId } : {}),
-      ...(patch.at !== undefined ? { delegatedAt: patch.at } : {}),
-      updatedAt: new Date().toISOString(),
-    })
-    .where(eq(issues.id, issueId));
+// The run state is read from agent_runs and the task's assignees (plan item 18): writing the
+// task only marks it changed, so lists and timelines refresh.
+async function touchIssue(issueId: string): Promise<void> {
+  await getDb().update(issues).set({ updatedAt: new Date().toISOString() }).where(eq(issues.id, issueId));
 }
 
-async function agentActor(label: string) {
-  return { kind: "agent" as const, label, via: "mcp" as const };
+// A personal agent's writes show as "<owner>'s agent"; a shared agent keeps its name.
+async function agentActor(label: string, agentId?: string | null) {
+  const owner = await personalAgentOwner(agentId);
+  return { kind: "key" as const, label, via: "mcp" as const, byAgent: true, ...(owner ? { onBehalfOf: owner } : {}) };
 }
 
 async function noticeTargets(workspaceId: string, issueId: string, except: (string | null | undefined)[] = []): Promise<{ userId: string; identifier: string; title: string }[]> {
@@ -235,11 +224,15 @@ async function noticeTargets(workspaceId: string, issueId: string, except: (stri
     .from(issueAssignees)
     .where(eq(issueAssignees.issueId, issueId));
   for (const entry of assigned) targets.add(entry.userId);
-  for (const id of [row.createdBy, row.delegatedBy, row.publishedBy]) if (id) targets.add(id);
+  // Whoever started the latest run (they review it), alongside creator and publisher.
+  const started = await latestRun(workspaceId, issueId);
+  for (const id of [row.createdBy, started?.userId, row.publishedBy]) if (id) targets.add(id);
   for (const id of except) if (id) targets.delete(id);
+  // People only: an agent on the assignees has no inbox.
   const members = await db
     .select({ userId: workspaceMembers.userId })
     .from(workspaceMembers)
+    .innerJoin(users, and(eq(users.id, workspaceMembers.userId), eq(users.kind, "person")))
     .where(eq(workspaceMembers.workspaceId, workspaceId));
   const allowed = new Set(members.map((member) => member.userId));
   return [...targets]
@@ -280,7 +273,9 @@ async function openDelegationThread(input: {
   const [existing] = await db
     .select({ id: agentThreads.id })
     .from(agentThreads)
-    .where(and(eq(agentThreads.focusIssueId, input.issueId), eq(agentThreads.createdBy, input.userId)))
+    // One thread per agent on the task: when work comes back to an agent (a squad hand-off, a
+    // retry), it resumes its own harness session, not another agent's.
+    .where(and(eq(agentThreads.focusIssueId, input.issueId), eq(agentThreads.createdBy, input.userId), eq(agentThreads.agentId, input.agent.id)))
     .orderBy(desc(agentThreads.updatedAt))
     .limit(1);
   let threadId = existing?.id ?? "";
@@ -291,6 +286,7 @@ async function openDelegationThread(input: {
       visibility: "private",
       engine: input.agent.resolvedEngine,
       model: input.agent.model,
+      effort: input.agent.effort,
       approval: input.agent.approval,
       userId: input.userId,
     });
@@ -323,6 +319,10 @@ export async function delegateTask(input: {
   note?: string;
   approval?: string;
   retryOfRunId?: string | null;
+  /** From an assignment: a paused shared agent's run waits in the queue instead of failing. */
+  waitIfPaused?: boolean;
+  /** false for an @-mention in a comment: the agent runs once without joining the assignees. */
+  assign?: boolean;
 }): Promise<DelegationPanel> {
   const detail = await loadIssue(input.workspaceId, input.issueId, input.userId);
   const issue = detail.issue;
@@ -330,24 +330,38 @@ export async function delegateTask(input: {
   if (issue.status === "done" || issue.status === "canceled") {
     throw new TacosError("This task is already closed", 409);
   }
-  const resolved = await resolveDelegationAgent({
-    workspaceId: input.workspaceId,
-    userId: input.userId,
-    agentId: input.agentId,
-    allowFallback: true,
-  });
+  let waiting = false;
+  let resolved: Awaited<ReturnType<typeof resolveDelegationAgent>>;
+  const view = await getAgentView(input.workspaceId, input.userId, input.agentId);
+  if (input.waitIfPaused && view?.paused) {
+    // Waits for a new manager (design-final p23/03 "Not started · paused").
+    waiting = true;
+    resolved = { ...view, runSource: view.source === "api" ? "api" : "runner", resolvedEngine: view.source === "api" ? "api" : view.engine };
+  } else {
+    resolved = await resolveDelegationAgent({
+      workspaceId: input.workspaceId,
+      userId: input.userId,
+      agentId: input.agentId,
+      allowFallback: true,
+    });
+  }
   if (!agentCoversProject(resolved, issue.projectId)) {
     throw new TacosError("This agent does not work in this project", 403);
   }
   if (input.approval) resolved.approval = asAgentApproval(input.approval);
 
-  // One live delegation per task.
+  // One live run per agent on a task.
   const [busy] = await getDb()
     .select({ id: agentRuns.id })
     .from(agentRuns)
-    .where(and(eq(agentRuns.issueId, issue.id), inArray(agentRuns.status, OPEN)))
+    .where(and(eq(agentRuns.issueId, issue.id), eq(agentRuns.agentId, resolved.id), inArray(agentRuns.status, OPEN)))
     .limit(1);
-  if (busy) throw new TacosError("This task already has a running agent", 409);
+  if (busy) throw new TacosError("This agent is already working on this task", 409);
+  // Assigning is delegating: the agent is on the task's assignees from now on.
+  const [agentMember] = await getDb().select({ userId: workspaceAgents.userId }).from(workspaceAgents).where(eq(workspaceAgents.id, resolved.id)).limit(1);
+  if (agentMember?.userId && input.assign !== false) {
+    await getDb().insert(issueAssignees).values({ issueId: issue.id, userId: agentMember.userId, createdAt: new Date().toISOString() }).onConflictDoNothing();
+  }
 
   const note = input.note?.trim();
   const message = [taskChatOpeningMessage(issue.identifier), note].filter(Boolean).join("\n\n");
@@ -365,10 +379,12 @@ export async function delegateTask(input: {
   const now = new Date().toISOString();
   const fallbackFrom = resolved.source === "harness" && resolved.runSource === "api" ? resolved.engine : undefined;
   let subscription: string | null = null;
+  // A shared agent runs on its manager's computer (design-final p23/01); a personal one on yours.
+  const runsOn = view && !view.personal && view.managerId ? view.managerId : input.userId;
   if (resolved.source === "harness" && resolved.runSource === "runner") {
     const { getHarnessAdapter } = await import("@/lib/harness");
     if (isServerMode()) {
-      const { capabilities } = await runnerViewFor(input.userId);
+      const { capabilities } = await runnerViewFor(runsOn);
       const snapshot = capabilities?.subscriptions?.[resolved.engine as HarnessId];
       if (snapshot) subscription = JSON.stringify(snapshot);
     } else {
@@ -394,6 +410,7 @@ export async function delegateTask(input: {
       model: resolved.model,
       payload: JSON.stringify(queued),
       subscription,
+      runsOn,
     });
   } else {
     runId = crypto.randomUUID();
@@ -410,7 +427,7 @@ export async function delegateTask(input: {
         message,
         ...(fallbackFrom ? { fallbackFrom } : {}),
       }),
-      status: "running",
+      status: waiting ? "queued" : "running",
       agentId: resolved.id,
       source: "api",
       model: resolved.model,
@@ -418,14 +435,8 @@ export async function delegateTask(input: {
       createdAt: now,
     });
   }
-  await setIssueDelegation(issue.id, {
-    agentId: resolved.id,
-    by: input.userId,
-    status: resolved.runSource === "api" ? "running" : "queued",
-    runId,
-    at: now,
-  });
-  const actor = await agentActor(resolved.name);
+  await touchIssue(issue.id);
+  const actor = await agentActor(resolved.name, resolved.id);
   await recordEvent(
     issue.id,
     input.retryOfRunId ? "agent_retried" : "agent_delegated",
@@ -453,7 +464,7 @@ export async function delegateTask(input: {
     idempotencyKey: `delegation:${runId}`,
   });
   await notifyDelegation(input.workspaceId, issue.id, "delegation_started", resolved.name, [input.userId]);
-  if (resolved.runSource === "api") {
+  if (resolved.runSource === "api" && !waiting) {
     void runApiDelegation(runId).catch(async (err) => {
       await failDelegation(runId, err instanceof Error ? err.message : "The API agent could not start");
     });
@@ -482,13 +493,10 @@ export async function undelegateTask(workspaceId: string, issueId: string, userI
       }
     }
   }
-  await setIssueDelegation(issue.id, {
-    agentId: null,
-    by: null,
-    status: "cancelled",
-    runId: null,
-    at: null,
-  });
+  await touchIssue(issue.id);
+  // Taking the agent off the task: its member rows leave the assignees.
+  await getDb().delete(issueAssignees).where(and(eq(issueAssignees.issueId, issue.id),
+    inArray(issueAssignees.userId, getDb().select({ id: workspaceAgents.userId }).from(workspaceAgents).where(eq(workspaceAgents.workspaceId, workspaceId)))));
   await recordEvent(issue.id, "agent_undelegated", {}, { kind: "user", userId, displayName: "Member" });
 }
 
@@ -502,11 +510,16 @@ export async function reviewDelegation(input: {
   const detail = await loadIssue(input.workspaceId, input.issueId, input.userId);
   const issue = detail.issue;
   const row = (await runRow(issue.delegationRunId)) ?? (await latestRun(input.workspaceId, issue.id));
+  // The shared agent's manager reviews its runs too (design-final p05/03: "You manage Triage").
+  const managed = row?.agentId
+    ? (getDb().$client.prepare("SELECT manager_id AS m FROM workspace_agents WHERE id = ? AND personal = 0").get(row.agentId) as { m: string | null } | undefined)?.m === input.userId
+    : false;
   const reviewer =
     issue.assignees.some((person) => person.id === input.userId) ||
     issue.delegatedBy === input.userId ||
-    row?.userId === input.userId;
-  if (!reviewer) throw new TacosError("Only the assignees or the person who delegated can review this run", 403);
+    row?.userId === input.userId ||
+    managed;
+  if (!reviewer) throw new TacosError("Only the assignees, the person who delegated or the agent's manager can review this run", 403);
   if (input.action === "retry") {
     const agentId = issue.delegatedAgentId ?? row?.agentId;
     if (!agentId) throw new TacosError("No agent to retry", 409);
@@ -526,18 +539,31 @@ export async function reviewDelegation(input: {
   if (input.action === "approve") {
     await getDb()
       .update(agentRuns)
-      .set({ reviewStatus: "approved" })
+      .set({ reviewStatus: "approved", reviewedBy: input.userId })
       .where(eq(agentRuns.id, row.id));
-    await setIssueDelegation(issue.id, { status: "approved" });
+    await touchIssue(issue.id);
     await recordEvent(issue.id, "agent_approved", { agent: row.agentId ?? "" }, { kind: "user", userId: input.userId, displayName: "Member" });
+    // Decision 7: approval is the human saying the work is done.
+    if (issue.status !== "done") {
+      const [reviewerRow] = await getDb()
+        .select({ displayName: users.displayName })
+        .from(users)
+        .where(eq(users.id, input.userId))
+        .limit(1);
+      await updateIssue(input.workspaceId, issue.id, { status: "done" }, {
+        kind: "user",
+        userId: input.userId,
+        displayName: reviewerRow?.displayName ?? "Member",
+      });
+    }
     return delegationPanel(input.workspaceId, issue.id, input.userId);
   }
   // Request changes: mark, then start the same agent again with the reviewer's note.
   await getDb()
     .update(agentRuns)
-    .set({ reviewStatus: "changes_requested" })
+    .set({ reviewStatus: "changes_requested", reviewedBy: input.userId })
     .where(eq(agentRuns.id, row.id));
-  await setIssueDelegation(issue.id, { status: "changes_requested" });
+  await touchIssue(issue.id);
   await recordEvent(
     issue.id,
     "agent_changes_requested",
@@ -567,7 +593,8 @@ export async function answerDelegation(input: {
   requestId: string;
   allow: boolean;
 }): Promise<DelegationPanel> {
-  if (!(await ownsRun(input.userId, input.runId))) {
+  const asked = await runRow(input.runId);
+  if (asked?.userId !== input.userId && !(await ownsRun(input.userId, input.runId))) {
     // A human assignee may answer a card the requester left waiting.
     const detail = await loadIssue(input.workspaceId, input.issueId, input.userId);
     const assigned = detail.issue.assignees.some((person) => person.id === input.userId);
@@ -590,6 +617,80 @@ export async function cancelDelegation(workspaceId: string, issueId: string, use
   return delegationPanel(workspaceId, issueId, userId);
 }
 
+/**
+ * An agent was added to the task's assignees (src/lib/org/runs.ts). Starts its run, or queues it
+ * while a shared agent is paused. A run that cannot start is said on the timeline and to the
+ * person who assigned; the assignment stays.
+ */
+export async function startAssignedRun(input: { workspaceId: string; issueId: string; userId: string; agentId: string; note?: string; assign?: boolean }) {
+  const [issue] = await getDb().select({ status: issues.status, reviewStatus: issues.reviewStatus }).from(issues).where(eq(issues.id, input.issueId)).limit(1);
+  if (!issue || issue.reviewStatus !== "approved" || issue.status === "done" || issue.status === "canceled") return;
+  try {
+    await delegateTask({ ...input, waitIfPaused: true });
+  } catch (error) {
+    if (!(error instanceof TacosError) || error.status === 404) throw error;
+    const view = await getAgentView(input.workspaceId, input.userId, input.agentId);
+    const actor = await agentActor(view?.name ?? "Agent", input.agentId);
+    await recordEvent(input.issueId, "agent_not_started", { agent: view?.name ?? "Agent", agentId: input.agentId, reason: error.message.slice(0, 300) }, actor);
+    await notifyDelegation(input.workspaceId, input.issueId, "delegation_failed", view?.name ?? "Agent");
+  }
+}
+
+/** Whether this agent already has a queued or running run on the task. */
+export async function hasOpenRun(issueId: string, agentId: string): Promise<boolean> {
+  const [row] = await getDb().select({ id: agentRuns.id }).from(agentRuns)
+    .where(and(eq(agentRuns.issueId, issueId), eq(agentRuns.agentId, agentId), inArray(agentRuns.status, OPEN))).limit(1);
+  return Boolean(row);
+}
+
+/** Plan item 12: stops the built-in API loop of one run, if it runs here. */
+export function abortApiRun(runId: string): boolean {
+  const abort = apiAborts.get(runId);
+  abort?.abort();
+  return Boolean(abort);
+}
+
+/** The agent was taken off the task's assignees: stop its open run there. */
+export async function cancelAgentRun(workspaceId: string, issueId: string, agentId: string) {
+  const open = await getDb().select().from(agentRuns)
+    .where(and(eq(agentRuns.workspaceId, workspaceId), eq(agentRuns.issueId, issueId), eq(agentRuns.agentId, agentId), inArray(agentRuns.status, OPEN)));
+  for (const row of open) {
+    if (row.source === "api") apiAborts.get(row.id)?.abort();
+    const live = row.source === "runner" ? cancelLiveRun(row.id) : false;
+    if (!live) {
+      await getDb().update(agentRuns).set({ status: "cancelled", finishedAt: new Date().toISOString() })
+        .where(and(eq(agentRuns.id, row.id), inArray(agentRuns.status, OPEN)));
+    }
+  }
+  if (open.length) await touchIssue(issueId);
+}
+
+/** A paused agent got a manager: its waiting runs start (design-final p23/09). Returns how many. */
+export async function resumeWaitingRuns(agentId: string): Promise<number> {
+  const waiting = await getDb().select().from(agentRuns).where(and(eq(agentRuns.agentId, agentId), eq(agentRuns.status, "queued")));
+  const { wakeRunner } = await import("@/lib/runner/hub");
+  for (const row of waiting) {
+    if (row.source === "api") {
+      await getDb().update(agentRuns).set({ status: "running" }).where(and(eq(agentRuns.id, row.id), eq(agentRuns.status, "queued")));
+      void runApiDelegation(row.id).catch(async (err) => {
+        await failDelegation(row.id, err instanceof Error ? err.message : "The API agent could not start");
+      });
+    } else {
+      const [agent] = await getDb().select({ managerId: workspaceAgents.managerId, personal: workspaceAgents.personal }).from(workspaceAgents).where(eq(workspaceAgents.id, agentId)).limit(1);
+      wakeRunner(agent && !agent.personal && agent.managerId ? agent.managerId : row.userId);
+    }
+  }
+  return waiting.length;
+}
+
+/** The agent's standing instructions (design-final p23/08), for the brief after the squad's. */
+function agentInstructions(agentId: string | null | undefined): string {
+  if (!agentId) return "";
+  const row = getDb().$client.prepare("SELECT instructions FROM workspace_agents WHERE id = ?").get(agentId) as { instructions: string } | undefined;
+  const text = row?.instructions.trim() ?? "";
+  return text ? `Instructions from your manager:\n${text}` : "";
+}
+
 // --- runner side -----------------------------------------------------------
 
 /** Called on the member's computer as it takes a delegated run. Mirrors beginHandoff. */
@@ -607,7 +708,7 @@ export async function beginDelegation(row: RunRow): Promise<TurnPayload | null> 
     if (detail.issue.status === "done" || detail.issue.status === "canceled") {
       throw new TacosError("This task was closed while it waited");
     }
-    await setIssueDelegation(row.issueId!, { status: "running", runId: row.id });
+    await touchIssue(row.issueId!);
     const [workspace] = await db.select().from(workspaces).where(eq(workspaces.id, row.workspaceId)).limit(1);
     const [user] = await db.select().from(users).where(eq(users.id, row.userId)).limit(1);
     const thread = await loadThreadForTurn(row.workspaceId, row.userId, row.threadId!);
@@ -622,18 +723,25 @@ export async function beginDelegation(row: RunRow): Promise<TurnPayload | null> 
         workspaceKey: workspace.key,
         userName: user.displayName,
         focusIssueId: thread.focusIssueId,
+        threadId: thread.id,
+        message: queued.message,
         ...(thread.projectId
           ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
           : {}),
       }),
     });
     const runtime = await agentRuntime(row.workspaceId);
+    // The skills this run starts with; edits after this point apply to the next run.
+    const mountedSkills = skillsForRun(queued.agentId);
+    const prompt = flatten(messages);
+    const skillsText = [squadBrief(row.issueId, queued.agentId), agentInstructions(queued.agentId), skillsBrief(mountedSkills)].filter(Boolean).join("\n\n");
     const payload: TurnPayload = {
       kind: "turn",
       harness: queued.harness,
       threadId: thread.id,
       projectId: thread.projectId,
-      prompt: flatten(messages),
+      prompt: skillsText ? { ...prompt, system: `${prompt.system}\n\n${skillsText}` } : prompt,
+      mountedSkills,
       message: queued.message,
       model: thread.model,
       effort: thread.effort,
@@ -642,6 +750,8 @@ export async function beginDelegation(row: RunRow): Promise<TurnPayload | null> 
       neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
       proxy: runtime.proxy,
       timeoutMs: TURN_MS,
+      // Plan item 11: nobody watches a handed-off run, so it stops when stuck, not after TURN_MS.
+      watchdog: true,
       approvalWaitMs: APPROVAL_WAIT_MS,
       nativeSessionId: await getHarnessSession(thread.id, queued.harness),
     };
@@ -684,6 +794,11 @@ async function writeBackRunner(
     for await (const event of events) {
       if (event.type === "delta") text += event.text;
       if (event.type === "error") failure = event.message;
+      // The run is paused on a tool approval: tell the person whose computer runs it, or the
+      // card waits on the task panel until the harness gives up (design-final p01 "needs you").
+      if (event.type === "approval" && row.issueId) {
+        await notify({ workspaceId: row.workspaceId, userId: row.userId, issueId: row.issueId, type: "handoff_waiting", body: identifier, data: { task: identifier } }).catch(() => {});
+      }
       yield event;
     }
   }
@@ -758,6 +873,8 @@ async function runApiDelegation(runId: string): Promise<void> {
     workspaceKey: workspace.key,
     userName: user.displayName,
     focusIssueId: thread.focusIssueId,
+    threadId: thread.id,
+    message: payload.message,
     ...(thread.projectId
       ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
       : {}),
@@ -770,7 +887,9 @@ async function runApiDelegation(runId: string): Promise<void> {
     model: thread.model,
     signal: abort.signal,
   });
-  const system = agentMessages({ message: "placeholder", context })[0]?.content ?? "";
+  const skillsText = [squadBrief(row.issueId, payload.agentId), agentInstructions(payload.agentId), skillsInline(skillsForRun(payload.agentId))].filter(Boolean).join("\n\n");
+  const base = agentMessages({ message: "placeholder", context })[0]?.content ?? "";
+  const system = skillsText ? `${base}\n\n${skillsText}` : base;
   const messages: {
     role: "system" | "user" | "assistant";
     content: string;
@@ -873,17 +992,30 @@ async function completeDelegation(row: RunRow, agentName: string, identifier: st
   const [after] = await getDb().select({ status: agentRuns.status }).from(agentRuns).where(eq(agentRuns.id, row.id));
   if (after?.status === "cancelled") return;
   if (text.trim()) {
-    await addComment(row.workspaceId, row.issueId!, text, { kind: "agent", label: agentName, via: "mcp" }, {
+    await addComment(row.workspaceId, row.issueId!, text, await agentActor(agentName, row.agentId), {
       exceptUser: row.userId,
     });
+  }
+  // On a squad task only the leader's closing reply asks for review; the others hand work on.
+  const squad = await afterSquadRun({ id: row.id, workspaceId: row.workspaceId, issueId: row.issueId!, userId: row.userId, agentId: row.agentId, createdAt: row.createdAt }, text);
+  if (!squad.review) {
+    await touchIssue(row.issueId!);
+    await emitRunFinished(row, agentName, identifier);
+    return;
   }
   await getDb()
     .update(agentRuns)
     .set({ reviewStatus: "pending" })
     .where(eq(agentRuns.id, row.id));
-  await setIssueDelegation(row.issueId!, { status: "review", runId: row.id });
-  await recordEvent(row.issueId!, "agent_review_requested", { agent: agentName, identifier }, await agentActor(agentName));
+  await touchIssue(row.issueId!);
+  // Who reviews it and how long the run took, for Team › Activity.
+  const minutes = Math.max(1, Math.round((Date.now() - new Date(row.createdAt).getTime()) / 60_000));
+  await recordEvent(row.issueId!, "agent_review_requested", { agent: agentName, identifier, reviewerId: row.userId, minutes }, await agentActor(agentName, row.agentId));
   await notifyDelegation(row.workspaceId, row.issueId!, "delegation_review", agentName);
+  await emitRunFinished(row, agentName, identifier);
+}
+
+async function emitRunFinished(row: RunRow, agentName: string, identifier: string): Promise<void> {
   await emitAutomationEvent({
     type: "agent.run_finished",
     workspaceId: row.workspaceId,
@@ -903,8 +1035,8 @@ async function failDelegation(runId: string, message: string): Promise<void> {
   if (after?.status === "cancelled") return;
   await finishRun(runId, "failed", message);
   if (row.issueId) {
-    await setIssueDelegation(row.issueId, { status: "failed", runId });
-    await recordEvent(row.issueId, "agent_failed", { error: message.slice(0, 500) }, await agentActor("Agent"));
+    await touchIssue(row.issueId);
+    await recordEvent(row.issueId, "agent_failed", { error: message.slice(0, 500) }, await agentActor("Agent", row.agentId));
     await notifyDelegation(row.workspaceId, row.issueId, "delegation_failed", "Agent");
     await emitAutomationEvent({
       type: "agent.run_failed",
@@ -926,12 +1058,12 @@ export function tokensLabel(usage: UsageTotals): string {
 /** A delegated run that died with the server: mark the task, tell the humans, keep tokens. */
 export async function noticeInterruptedDelegation(row: RunRow): Promise<void> {
   if (!row.issueId) return;
-  await setIssueDelegation(row.issueId, { status: "failed", runId: row.id });
+  await touchIssue(row.issueId);
   await recordEvent(
     row.issueId,
     "agent_failed",
     { error: "The server restarted during this run" },
-    await agentActor("Agent")
+    await agentActor("Agent", row.agentId)
   );
   await emitAutomationEvent({
     type: "agent.run_failed",

@@ -1,10 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin, requireWorkspace } from "@/lib/auth";
-import { clearSkillCache } from "@/lib/cli-agents";
-import { createSkillFile, deleteSkillFile } from "@/lib/skill-files";
-import type { AgentSkill } from "@/lib/ai-constants";
+import { requireWorkspace } from "@/lib/auth";
 import {
   answerHandoff,
   cancelHandoff,
@@ -48,12 +45,14 @@ import {
   deleteAgent,
   ensurePersonalAgent,
   listAgents,
+  getAgentView,
   updateAgent,
   type AgentView,
 } from "@/lib/workspace-agents";
 import { getHarnessAdapter } from "@/lib/harness";
 import type { SubscriptionInfo } from "@/lib/harness/types";
 import { isServerMode } from "@/lib/server-mode";
+import { setAgentManager } from "@/lib/org/managers";
 
 function refresh(workspaceId: string) {
   revalidatePath(`/${workspaceId}/agent`, "page");
@@ -77,11 +76,17 @@ export async function startAgentThreadAction(
     model?: string;
     effort?: string;
     approval?: AgentApproval;
+    /** design-final p04/05: no memory in or out. */
+    temporary?: boolean;
   }
 ): Promise<ActionResult<AgentThread>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
-    const thread = await startAgentThread({ ...input, workspaceId, userId: user.id });
+    // design-final p04/01: every chat on this page is with the person's own agent, so its rules apply.
+    const { ensurePersonalAgent } = await import("@/lib/workspace-agents");
+    const agent = await ensurePersonalAgent(workspaceId, user.id);
+    const { asAgentApproval } = await import("@/lib/workspace-agents");
+    const thread = await startAgentThread({ ...input, approval: input.approval ?? asAgentApproval(agent.approval), workspaceId, userId: user.id, agentId: agent.id });
     refresh(workspaceId);
     return thread;
   });
@@ -216,41 +221,6 @@ export async function deleteAgentThreadAction(
     await deleteAgentThread(workspaceId, user.id, threadId);
     refresh(workspaceId);
     return { id: threadId };
-  });
-}
-
-// Skills live on the machine that runs the server, so changing them is a settings-level
-// operation: workspace admins only, and only for the folders TaCos itself owns.
-export async function createAgentSkillAction(
-  workspaceId: string,
-  input: { name: string; description: string; instructions: string }
-): Promise<ActionResult<AgentSkill>> {
-  return run(async () => {
-    await requireAdmin(workspaceId);
-    const created = createSkillFile(input);
-    clearSkillCache();
-    refresh(workspaceId);
-    const skill: AgentSkill = {
-      name: created.name,
-      path: created.path,
-      description: created.description,
-      scope: "user",
-      managed: true,
-    };
-    return skill;
-  });
-}
-
-export async function deleteAgentSkillAction(
-  workspaceId: string,
-  skillPath: string
-): Promise<ActionResult<{ name: string }>> {
-  return run(async () => {
-    await requireAdmin(workspaceId);
-    const removed = deleteSkillFile(skillPath);
-    clearSkillCache();
-    refresh(workspaceId);
-    return removed;
   });
 }
 
@@ -453,11 +423,8 @@ export async function updateAgentAction(
   }
 ): Promise<ActionResult<AgentView>> {
   return run(async () => {
-    const { user, role } = await requireWorkspace(workspaceId);
-    const agents = await listAgents(workspaceId, user.id);
-    const target = agents.find((agent) => agent.id === agentId);
-    if (!target) throw new Error("Agent not found");
-    if (!target.personal && role !== "admin") throw new Error("Only a workspace admin can change a shared agent");
+    const { user } = await requireWorkspace(workspaceId);
+    // updateAgent allows the agent's manager or a workspace admin (design-final p19/05).
     const agent = await updateAgent({ workspaceId, userId: user.id, agentId, patch });
     refresh(workspaceId);
     return agent;
@@ -466,14 +433,23 @@ export async function updateAgentAction(
 
 export async function deleteAgentAction(workspaceId: string, agentId: string): Promise<ActionResult<{ id: string }>> {
   return run(async () => {
-    const { user, role } = await requireWorkspace(workspaceId);
-    const agents = await listAgents(workspaceId, user.id);
-    const target = agents.find((agent) => agent.id === agentId);
-    if (!target) throw new Error("Agent not found");
-    if (!target.personal && role !== "admin") throw new Error("Only a workspace admin can remove a shared agent");
+    const { user } = await requireWorkspace(workspaceId);
+    // deleteAgent allows the agent's manager or a workspace admin.
     await deleteAgent(workspaceId, user.id, agentId);
     refresh(workspaceId);
     return { id: agentId };
+  });
+}
+
+/** Choose new manager (design-final p23/09): the owner or a co-admin; a paused agent resumes. */
+export async function setAgentManagerAction(workspaceId: string, agentId: string, managerId: string): Promise<ActionResult<AgentView>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    setAgentManager(workspaceId, user.id, agentId, managerId);
+    refresh(workspaceId);
+    const agent = await getAgentView(workspaceId, user.id, agentId);
+    if (!agent) throw new Error("Agent not found");
+    return agent;
   });
 }
 

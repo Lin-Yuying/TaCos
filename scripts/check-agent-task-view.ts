@@ -22,7 +22,7 @@ async function main() {
   const [user] = await db.select().from(users).limit(1);
   const ws = project.workspaceId;
   const person = { kind: "user" as const, userId: user.id, displayName: user.displayName };
-  const agent = { kind: "agent" as const, label: "codex", via: "mcp" as const, publishedBy: user.id };
+  const agent = { kind: "key" as const, label: "codex", via: "mcp" as const, publishedBy: user.id };
 
   const human = await createIssue(ws, { title: "Opened by a person", project: project.key }, person);
   const published = await createIssue(ws, { title: "Opened by the agent", project: project.key }, agent);
@@ -40,7 +40,10 @@ async function main() {
   const page = fs.readFileSync(new URL("../src/app/[workspaceId]/page.tsx", import.meta.url), "utf8");
   const nav = fs.readFileSync(new URL("../src/components/workspace-shell.tsx", import.meta.url), "utf8");
   assert(page.includes('view === "agent"'), "the tasks page asks for the agent view");
-  assert(nav.includes('view: "agent"'), "the task list links to the agent view");
+  // p25: the sidebar has one Tasks row; Agent tasks is a quick view in the list header.
+  const header = fs.readFileSync(new URL("../src/components/list-header.tsx", import.meta.url), "utf8");
+  assert(header.includes('view: "agent"'), "the task list header links to the agent view");
+  assert(!nav.includes('view: "agent"'), "the sidebar has no separate Agent tasks row");
 
   console.log("ok");
 }

@@ -3,15 +3,23 @@ import { redirect } from "next/navigation";
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import {
   getNotificationPrefs,
+  INBOX_SHOW_TYPES,
   listNotificationMutes,
   listNotificationPage,
   notificationCounts,
-  type NotificationTab,
+  type InboxShow,
 } from "@/lib/issues";
 import { NOTIFICATION_EVENT_GROUPS } from "@/lib/notification-constants";
-import { NotificationsView } from "@/components/notifications-view";
+import { inboxReviews, memberFaces } from "@/lib/org/inbox";
+import { NotificationsView, type InboxViewName } from "@/components/notifications-view";
 
-const TABS: NotificationTab[] = ["unread", "mentions", "assigned", "reviews", "all"];
+// Inbox (design-final p01): Unread, Review and All; 3.0's Mentions and Assigned tabs became
+// the Show filter, and its Reviews tab and /review page became Review.
+const OLD_TABS: Record<string, { tab: InboxViewName; show?: InboxShow }> = {
+  mentions: { tab: "all", show: "mentions" },
+  assigned: { tab: "all", show: "assigned" },
+  reviews: { tab: "review" },
+};
 
 // Deliberately no Suspense boundary: the inbox refreshes itself after every read, archive and
 // live pulse, and a boundary would swap the list for the skeleton each time — taking the row
@@ -35,25 +43,33 @@ export default async function NotificationsPage({
   if (!user) redirect("/login");
   const ws = await requireWorkspace(workspaceId);
   const tabParam = typeof query.tab === "string" ? query.tab : "";
-  const tab: NotificationTab = TABS.includes(tabParam as NotificationTab)
-    ? (tabParam as NotificationTab)
-    : "unread";
+  const showParam = typeof query.show === "string" ? query.show : "";
+  if (OLD_TABS[tabParam]) {
+    const next = OLD_TABS[tabParam];
+    redirect(`/${workspaceId}/notifications?tab=${next.tab}${next.show ? `&show=${next.show}` : ""}`);
+  }
+  const view: InboxViewName = tabParam === "review" || tabParam === "all" ? tabParam : "unread";
+  const show: InboxShow = showParam in INBOX_SHOW_TYPES ? (showParam as InboxShow) : "everything";
   const q = typeof query.q === "string" ? query.q : "";
   const cursor = typeof query.cursor === "string" ? query.cursor : null;
-  const [page, counts, prefs, mutes] = await Promise.all([
-    listNotificationPage(workspaceId, ws.user.id, { tab, q, cursor }),
+  const [page, counts, prefs, mutes, reviews] = await Promise.all([
+    view === "review" ? Promise.resolve({ rows: [], nextCursor: null }) : listNotificationPage(workspaceId, ws.user.id, { tab: view, q, cursor, show }),
     notificationCounts(workspaceId, ws.user.id),
     getNotificationPrefs(workspaceId, ws.user.id),
     listNotificationMutes(workspaceId, ws.user.id),
+    inboxReviews(workspaceId, ws.user.id),
   ]);
   return (
     <NotificationsView
       workspaceId={workspaceId}
       items={page.rows}
       nextCursor={page.nextCursor}
-      initialTab={tab}
+      view={view}
+      show={show}
       initialQuery={q}
       counts={counts}
+      reviews={reviews}
+      faces={memberFaces(workspaceId)}
       prefs={prefs}
       mutes={mutes}
       eventGroups={NOTIFICATION_EVENT_GROUPS.map((group) => ({

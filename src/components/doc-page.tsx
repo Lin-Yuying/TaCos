@@ -1,9 +1,8 @@
 "use client";
-import { BADGE, BADGE_GREEN, ICON_BTN, PAGE_HEADER, READING_PAGE_STYLE } from "@/lib/page-chrome";
+import { ICON_BTN, READING_PAGE_STYLE } from "@/lib/page-chrome";
 import { SafeImage } from "./safe-image";
 
-import { FavoriteStar } from "@/components/ui/favorite-star";
-import { DetailNavigation, useMatchingDetailSource } from "@/components/detail-navigation";
+import { useMatchingDetailSource } from "@/components/detail-navigation";
 import { useScrollMemory } from "@/lib/ui/scroll-memory";
 import { DocFindBar, DocumentTools } from "@/components/document-tools";
 import { MoveDocument } from "@/components/ui/move-document";
@@ -27,6 +26,9 @@ import {
   Image as ImageIcon,
   X,
   ArrowLeft,
+  ChevronRight,
+  Lock,
+  MessageSquare,
 } from "lucide-react";
 import { Menu, MenuItem } from "@/components/menu";
 import type { PageContext, PageRefEntry } from "@/components/markdown";
@@ -42,7 +44,11 @@ import { DocCommentsPanel } from "@/components/doc-comments";
 import { FloatingPanel } from "@/components/ui/suggestion-menu";
 import { INLINE_COMMENT_FRAME } from "@/components/ui/inline-comment-card";
 import { DocLinksPanel } from "@/components/doc-links";
-import { DocOutlinePanel } from "@/components/doc-outline";
+import { DocOutlineColumn, DocOutlinePanel } from "@/components/doc-outline";
+import type { PageByline } from "@/lib/page-links";
+import { AgentFace } from "@/components/team-view";
+import { editedWords } from "@/components/docs-index";
+import { ProjectIcon } from "@/components/icons";
 import { DocShareMenu } from "@/components/doc-share";
 import { WatchControl } from "@/components/watch-control";
 import { AssigneeAvatar } from "@/components/issue-table";
@@ -74,7 +80,7 @@ import type { Member } from "@/lib/issues";
 import type { PageComment } from "@/lib/page-comments";
 import type { DocPage, PageAuthor, PageRef, PageSummary, PageVersion, PageVersionChange } from "@/lib/pages";
 import { DocMentionWarning } from "@/components/doc-mention-warning";
-import { useT } from "@/components/i18n-context";
+import { useLocale, useT } from "@/components/i18n-context";
 import { mentionedMembersWithoutAccess } from "@/lib/mentions";
 import { pageReferences } from "@/lib/markdown";
 
@@ -83,6 +89,10 @@ const ICONS = ["📄", "📘", "📝", "🗂️", "🧭", "🚀", "🧪", "🌱"
 // A subpage is only listed above the text while the text does not mention it. Once a
 // `[[Page]]` line exists that line is where the subpage sits, so moving the line moves
 // the subpage; deleting the line puts it back in the list.
+/** design-final p09/02: 680px of text (the "Narrow" reading width) with 40px either side. */
+const READING_DEFAULT = 680;
+const READING_PAD = 40;
+
 function placedPageKeys(doc: string): Set<string> {
   const keys = new Set<string>();
   for (const reference of pageReferences(doc)) {
@@ -107,11 +117,11 @@ export function DocPageView({
   level,
   ancestors,
   favorite: initialFavorite,
+  byline,
   isOwner,
   viewerId,
   subpages,
   ctx,
-  refs,
   onClose,
   onOpenPage,
   onDeleted,
@@ -124,6 +134,8 @@ export function DocPageView({
   level: PageLevel;
   ancestors: PageRef[];
   favorite: boolean;
+  /** design-final p09/02: last editor, project and backlinks for the line under the title. */
+  byline?: PageByline;
   isOwner: boolean;
   viewerId: string;
   subpages: PageSummary[];
@@ -141,10 +153,11 @@ export function DocPageView({
   onDeleted?: (pageIds: string[]) => void;
 }) {
   const t = useT();
+  const locale = useLocale();
   const router = useRouter();
   const params=useSearchParams(),requestedComment=params.get("comment"),requestedHeading=params.get("heading");
   const { aiReady, confirm, scope, openIssue, toast } = useUI();
-  const [readingWidth, setReadingWidth] = useStoredJson<number | null>(`tacos.document.reading-width.${scope}`, null);
+  const [readingWidth, setReadingWidth] = useStoredJson<number | null>(`tacos.document.reading-width.${scope}`, READING_DEFAULT);
   const [lastReadingWidth, setLastReadingWidth] = useStoredJson<number | null>(`tacos.document.last-reading-width.${scope}`, null);
   const [proposal,setProposal]=useState<{before:string;after:string}|null>(null);
   const editorRef = useRef<Editor | null>(null);
@@ -233,6 +246,7 @@ export function DocPageView({
   const revision = useRef(page.revision);
   const saves = useRef<Promise<void>>(Promise.resolve());
   const conflicted = useRef(false);
+  const [saving, setSaving] = useState(false);
 
   function flushDoc() {
     if (timer.current) clearTimeout(timer.current);
@@ -242,9 +256,11 @@ export function DocPageView({
     const token = recoveryRef.current?.token;
     pending.current = null;
     if (next === null) return;
+    setSaving(true);
     saves.current = saves.current.then(async () => {
       if (conflicted.current) return;
       const result = await savePageDocAction(workspaceId, page.id, next, revision.current).catch(() => null);
+      setSaving(pending.current !== null);
       if (!result || !result.ok) { if (contentRef.current === next) pending.current ??= next; setError(result && !result.ok ? result.error : "Could not save. Retry."); }
       else if (result.data.kind === "saved") {
         revision.current = result.data.revision;
@@ -557,60 +573,38 @@ export function DocPageView({
 
   return (
     <div ref={root} data-document-root className="flex min-h-0 flex-1 flex-col">
-      <header className={`${PAGE_HEADER} text-small text-muted max-[600px]:min-h-11`}>
+      <header className="flex h-[52px] shrink-0 items-center gap-1 border-b border-border pl-5 pr-3 text-small text-muted max-[600px]:min-h-11 max-[600px]:pl-2">
         {onClose ? (
           <button type="button" onClick={onClose} aria-label={t("Back")} title={t("Back")} className="hidden size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-text max-[600px]:flex"><ArrowLeft size={15} /></button>
         ) : (
           <Link href={`/${workspaceId}/docs`} aria-label={t("Back")} title={t("Back")} className="hidden size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-text max-[600px]:flex"><ArrowLeft size={15} /></Link>
         )}
-        <span className="contents max-[600px]:hidden"><DetailNavigation kind="document" id={page.id} workspaceId={workspaceId} panel={!!onClose} fallback={refs.map(ref=>ref.id)}/></span>
         <h1 className="hidden min-w-0 flex-1 truncate text-lead font-semibold text-text max-[600px]:block">{title || t("Untitled")}</h1>
-        <span className="flex min-w-0 flex-1 items-center gap-2 max-[600px]:hidden">
-          <nav data-doc-breadcrumb className="flex min-w-0 items-center gap-1 truncate">
-            <Link href={docsBack} title={projectName} onClick={(event) => {
-              if (!projectName || !onClose || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-              event.preventDefault();
-              onClose();
-            }} className={projectName ? "max-w-[40%] min-w-0 shrink truncate hover:text-text" : "shrink-0 hover:text-text"}>
-              {projectName ?? t("All documents")}
-            </Link>
-            {!projectName && ancestors.map((ancestor) => (
-              <span key={ancestor.id} className="flex min-w-0 items-center gap-1">
-                <span className="text-faint">/</span>
-                <Link
-                  href={`/${workspaceId}/docs/${ancestor.id}`}
-                  onClick={(event) => {
-                    if (!onOpenPage) return;
-                    event.preventDefault();
-                    onOpenPage(ancestor.id);
-                  }}
-                  className="min-w-0 truncate hover:text-text"
-                >
-                  {ancestor.title}
-                </Link>
-              </span>
-            ))}
-            <span className="flex min-w-0 items-center gap-1">
-              <span className="text-faint">/</span>
-              <span data-doc-current-title className="min-w-0 truncate text-text">{title || t("Untitled")}</span>
+        {/* design-final p09/02: Documents › project › parent pages › this document. */}
+        <nav data-doc-breadcrumb className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-body text-faint max-[600px]:hidden">
+          <Link href={docsBack} onClick={(event) => {
+            if (!projectName || !onClose || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+            event.preventDefault();
+            onClose();
+          }} className="shrink-0 hover:text-text">{t("Documents")}</Link>
+          {byline?.project && <>
+            <ChevronRight size={14} aria-hidden className="shrink-0 text-border-strong" />
+            <Link href={`/${workspaceId}/projects/${byline.project.id}?tab=documents`} className="min-w-0 max-w-[30%] shrink truncate hover:text-text">{byline.project.name}</Link>
+          </>}
+          {ancestors.map((ancestor) => (
+            <span key={ancestor.id} className="flex min-w-0 items-center gap-1.5">
+              <ChevronRight size={14} aria-hidden className="shrink-0 text-border-strong" />
+              <Link href={`/${workspaceId}/docs/${ancestor.id}`} onClick={(event) => {
+                if (!onOpenPage) return;
+                event.preventDefault();
+                onOpenPage(ancestor.id);
+              }} className="min-w-0 truncate hover:text-text">{ancestor.title}</Link>
             </span>
-          </nav>
-          <span
-            className={shared ? BADGE_GREEN : BADGE}
-            title={shared ? t("Shared with the workspace") : t("Private")}
-          >
-            {shared ? t("Shared") : t("Private")}
-          </span>
-          {/* A shared document says whose it is right where it says what it is. */}
-          {author && (
-            <span data-doc-author className="flex shrink-0 items-center gap-1 text-small text-muted">
-              <AssigneeAvatar displayName={author.displayName} avatar={author.avatar} size={14} />
-              <span className="max-w-[160px] truncate">
-                {isOwner ? t("by you") : t("by {name}", { name: author.displayName })}
-              </span>
-            </span>
-          )}
-        </span>
+          ))}
+          <ChevronRight size={14} aria-hidden className="shrink-0 text-border-strong" />
+          <b data-doc-current-title className="min-w-0 truncate font-semibold text-text">{title || t("Untitled")}</b>
+          {!shared && <Lock size={13} aria-label={t("Private")} className="shrink-0 text-faint" />}
+        </nav>
         <div data-testid="doc-header-actions" className="ml-auto flex shrink-0 items-center gap-1">
           {sharing && collab.storageError && <p role="alert" className="text-small text-danger">{t(collab.storageError)}</p>}
           {collab.status === "reconnecting" && (
@@ -632,29 +626,10 @@ export function DocPageView({
               ))}
             </span>
           )}
-          <span className={phoneSharing ? "contents" : "contents max-[600px]:hidden"}><WatchControl workspaceId={workspaceId} scopeType="page" scopeId={page.id} /></span>
-          <button
-            type="button"
-            onClick={() => setSide((open) => (open === "updates" ? null : "updates"))}
-            title={t("Updates")}
-            aria-label={t("Updates")}
-            aria-pressed={side === "updates"}
-            aria-description={unreadHistory && side !== "updates" ? t("{count} unread updates", { count: unreadHistory }) : undefined}
-            className={`relative ${ICON_BTN} !size-7 max-[600px]:hidden ${side === "updates" ? "bg-elevated text-text" : ""}`}
-          >
-            <History size={15} aria-hidden />
-            <HistoryUpdatesBadge count={side === "updates" ? 0 : unreadHistory} />
-          </button>
-          {canEdit && aiReady && (
-            <button
-              type="button"
-              onClick={(event) => openAi(event.currentTarget)}
-              title="AI"
-              aria-label="AI"
-              className={`${ICON_BTN} !size-7 max-[600px]:hidden`}
-            >
-              <Sparkles size={15} aria-hidden />
-            </button>
+          {canEditBody && !error && !conflict && (
+            <span data-doc-saved role="status" className="mr-2 text-small text-faint max-[600px]:hidden">
+              {t((sharing ? collab.pending : saving) ? "Saving…" : "Saved")}
+            </span>
           )}
           {isOwner ? (
             <DocShareMenu
@@ -672,6 +647,24 @@ export function DocPageView({
               </span>
             )
           )}
+          <button type="button" onClick={() => { setInlineComment(null); setSide((open) => open === "comments" ? null : "comments"); }}
+            title={t("Comments")} aria-label={openComments ? t("Comments, {count} open", { count: openComments }) : t("Comments")} aria-pressed={side === "comments"}
+            data-doc-comments-toggle
+            className={`${ICON_BTN} !size-7 ${side === "comments" ? "bg-elevated text-text" : ""}`}>
+            <MessageSquare size={15} aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSide((open) => (open === "updates" ? null : "updates"))}
+            title={t("Updates")}
+            aria-label={t("Updates")}
+            aria-pressed={side === "updates"}
+            aria-description={unreadHistory && side !== "updates" ? t("{count} unread updates", { count: unreadHistory }) : undefined}
+            className={`relative ${ICON_BTN} !size-7 max-[600px]:hidden ${side === "updates" ? "bg-elevated text-text" : ""}`}
+          >
+            <History size={15} aria-hidden />
+            <HistoryUpdatesBadge count={side === "updates" ? 0 : unreadHistory} />
+          </button>
           <DocumentTools
             title={title}
             doc={doc}
@@ -684,15 +677,17 @@ export function DocPageView({
           >
             {(close) => (
               <>
-                  <MenuItem onSelect={() => { close(); setInlineComment(null); setSide("comments"); }}>{t("Comments")}{openComments > 0 ? ` ${openComments}` : ""}</MenuItem>
+                <div data-doc-follow className="px-1 py-0.5"><WatchControl workspaceId={workspaceId} scopeType="page" scopeId={page.id} /></div>
+                {canEdit && aiReady && <MenuItem onSelect={() => { close(); const actions = root.current?.querySelector<HTMLElement>("[data-testid=doc-header-actions]"); if (actions) openAi(actions); }}><Sparkles size={13} aria-hidden />{t("Edit with AI")}</MenuItem>}
+                <MenuItem onSelect={() => { close(); void toggleFavorite(); }}>{favorite ? t("Unpin from sidebar") : t("Pin to sidebar")}</MenuItem>
+                <MenuItem onSelect={() => { close(); void copyLink(); }}><Link2 size={13} aria-hidden />{t("Copy link")}</MenuItem>
+                {onToggleExpanded && <MenuItem onSelect={() => { close(); toggleDocumentWidth(); }}>{sizingExpanded ? <Minimize2 size={13} aria-hidden /> : <Maximize2 size={13} aria-hidden />}{sizingLabel}</MenuItem>}
                 <div className="hidden max-[600px]:block">
                   <div className="my-1 h-px bg-border" />
                   <p className="px-2 py-1 text-caption text-faint">
                     {[shared ? t("Shared with the workspace") : t("Private"), author ? (isOwner ? t("by you") : t("by {name}", { name: author.displayName })) : null, !isOwner && !canEdit ? t(canComment ? "Can comment" : "Can view") : null, sharing && (collab.pending || collab.status === "reconnecting") ? t("Offline changes are kept on this device") : null].filter(Boolean).join(" · ")}
                   </p>
                   <MenuItem onSelect={() => { close(); setSide("updates"); }}>{t("Updates")}{unreadHistory && side !== "updates" ? ` · ${t("{count} unread updates", { count: unreadHistory })}` : ""}</MenuItem>
-                  {canEdit && aiReady && <MenuItem onSelect={() => { close(); setAiPanel({ x: 12, y: 56 }); }}>AI</MenuItem>}
-                  <MenuItem onSelect={() => { close(); void toggleFavorite(); }}>{favorite ? t("Remove from favorites") : t("Add to favorites")}</MenuItem>
                   <MenuItem active={phoneSharing} onSelect={() => { close(); setPhoneSharing((open) => !open); }}>{t("Watch")}</MenuItem>
                 </div>
                 {canEdit && (
@@ -701,22 +696,10 @@ export function DocPageView({
                     <MenuItem onSelect={() => { close(); setMoving(true); }}>{t("Move document")}</MenuItem>
                   </>
                 )}
+                {isOwner && <MenuItem onSelect={() => { close(); void removePage(); }}><Trash2 size={13} aria-hidden />{t("Move to Trash")}</MenuItem>}
               </>
             )}
           </DocumentTools>
-          <button type="button" onClick={copyLink} title={t("Copy link")} aria-label={t("Copy link")}
-            className={`${ICON_BTN} !size-7 focus-visible:outline-2 focus-visible:outline-accent`}>
-            <Link2 size={15} aria-hidden />
-          </button>
-          {isOwner && <button type="button" onClick={() => void removePage()}
-            title={t("Move to Trash")} aria-label={t("Move to Trash")}
-            className={`${ICON_BTN} !size-7 hover:!text-danger focus-visible:outline-2 focus-visible:outline-accent`}>
-            <Trash2 size={15} aria-hidden />
-          </button>}
-          <button type="button" onClick={toggleDocumentWidth} title={sizingLabel} aria-label={sizingLabel}
-            className={`${ICON_BTN} !size-7 max-[600px]:hidden focus-visible:outline-2 focus-visible:outline-accent`}>
-            {sizingExpanded ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
-          </button>
           {onClose && <button type="button" onClick={onClose}
             aria-label={t("Close document")} title={t("Close document")}
             className={`${ICON_BTN} !size-7 max-[600px]:hidden focus-visible:outline-2 focus-visible:outline-accent`}>
@@ -808,9 +791,14 @@ export function DocPageView({
 
         </div>
       )}
+      {!compact && outline.length > 0 && (
+        <div className="hidden min-[1200px]:flex">
+          <DocOutlineColumn headings={outline} onSelect={scrollToHeading} />
+        </div>
+      )}
       {preview && !compact && (
         <div data-doc-version-preview className="@container min-w-0 flex-1 overflow-y-auto">
-          <div data-reading-sheet="document" data-doc-reading-column className="mx-auto w-full pt-3" style={{ ...READING_PAGE_STYLE, maxWidth: readingWidth ?? undefined }}>
+          <div data-reading-sheet="document" data-doc-reading-column className="mx-auto w-full pt-7" style={{ ...READING_PAGE_STYLE, paddingInline: READING_PAD, maxWidth: readingWidth === null ? undefined : readingWidth + 2 * READING_PAD }}>
             <h1 className="mb-3 text-heading font-semibold text-text">{preview.title}</h1>
             {preview.beforeTitle !== preview.title && (
               <p className="pb-2 text-small text-muted">{t("Title: {before} → {after}", { before: preview.beforeTitle, after: preview.title })}</p>
@@ -830,8 +818,9 @@ export function DocPageView({
         <div
           data-reading-sheet="document"
           data-doc-reading-column
-          className="mx-auto w-full pt-3 max-[600px]:pt-0.5"
-          style={{ ...READING_PAGE_STYLE, maxWidth: readingWidth ?? undefined }}
+          data-comments-open={side === "comments" ? "" : undefined}
+          className="doc-reading group/sheet mx-auto w-full pt-7 max-[600px]:pt-0.5"
+          style={{ ...READING_PAGE_STYLE, paddingInline: compact ? undefined : READING_PAD, maxWidth: readingWidth === null ? undefined : readingWidth + 2 * READING_PAD }}
         >
           <input
             ref={coverInput}
@@ -870,7 +859,13 @@ export function DocPageView({
             </div>
           )}
           {(uploading > 0 || (canEdit && !cover)) && (
-            <div className="mb-2 flex items-center gap-3 text-small text-faint">
+            <div className={`-mt-6 flex h-6 items-center gap-3 text-small text-faint transition-opacity focus-within:opacity-100 group-hover/sheet:opacity-100 ${uploading > 0 ? "" : "opacity-0"}`}>
+              {canEdit && !icon && (
+                <button type="button" data-doc-add-icon onClick={() => void pickIcon(ICONS[0])}
+                  className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-elevated hover:text-text">
+                  <FileText size={12} /> {t("Add icon")}
+                </button>
+              )}
               {canEdit && !cover && (
                 <button
                   type="button"
@@ -885,13 +880,13 @@ export function DocPageView({
             </div>
           )}
           <div data-document-title-row className="flex min-w-0 items-center gap-1.5">
-            {canEdit ? (
+            {icon && (canEdit ? (
             <Menu
               width={196}
               triggerClassName="shrink-0 rounded-md p-1 text-display leading-none transition-colors hover:bg-elevated"
               trigger={
                 <span title={t("Change icon")}>
-                  {icon ?? <FileText size={28} strokeWidth={1.5} className="text-muted" />}
+                  {icon}
                 </span>
               }
             >
@@ -913,7 +908,7 @@ export function DocPageView({
                 </div>
               )}
             </Menu>
-            ) : <span className="text-display">{icon ?? "📄"}</span>}
+            ) : <span className="text-display">{icon}</span>)}
             <div className={`relative min-w-0 max-w-full shrink rounded-md font-semibold leading-tight tracking-tight text-text ${compact ? "text-heading" : "text-display"}`}>
               <span aria-hidden="true" className="invisible block min-w-0 overflow-hidden whitespace-pre">{title || t("Title")}</span>
               <input
@@ -931,10 +926,26 @@ export function DocPageView({
                 placeholder={t("Title")}
               />
             </div>
-            <FavoriteStar kind="doc" favorite={favorite} onToggle={() => void toggleFavorite()} />
+          </div>
+          {/* design-final p09/02: who saved it last and when, its project, and what links here. */}
+          <div data-doc-byline className="mb-7 mt-2.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-small text-faint">
+            {byline?.editor && <>
+              {byline.editor.agent ? <AgentFace size={18} /> : <AssigneeAvatar displayName={byline.editor.displayName} avatar={byline.editor.avatar} size={18} />}
+              <span>{byline.editor.id === viewerId ? t("You") : byline.editor.displayName}</span><span aria-hidden>·</span>
+            </>}
+            <span suppressHydrationWarning>{t("Edited {when}", { when: editedWords(page.updatedAt, locale, t).replace(/^Yesterday$/, t("yesterday")) })}</span>
+            {byline?.project && <>
+              <span aria-hidden>·</span>
+              <ProjectIcon color={byline.project.color} icon={byline.project.icon} size={13} />
+              <Link href={`/${workspaceId}/projects/${byline.project.id}?tab=documents`} className="hover:text-text">{byline.project.name}</Link>
+            </>}
+            {byline && byline.linkedFrom > 0 && <>
+              <span aria-hidden>·</span>
+              <button type="button" onClick={() => setSide("links")} className="hover:text-text">{t("Linked from {count}", { count: byline.linkedFrom })}</button>
+            </>}
           </div>
 
-          <div className="mt-6">
+          <div>
             {unplaced.length > 0 && (
               <div className="mb-4 space-y-0.5">
                 {unplaced.length < subpages.length && (
@@ -1012,14 +1023,16 @@ export function DocPageView({
                 mentionWarning={shared ? null : { ownerId: page.createdBy, onShare: isOwner ? () => void toggleShared() : undefined }}
                 viewerId={viewerId}
                 activeAnchor={activeComment}
+                // With the comments panel open (design-final p09/02–03) a new comment and a click on a
+                // commented passage stay in the panel; otherwise they open the floating card.
                 onComment={canComment ? (anchor, placement) => {
                   setCommentsError(null);
-                  setSide((current) => current === "comments" ? null : current);
+                  if (side === "comments") { setDraftAnchor(anchor); return; }
                   setInlineComment({ anchor, placement });
                 } : undefined}
                 onAnchorClick={(id, placement) => {
                   setCommentsError(null);
-                  setSide((current) => current === "comments" ? null : current);
+                  if (side === "comments") { setActiveComment(id); return; }
                   setInlineComment({ id, placement });
                 }}
                 onAnchorsLocated={setLocated}

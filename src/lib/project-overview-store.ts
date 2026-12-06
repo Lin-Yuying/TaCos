@@ -47,6 +47,32 @@ function latestUpdate(projectId: string) {
     WHERE upd.project_id=? ORDER BY upd.created_at DESC, upd.rowid DESC LIMIT 1`).get(projectId) as ProjectUpdate | undefined) ?? null;
 }
 
+/** design-final p03/01 "All updates": every update of the project, newest first. */
+export async function listProjectOverviewUpdates(workspaceId: string, projectId: string, viewerId: string): Promise<ProjectUpdate[]> {
+  if (!(await getOverviewAccess(workspaceId, projectId, viewerId)).canView) throw new TacosError("Project not found", 404);
+  return client().prepare(`SELECT upd.id, upd.health, upd.body, upd.created_at AS createdAt,
+    upd.created_by AS authorId, u.display_name AS name, u.avatar
+    FROM project_overview_updates upd LEFT JOIN users u ON u.id=upd.created_by
+    WHERE upd.project_id=? ORDER BY upd.created_at DESC, upd.rowid DESC LIMIT 200`).all(projectId) as ProjectUpdate[];
+}
+
+/** design-final p08/01: each project's status, target date and the health of its latest update. */
+export function projectDirectoryFacts(projectIds: string[]): Map<string, { status: ProjectProperties["status"]; targetDate: string | null; health: ProjectHealth | null }> {
+  const out = new Map<string, { status: ProjectProperties["status"]; targetDate: string | null; health: ProjectHealth | null }>();
+  if (!projectIds.length) return out;
+  const db = client();
+  const marks = projectIds.map(() => "?").join(",");
+  const props = db.prepare(`SELECT project_id AS id, status, target_date AS targetDate FROM project_overview_properties WHERE project_id IN (${marks})`)
+    .all(...projectIds) as { id: string; status: ProjectProperties["status"]; targetDate: string | null }[];
+  const health = db.prepare(`SELECT project_id AS id, health FROM project_overview_updates u WHERE project_id IN (${marks})
+    AND rowid = (SELECT rowid FROM project_overview_updates WHERE project_id = u.project_id ORDER BY created_at DESC, rowid DESC LIMIT 1)`)
+    .all(...projectIds) as { id: string; health: ProjectHealth }[];
+  for (const id of projectIds) out.set(id, { status: null, targetDate: null, health: null });
+  for (const row of props) out.set(row.id, { ...out.get(row.id)!, status: row.status, targetDate: row.targetDate });
+  for (const row of health) out.set(row.id, { ...out.get(row.id)!, health: row.health });
+  return out;
+}
+
 function validateUpdate(health: ProjectHealth, text: string) {
   if (!Object.hasOwn(PROJECT_HEALTH, health) || typeof text !== "string" || !text.trim() || text.length > 12000)
     throw new TacosError("Enter a project update of 1 to 12,000 characters.");

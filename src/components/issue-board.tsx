@@ -7,11 +7,14 @@ import { useEffect, useRef, useMemo, useState, useTransition, type DragEvent } f
 import { useRouter } from "next/navigation";
 import { moveIssueAction, updateIssueAction } from "@/app/actions";
 import { AddIssueButton } from "@/components/add-issue-button";
-import { LabelPill, PriorityIcon, ProjectIcon, StatusIcon, ViaBadge } from "@/components/icons";
-import { AssigneeStack, useAssigneeHref } from "@/components/issue-table";
+import { LabelPill, PriorityIcon, ProjectIcon, StatusIcon } from "@/components/icons";
+import { Calendar } from "lucide-react";
+import { AgentFace } from "@/components/team-view";
+import { taskRunLine } from "@/lib/task-run-line";
+import { TaskAssigneeFace, useAssigneeHref } from "@/components/issue-table";
 import { useUI, type TaskSelection } from "@/components/ui-context";
 import { BOARD_STATUS_ORDER, STATUS_META, type Status } from "@/lib/constants";
-import { BADGE, PAGE_BOARD } from "@/lib/page-chrome";
+import { PAGE_BOARD } from "@/lib/page-chrome";
 import { issueRef } from "@/lib/format";
 import type { IssueWithLabels } from "@/lib/issues";
 import { useT } from "@/components/i18n-context";
@@ -43,6 +46,7 @@ function BoardCard({
   const opened = openIssueId === issue.id;
   const show = (property: ViewProperty) => properties.includes(property);
   const checked = selection?.selected.has(issue.id) ?? false;
+  const run = show("run") ? taskRunLine(issue) : null;
 
   return (
     <EntityRow kind="task" id={issue.id} title={issue.title} placement="corner">
@@ -60,11 +64,11 @@ function BoardCard({
       }}
       onDragEnd={onDragEnd}
       onClick={() => openIssue(issue.id)}
-      className={`@container/card flex shrink-0 flex-col gap-2 rounded-[10px] border bg-bg px-3 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,.04)] transition-colors ${canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${
-        checked ? "border-accent ring-1 ring-accent" : opened ? "border-accent" : "border-border hover:border-border-strong"
+      className={`@container/card flex shrink-0 flex-col gap-2 rounded-[10px] border bg-bg px-3 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,.03)] transition-colors ${canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${
+        checked || opened ? "border-border-strong shadow-[0_0_0_3px_var(--color-active)]" : "border-border hover:border-border-strong"
       } ${dragging ? "opacity-40" : ""}`}
     >
-      <div className="flex min-h-[18px] items-center gap-1.5 text-small text-faint">
+      <div className="flex min-h-5 items-center gap-1.5 text-small text-faint">
         {selection?.mode ? (
           <input
             type="checkbox"
@@ -78,47 +82,21 @@ function BoardCard({
             className="h-3.5 w-3.5 shrink-0 accent-accent"
           />
         ) : null}
-        {show("status") ? <StatusIcon status={issue.status} size={12} /> : null}
-        {show("id") ? <span className="truncate">{issueRef(issue)}</span> : null}
-        {show("priority") ? (
-          <span className="ml-auto flex shrink-0 items-center">
-            <PriorityIcon priority={issue.priority} size={13} />
-          </span>
-        ) : null}
+        {show("priority") && issue.priority ? <PriorityIcon priority={issue.priority} size={14} /> : null}
+        {show("id") ? <span className="truncate tabular-nums">{issueRef(issue)}</span> : null}
+        {show("assignee") ? <span className="ml-auto flex shrink-0 items-center"><TaskAssigneeFace issue={issue} hrefFor={assigneeHref} /></span> : null}
       </div>
-      <h3 className="line-clamp-2 text-body font-medium leading-snug text-text">
+      <h3 className="m-0 line-clamp-2 text-body font-normal leading-[1.45] text-text">
         {issue.title}
       </h3>
-      {/* Narrow cards (four columns on a laptop, panel open) drop labels entirely and
-          keep only priority + people; from ~240px there is room to show them again. */}
-      <div className="flex h-[18px] items-center gap-1.5 overflow-hidden text-small text-faint">
-        {show("project") ? (
-          <span className="flex min-w-0 items-center gap-1.5">
-            <ProjectIcon color={issue.projectColor} icon={issue.projectIcon} size={10} />
-            <span className="min-w-0 truncate">{issue.projectName}</span>
-          </span>
-        ) : null}
-        {show("labels") ? (
-          <div className="hidden min-w-0 flex-1 items-center gap-1.5 overflow-hidden @min-[240px]/card:flex">
-            {issue.labels.slice(0, 2).map((label) => (
-              <LabelPill key={label.id} name={label.name} color={label.color} small />
-            ))}
-            {issue.labels.length > 2 && (
-              <span className="shrink-0 text-caption text-faint">+{issue.labels.length - 2}</span>
-            )}
-          </div>
-        ) : (
-          <span className="min-w-0 flex-1" />
-        )}
-        {/* ml-auto keeps people pinned to the card's right edge even when the label
-            group (the flex-1 spacer) is hidden on narrow cards. */}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">
-          <ViaBadge via={issue.createdVia} />
-          {show("assignee") ? (
-            issue.assignees.length > 0 ? <AssigneeStack assignees={issue.assignees} size={18} hrefFor={assigneeHref} /> : <span className={BADGE}>{t("Unassigned")}</span>
-          ) : null}
-        </span>
-      </div>
+      {(run || (show("dueDate") && issue.dueDate) || (show("project")) || (show("labels") && issue.labels.length > 0)) && (
+        <div className="flex min-w-0 items-center gap-2 overflow-hidden text-small text-faint">
+          {run && <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-muted"><AgentFace size={18} /><span className="truncate">{t(run)}</span></span>}
+          {show("dueDate") && issue.dueDate && <span className="flex shrink-0 items-center gap-1"><Calendar size={13} aria-hidden />{formatDue(issue.dueDate)}</span>}
+          {show("project") && <span className="flex min-w-0 items-center gap-1.5"><ProjectIcon color={issue.projectColor} icon={issue.projectIcon} size={12} /><span className="truncate">{issue.projectName}</span></span>}
+          {show("labels") && issue.labels.slice(0, 2).map((label) => <LabelPill key={label.id} name={label.name} color={label.color} small />)}
+        </div>
+      )}
     </article>
     </EntityRow>
   );
@@ -298,15 +276,15 @@ export function IssueBoard({
         const status = grouping === "status" && column.value ? (column.value as Status) : null;
         const canDragColumn = grouping === "status" || grouping === "assignee" || grouping === "priority";
         return (
-          <section key={column.key} data-board-group={column.key} className="group/column flex min-h-0 min-w-0 flex-col">
-            <header className="flex h-7 shrink-0 items-center gap-[7px] mb-2">
+          <section key={column.key} data-board-group={column.key} className="group/column flex min-h-0 min-w-0 flex-col rounded-xl bg-surface px-2 pt-1 pb-2">
+            <header className="flex h-8 shrink-0 items-center gap-2 px-1 mb-1">
               {status ? <StatusIcon status={status} size={14} /> : null}
-              <span className="truncate text-small font-medium text-text">
+              <span className="truncate text-small font-medium text-muted">
                 {t(column.label)}
               </span>
               <span className="text-small text-faint">{column.tasks.length}</span>
               <span className="flex-1" />
-              {status && <span className="opacity-0 transition-opacity focus-within:opacity-100 group-hover/column:opacity-100 [@media(hover:none)]:opacity-100"><AddIssueButton status={status} /></span>}
+              {status && <AddIssueButton status={status} />}
             </header>
             {column.tasks.length>0&&<VirtualStack items={column.tasks} keyFor={issue=>issue.id} estimate={126} keepIndex={drag?.status===column.value&&columnByTask.get(drag.id)?.key===column.key?ranks.get(drag.id):undefined}
               onDragOverIndex={(event,index)=>handleDragOver(event,column,index)} onDropIndex={(event,index)=>void handleDrop(event,column,index)}
@@ -331,4 +309,10 @@ export function IssueBoard({
       })}
     </div>
   );
+}
+
+/** "Dec 5": the board card's due date (design-final p02/04). */
+function formatDue(date: string): string {
+  const at = new Date(`${date}T00:00:00`);
+  return Number.isNaN(at.getTime()) ? date : at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }

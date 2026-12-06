@@ -95,7 +95,31 @@ export function OverviewOutline({ content, scroll, dockOpen = false }: {
 
   if (!headings.length) return null;
   const base = Math.min(...headings.map((heading) => heading.level));
-  return <nav ref={nav} aria-label={t("Outline")} data-overview-outline
+  function go(element: HTMLElement, index: number) {
+    setActive(index);
+    const viewport = scroll.current;
+    if (viewport) {
+      const offset = element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      viewport.scrollTo({ top: viewport.scrollTop + offset - 8, behavior: "smooth" });
+    }
+    element.animate([{ backgroundColor: "var(--color-elevated)" }, { backgroundColor: "transparent" }], { duration: 850 });
+  }
+  // design-final p03/01: on a wide page the outline is a list beside the column, "On this page";
+  // narrower, it folds into the dashes on the right edge.
+  return <>
+  {!dockOpen && <nav aria-label={t("On this page")} data-testid="overview-toc"
+    className="absolute right-8 top-9 z-20 hidden w-40 flex-col gap-0.5 pt-1 text-small text-faint @min-[1100px]:flex">
+    <b className="mb-1.5 font-medium text-muted">{t("On this page")}</b>
+    {headings.map(({ element, title, level }, index) => (
+      <button key={index} type="button" title={title} aria-current={active === index ? "location" : undefined}
+        style={{ paddingInlineStart: 10 + (level - base) * 10 }}
+        onClick={() => go(element, index)}
+        className={`truncate border-l py-[3px] pr-1 text-left transition-colors hover:text-text ${active === index ? "border-text text-text" : "border-border"}`}>
+        {title}
+      </button>
+    ))}
+  </nav>}
+  <nav ref={nav} aria-label={t("Outline")} data-overview-outline
     onPointerEnter={(event) => {
       if (event.pointerType !== "mouse") return;
       cancelHover();
@@ -111,7 +135,7 @@ export function OverviewOutline({ content, scroll, dockOpen = false }: {
         }, 180);
       }
     }}
-    className={`absolute right-2.5 top-1/2 z-30 -translate-y-1/2 ${dockOpen ? "@min-[800px]:right-[430px]" : ""}`}>
+    className={`absolute right-2.5 top-1/2 z-30 -translate-y-1/2 ${dockOpen ? "@min-[800px]:right-[430px]" : "@min-[1100px]:hidden"}`}>
     <button ref={trigger} type="button" title={t("Outline")} aria-label={t("Outline")} aria-controls={listId}
       aria-expanded={open} onClick={() => {
         if (pinned.current) { dismiss(); return; }
@@ -133,21 +157,15 @@ export function OverviewOutline({ content, scroll, dockOpen = false }: {
             style={{ paddingInlineStart: 8 + (level - base) * 12 }}
             className={`block w-full truncate rounded py-1.5 pr-2 text-left text-small hover:bg-elevated hover:text-text ${active === index ? "font-semibold text-text" : "text-muted"}`}
             onClick={() => {
-              setActive(index);
               dismiss();
               trigger.current?.focus({ preventScroll: true });
-              const viewport = scroll.current;
-              if (viewport) {
-                const offset = element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-                viewport.scrollTo({ top: viewport.scrollTop + offset - 8, behavior: "smooth" });
-              }
-              element.animate([{ backgroundColor: "var(--color-elevated)" }, { backgroundColor: "transparent" }],
-                { duration: 850 });
+              go(element, index);
             }}>
             {title}
           </button>
         </li>
       ))}
     </ol>}
-  </nav>;
+  </nav>
+  </>;
 }

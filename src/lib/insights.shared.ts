@@ -87,6 +87,8 @@ export type InsightWorkloadRow = {
   name: string;
   avatar: string | null;
   active: number;
+  /** Of `active`, the tasks In Progress at the end of the range; the rest are Todo. */
+  inProgress: number;
   completed: number;
   estimateActive: number | null;
   unsizedActive: number;
@@ -148,6 +150,28 @@ export type InsightAgentUsageRow = {
   totalTokens: number;
 };
 
+/**
+ * design-final p13/02: one row per shared agent, and one row for every personal agent together
+ * (only each person sees their own runs, so the page shows no single person's numbers).
+ */
+export type InsightAgentRow = {
+  key: string;
+  agentId: string | null;
+  name: string;
+  personal: boolean;
+  managerId: string | null;
+  managerName: string | null;
+  managerAvatar: string | null;
+  /** How many people have a personal agent with runs in range (the personal row only). */
+  people: number;
+  harnesses: string[];
+  runs: number;
+  failed: number;
+  medianDurationMs: number | null;
+  reviewLatencyHours: number | null;
+  totalTokens: number;
+};
+
 export type InsightModelRow = {
   engine: string;
   model: string;
@@ -174,6 +198,11 @@ export type InsightAgentPanel = {
   reasoningTokens: number;
   totalTokens: number;
   byAgent: InsightAgentUsageRow[];
+  /** Runs started by an agent (shared or personal); the Agents tab counts these. */
+  agentRuns: number;
+  agentFailed: number;
+  medianDurationMs: number | null;
+  table: InsightAgentRow[];
   byModel: InsightModelRow[];
   bySource: { source: string; usageRuns: number; totalTokens: number }[];
 };
@@ -219,6 +248,15 @@ export type InsightData = {
   generatedAt: string;
 };
 
+
+/** design-final p13: Overview and Agents as drawn; Projects and Table keep the 3.0 panels. */
+export type InsightTab = "overview" | "agents" | "projects" | "table";
+export const INSIGHT_TABS: { id: InsightTab; label: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "agents", label: "Agents" },
+  { id: "projects", label: "Projects" },
+  { id: "table", label: "Table" },
+];
 
 export const INSIGHT_STATUS_FILTERS = ["all", "active", "done", "canceled"] as const;
 export type InsightStatusFilter = (typeof INSIGHT_STATUS_FILTERS)[number];

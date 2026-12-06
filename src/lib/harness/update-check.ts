@@ -15,6 +15,7 @@ const NPM_PACKAGES: Record<HarnessId, string> = {
   opencode: "opencode-ai",
   dsh: "@deepseek-ai/dsh",
   codebuddy: "@tencent-ai/codebuddy-code",
+  agy: "",
   acp: "",
 };
 
@@ -97,6 +98,8 @@ export async function checkHarnessUpdate(
 ): Promise<HarnessUpdateInfo> {
   // Nothing to upgrade, so not worth asking npm or reporting a failure about.
   if (!currentVersion) return { id, current: null, latest: null, updateAvailable: false, error: null };
+  // Not on npm (agy updates itself): there is no latest version to read, which is not a failure.
+  if (!NPM_PACKAGES[id]) return { id, current: normalizeVersion(currentVersion), latest: null, updateAvailable: false, error: null };
   const latest = await npmLatest(NPM_PACKAGES[id], force);
   if (!latest) {
     return {

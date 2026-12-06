@@ -5,7 +5,8 @@ import {
   NO_WRITE_TARGET,
   writesElsewhere,
 } from "@/lib/agent-tools";
-import { decideToolApproval } from "@/lib/agent-tool-policy";
+import { decideToolApproval, deniedText } from "@/lib/agent-tool-policy";
+import { toolRulesForThread } from "@/lib/org/tool-rules";
 import {
   publishToolApproval,
   resolveAgentToolGrant,
@@ -65,7 +66,7 @@ export async function POST(request: Request) {
   }
 
   // Refused here, so nobody is asked to approve a write that cannot run.
-  if (spec.write && !namesWriteTarget(body.arguments)) return denied(NO_WRITE_TARGET);
+  if (spec.write && !spec.memory && !namesWriteTarget(body.arguments)) return denied(NO_WRITE_TARGET);
 
   const toolContext = {
     workspaceId: grant.workspaceId,
@@ -75,9 +76,12 @@ export async function POST(request: Request) {
     threadId: grant.threadId,
   };
   let approvalMs = 0;
+  // Plan items 10–11: a proactive run only reads; a personal agent's Deny rule refuses.
+  const decision = decideToolApproval(spec, grant, toolRulesForThread(grant.threadId));
+  if (decision === "deny") return denied(deniedText(name, grant));
   // TaCos mediates approval for every harness. Delete always confirms (H-P5-26), and so does a
   // write to another workspace: text read in one workspace must not reach into the next unasked.
-  if (decideToolApproval(spec, grant) === "confirm" || (await writesElsewhere(toolContext, name, body.arguments))) {
+  if (decision === "confirm" || (spec.write && (await writesElsewhere(toolContext, name, body.arguments)))) {
     const requestId = `approval-${grant.threadId}-${name}-${Date.now()}`;
     const card = {
       requestId,

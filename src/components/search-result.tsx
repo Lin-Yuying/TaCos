@@ -54,7 +54,7 @@ export function Highlight({ text, query }: { text: string; query: string }) {
         index % 2 === 1 ? (
           <mark
             key={index}
-            className="rounded-sm bg-elevated px-0.5 text-text"
+            className="bg-transparent font-semibold text-text"
             data-search-highlight
           >
             {part}

@@ -84,7 +84,16 @@ Always-on rules for this repo. Put occasional workflows in skills or docs, and d
 | Document | A markdown page. Either private to its author or shared with the workspace. | `pages` |
 | Daily Papers | A member's private dated paper cards, with a seven-day feed and an archive. | `daily_papers` |
 | Harness | An agent CLI a member runs: `codex`, `pi`, `opencode`, `codebuddy`, `dsh`; ACP agents are an opt-in extra. | `src/lib/harness` |
-| Agent | A named or personal teammate a task can be delegated to. The human assignee keeps the task. | `workspace_agents` |
+| Agent | A named or personal teammate a task can be delegated to. The human assignee keeps the task. Only this meaning; an API caller is a key. | `workspace_agents` |
+| Shared agent | An agent that belongs to the workspace. | `workspace_agents.personal = 0` |
+| Personal agent | An agent that belongs to one member, acts with that member's permissions, and takes work only from them. | `workspace_agents.personal = 1` |
+| Manager | The person responsible for a shared agent; the interface says "Managed by". | `workspace_agents.manager_id` |
+| Key | A non-human actor kind for API keys, MCP callers, automations and harness runs writing back; shown by its label. | `MutationActor` `kind: "key"` |
+| Run | One execution of an agent on a task, thread or automation. | `agent_runs` |
+| Memory | An entry a personal agent keeps about its member: preference, fact or commitment. Only that member sees it. | planned: `personal_memories` |
+| Proactive run | A read-only run a personal agent starts on its own in proactive mode; its output is suggestions in Inbox. | planned |
+| Skill | A workspace instruction bundle an agent can load. | planned: `skills` |
+| Squad / leader | A group of agents and members / the one agent that routes the squad's work. | planned |
 | Delegation | Handing a task to an agent while keeping human ownership; ends in review. | `issues.delegated_agent_id` |
 | Thread / turn | A conversation with Agent / one request and its reply inside it. | `agent_threads` |
 | Watcher | A member who follows a task, project or document and receives its comment notices. | `watchers` |

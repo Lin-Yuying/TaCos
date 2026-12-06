@@ -1,0 +1,673 @@
+"use client";
+
+import * as Dialog from "@radix-ui/react-dialog";
+import { useEffect, useState, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  Bot, Brain, Check, ChevronDown, CircleDot, Ellipsis, FileText, Lock, MessageSquare, Pencil, Plus, Settings, ShieldCheck, Sparkles, X,
+} from "lucide-react";
+import { Menu, MenuItem } from "@/components/menu";
+import { Switch } from "@/components/ui/dialog-frame";
+import { useLocale, useT } from "@/components/i18n-context";
+import { useUI } from "@/components/ui-context";
+import { useAgentModelChoices } from "@/lib/ui/agent-model-choices";
+import type { AgentEngineId, AgentHarnessOption, CodexModel } from "@/lib/ai-constants";
+import { PER_HOUR_CHOICES, type ProactiveSettings } from "@/lib/org/proactive-choices";
+import type { MemoryRowView } from "@/lib/org/my-agent";
+import { automationSchedule, WEEKDAY_NAMES, type PersonalAutomation } from "@/lib/org/personal-automation-text";
+import {
+  addMemoryAction, addPersonalAutomationAction, forgetMemoryAction, removePersonalAutomationAction, setPersonalAutomationAction, myAgentSettingsAction, setMyAgentRuleAction, setMyProactiveAction, updateMemoryAction, updateMyAgentAction,
+  type MyAgentSettings, type RuleGroupView,
+} from "@/app/my-agent-actions";
+
+/**
+ * design-final p16/01–05: My agent's settings, one dialog with five sections. It opens from the
+ * sliders button on the My agent page, from "Change the default in My agent settings" and from
+ * "See memory", by putting ?settings=<section> on the URL.
+ */
+export const MY_AGENT_SECTIONS = ["general", "instructions", "memory", "rules", "proactive"] as const;
+export type MyAgentSection = (typeof MY_AGENT_SECTIONS)[number];
+
+/** The link that opens the dialog on this page, keeping the open conversation. */
+export function useMyAgentSettingsHref() {
+  const pathname = usePathname();
+  const params = useSearchParams();
+  return (workspaceId: string, section: MyAgentSection) => {
+    const onAgentPage = pathname === `/${workspaceId}/agent`;
+    const next = new URLSearchParams(onAgentPage ? params.toString() : "");
+    next.set("settings", section);
+    return `/${workspaceId}/agent?${next.toString()}`;
+  };
+}
+
+const prettyModel = (label: string) => label.replace(/-(?=[A-Za-z])/g, " ");
+const SECTION_LABEL = "text-small text-faint";
+const INPUT = "flex h-9 w-full items-center gap-2 rounded-[9px] border border-border bg-bg px-3 text-body text-text outline-none focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)]";
+const LIST = "shrink-0 overflow-hidden rounded-[12px] border border-border";
+const GROUP_HEAD = "-mb-1.5 mt-1 flex shrink-0 items-center gap-2 text-small font-medium text-muted";
+
+const APPROVALS = [
+  { id: "ask", label: "Every write asks", note: "You allow each change" },
+  { id: "auto", label: "Writes go through", note: "Edits run; Ask rules still ask" },
+  { id: "full", label: "Full access", note: "Only Ask rules and deletes ask" },
+] as const;
+
+export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: string; engines: AgentHarnessOption[] }) {
+  const t = useT();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const requested = params.get("settings");
+  const section = (MY_AGENT_SECTIONS as readonly string[]).includes(requested ?? "") ? requested as MyAgentSection : requested !== null ? "general" : null;
+  const [data, setData] = useState<MyAgentSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const open = section !== null;
+
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    void myAgentSettingsAction(workspaceId).then((result) => {
+      if (!live) return;
+      if (result.ok) setData(result.data);
+      else setError(result.error);
+    });
+    return () => { live = false; };
+  }, [open, workspaceId]);
+
+  const go = (next: MyAgentSection | null) => {
+    const query = new URLSearchParams(params.toString());
+    if (next) query.set("settings", next);
+    else query.delete("settings");
+    const text = query.toString();
+    router.replace(text ? `${pathname}?${text}` : pathname, { scroll: false });
+  };
+  const patch = (next: Partial<MyAgentSettings>) => setData((current) => current ? { ...current, ...next } : current);
+
+  const nav: { id: MyAgentSection; label: string; icon: ReactNode; note?: string }[] = [
+    { id: "general", label: t("General"), icon: <Settings size={14} /> },
+    { id: "instructions", label: t("Instructions"), icon: <FileText size={14} /> },
+    { id: "memory", label: t("Memory"), icon: <Brain size={14} />, note: data ? String(data.memories.length) : undefined },
+    { id: "rules", label: t("Rules"), icon: <ShieldCheck size={14} /> },
+    { id: "proactive", label: t("Proactive"), icon: <Sparkles size={14} />, note: data ? t(data.proactive.on ? "On" : "Off") : undefined },
+  ];
+
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => { if (!next) go(null); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[60] bg-[rgba(13,13,13,.18)]" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          data-testid="my-agent-settings"
+          onEscapeKeyDown={(event) => event.stopPropagation()}
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          className="fixed left-1/2 top-12 z-[70] outline-none flex max-h-[calc(100dvh-72px)] w-[820px] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] bg-bg shadow-[0_16px_48px_rgba(0,0,0,.16),0_0_0_1px_rgba(0,0,0,.04)]"
+        >
+          <div className="flex h-12 shrink-0 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
+            <span className="grid size-5 place-items-center rounded-[6px] border border-border bg-surface text-muted"><Bot size={12} aria-hidden /></span>
+            <Dialog.Title className="m-0 text-small font-medium text-text">{t("My agent")}</Dialog.Title>
+            <span>· {t("settings")}</span>
+            <span className="flex-1" />
+            <Dialog.Close aria-label={t("Close")} className="grid size-[30px] place-items-center rounded-lg text-muted transition-colors hover:bg-active hover:text-text">
+              <X size={16} />
+            </Dialog.Close>
+          </div>
+          <div className="grid min-h-[min(520px,calc(100dvh-140px))] flex-1 grid-cols-[180px_1fr] overflow-hidden border-t border-border">
+            <nav className="flex flex-col gap-px border-r border-border px-2 py-2.5" aria-label={t("My agent settings")}>
+              {nav.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`my-agent-settings-${item.id}`}
+                  aria-current={item.id === section ? "page" : undefined}
+                  onClick={() => go(item.id)}
+                  className={`flex h-8 items-center gap-2 rounded-[7px] px-2.5 text-body text-text transition-colors [&>svg]:text-muted ${item.id === section ? "bg-active" : "hover:bg-elevated"}`}
+                >
+                  {item.icon}
+                  {item.label}
+                  {item.note && <span className="ml-auto text-small text-faint">{item.note}</span>}
+                </button>
+              ))}
+            </nav>
+            <div className="flex min-w-0 flex-col gap-3.5 overflow-y-auto px-6 pb-5 pt-4 [&>*]:shrink-0">
+              {error ? <p role="alert" className="text-body text-[#d93025]">{t(error)}</p>
+                : !data ? <p role="status" className="text-small text-faint">{t("Loading…")}</p>
+                : section === "general" ? <General workspaceId={workspaceId} engines={engines} data={data} onChange={patch} />
+                : section === "instructions" ? <Instructions workspaceId={workspaceId} data={data} onChange={patch} />
+                : section === "memory" ? <Memory workspaceId={workspaceId} memories={data.memories} onChange={(memories) => patch({ memories })} />
+                : section === "rules" ? <Rules workspaceId={workspaceId} rules={data.rules} onChange={(rules) => patch({ rules })} />
+                : <>
+                    <Proactive workspaceId={workspaceId} value={data.proactive} onChange={(proactive) => patch({ proactive })} />
+                    <Automations workspaceId={workspaceId} list={data.automations} onChange={(automations) => patch({ automations })} />
+                  </>}
+            </div>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function Head({ title, note, action }: { title: string; note: string; action?: ReactNode }) {
+  return (
+    <div className="flex items-start gap-3">
+      <div className="min-w-0 flex-1">
+        <h3 className="m-0 text-lead font-semibold text-text">{title}</h3>
+        <p className="mt-0.5 text-body text-muted">{note}</p>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function useSave(workspaceId: string) {
+  const t = useT();
+  const { toast } = useUI();
+  const router = useRouter();
+  return async (fields: Parameters<typeof updateMyAgentAction>[1]) => {
+    const result = await updateMyAgentAction(workspaceId, fields);
+    if (!result.ok) toast(t(result.error));
+    else router.refresh();
+    return result.ok;
+  };
+}
+
+// p16/01
+function General({ workspaceId, engines, data, onChange }: {
+  workspaceId: string; engines: AgentHarnessOption[]; data: MyAgentSettings; onChange: (next: Partial<MyAgentSettings>) => void;
+}) {
+  const t = useT();
+  const save = useSave(workspaceId);
+  const [name, setName] = useState(data.name);
+  const engine = data.engine as AgentEngineId;
+  const harness = engines.find((entry) => entry.id === engine);
+  const commitName = () => {
+    const next = name.trim();
+    if (!next || next === data.name) return setName(data.name);
+    onChange({ name: next });
+    void save({ name: next });
+  };
+  return (
+    <>
+      <Head title={t("General")} note={t("Only you see My agent. It acts with your permissions.")} />
+      <div>
+        <label htmlFor="my-agent-name" className={`mb-1.5 block ${SECTION_LABEL}`}>{t("Name")}</label>
+        <input id="my-agent-name" value={name} onChange={(event) => setName(event.target.value)} onBlur={commitName}
+          onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} className={INPUT} />
+        <p className="mt-1.5 text-small text-faint">{t("In task history, teammates see it under your name, as “your name’s agent”.")}</p>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <p className={`mb-1.5 ${SECTION_LABEL}`}>{t("Harness")}</p>
+          <Menu
+            width={300}
+            triggerClassName={`${INPUT} justify-between`}
+            trigger={<span data-testid="my-agent-harness" className="flex w-full items-center justify-between"><span className="truncate">{harness?.label ?? engine}</span><ChevronDown size={14} className="text-faint" aria-hidden /></span>}
+          >
+            {(close) => engines.filter((entry) => entry.id !== "api").map((entry) => (
+              <MenuItem key={entry.id} active={entry.id === engine} disabled={!entry.available} onSelect={() => {
+                close();
+                if (entry.id === engine) return;
+                onChange({ engine: entry.id, model: "", effort: "" });
+                void save({ engine: entry.id, model: "", effort: "" });
+              }}>
+                <span className="min-w-0 flex-1 truncate text-left">{entry.label}</span>
+                {!entry.available && <span className="shrink-0 text-small text-muted">{t("Not set up")}</span>}
+              </MenuItem>
+            ))}
+          </Menu>
+        </div>
+        <div>
+          <p className={`mb-1.5 ${SECTION_LABEL}`}>{t("Model")}</p>
+          <ModelSelect workspaceId={workspaceId} engine={engine} model={data.model} effort={data.effort} onPick={(model, effort) => {
+            onChange({ model, effort });
+            void save({ model, effort });
+          }} />
+        </div>
+      </div>
+      <p className="-mt-1.5 text-small text-faint">{t("New chats and handed-off tasks start with these. A chat can switch for itself.")}</p>
+      <div>
+        <p className={`mb-1.5 ${SECTION_LABEL}`}>{t("Approval")}</p>
+        <div role="radiogroup" aria-label={t("Approval")} className="flex flex-col gap-1.5">
+          {APPROVALS.map((option) => {
+            const on = data.approval === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                data-testid={`my-agent-approval-${option.id}`}
+                onClick={() => { if (on) return; onChange({ approval: option.id }); void save({ approval: option.id }); }}
+                className={`grid grid-cols-[18px_1fr] items-start gap-2.5 rounded-[10px] border px-3 py-[9px] text-left ${on ? "border-border-strong shadow-[0_0_0_3px_var(--color-active)]" : "border-border hover:bg-elevated"}`}
+              >
+                <i className={`mt-0.5 size-4 rounded-full ${on ? "border-[5px] border-text" : "border-[1.5px] border-border-strong"}`} />
+                <span><b className="text-body font-medium text-text">{t(option.label)}</b><span className="ml-1.5 text-small text-faint">{t(option.note)}</span></span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ModelSelect({ workspaceId, engine, model, effort, onPick }: {
+  workspaceId: string; engine: AgentEngineId; model: string; effort: string; onPick: (model: string, effort: string) => void;
+}) {
+  const t = useT();
+  const { scope } = useUI();
+  const choices = useAgentModelChoices(workspaceId, scope, engine, true);
+  const list: CodexModel[] = choices.models ?? [];
+  const picked = list.find((entry) => entry.slug === model);
+  const name = (entry: CodexModel) => !entry.slug ? t(entry.label) : engine === "codex" && !entry.slug.includes("/") ? prettyModel(entry.label) : entry.label;
+  const efforts = picked?.efforts ?? [];
+  const effortLabel = efforts.find((level) => level.id === effort)?.label;
+  const label = model ? [picked ? name(picked) : model, effortLabel ? t(effortLabel) : null].filter(Boolean).join(" · ") : t("Harness default");
+  return (
+    <Menu
+      width={300}
+      onOpenChange={(next) => { if (next) choices.refresh(); }}
+      triggerClassName={`${INPUT} justify-between`}
+      trigger={<span data-testid="my-agent-model" className="flex w-full items-center justify-between"><span className="truncate">{label}</span><ChevronDown size={14} className="text-faint" aria-hidden /></span>}
+    >
+      {() => (
+        <div>
+          {choices.loading && !list.length && <p role="status" className="px-2 py-1 text-small text-faint">{t("Loading…")}</p>}
+          {choices.stale && <p className="px-2 py-1 text-small text-muted">{t("Could not refresh models. Your selection has not changed.")}</p>}
+          <MenuItem active={!model} onSelect={() => onPick("", "")}>
+            <span className="min-w-0 flex-1 truncate text-left">{t("Harness default")}</span>
+          </MenuItem>
+          <div className="max-h-[220px] overflow-y-auto">
+            {list.filter((entry) => entry.slug).map((entry) => (
+              <MenuItem key={entry.slug} active={entry.slug === model}
+                onSelect={() => onPick(entry.slug, entry.efforts.some((level) => level.id === effort) ? effort : entry.defaultEffort)}>
+                <span className="min-w-0 flex-1 truncate text-left">{name(entry)}</span>
+              </MenuItem>
+            ))}
+          </div>
+          {efforts.length > 1 && (
+            <>
+              <div className="-mx-1.5 my-1.5 h-px bg-border" />
+              <p className="px-2 pb-1 pt-1.5 text-small text-muted">{t("Reasoning effort")}</p>
+              <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-1 mb-1 flex rounded-[7px] bg-elevated p-0.5">
+                {efforts.map((level) => (
+                  <button key={level.id} type="button" role="radio" aria-checked={level.id === effort} onClick={() => onPick(model, level.id)}
+                    className={`min-w-0 flex-1 truncate rounded-[6px] px-1.5 py-1 text-small transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-sm" : "text-muted hover:text-text"}`}>
+                    {t(level.label)}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </Menu>
+  );
+}
+
+// p16/02
+function Instructions({ workspaceId, data, onChange }: { workspaceId: string; data: MyAgentSettings; onChange: (next: Partial<MyAgentSettings>) => void }) {
+  const t = useT();
+  const save = useSave(workspaceId);
+  const [text, setText] = useState(data.instructions);
+  return (
+    <>
+      <Head title={t("Instructions")} note={t("My agent follows these in every chat and every task you hand it, in this workspace.")} />
+      <textarea
+        data-testid="my-agent-instructions"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={() => { if (text.trim() === data.instructions) return; onChange({ instructions: text.trim() }); void save({ instructions: text }); }}
+        placeholder={t("For example: write task comments in English, under 120 words.")}
+        className="min-h-[200px] resize-none rounded-[12px] border border-border bg-bg px-4 py-3 text-body leading-[1.75] text-text outline-none placeholder:text-faint focus:border-border-strong"
+      />
+      <p className="text-small text-faint">{t("Changes apply to the next run. What it learns on its own goes to Memory, not here.")}</p>
+    </>
+  );
+}
+
+const DAY = 86_400_000;
+const startOfDay = (at: Date) => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+function dayLabel(iso: string, t: ReturnType<typeof useT>, locale: string) {
+  const at = new Date(iso);
+  const days = Math.round((startOfDay(new Date()) - startOfDay(at)) / DAY);
+  return days === 0 ? t("Today") : days === 1 ? t("Yesterday") : at.toLocaleDateString(locale, { month: "short", day: "numeric" });
+}
+function dueLabel(iso: string, t: ReturnType<typeof useT>, locale: string): { text: string; soon: boolean } {
+  const at = new Date(iso);
+  const days = Math.round((startOfDay(at) - startOfDay(new Date())) / DAY);
+  if (days < 0) return { text: t("Overdue"), soon: true };
+  if (days === 0) return { text: t("Due today"), soon: true };
+  if (days < 7) return { text: t("Due {day}", { day: at.toLocaleDateString(locale, { weekday: "short" }) }), soon: false };
+  return { text: t("Due {day}", { day: at.toLocaleDateString(locale, { month: "short", day: "numeric" }) }), soon: false };
+}
+
+const SOURCE_ICON = { comment: MessageSquare, chat: MessageSquare, task: CircleDot, you: Pencil, agent: Bot } as const;
+
+// p16/03
+function Memory({ workspaceId, memories, onChange }: { workspaceId: string; memories: MemoryRowView[]; onChange: (next: MemoryRowView[]) => void }) {
+  const t = useT();
+  const { toast } = useUI();
+  const locale = useLocale() === "zh" ? "zh-CN" : "en-US";
+  const router = useRouter();
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [kind, setKind] = useState<"commitment" | "preference" | "fact">("preference");
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const newest = (a: MemoryRowView, b: MemoryRowView) => b.updatedAt.localeCompare(a.updatedAt);
+  const commitments = memories.filter((one) => one.kind === "commitment").sort((a, b) =>
+    Number(a.status !== "open") - Number(b.status !== "open") || (a.dueAt ?? "9").localeCompare(b.dueAt ?? "9") || newest(a, b));
+  const groups = [
+    { id: "commitment", label: t("Commitments"), count: t("{count} open", { count: String(commitments.filter((one) => one.status === "open").length) }), rows: commitments },
+    { id: "preference", label: t("Preferences"), count: String(memories.filter((one) => one.kind === "preference").length), rows: memories.filter((one) => one.kind === "preference").sort(newest) },
+    { id: "fact", label: t("Facts"), count: String(memories.filter((one) => one.kind === "fact").length), rows: memories.filter((one) => one.kind === "fact").sort(newest) },
+  ];
+  const apply = async (work: Promise<{ ok: true; data: MemoryRowView[] } | { ok: false; error: string }>) => {
+    setBusy(true);
+    const result = await work;
+    setBusy(false);
+    if (!result.ok) { toast(t(result.error)); return false; }
+    onChange(result.data);
+    router.refresh();
+    return true;
+  };
+  const forget = async (id: string) => {
+    setBusy(true);
+    const result = await forgetMemoryAction(workspaceId, id);
+    setBusy(false);
+    if (!result.ok) return toast(t(result.error));
+    onChange(memories.filter((one) => one.id !== id));
+    router.refresh();
+  };
+  return (
+    <>
+      <Head
+        title={t("Memory")}
+        note={t("What My agent remembers about you here. Admins can’t see it.")}
+        action={<button type="button" data-testid="memory-add" onClick={() => setAdding(true)} className="inline-flex h-[30px] items-center gap-1.5 rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text"><Plus size={14} aria-hidden />{t("Add")}</button>}
+      />
+      {adding && (
+        <form
+          data-testid="memory-add-form"
+          className="flex flex-col gap-2 rounded-[12px] border border-border-strong p-3"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (await apply(addMemoryAction(workspaceId, { kind, body }))) { setBody(""); setAdding(false); }
+          }}
+        >
+          <div role="radiogroup" aria-label={t("Kind")} className="flex w-fit gap-px rounded-lg bg-elevated p-0.5">
+            {(["commitment", "preference", "fact"] as const).map((id) => (
+              <button key={id} type="button" role="radio" aria-checked={kind === id} onClick={() => setKind(id)}
+                className={`h-[26px] rounded-[6px] px-2.5 text-small ${kind === id ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,.08)]" : "text-muted"}`}>
+                {t(id === "commitment" ? "Commitment" : id === "preference" ? "Preference" : "Fact")}
+              </button>
+            ))}
+          </div>
+          <input autoFocus value={body} onChange={(event) => setBody(event.target.value)} placeholder={t("One sentence, e.g. “Lead reports with the conclusion.”")} className={INPUT} />
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setAdding(false)} className="h-[30px] rounded-lg px-3 text-small text-muted hover:bg-active">{t("Cancel")}</button>
+            <button type="submit" disabled={busy || !body.trim()} className="h-[30px] rounded-lg border border-border-strong px-3 text-small font-medium text-text disabled:opacity-45">{t("Add")}</button>
+          </div>
+        </form>
+      )}
+      {memories.length === 0 && !adding && <p className="text-body text-muted">{t("Nothing yet. My agent adds what you tell it to keep; you can add your own.")}</p>}
+      {groups.filter((group) => group.rows.length).map((group) => (
+        <div key={group.id} className="contents">
+          <p className={GROUP_HEAD}>{group.label}<span className="font-normal text-faint">{group.count}</span></p>
+          <div className={LIST} data-testid={`memory-group-${group.id}`}>
+            {group.rows.map((one) => {
+              const Icon = SOURCE_ICON[one.source.kind];
+              const when = one.kind === "commitment"
+                ? one.status === "done" ? { text: t("Done"), soon: false } : one.status === "dropped" ? { text: t("Dropped"), soon: false } : one.dueAt ? dueLabel(one.dueAt, t, locale) : { text: "", soon: false }
+                : { text: dayLabel(one.updatedAt, t, locale), soon: false };
+              return (
+                <div key={one.id} data-testid="memory-row" className="grid grid-cols-[1fr_72px_28px] items-start gap-3 border-t border-border py-2.5 pl-4 pr-3 first:border-t-0">
+                  <div className="min-w-0">
+                    {editing === one.id ? (
+                      <input autoFocus defaultValue={one.body} className={INPUT}
+                        onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setEditing(null); } if (event.key === "Enter") event.currentTarget.blur(); }}
+                        onBlur={async (event) => {
+                          const next = event.currentTarget.value.trim();
+                          setEditing(null);
+                          if (next && next !== one.body) await apply(updateMemoryAction(workspaceId, one.id, { body: next }));
+                        }} />
+                    ) : (
+                      <p className={`text-body leading-[1.6] ${one.status === "done" || one.status === "dropped" ? "text-muted line-through" : "text-text"}`}>{one.body}</p>
+                    )}
+                    <p className="mt-0.5 flex items-center gap-1.5 text-small text-faint"><Icon size={12} aria-hidden />{one.source.kind === "you" ? t("Added by you") : one.source.label}</p>
+                  </div>
+                  <span suppressHydrationWarning className={`whitespace-nowrap pt-[3px] text-right text-small ${when.soon ? "text-[#f2994a]" : "text-faint"}`}>{when.text}</span>
+                  <Menu
+                    width={180}
+                    align="right"
+                    ariaLabel={t("Memory actions")}
+                    triggerClassName="grid size-7 place-items-center rounded-[7px] text-muted hover:bg-active hover:text-text"
+                    trigger={<Ellipsis size={16} aria-hidden />}
+                  >
+                    {(close) => (
+                      <>
+                        <MenuItem onSelect={() => { close(); setEditing(one.id); }}><Pencil size={13} aria-hidden />{t("Edit")}</MenuItem>
+                        {one.kind === "commitment" && one.status === "open" && (
+                          <MenuItem onSelect={() => { close(); void apply(updateMemoryAction(workspaceId, one.id, { status: "done" })); }}><Check size={13} aria-hidden />{t("Mark done")}</MenuItem>
+                        )}
+                        <MenuItem danger onSelect={() => { close(); void forget(one.id); }}><X size={13} aria-hidden />{t("Forget")}</MenuItem>
+                      </>
+                    )}
+                  </Menu>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+// p16/04. The tool names are the ones a person would recognise; every tool in a group follows its rule.
+const RULE_ROWS: Record<RuleGroupView["id"], { title: string; note: string; tools: string }> = {
+  tasks: { title: "Create and edit tasks", note: "Can’t set Done or Canceled", tools: "create_task, update_task" },
+  docs: { title: "Edit documents", note: "Edits can be undone", tools: "edit_doc, update_doc" },
+  comments: { title: "Comment and mention", note: "Teammates get a notification", tools: "add_comment" },
+};
+
+function Rules({ workspaceId, rules, onChange }: { workspaceId: string; rules: RuleGroupView[]; onChange: (next: RuleGroupView[]) => void }) {
+  const t = useT();
+  const { toast } = useUI();
+  const rule = (id: RuleGroupView["id"]) => {
+    const group = rules.find((one) => one.id === id);
+    const row = RULE_ROWS[id];
+    return (
+      <RuleRow title={t(row.title)} note={t(row.note)} tools={row.tools}>
+        <div role="radiogroup" aria-label={t(row.title)} data-testid={`rule-${id}`} className="inline-flex gap-px rounded-lg bg-elevated p-0.5">
+          {(["allow", "ask", "deny"] as const).map((value) => {
+            const on = group?.rule === value;
+            return (
+              <button key={value} type="button" role="radio" aria-checked={on}
+                onClick={async () => {
+                  if (on) return;
+                  const result = await setMyAgentRuleAction(workspaceId, id, value);
+                  if (!result.ok) toast(t(result.error));
+                  else onChange(result.data);
+                }}
+                className={`h-[26px] rounded-[6px] px-2.5 text-small ${on ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,.08)]" : "text-muted hover:text-text"}`}>
+                {t(value === "allow" ? "Allow" : value === "ask" ? "Ask" : "Deny")}
+              </button>
+            );
+          })}
+        </div>
+      </RuleRow>
+    );
+  };
+  const fixed = (label: string) => <span className="inline-flex items-center gap-1.5 text-small text-muted"><Lock size={13} className="text-faint" aria-hidden />{t(label)}</span>;
+  return (
+    <>
+      <Head title={t("Rules")} note={t("Rules come before the approval mode in General. Deleting always asks, whatever the rule says.")} />
+      <p className={GROUP_HEAD}>{t("Read")}</p>
+      <div className={LIST}>
+        <RuleRow title={t("Read tasks, docs and projects")} note={t("Your permissions, nothing more")} tools="get_task, search_workspace">{fixed("Always allowed")}</RuleRow>
+      </div>
+      <p className={GROUP_HEAD}>{t("Write in your workspace")}</p>
+      <div className={LIST}>
+        {rule("tasks")}
+        {rule("docs")}
+        <RuleRow title={t("Remember things about you")} note={t("Every entry shows in Memory")} tools="remember, update_memory">{fixed("Never asks")}</RuleRow>
+      </div>
+      <p className={GROUP_HEAD}>{t("Reaches other people")}</p>
+      <div className={LIST}>{rule("comments")}</div>
+      <p className={GROUP_HEAD}>{t("Delete")}</p>
+      <div className={LIST}>
+        <RuleRow title={t("Delete tasks")} note={t("Moves to Trash")} tools="delete_task, forget_memory">{fixed("Always asks")}</RuleRow>
+      </div>
+    </>
+  );
+}
+
+function RuleRow({ title, note, tools, children }: { title: string; note: string; tools: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[1fr_auto] items-center gap-3 border-t border-border py-2.5 pl-4 pr-3 first:border-t-0">
+      <div className="min-w-0">
+        <b className="block text-body font-medium text-text">{title}</b>
+        <span className="text-small text-faint">{note} · <code className="font-mono text-small text-muted">{tools}</code></span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// p16/05
+function Proactive({ workspaceId, value, onChange }: { workspaceId: string; value: ProactiveSettings; onChange: (next: ProactiveSettings) => void }) {
+  const t = useT();
+  const { toast } = useUI();
+  const router = useRouter();
+  const set = async (patch: Partial<ProactiveSettings>) => {
+    onChange({ ...value, ...patch });
+    const result = await setMyProactiveAction(workspaceId, patch);
+    if (!result.ok) { toast(t(result.error)); onChange(value); return; }
+    onChange(result.data);
+    router.refresh();
+  };
+  const box = (on: boolean, label: string, key: "onInbox" | "onTasks") => (
+    <label className="flex cursor-pointer items-center gap-2.5 text-body text-text">
+      <input type="checkbox" className="peer sr-only" checked={on} onChange={(event) => void set({ [key]: event.target.checked })} />
+      <span className={`grid size-4 place-items-center rounded-[4px] border-[1.5px] peer-focus-visible:ring-1 peer-focus-visible:ring-accent/30 ${on ? "border-text bg-text text-white" : "border-border-strong"}`}>
+        {on && <Check size={11} strokeWidth={3} aria-hidden />}
+      </span>
+      {label}
+    </label>
+  );
+  return (
+    <>
+      <Head title={t("Proactive")} note={t("My agent looks for things it can do for you and sends suggestions to your Inbox. It only reads; nothing runs until you press Let it do it.")} />
+      <div className="flex flex-col gap-3 rounded-[12px] border border-border px-4 py-3.5" data-testid="proactive-card">
+        <div className="flex items-center gap-3 text-body">
+          <Switch checked={value.on} onChange={(on) => void set({ on })} label={t("Proactive mode")} />
+          <div><b className="font-medium text-text">{t("Proactive mode")}</b><div className="text-small text-faint">{t("Uses your plan while it runs. Off by default.")}</div></div>
+        </div>
+        <div className="-mx-4 h-px bg-border" />
+        <p className={SECTION_LABEL}>{t("Wake it when")}</p>
+        {box(value.onInbox, t("A new notification lands in your Inbox"), "onInbox")}
+        {box(value.onTasks, t("A task assigned to you changes"), "onTasks")}
+        <div className="flex items-center gap-3 text-body text-text">
+          <span>{t("At most")}</span>
+          <Menu
+            width={180}
+            triggerClassName="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-[9px] text-small text-text"
+            trigger={<span data-testid="proactive-per-hour" className="inline-flex items-center gap-1.5">{t(value.perHour === 1 ? "1 run an hour" : "{count} runs an hour", { count: String(value.perHour) })}<ChevronDown size={13} className="text-muted" aria-hidden /></span>}
+          >
+            {(close) => PER_HOUR_CHOICES.map((count) => (
+              <MenuItem key={count} active={count === value.perHour} onSelect={() => { close(); void set({ perHour: count }); }}>
+                {t(count === 1 ? "1 run an hour" : "{count} runs an hour", { count: String(count) })}
+              </MenuItem>
+            ))}
+          </Menu>
+        </div>
+      </div>
+    </>
+  );
+}
+
+// p16/05, below Proactive: the person's own automations. Each runs My agent read-only at its time.
+const DAY_CHOICES: { label: string; days: number[] }[] = [
+  { label: "Every day", days: [0, 1, 2, 3, 4, 5, 6] },
+  { label: "Weekdays", days: [1, 2, 3, 4, 5] },
+  ...WEEKDAY_NAMES.map((name, day) => ({ label: name, days: [day] })),
+];
+
+function Automations({ workspaceId, list, onChange }: { workspaceId: string; list: PersonalAutomation[]; onChange: (next: PersonalAutomation[]) => void }) {
+  const t = useT();
+  const { toast } = useUI();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [detail, setDetail] = useState("");
+  const [days, setDays] = useState(DAY_CHOICES[0]);
+  const [at, setAt] = useState("09:00");
+  const apply = async (work: ReturnType<typeof setPersonalAutomationAction>) => {
+    const result = await work;
+    if (!result.ok) { toast(t(result.error)); return false; }
+    onChange(result.data);
+    return true;
+  };
+  const title = (one: PersonalAutomation) => `${t(automationSchedule(one.at, one.days))}, ${one.name}`;
+  return (
+    <>
+      <p className={GROUP_HEAD}>
+        {t("Personal automations")}<span className="font-normal text-faint">{t("Act only on your tasks and My agent")}</span>
+        <span className="flex-1" />
+        <button type="button" data-testid="automation-add" onClick={() => setAdding(true)} className="-my-1 inline-flex h-6 items-center gap-1 rounded-[6px] px-1.5 font-normal text-muted hover:bg-active hover:text-text">
+          <Plus size={13} aria-hidden />{t("Add")}
+        </button>
+      </p>
+      {adding && (
+        <form
+          data-testid="automation-add-form"
+          className="flex flex-col gap-2 rounded-[12px] border border-border-strong p-3"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (await apply(addPersonalAutomationAction(workspaceId, { name, detail, at, days: days.days }))) { setAdding(false); setName(""); setDetail(""); }
+          }}
+        >
+          <input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder={t("What My agent does, e.g. “draft my weekly update”")} className={INPUT} />
+          <input value={detail} onChange={(event) => setDetail(event.target.value)} placeholder={t("How, e.g. “From tasks I closed this week”")} className={INPUT} />
+          <div className="flex items-center gap-2 text-body text-text">
+            <Menu
+              width={180}
+              triggerClassName="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-[9px] text-small text-text"
+              trigger={<span data-testid="automation-days" className="inline-flex items-center gap-1.5">{t(days.label)}<ChevronDown size={13} className="text-muted" aria-hidden /></span>}
+            >
+              {(close) => DAY_CHOICES.map((choice) => (
+                <MenuItem key={choice.label} active={choice === days} onSelect={() => { close(); setDays(choice); }}>{t(choice.label)}</MenuItem>
+              ))}
+            </Menu>
+            <span className="text-small text-muted">{t("at")}</span>
+            <input type="time" aria-label={t("Time")} value={at} onChange={(event) => setAt(event.target.value)}
+              className="h-[26px] rounded-lg border border-border bg-bg px-2 text-small text-text outline-none focus:border-border-strong" />
+            <span className="flex-1" />
+            <button type="button" onClick={() => setAdding(false)} className="h-[30px] rounded-lg px-3 text-small text-muted hover:bg-active">{t("Cancel")}</button>
+            <button type="submit" disabled={!name.trim()} className="h-[30px] rounded-lg border border-border-strong px-3 text-small font-medium text-text disabled:opacity-45">{t("Add")}</button>
+          </div>
+        </form>
+      )}
+      <div className={LIST} data-testid="personal-automations">
+        {list.map((one) => (
+          <div key={one.id} data-testid="personal-automation" className="group grid grid-cols-[1fr_auto] items-center gap-3 border-t border-border py-2.5 pl-4 pr-3 first:border-t-0">
+            <div className="min-w-0">
+              <b className="block truncate text-body font-medium text-text">{title(one)}</b>
+              <span className="text-small text-faint">{one.detail ? `${one.detail} · ` : ""}{t(one.template ? "Template" : "Added by you")}</span>
+            </div>
+            <span className="flex items-center gap-1">
+              {!one.template && (
+                <button type="button" aria-label={t("Remove {name}", { name: title(one) })} onClick={() => void apply(removePersonalAutomationAction(workspaceId, one.id))}
+                  className="grid size-7 place-items-center rounded-[7px] text-muted opacity-0 hover:bg-active hover:text-text focus-visible:opacity-100 group-hover:opacity-100">
+                  <X size={14} aria-hidden />
+                </button>
+              )}
+              <Switch checked={one.enabled} label={title(one)} onChange={(on) => void apply(setPersonalAutomationAction(workspaceId, one.id, on))} />
+            </span>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}

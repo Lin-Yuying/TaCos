@@ -45,6 +45,7 @@ export function harnessGate(
   const anyEnabled = statuses.some((s) => s.enabled);
   return {
     enabledReady,
+    enabledNotReady: statuses.filter((s) => s.enabled && !s.ready),
     anyReady: enabledReady.length > 0,
     // All off (or none ready while on) disables the Agent page.
     agentAllowed: anyEnabled && enabledReady.length > 0,

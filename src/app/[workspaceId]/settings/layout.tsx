@@ -10,14 +10,8 @@ async function Shell({ params, children }: { params: Promise<{ workspaceId: stri
   const user = await getSessionUser();
   if (!user) redirect("/login");
   const ws = await requireWorkspace(workspaceId);
-  const isOwner = ws.workspace.createdBy === ws.user.id;
   return (
-    <SettingsShell
-      workspaceId={workspaceId}
-      canTransfer={ws.role === "admin" || isOwner}
-      isOwner={isOwner}
-      isInstanceAdmin={user.siteRole === "admin"}
-    >
+    <SettingsShell workspaceId={workspaceId} isAdmin={ws.role === "admin" || ws.workspace.createdBy === ws.user.id}>
       {children}
     </SettingsShell>
   );

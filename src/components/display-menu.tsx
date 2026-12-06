@@ -1,10 +1,10 @@
 "use client";
 
+import { Check, ChevronsUpDown } from "lucide-react";
 import { useT } from "@/components/i18n-context";
 import {
   VIEW_GROUPINGS,
   VIEW_ORDERINGS,
-  VIEW_PROPERTIES,
   type TaskViewDisplay,
   type ViewGrouping,
   type ViewOrdering,
@@ -26,24 +26,39 @@ const ORDERING_LABEL: Record<ViewOrdering, string> = {
   status: "Status",
   priority: "Priority",
   created: "Created",
-  updated: "Updated",
+  updated: "Last updated",
   dueDate: "Due date",
 };
 
-const PROPERTY_LABEL: Record<ViewProperty, string> = {
-  id: "ID",
-  status: "Status",
-  assignee: "Assignee",
-  priority: "Priority",
-  project: "Project",
-  dueDate: "Due date",
-  labels: "Labels",
-  dates: "Dates",
-};
+/** The Columns chips, in the order of design-final p02/05. ID and status are always drawn. */
+const COLUMNS: { property: ViewProperty; label: string }[] = [
+  { property: "run", label: "Run" },
+  { property: "priority", label: "Priority" },
+  { property: "assignee", label: "Assignee" },
+  { property: "dates", label: "Updated" },
+  { property: "labels", label: "Labels" },
+  { property: "dueDate", label: "Due" },
+  { property: "estimate", label: "Estimate" },
+  { property: "project", label: "Project" },
+];
+
+const SELECT = "h-[30px] w-[178px] appearance-none rounded-lg border border-border bg-bg px-2.5 pr-8 text-body text-text";
+
+function Toggle({ on, onChange, label, data }: { on: boolean; onChange: (next: boolean) => void; label: string; data: string }) {
+  return (
+    <label className="flex h-[30px] cursor-pointer items-center justify-between gap-3 text-body text-text">
+      {label}
+      <input type="checkbox" role="switch" {...{ [data]: "" }} checked={on} onChange={(event) => onChange(event.target.checked)} className="peer sr-only" />
+      <span aria-hidden className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-accent ${on ? "bg-text" : "bg-border-strong"}`}>
+        <span className={`absolute top-[2px] size-[14px] rounded-full bg-bg shadow-[0_1px_2px_rgba(0,0,0,.2)] transition-[left] ${on ? "left-[14px]" : "left-[2px]"}`} />
+      </span>
+    </label>
+  );
+}
 
 /**
- * Display options for the current list: grouping, ordering, sub-issues,
- * empty groups and visible properties. Opened by the toolbar button or Shift V.
+ * Display options for the current list (design-final p02/05): Group by, Order by, closed and empty
+ * groups, Columns, then Reset and Save view. Opened by the toolbar button or Shift V.
  */
 export function DisplayOptions({
   display,
@@ -62,6 +77,7 @@ export function DisplayOptions({
   activeView: TaskViewSummary | null;
   onSaveForEveryone: () => Promise<void>;
   onSavePersonal: () => Promise<void>;
+  /** Back to the view's own display, or the defaults when no view is open. */
   onResetPersonal: () => Promise<void>;
   saving: boolean;
   error: string | null;
@@ -74,132 +90,48 @@ export function DisplayOptions({
         ? display.properties.filter((value) => value !== property)
         : [...display.properties, property],
     });
+  const save = activeView ? (activeView.canManage ? onSaveForEveryone : onSavePersonal) : null;
   return (
-        <div data-task-display className="space-y-2.5 p-2 text-small">
-          <label className="flex items-center justify-between gap-2">
-            <span className="shrink-0 text-small text-muted">{t("Grouping")}</span>
-            <select
-              data-display-grouping
-              value={display.grouping}
-              onChange={(event) =>
-                onChange({ ...display, grouping: event.target.value as ViewGrouping })
-              }
-              className="h-[26px] w-[132px] shrink-0 rounded-[7px] px-2 border border-border bg-bg text-small text-text"
-            >
-              {VIEW_GROUPINGS.map((value) => (
-                <option key={value} value={value}>
-                  {t(GROUPING_LABEL[value])}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex items-center justify-between gap-2">
-            <span className="shrink-0 text-small text-muted">{t("Ordering")}</span>
-            <select
-              data-display-ordering
-              value={display.ordering}
-              onChange={(event) =>
-                onChange({ ...display, ordering: event.target.value as ViewOrdering })
-              }
-              className="h-[26px] w-[132px] shrink-0 rounded-[7px] px-2 border border-border bg-bg text-small text-text"
-            >
-              {VIEW_ORDERINGS.map((value) => (
-                <option key={value} value={value}>
-                  {t(ORDERING_LABEL[value])}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              data-display-subissues
-              type="checkbox"
-              checked={display.subIssues}
-              onChange={(event) => onChange({ ...display, subIssues: event.target.checked })}
-            />
-            {t("Show sub-issues")}
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              data-display-empty
-              type="checkbox"
-              checked={display.showEmptyGroups}
-              onChange={(event) => onChange({ ...display, showEmptyGroups: event.target.checked })}
-            />
-            {t("Show empty groups")}
-          </label>
-          <div>
-            <div className="pb-1 text-caption uppercase tracking-wide text-faint">
-              {t("Properties")}
-            </div>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-              {VIEW_PROPERTIES.filter((property) => !hideProject || property !== "project").map((property) => (
-                <label key={property} className="flex items-center gap-1.5 text-muted">
-                  <input
-                    data-display-property={property}
-                    type="checkbox"
-                    checked={display.properties.includes(property)}
-                    onChange={() => toggleProperty(property)}
-                  />
-                  {t(PROPERTY_LABEL[property])}
-                </label>
-              ))}
-            </div>
-          </div>
-          {activeView ? (
-            <div className="space-y-1.5 border-t border-border pt-2">
-              <div className="text-caption text-faint">
-                {activeView.canManage
-                  ? t("Saving writes this display into the shared view.")
-                  : t("This view is shared. Saving keeps your display private to you.")}
-              </div>
-              {activeView.canManage ? (
-                <button
-                  type="button"
-                  data-display-save-shared
-                  disabled={saving}
-                  onClick={() => void onSaveForEveryone()}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white disabled:opacity-40 hover:bg-accent-hover"
-                >
-                  {t("Save display for everyone")}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  data-display-save-personal
-                  disabled={saving}
-                  onClick={() => void onSavePersonal()}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white disabled:opacity-40 hover:bg-accent-hover"
-                >
-                  {t("Save my display")}
-                </button>
-              )}
-              {activeView.hasPersonalOverride ? (
-                <button
-                  type="button"
-                  data-display-reset
-                  disabled={saving}
-                  onClick={() => void onResetPersonal()}
-                  className="ml-2 text-small text-muted underline hover:text-text"
-                >
-                  {t("Reset my display")}
-                </button>
-              ) : null}
-            </div>
-          ) : (
-            <div className="border-t border-border pt-2 text-caption text-faint">
-              {t("Display changes stay on this device until you save them as a view.")}
-            </div>
-          )}
-          {error ? (
-            <p role="alert" className="text-danger">
-              {t(error)}
-            </p>
-          ) : null}
-          <div className="text-caption text-faint">
-            <kbd className="rounded border border-border px-1 font-mono">Shift V</kbd>{" "}
-            {t("opens this menu")}
-          </div>
+    <div data-task-display className="-m-1 text-body">
+      <div className="space-y-2.5 border-b border-border p-3">
+        <label className="flex items-center justify-between gap-3">
+          <span className="text-small text-muted">{t("Group by")}</span>
+          <span className="relative shrink-0"><select data-display-grouping value={display.grouping} onChange={(event) => onChange({ ...display, grouping: event.target.value as ViewGrouping })} className={SELECT}>
+            {VIEW_GROUPINGS.map((value) => <option key={value} value={value}>{t(GROUPING_LABEL[value])}</option>)}
+          </select><ChevronsUpDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-faint" aria-hidden /></span>
+        </label>
+        <label className="flex items-center justify-between gap-3">
+          <span className="text-small text-muted">{t("Order by")}</span>
+          <span className="relative shrink-0"><select data-display-ordering value={display.ordering} onChange={(event) => onChange({ ...display, ordering: event.target.value as ViewOrdering })} className={SELECT}>
+            {VIEW_ORDERINGS.map((value) => <option key={value} value={value}>{t(ORDERING_LABEL[value])}</option>)}
+          </select><ChevronsUpDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-faint" aria-hidden /></span>
+        </label>
+      </div>
+      <div className="border-b border-border px-3 py-2">
+        <Toggle data="data-display-closed" label={t("Show closed tasks")} on={display.showClosed} onChange={(showClosed) => onChange({ ...display, showClosed })} />
+        <Toggle data="data-display-empty" label={t("Show empty groups")} on={display.showEmptyGroups} onChange={(showEmptyGroups) => onChange({ ...display, showEmptyGroups })} />
+        <Toggle data="data-display-subissues" label={t("Show sub-issues")} on={display.subIssues} onChange={(subIssues) => onChange({ ...display, subIssues })} />
+      </div>
+      <div className="border-b border-border p-3">
+        <div className="pb-2 text-small text-muted">{t("Columns")}</div>
+        <div className="flex flex-wrap gap-1.5">
+          {COLUMNS.filter(({ property }) => !hideProject || property !== "project").map(({ property, label }) => {
+            const on = display.properties.includes(property);
+            return (
+              <button key={property} type="button" data-display-property={property} aria-pressed={on} onClick={() => toggleProperty(property)}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-small transition-colors [&>svg]:size-3.5 ${on ? "border-transparent bg-elevated text-text" : "border-border bg-bg text-text hover:bg-elevated"}`}>
+                {on && <Check aria-hidden />}{t(label)}
+              </button>
+            );
+          })}
         </div>
+      </div>
+      <div className="flex items-center justify-end gap-1.5 p-3">
+        {error && <p role="alert" className="mr-auto text-small text-danger">{t(error)}</p>}
+        <button type="button" data-display-reset disabled={saving} onClick={() => void onResetPersonal()} className="h-[30px] rounded-lg px-2.5 text-small text-muted hover:bg-elevated hover:text-text disabled:opacity-40">{t("Reset")}</button>
+        <button type="button" data-display-save disabled={saving || !save} title={save ? undefined : t("Open a saved view to save its display")} onClick={() => save && void save()}
+          className="inline-flex h-[30px] items-center rounded-lg border border-border-strong bg-bg px-3 text-small font-medium text-text hover:bg-active disabled:opacity-40">{t("Save view")}</button>
+      </div>
+    </div>
   );
 }

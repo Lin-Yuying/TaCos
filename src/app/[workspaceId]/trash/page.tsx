@@ -6,6 +6,7 @@ import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import { listDeletedWorkspaces, listTrashedIssues, listTrashedProjects } from "@/lib/issues";
 import { listTrashedPages } from "@/lib/pages";
 import { TrashView } from "@/components/trash-view";
+import { purgeExpiredTrash } from "@/lib/trash";
 
 export default async function TrashPage({
   params,
@@ -25,6 +26,7 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
   const ctx = await requireWorkspace(workspaceId);
+  await purgeExpiredTrash(workspaceId);
   const [projects, issues, docs, deletedWorkspaces] = await Promise.all([
     listTrashedProjects(workspaceId, user.id),
     listTrashedIssues(workspaceId),

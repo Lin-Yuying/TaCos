@@ -80,6 +80,8 @@ export async function checkEndpointInput(
 
 /** One person's APIs in the form one harness reads them. Null when it has none it can use. */
 export function keysForHarness(apis: OwnApi[], harness: HarnessId): HarnessKeys | null {
+  // agy signs in with Google only and has no way to take another API.
+  if (harness === "agy") return null;
   const keys: HarnessKeys = { env: {}, endpoints: [] };
   for (const api of apis) {
     if (harness === "dsh") {

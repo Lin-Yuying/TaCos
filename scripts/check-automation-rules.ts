@@ -201,6 +201,7 @@ async function main() {
         enabled: 0,
         personal: 0,
         createdBy: "owner",
+        managerId: "owner",
         createdAt: now,
         updatedAt: now,
       },
@@ -217,6 +218,7 @@ async function main() {
         enabled: 1,
         personal: 0,
         createdBy: "owner",
+        managerId: "owner",
         createdAt: now,
         updatedAt: now,
       },
@@ -287,10 +289,7 @@ async function main() {
   const delegatedRuns = runsFor(delegateRule.id);
   assert.equal(delegatedRuns.length, 1);
   assert.equal(delegatedRuns[0].status, "success");
-  const [delegatedRow] = await db
-    .select()
-    .from(schema.issues)
-    .where(eq(schema.issues.id, delegated.issue.id));
+  const [delegatedRow] = await issues.listIssues("ws", { ids: [delegated.issue.id] });
   assert.equal(delegatedRow.delegatedAgentId, "agent-api", "the task is delegated to the agent");
   assert.ok(delegatedRow.delegationRunId, "a real agent run was created");
   const agentRun = db

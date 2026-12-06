@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { agentRuns } from "@/db/schema";
 import { hasLiveAgentTurn } from "@/lib/agent-sessions";
@@ -11,7 +11,7 @@ export async function GET() {
   const [run] = await getDb()
     .select({ id: agentRuns.id })
     .from(agentRuns)
-    .where(and(eq(agentRuns.userId, user.id), eq(agentRuns.status, "running")))
+    .where(and(sql`coalesce(${agentRuns.runnerUserId}, ${agentRuns.userId}) = ${user.id}`, eq(agentRuns.status, "running")))
     .limit(1);
   return Response.json({ busy: Boolean(run) || hasLiveAgentTurn(user.id) });
 }

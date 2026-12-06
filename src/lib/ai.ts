@@ -1,8 +1,9 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { aiSettings } from "@/db/schema";
-import { listIssues, listProjects, TacosError } from "./issues";
+import { getIssueDetail, listIssues, listProjects, TacosError, type Comment } from "./issues";
 import { PRIORITY_META, STATUS_META } from "./constants";
+import { memoryBrief } from "./org/memories";
 import {
   AI_EDIT_CHAR_LIMIT,
   type AgentEngineOption,
@@ -131,14 +132,14 @@ export async function listAgentHarnessOptions(workspaceId: string, userId: strin
   if (isServerMode()) {
     const { capabilities } = await runnerViewFor(userId);
     const detect = capabilities?.harnesses.find((entry) => entry.id === "acp");
-    if (detect?.ready) {
+    if (detect?.ready && !options.some((option) => option.id === "acp")) {
       options.push({ id: "acp", label: detect.label, detail: detect.version, available: true, hint: null });
     }
   } else if ((process.env.TACOS_ACP_BIN ?? "").trim()) {
     const { getHarnessAdapter } = await import("@/lib/harness");
     const acp = getHarnessAdapter("acp");
     const detect = acp?.detect();
-    if (acp && detect?.ready) {
+    if (acp && detect?.ready && !options.some((option) => option.id === "acp")) {
       options.push({
         id: "acp",
         label: acp.label,
@@ -480,13 +481,14 @@ export function cleanEditOutput(raw: string): string {
 
 const AGENT_SYSTEM = `You are the Agent inside TaCos, a team task tracker.
 - Help the user think, plan and write: split work into tasks, draft titles and descriptions, sum things up, answer questions about how TaCos works.
-- Reply in the language the user writes in. Be brief; use short markdown lists rather than long essays.
+- Reply in the language the user writes in, and name TaCos things in that language without adding the English word in brackets (write 工作区, not 工作区（workspace）). Be brief; use short markdown lists rather than long essays.
 - Everything you know about the workspace is in the context block below. Never invent projects, people, task ids or numbers — say so when the context does not cover it.
 - If the request is unclear, ask one short clarifying question instead of guessing.`;
 
 
 const WORK_RULES = `- You can use TaCos tools for the project this conversation is bound to: list_tasks, get_task, get_overview, create_task, update_task, add_comment, claim_task, update_overview, create_doc, get_doc, edit_doc, undo_doc_edit, update_doc.
 - To change part of a document, read it with get_doc and use edit_doc, which leaves the rest as it is. Documents that are too long for the inline editor are yours to rewrite: read the whole page with get_doc, then send the complete new markdown with update_doc. Documents belong to the workspace library rather than one project, so a page whose projectId is null or names another project is still fair game when the user points you at it.
+- create_project starts a new project in a workspace (anyone in it can). Use it when the person asks for a project; call list_projects first so you do not make a duplicate.
 - Read before you write, then make the change the user asked for. Each write pauses for the user's Allow/Deny card in the Agent tab, so do not ask them to confirm twice in chat.
 - You can read everything this person can see: search_workspace finds documents, tasks and comments, and list_workspaces, list_projects, list_tasks, get_task, get_overview and get_doc take workspace and project to read elsewhere.
 - Every write tool needs workspace, set to this conversation's workspace key unless the person asked for another. Write to another workspace only when the person asked for it; that write also needs project and always asks them first.
@@ -559,6 +561,10 @@ export async function agentContext(input: {
   project?: { id: string; name: string; key: string };
   // H-COLLAB-08: the task that this chat works on.
   focusIssueId?: string | null;
+  // Agent org decision 17: when the thread is the person's own agent, its brief carries their
+  // personal memory; the message helps pick the facts that bear on the work.
+  threadId?: string;
+  message?: string;
 }): Promise<string> {
   const [allProjects, allIssues] = await Promise.all([
     listProjects(input.workspaceId, input.userId),
@@ -610,8 +616,42 @@ export async function agentContext(input: {
       "Description:",
       focus.description?.trim() || "(empty)"
     );
+    // Agent org decision 8: the comments, earlier runs' result comments included, so a
+    // second run starts from what the first one reported.
+    const detail = await getIssueDetail(input.workspaceId, focus.id, input.userId);
+    const comments = (detail?.comments ?? []).filter((comment) => !comment.deletedAt && comment.body.trim());
+    if (comments.length > 0) {
+      lines.push("", "Comments, oldest first:");
+      if (comments.length > MAX_FOCUS_COMMENTS) {
+        lines.push(`- (${comments.length - MAX_FOCUS_COMMENTS} earlier comments left out)`);
+      }
+      for (const comment of comments.slice(-MAX_FOCUS_COMMENTS)) {
+        const body = comment.body.trim();
+        const text = body.length > MAX_FOCUS_COMMENT ? `${body.slice(0, MAX_FOCUS_COMMENT)}…` : body;
+        lines.push(`- ${commentWriter(comment)}, ${comment.createdAt.slice(0, 16)}:`, text);
+      }
+    }
+  }
+  if (input.threadId) {
+    lines.push(
+      ...(await memoryBrief({
+        workspaceId: input.workspaceId,
+        userId: input.userId,
+        threadId: input.threadId,
+        query: [focus?.title, focus?.description, input.message].filter(Boolean).join("\n"),
+      }))
+    );
   }
   return lines.join("\n");
+}
+
+const MAX_FOCUS_COMMENTS = 30;
+const MAX_FOCUS_COMMENT = 2000;
+
+function commentWriter(comment: Comment): string {
+  if (comment.agentOwner) return `${comment.agentOwner}'s agent`;
+  if (comment.agentAuthor) return comment.agentAuthor.startsWith("personal:") ? "Agent" : `Agent ${comment.agentAuthor}`;
+  return comment.author?.displayName ?? "Someone";
 }
 
 const TASK_SYSTEM = `You turn a request or a document passage into concrete work items for a task tracker.

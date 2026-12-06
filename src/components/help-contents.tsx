@@ -27,7 +27,7 @@ export function HelpContents({ titles }: { titles: string[] }) {
           key={title}
           href={`#help-${index + 1}`}
           aria-current={current === index + 1 ? "location" : undefined}
-          className={`flex min-h-7 shrink-0 items-center rounded-md px-2 text-small transition-colors hover:bg-elevated hover:text-text max-[760px]:whitespace-nowrap ${
+          className={`flex min-h-[29px] shrink-0 items-center rounded-md px-2.5 text-small transition-colors hover:bg-elevated hover:text-text max-[760px]:whitespace-nowrap ${
             current === index + 1 ? "bg-active font-medium text-text" : "text-muted"
           }`}
         >

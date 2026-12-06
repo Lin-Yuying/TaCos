@@ -2,14 +2,17 @@
 
 import { createContext, useContext, useEffect, useRef, useState, type PointerEvent, type ReactNode, type Ref } from "react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
+import { Check } from "lucide-react";
 
 type MenuHover = { enter: (event: PointerEvent) => void; leave: (event: PointerEvent) => void };
 const MenuHoverContext = createContext<MenuHover | null>(null);
 
-export function Menu({ trigger, children, align = "left", width = 200, offset = 0, triggerClassName, className, onOpenChange, open: controlledOpen, ariaLabel, triggerRef, openOnHover = false, menuPage }: {
+export function Menu({ trigger, children, align = "left", side = "bottom", sideOffset = 6, width = 200, offset = 0, triggerClassName, className, onOpenChange, open: controlledOpen, ariaLabel, triggerRef, openOnHover = false, menuPage }: {
   trigger: ReactNode | ((open: boolean) => ReactNode);
   children: (close: () => void) => ReactNode;
   align?: "left" | "right"; width?: number; offset?: number;
+  // Sidebar row menus open to the right of the row (design-final p25/05).
+  side?: "bottom" | "right"; sideOffset?: number;
   triggerClassName?: string | ((open: boolean) => string); className?: string; onOpenChange?: (open: boolean) => void;
   // Controlled by a caller that also opens the menu from a keyboard shortcut.
   open?: boolean;
@@ -76,7 +79,7 @@ export function Menu({ trigger, children, align = "left", width = 200, offset = 
       onInteractOutside={openOnHover ? (event) => {
         if (event.target instanceof Node && wrapper.current?.contains(event.target)) event.preventDefault();
       } : undefined}
-      align={align === "left" ? "start" : "end"} alignOffset={offset} sideOffset={6} collisionPadding={8}
+      side={side} align={align === "left" ? "start" : "end"} alignOffset={offset} sideOffset={sideOffset} collisionPadding={8}
       onKeyDown={(event) => {
         if (menuPage && event.key === "Tab") {
           event.preventDefault();
@@ -94,7 +97,7 @@ export function Menu({ trigger, children, align = "left", width = 200, offset = 
       }}
       onEscapeKeyDown={(e) => e.stopPropagation()}
       style={{ width, maxWidth: "min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width))", maxHeight: "var(--radix-dropdown-menu-content-available-height)" }}
-      className="z-[80] overflow-y-auto rounded-lg border border-border bg-overlay p-1 text-body shadow-xl">
+      className="z-[80] overflow-y-auto rounded-xl border border-border bg-overlay p-1.5 text-body shadow-[0_8px_24px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)]">
       <MenuHoverContext.Provider value={openOnHover ? { enter, leave } : null}>
         {children(() => setOpen(false))}
       </MenuHoverContext.Provider>
@@ -106,9 +109,14 @@ export function MenuItem({ children, onSelect, active, danger, disabled }: {
   children: ReactNode; onSelect: () => void; active?: boolean; danger?: boolean; disabled?: boolean;
 }) {
   return <Dropdown.Item disabled={disabled} onSelect={(e) => { e.preventDefault(); onSelect(); }}
-    className={`flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-body outline-none data-[highlighted]:bg-elevated data-[disabled]:text-faint ${danger ? "text-danger" : "text-text"}`}>
-    {children}{active && <span className="ml-auto text-accent">✓</span>}
+    className={`flex min-h-8 w-full cursor-default items-center gap-2.5 whitespace-nowrap rounded-[7px] px-2 py-1 text-left text-body outline-none data-[highlighted]:bg-active data-[disabled]:text-faint ${danger ? "text-danger" : "text-text"}`}>
+    {children}{active && <Check size={16} aria-hidden className="ml-auto shrink-0 text-faint" />}
   </Dropdown.Item>;
+}
+
+/** A full-width rule between groups of menu items. */
+export function MenuSeparator() {
+  return <Dropdown.Separator className="-mx-1.5 my-1.5 h-px bg-border" />;
 }
 
 export function MenuSub({ trigger, children, open, onOpenChange, onClick, disabled, ariaLabel }: {
@@ -124,13 +132,13 @@ export function MenuSub({ trigger, children, open, onOpenChange, onClick, disabl
   return (
     <Dropdown.Sub open={open} onOpenChange={onOpenChange}>
       <Dropdown.SubTrigger disabled={disabled} onClick={onClick} aria-label={ariaLabel}
-        className="flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-body outline-none data-[highlighted]:bg-elevated data-[state=open]:bg-elevated data-[disabled]:text-faint">
+        className="flex min-h-8 w-full cursor-default items-center gap-2.5 rounded-[7px] px-2 py-1 text-left text-body outline-none data-[highlighted]:bg-active data-[state=open]:bg-active data-[disabled]:text-faint">
         {trigger}
       </Dropdown.SubTrigger>
       <Dropdown.Portal>
         <Dropdown.SubContent data-menu-subcontent sideOffset={3} alignOffset={-4} collisionPadding={8}
           onPointerEnter={hover?.enter} onPointerLeave={hover?.leave}
-          className="z-[81] min-w-32 max-w-[calc(100vw-16px)] rounded-lg border border-border bg-overlay p-1 text-body shadow-xl">
+          className="z-[81] min-w-32 max-w-[calc(100vw-16px)] rounded-xl border border-border bg-overlay p-1.5 text-body shadow-[0_8px_24px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)]">
           {children}
         </Dropdown.SubContent>
       </Dropdown.Portal>

@@ -1,4 +1,5 @@
 import { recordApiKeyUsage, pendingApiKeyUsage } from "./api-key-usage";
+import { projectKeyError } from "@/lib/project-key";
 import { emitAutomationEvent } from "./automations/dispatch";
 import { applyView, normalizeFieldValue, type FieldValues, type TaskField } from "./task-view";
 import { parseStoredDefinition } from "./task-views";
@@ -24,6 +25,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import { personalAgentLabel, personalAgentOwnerNames } from "@/lib/org/personal-agents";
 import { getDb } from "../db/client";
 import {
   apiKeys,
@@ -89,6 +91,9 @@ import {
   watchState,
 } from "./watchers";
 import { recordActivity } from "./activity";
+import { pauseAgentsManagedBy } from "@/lib/org/managers";
+import { dropFromSquads } from "@/lib/org/squads";
+import { agentMembers, runMentionedAgents, syncAgentRuns } from "@/lib/org/runs";
 
 export { LABEL_COLORS, PRIORITY_NAMES, REMINDER_PRESETS, REMINDER_META, STATUS_ORDER, STATUS_META } from "./constants";
 export type { Priority, ReminderPreset, Status, Via } from "./constants";
@@ -101,7 +106,10 @@ export type Member = {
   username: string;
   displayName: string;
   avatar: string | null;
+  email: string | null;
   role: string;
+  /** Always "person" here; agents come from src/lib/org/assignees.ts with kind "agent". */
+  kind: "person";
 };
 export type Project = {
   id: string;
@@ -113,7 +121,17 @@ export type Project = {
   description: string;
   createdBy: string | null;
 };
-export type Assignee = { id: string; username: string; displayName: string; avatar: string | null };
+export type Assignee = {
+  id: string;
+  username: string;
+  displayName: string;
+  avatar: string | null;
+  /** Agents are assignees too (assigning is delegating). Absent means a person. */
+  kind?: "person" | "agent";
+  agentId?: string;
+  /** For a personal agent, the member it works for. */
+  personalOf?: string | null;
+};
 
 export type Issue = {
   id: string;
@@ -150,13 +168,21 @@ export type Issue = {
   reviewStatus: ReviewStatus;
   reviewedBy: string | null;
   reviewedAt: string | null;
-  // #79: delegation keeps the human assignees; this names the agent and its run state.
+  /** The squad the task is assigned to (agent org decision 6); null when none. */
+  squadId: string | null;
+  /** The squad's name and its leader agent's id, for the task list's assignee face and run line. */
+  squadName: string | null;
+  squadLeaderId: string | null;
+  // Read from the task's latest agent run (assigning is delegating): the agent, who started
+  // it, and how far it got (queued | running | review | changes_requested | approved | failed | done).
   delegatedAgentId: string | null;
   delegatedBy: string | null;
   delegatedAt: string | null;
   delegationStatus: string | null;
   delegationRunId: string | null;
   delegatedAgentName: string | null;
+  /** The latest run's agent is someone's My agent. */
+  delegatedAgentPersonal: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -174,6 +200,8 @@ export type Comment = {
   body: string;
   author: Assignee | null;
   agentAuthor: string | null;
+  // Set when a personal agent wrote it: its owner's display name.
+  agentOwner: string | null;
   parentId: string | null;
   editedAt: string | null;
   deletedAt: string | null;
@@ -190,6 +218,7 @@ export type ActivityEvent = {
   data: Record<string, unknown>;
   actor: Assignee | null;
   agentActor: string | null;
+  agentOwner?: string | null;
   createdAt: string;
 };
 export type IssueChild = { id: string; identifier: string; title: string; status: Status };
@@ -306,14 +335,28 @@ export async function createWorkspace(input: {
     }).run();
     const joinCode = generateJoinCode();
     tx.insert(joinCodes).values({
-      id: crypto.randomUUID(), workspaceId: id, code: joinCode, createdBy: input.adminUserId, createdAt: now,
+      id: crypto.randomUUID(), workspaceId: id, code: joinCode, createdBy: input.adminUserId, createdAt: now, expiresAt: joinCodeExpiry(),
     }).run();
     return { id, name, key, joinCode };
   }, { behavior: "immediate" });
 }
 
+// design-final p14/03: "K4R-9TX". Letters and digits that cannot be misread (no 0/O, 1/I/L).
+const JOIN_CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const JOIN_CODE_DAYS = 7;
+
 export function generateJoinCode(): string {
-  return `TACOS-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+  const bytes = crypto.randomBytes(6);
+  const chars = [...bytes].map((byte) => JOIN_CODE_LETTERS[byte % JOIN_CODE_LETTERS.length]);
+  return `${chars.slice(0, 3).join("")}-${chars.slice(3).join("")}`;
+}
+
+function joinCodeExpiry(from = new Date()): string {
+  return new Date(from.getTime() + JOIN_CODE_DAYS * 86_400_000).toISOString();
+}
+
+function joinCodeExpired(expiresAt: string | null | undefined, now = new Date()): boolean {
+  return Boolean(expiresAt && new Date(expiresAt).getTime() <= now.getTime());
 }
 
 export async function joinWorkspace(input: {
@@ -327,13 +370,14 @@ export async function joinWorkspace(input: {
       id: joinCodes.id,
       workspaceId: joinCodes.workspaceId,
       revokedAt: joinCodes.revokedAt,
+      expiresAt: joinCodes.expiresAt,
       deletedAt: workspaces.deletedAt,
     })
     .from(joinCodes)
     .innerJoin(workspaces, eq(workspaces.id, joinCodes.workspaceId))
     .where(eq(joinCodes.code, code))
     .limit(1);
-  if (!row || row.revokedAt || row.deletedAt) {
+  if (!row || row.revokedAt || row.deletedAt || joinCodeExpired(row.expiresAt)) {
     throw new TacosError("Invalid join code", 404, "Ask a workspace admin for a fresh code");
   }
   const existing = await db
@@ -356,15 +400,30 @@ export async function joinWorkspace(input: {
 
 // H-COLLAB-12: the invite link is /join/<active join code>. Null when the code is
 // unknown, revoked, or its workspace is deleted.
-export async function describeInvite(code: string): Promise<{ id: string; name: string } | null> {
+export type InviteSummary = {
+  id: string;
+  name: string;
+  icon: string | null;
+  /** People in the workspace and its shared agents: "5 members · 3 agents" (design-final p18/06). */
+  members: number;
+  agents: number;
+  /** The first three people, for the small avatar stack. */
+  faces: { id: string; displayName: string; avatar: string | null }[];
+};
+
+export async function describeInvite(code: string): Promise<InviteSummary | null> {
   const [row] = await getDb()
-    .select({ id: workspaces.id, name: workspaces.name, revokedAt: joinCodes.revokedAt, deletedAt: workspaces.deletedAt })
+    .select({ id: workspaces.id, name: workspaces.name, icon: workspaces.icon, revokedAt: joinCodes.revokedAt, expiresAt: joinCodes.expiresAt, deletedAt: workspaces.deletedAt })
     .from(joinCodes)
     .innerJoin(workspaces, eq(workspaces.id, joinCodes.workspaceId))
     .where(eq(joinCodes.code, code.trim().toUpperCase()))
     .limit(1);
-  if (!row || row.revokedAt || row.deletedAt) return null;
-  return { id: row.id, name: row.name };
+  if (!row || row.revokedAt || row.deletedAt || joinCodeExpired(row.expiresAt)) return null;
+  const db = getDb().$client;
+  const people = db.prepare(`SELECT u.id, u.display_name AS displayName, u.avatar FROM workspace_members m JOIN users u ON u.id = m.user_id
+    WHERE m.workspace_id = ? AND u.kind = 'person' ORDER BY m.created_at`).all(row.id) as InviteSummary["faces"];
+  const agents = (db.prepare("SELECT count(*) AS n FROM workspace_agents WHERE workspace_id = ? AND personal = 0").get(row.id) as { n: number }).n;
+  return { id: row.id, name: row.name, icon: row.icon ?? null, members: people.length, agents, faces: people.slice(0, 3) };
 }
 
 // H-COLLAB-12: an admin adds an existing account by user name ("@name" also works).
@@ -379,7 +438,7 @@ export async function inviteMember(
   const [user] = await db
     .select({ id: users.id, username: users.username, displayName: users.displayName })
     .from(users)
-    .where(sql`lower(${users.username}) = ${username}`)
+    .where(and(sql`lower(${users.username}) = ${username}`, eq(users.kind, "person")))
     .limit(1);
   if (!user) throw new TacosError("No account with that user name", 404);
   const existing = await db
@@ -392,9 +451,58 @@ export async function inviteMember(
   return user;
 }
 
+export type InviteOutcome = {
+  added: { id: string; displayName: string }[];
+  /** Already in the workspace. */
+  already: string[];
+  /** No account with that email or user name yet: they join with the invite link. */
+  noAccount: string[];
+};
+
+/**
+ * Invite teammates (design-final p14/03): each entry is an email or a user name. An existing
+ * account joins now with the chosen role; for an address without an account TaCos sends no mail,
+ * so the caller tells the admin to share the invite link. The caller checks the admin role.
+ */
+export async function inviteTeammates(workspaceId: string, entries: string[], role: "member" | "admin"): Promise<InviteOutcome> {
+  const outcome: InviteOutcome = { added: [], already: [], noAccount: [] };
+  const wanted = [...new Set(entries.flatMap((entry) => entry.split(/[\s,;]+/)).map((entry) => entry.trim().replace(/^@/, "")).filter(Boolean))];
+  if (wanted.length === 0) throw new TacosError("Enter an email or a user name");
+  if (wanted.length > 50) throw new TacosError("Invite at most 50 people at a time");
+  const db = getDb();
+  for (const entry of wanted) {
+    const lower = entry.toLowerCase();
+    const [user] = await db
+      .select({ id: users.id, displayName: users.displayName })
+      .from(users)
+      .where(and(eq(users.kind, "person"), entry.includes("@") ? sql`lower(${users.email}) = ${lower}` : sql`lower(${users.username}) = ${lower}`))
+      .limit(1);
+    if (!user) {
+      outcome.noAccount.push(entry);
+      continue;
+    }
+    const [existing] = await db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, user.id)))
+      .limit(1);
+    if (existing) {
+      outcome.already.push(user.displayName);
+      continue;
+    }
+    await db.insert(workspaceMembers).values({ workspaceId, userId: user.id, role, createdAt: nowIso() });
+    outcome.added.push(user);
+  }
+  return outcome;
+}
+
 // null resets the workspace to the built-in otter mark.
 export async function setWorkspaceIcon(workspaceId: string, icon: string | null) {
   await getDb().update(workspaces).set({ icon }).where(eq(workspaces.id, workspaceId));
+}
+
+export async function setWorkspaceName(workspaceId: string, name: string) {
+  await getDb().update(workspaces).set({ name }).where(eq(workspaces.id, workspaceId));
 }
 
 export async function listMembers(workspaceId: string): Promise<Member[]> {
@@ -404,13 +512,16 @@ export async function listMembers(workspaceId: string): Promise<Member[]> {
       username: users.username,
       displayName: users.displayName,
       avatar: users.avatar,
+      email: users.email,
       role: workspaceMembers.role,
     })
     .from(workspaceMembers)
     .innerJoin(users, eq(users.id, workspaceMembers.userId))
-    .where(eq(workspaceMembers.workspaceId, workspaceId))
+    // People only: reviewers, insights, page comments and other callers count people. Pickers
+    // and @ add shared agents through assigneeCandidates / mentionCandidates.
+    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(users.kind, "person")))
     .orderBy(workspaceMembers.createdAt);
-  return rows;
+  return rows.map((row) => ({ ...row, kind: "person" as const }));
 }
 
 export async function resolveAssigneeId(workspaceId: string, value: string): Promise<string> {
@@ -435,9 +546,17 @@ export async function resolveAssigneeIds(workspaceId: string, values: string[]):
   return ids;
 }
 
+async function assertPersonMember(userId: string) {
+  const [row] = await getDb().select({ kind: users.kind }).from(users).where(eq(users.id, userId)).limit(1);
+  if (row?.kind === "agent") {
+    throw new TacosError("Agents are managed in Settings → Agent", 400);
+  }
+}
+
 export async function setMemberRole(
   workspaceId: string, userId: string, role: "admin" | "member", actorId: string
 ) {
+  await assertPersonMember(userId);
   const db = getDb();
   if (role !== "admin" && role !== "member") throw new TacosError("Unknown permission");
   db.transaction((tx) => {
@@ -471,6 +590,7 @@ async function clearAssignmentsInWorkspace(
 }
 
 export async function removeMember(workspaceId: string, userId: string, actorId: string) {
+  await assertPersonMember(userId);
   const db = getDb();
   // Check the actor's current workspace role in the same transaction that
   // changes membership and assignments. Site-level roles are not workspace grants.
@@ -498,6 +618,9 @@ export async function removeMember(workspaceId: string, userId: string, actorId:
     tx.delete(workspaceMembers).where(and(
       eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)
     )).run();
+    // Shared agents they managed pause until the owner or a co-admin picks a new manager.
+    pauseAgentsManagedBy(db.$client, userId, workspaceId);
+    dropFromSquads(db.$client, workspaceId, userId);
   });
 }
 
@@ -526,6 +649,8 @@ export async function leaveWorkspace(workspaceId: string, userId: string) {
   await db
     .delete(workspaceMembers)
     .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)));
+  pauseAgentsManagedBy(db.$client, userId, workspaceId);
+  dropFromSquads(db.$client, workspaceId, userId);
 }
 
 const WORKSPACE_TRASH_DAYS = 30;
@@ -560,7 +685,8 @@ export async function deleteWorkspace(workspaceId: string, userId: string, confi
   const members = await db
     .select({ userId: workspaceMembers.userId })
     .from(workspaceMembers)
-    .where(eq(workspaceMembers.workspaceId, workspaceId));
+    .innerJoin(users, eq(users.id, workspaceMembers.userId))
+    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(users.kind, "person")));
   const notifiedAt = nowIso();
   for (const member of members) {
     if (member.userId === userId) continue;
@@ -683,30 +809,44 @@ async function assertNotLastAdmin(
   }
 }
 
-export async function getJoinCode(workspaceId: string): Promise<string | null> {
+export type JoinInvite = { code: string; expiresAt: string | null };
+
+/** The active join code and when it expires; null when there is none or it has expired. */
+export async function getJoinInvite(workspaceId: string): Promise<JoinInvite | null> {
   const [row] = await getDb()
-    .select({ code: joinCodes.code })
+    .select({ code: joinCodes.code, expiresAt: joinCodes.expiresAt })
     .from(joinCodes)
     .where(and(eq(joinCodes.workspaceId, workspaceId), isNull(joinCodes.revokedAt)))
     .limit(1);
-  return row?.code ?? null;
+  if (!row || joinCodeExpired(row.expiresAt)) return null;
+  return { code: row.code, expiresAt: row.expiresAt ?? null };
+}
+
+export async function getJoinCode(workspaceId: string): Promise<string | null> {
+  return (await getJoinInvite(workspaceId))?.code ?? null;
 }
 
 export async function rotateJoinCode(workspaceId: string, actorUserId: string): Promise<string> {
+  return (await rotateJoinInvite(workspaceId, actorUserId)).code;
+}
+
+export async function rotateJoinInvite(workspaceId: string, actorUserId: string): Promise<JoinInvite> {
   const db = getDb();
   await db
     .update(joinCodes)
     .set({ revokedAt: nowIso() })
     .where(and(eq(joinCodes.workspaceId, workspaceId), isNull(joinCodes.revokedAt)));
   const code = generateJoinCode();
+  const expiresAt = joinCodeExpiry();
   await db.insert(joinCodes).values({
     id: crypto.randomUUID(),
     workspaceId,
     code,
     createdBy: actorUserId,
     createdAt: nowIso(),
+    expiresAt,
   });
-  return code;
+  return { code, expiresAt };
 }
 
 const projectColumns = {
@@ -875,7 +1015,9 @@ export async function listTrashedProjects(workspaceId: string, viewerId?: string
     .select({
       ...projectColumns,
       deletedAt: projects.deletedAt,
-      issueCount: sql<number>`(SELECT COUNT(*) FROM issues WHERE issues.project_id = ${projects.id})`,
+      // Spelled out: inside a subquery drizzle prints ${projects.id} as a bare "id", which
+      // SQLite resolves to issues.id, so every trashed project counted 0 tasks.
+      issueCount: sql<number>`(SELECT COUNT(*) FROM issues WHERE issues.project_id = "projects"."id")`,
     })
     .from(projects)
     .where(and(...conditions))
@@ -1045,6 +1187,15 @@ export function deriveProjectKey(name: string, taken: Iterable<string>): string 
   return key;
 }
 
+function chosenProjectKey(key: string | undefined, taken: string[]): string | null {
+  if (key === undefined || key === "") return null;
+  const value = key.trim().toUpperCase();
+  const problem = projectKeyError(value);
+  if (problem) throw new TacosError(problem);
+  if (taken.some((other) => other.toUpperCase() === value)) throw new TacosError("Another project already uses this prefix");
+  return value;
+}
+
 // `createdBy` is null when an agent creates a project with no signed-in person behind
 // it (the local stdio MCP server). Such a project has no lead; the workspace owner can
 // still trash it.
@@ -1053,6 +1204,8 @@ export async function createProject(input: {
   name: string;
   description?: string;
   createdBy: string | null;
+  /** The task prefix the person chose (design-final p08/02); derived from the name when absent. */
+  key?: string;
 }, setup?: { doc: string; icon: string | null; color: string; initialize: (id: string) => void }): Promise<Project> {
   const name = input.name.trim();
   if (!name) throw new TacosError("Project name is required");
@@ -1082,7 +1235,7 @@ export async function createProject(input: {
     id: crypto.randomUUID(),
     workspaceId: input.workspaceId,
     name,
-    key: deriveProjectKey(name, siblings.map((sibling) => sibling.key)),
+    key: chosenProjectKey(input.key, siblings.map((sibling) => sibling.key)) ?? deriveProjectKey(name, siblings.map((sibling) => sibling.key)),
     color: setup?.color ?? color,
     icon: setup?.icon ?? null,
     description: (input.description ?? "").trim().slice(0, 500),
@@ -1995,7 +2148,7 @@ async function projectsById(workspaceId: string): Promise<Map<string, Project>> 
 
 async function membersById(workspaceId: string): Promise<Map<string, Assignee>> {
   const rows = await listMembers(workspaceId);
-  return new Map<string, Assignee>(
+  const map = new Map<string, Assignee>(
     rows.map((row) => [
       row.id,
       {
@@ -2003,9 +2156,70 @@ async function membersById(workspaceId: string): Promise<Map<string, Assignee>> 
         username: row.username,
         displayName: row.displayName,
         avatar: row.avatar,
+        kind: "person",
       },
     ])
   );
+  for (const agent of agentMembers(workspaceId).values()) {
+    const first = agent.personalOf ? (map.get(agent.personalOf)?.displayName.split(" ")[0] ?? "Member") : "";
+    map.set(agent.userId, {
+      id: agent.userId,
+      username: `agent.${agent.agentId}`,
+      displayName: agent.personal ? `${first}’s agent` : agent.name,
+      avatar: agent.avatar,
+      kind: "agent",
+      agentId: agent.agentId,
+      personalOf: agent.personalOf,
+    });
+  }
+  return map;
+}
+
+/** Someone else's personal agent cannot be given work (decision 13): 403. */
+function assertAgentAssignees(memberMap: Map<string, Assignee>, actor: MutationActor, ids: string[]) {
+  const actorUserId = actorViewerId(actor);
+  for (const id of ids) {
+    const member = memberMap.get(id);
+    if (member?.kind === "agent" && member.personalOf && member.personalOf !== actorUserId) {
+      throw new TacosError("Only its member can give work to a personal agent", 403);
+    }
+  }
+}
+
+type Delegation = Pick<Issue, "delegatedAgentId" | "delegatedBy" | "delegatedAt" | "delegationStatus" | "delegationRunId" | "delegatedAgentName" | "delegatedAgentPersonal">;
+const NO_DELEGATION: Delegation = {
+  delegatedAgentId: null, delegatedBy: null, delegatedAt: null, delegationStatus: null, delegationRunId: null, delegatedAgentName: null, delegatedAgentPersonal: false,
+};
+
+/** Each task's latest agent run, as the delegation fields. A cancelled latest run means none. */
+function delegationsOf(issueIds: string[]): Map<string, Delegation> {
+  const out = new Map<string, Delegation>();
+  if (issueIds.length === 0) return out;
+  const rows = getDb().$client.prepare(`SELECT r.issue_id, r.id, r.agent_id, r.user_id, r.status, r.review_status, r.created_at, a.name, a.personal
+    FROM agent_runs r LEFT JOIN workspace_agents a ON a.id = r.agent_id
+    WHERE r.agent_id IS NOT NULL AND r.issue_id IN (${issueIds.map(() => "?").join(",")})
+    ORDER BY r.created_at, r.rowid`).all(...issueIds) as {
+    issue_id: string; id: string; agent_id: string; user_id: string; status: string; review_status: string | null; created_at: string; name: string | null; personal: number | null;
+  }[];
+  for (const row of rows) {
+    if (row.status === "cancelled") {
+      out.delete(row.issue_id);
+      continue;
+    }
+    const status = row.review_status === "pending" ? "review"
+      : row.review_status === "approved" || row.review_status === "changes_requested" ? row.review_status
+      : row.status;
+    out.set(row.issue_id, {
+      delegatedAgentId: row.agent_id,
+      delegatedBy: row.user_id,
+      delegatedAt: row.created_at,
+      delegationStatus: status,
+      delegationRunId: row.id,
+      delegatedAgentName: row.name,
+      delegatedAgentPersonal: row.personal === 1,
+    });
+  }
+  return out;
 }
 
 async function toIssueRows(workspaceId: string, rows: IssueRow[]): Promise<IssueWithLabels[]> {
@@ -2050,17 +2264,10 @@ async function toIssueRows(workspaceId: string, rows: IssueRow[]): Promise<Issue
   for (const list of assigneesByIssue.values()) {
     list.sort((a, b) => a.displayName.localeCompare(b.displayName));
   }
-  // #79: one extra lookup for the agent names on this page.
-  const agentIds = [...new Set(rows.map((row) => row.delegatedAgentId).filter((id): id is string => Boolean(id)))];
-  const agentNames = new Map<string, string>();
-  if (agentIds.length) {
-    const { workspaceAgents } = await import("@/db/schema");
-    const found = await getDb()
-      .select({ id: workspaceAgents.id, name: workspaceAgents.name })
-      .from(workspaceAgents)
-      .where(inArray(workspaceAgents.id, agentIds));
-    for (const agent of found) agentNames.set(agent.id, agent.name);
-  }
+  const delegations = delegationsOf(rows.map((row) => row.id));
+  const squadIds = [...new Set(rows.flatMap((row) => row.squadId ? [row.squadId] : []))];
+  const squads = new Map(squadIds.length ? (getDb().$client.prepare(`SELECT id, name, leader_agent_id AS leader FROM squads WHERE id IN (${squadIds.map(() => "?").join(",")})`)
+    .all(...squadIds) as { id: string; name: string; leader: string }[]).map((squad) => [squad.id, squad]) : []);
   return rows.map((row) => {
     const project = projectMap.get(row.projectId);
     return {
@@ -2093,12 +2300,10 @@ async function toIssueRows(workspaceId: string, rows: IssueRow[]): Promise<Issue
       reviewStatus: row.reviewStatus as ReviewStatus,
       reviewedBy: row.reviewedBy ?? null,
       reviewedAt: row.reviewedAt ?? null,
-      delegatedAgentId: row.delegatedAgentId ?? null,
-      delegatedBy: row.delegatedBy ?? null,
-      delegatedAt: row.delegatedAt ?? null,
-      delegationStatus: row.delegationStatus ?? null,
-      delegationRunId: row.delegationRunId ?? null,
-      delegatedAgentName: row.delegatedAgentId ? (agentNames.get(row.delegatedAgentId) ?? null) : null,
+      squadId: row.squadId ?? null,
+      squadName: row.squadId ? squads.get(row.squadId)?.name ?? null : null,
+      squadLeaderId: row.squadId ? squads.get(row.squadId)?.leader ?? null : null,
+      ...(delegations.get(row.id) ?? NO_DELEGATION),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       labels: (byIssue.get(row.id) ?? []).sort((a, b) => a.name.localeCompare(b.name)),
@@ -2118,6 +2323,11 @@ export type ListFilters = {
   projectIds?: string[];
   assigneeId?: string | null; // null = unassigned
   createdByUserId?: string; // "My tasks" (assigned or created) handled by caller
+  /** Tasks › Assigned (design-final p05/01): assigned to or claimed by this member, or given to
+   * their own My agent. */
+  assignedTo?: string;
+  /** Tasks › Subscribed: tasks this member follows and has not muted. */
+  watcherId?: string;
   q?: string;
   label?: string;
   limit?: number;
@@ -2187,10 +2397,10 @@ async function issueConditions(workspaceId: string, filters: ListFilters) {
     conditions.push(inArray(issues.createdVia, ["api", "mcp"]));
   }
   if (filters.delegated) {
-    conditions.push(isNotNull(issues.delegatedAgentId));
+    conditions.push(sql`EXISTS (SELECT 1 FROM issue_assignees ia JOIN workspace_agents a ON a.user_id = ia.user_id WHERE ia.issue_id = ${issues.id})`);
   }
   if (filters.delegatedAgentId) {
-    conditions.push(eq(issues.delegatedAgentId, filters.delegatedAgentId));
+    conditions.push(sql`EXISTS (SELECT 1 FROM issue_assignees ia JOIN workspace_agents a ON a.user_id = ia.user_id WHERE ia.issue_id = ${issues.id} AND a.id = ${filters.delegatedAgentId})`);
   }
   if (filters.status === "active") {
     conditions.push(inArray(issues.status, ["todo", "in_progress"]));
@@ -2234,6 +2444,16 @@ async function issueConditions(workspaceId: string, filters: ListFilters) {
     );
     // A task waiting for review is nobody's task yet; it joins the pool once approved.
     conditions.push(eq(issues.reviewStatus, "approved"));
+  }
+  // A person's page, Created tab (design-final p14/02): tasks they opened.
+  if (filters.createdByUserId) conditions.push(eq(issues.createdBy, filters.createdByUserId));
+  if (filters.assignedTo) {
+    conditions.push(sql`(${issues.claimedBy} = ${filters.assignedTo} OR EXISTS (SELECT 1 FROM issue_assignees ia WHERE ia.issue_id = ${issues.id}
+      AND (ia.user_id = ${filters.assignedTo} OR ia.user_id IN (SELECT a.user_id FROM workspace_agents a WHERE a.workspace_id = ${workspaceId} AND a.personal = 1 AND a.created_by = ${filters.assignedTo}))))`);
+    conditions.push(eq(issues.reviewStatus, "approved"));
+  }
+  if (filters.watcherId) {
+    conditions.push(sql`EXISTS (SELECT 1 FROM watchers w WHERE w.workspace_id = ${workspaceId} AND w.user_id = ${filters.watcherId} AND w.scope_type = 'issue' AND w.scope_id = ${issues.id} AND w.muted = 0)`);
   }
   if (filters.q) {
     const pattern = likePattern(filters.q);
@@ -2441,6 +2661,10 @@ export async function getIssueDetail(
       status: item.status as Status,
     });
   }
+  const agentOwners = await personalAgentOwnerNames([
+    ...commentRows.map((c) => c.agentAuthor),
+    ...eventRows.map((e) => e.agentActor),
+  ]);
   return {
     issue: withLabels,
     comments: commentRows.map((c) => ({
@@ -2450,6 +2674,7 @@ export async function getIssueDetail(
       body: c.deletedAt ? "" : c.body,
       author: c.authorId ? memberMap.get(c.authorId) ?? null : null,
       agentAuthor: c.agentAuthor,
+      agentOwner: c.agentAuthor ? agentOwners.get(c.agentAuthor) ?? null : null,
       parentId: c.parentId,
       editedAt: c.editedAt,
       deletedAt: c.deletedAt,
@@ -2479,6 +2704,7 @@ export async function getIssueDetail(
       data: JSON.parse(e.data) as Record<string, unknown>,
       actor: e.actorId ? memberMap.get(e.actorId) ?? null : null,
       agentActor: e.agentActor,
+      agentOwner: e.agentActor ? agentOwners.get(e.agentActor) ?? null : null,
       createdAt: e.createdAt,
     })),
     children: childRows.map((child) => ({
@@ -2514,6 +2740,8 @@ export type NotificationInput = {
     | "delegation_review"
     | "delegation_failed"
     | "delegation_changes_requested"
+    | "squad_handoff_limit"
+    | "agent_suggestion"
     | "blocker"
     | "view_added"
     | "view_completed"
@@ -2588,6 +2816,13 @@ export async function notify(input: NotificationInput) {
     state: "unread",
     createdAt: nowIso(),
   });
+  // Plan item 11: a new notice may wake the person's agent in proactive mode; its own suggestions do not.
+  if (input.type !== "agent_suggestion") await wakeProactiveQuietly(() => import("@/lib/org/proactive").then((m) => m.wakeProactive({ workspaceId: input.workspaceId, userId: input.userId, reason: "inbox" })));
+}
+
+/** A wake-up never fails the change that caused it. */
+async function wakeProactiveQuietly(wake: () => Promise<unknown>) {
+  try { await wake(); } catch (error) { console.error("proactive wake-up failed", error); }
 }
 
 /** The view definition matches this one task; used when a subscription fires. */
@@ -2714,7 +2949,17 @@ async function notifyViewSubscribers(
 export type MutationActor =
   | { kind: "user"; userId: string; displayName: string }
   // publishedBy is the person who ran the agent. An agent task waits for human review.
-  | { kind: "agent"; label: string; via: Via; publishedBy?: string; sourceThreadId?: string };
+  // onBehalfOf: the owner when the key is a personal agent; timelines show "<owner>'s agent".
+  // byAgent: the key is an agent member at work (decision 7: it cannot finish or cancel a task).
+  | {
+      kind: "key";
+      label: string;
+      via: Via;
+      publishedBy?: string;
+      sourceThreadId?: string;
+      onBehalfOf?: string;
+      byAgent?: boolean;
+    };
 
 function actorViewerId(actor: MutationActor): string | undefined {
   return actor.kind === "user" ? actor.userId : actor.publishedBy ?? undefined;
@@ -2723,13 +2968,13 @@ function actorViewerId(actor: MutationActor): string | undefined {
 function actorFields(actor: MutationActor) {
   return actor.kind === "user"
     ? { actorId: actor.userId, agentActor: null }
-    : { actorId: null, agentActor: actor.label };
+    : { actorId: null, agentActor: actor.onBehalfOf ? personalAgentLabel(actor.onBehalfOf) : actor.label };
 }
 
 function commentAuthorFields(actor: MutationActor) {
   return actor.kind === "user"
     ? { authorId: actor.userId, agentAuthor: null }
-    : { authorId: null, agentAuthor: actor.label };
+    : { authorId: null, agentAuthor: actor.onBehalfOf ? personalAgentLabel(actor.onBehalfOf) : actor.label };
 }
 
 /** Who /api / MCP / UI callers are, for an automation event and the run log. */
@@ -2788,6 +3033,10 @@ export async function recordEvent(
     visibility: "project",
     ...actorFields(actor),
   });
+  // Plan item 11: the people assigned to the task may have their agent in proactive mode. The one
+  // who made the change, or whose own agent did, is not woken by it.
+  const by = actor.kind === "user" ? actor.userId : actor.onBehalfOf ?? null;
+  await wakeProactiveQuietly(() => import("@/lib/org/proactive").then((m) => m.wakeOnTaskChange(issueId, by)));
 }
 
 export type CreateIssueInput = {
@@ -2986,8 +3235,8 @@ export async function createIssue(
   const now = nowIso();
   const actorUserId = actor.kind === "user" ? actor.userId : null;
   const publisherId = actor.kind === "user" ? actor.userId : actor.publishedBy ?? null;
-  const reviewStatus: ReviewStatus = actor.kind === "agent" ? "pending" : "approved";
-  const sourceThreadId = actor.kind === "agent" ? actor.sourceThreadId ?? null : null;
+  const reviewStatus: ReviewStatus = actor.kind === "key" ? "pending" : "approved";
+  const sourceThreadId = actor.kind === "key" ? actor.sourceThreadId ?? null : null;
 
   const parentId =
     typeof input.parent === "string" && input.parent.trim()
@@ -3002,6 +3251,7 @@ export async function createIssue(
         throw new TacosError("Assignee is not a member of this workspace", 400);
       }
     }
+    assertAgentAssignees(memberMap, actor, assigneeIds);
   }
 
   const db = getDb();
@@ -3019,7 +3269,7 @@ export async function createIssue(
       (SELECT COALESCE(MAX(number), 0) + 1 FROM issues WHERE project_id = ${project.id}),
       'pending', ${title}, ${description}, ${status}, ${priority}, ${dueDate}, ${estimate}, ${cycleLink.id}, ${milestoneLink.id}, ${reminder},
       ${publisherId}, ${publisherId}, ${reviewStatus}, ${sourceThreadId},
-      ${actor.kind === "agent" ? actor.via : "web"}, ${now}, ${now},
+      ${actor.kind === "key" ? actor.via : "web"}, ${now}, ${now},
       (SELECT COALESCE(MAX(position), 0) + 1 FROM issues WHERE workspace_id = ${workspaceId}))`);
   await db.run(
     sql`UPDATE issues SET identifier = ${project.key} || '-' || number WHERE id = ${id}`
@@ -3062,9 +3312,11 @@ export async function createIssue(
     }
   }
 
+  // Assigning is delegating: each agent among the assignees starts a run (an unapproved task waits).
+  if (assigneeIds.length) await syncAgentRuns({ workspaceId, issueId: id, actorUserId: actorViewerId(actor), added: assigneeIds, removed: [] });
   const detail = await getIssueDetail(workspaceId, id, actorViewerId(actor));
   if (!detail) throw new TacosError("Failed to create issue", 500);
-  if (actor.kind === "agent" && publisherId && (await memberSeesProject(workspaceId, project.id, publisherId))) {
+  if (actor.kind === "key" && publisherId && (await memberSeesProject(workspaceId, project.id, publisherId))) {
     await notify({
       workspaceId, userId: publisherId, issueId: id, type: "review_request", body: "",
       data: { actorName: actor.label, title, task: detail.issue.identifier },
@@ -3088,8 +3340,24 @@ export async function createIssue(
 
 // Status belongs to the people who opened and work on the issue. Agent callers
 // (API keys, MCP) stay unrestricted so automated work can still progress.
-async function assertCanChangeStatus(row: IssueRow, actor: MutationActor) {
-  if (actor.kind === "agent") return;
+async function assertCanChangeStatus(row: IssueRow, actor: MutationActor, to: string) {
+  if (actor.kind === "key") {
+    if (actor.byAgent && (to === "done" || to === "canceled")) {
+      throw new TacosError(
+        "An agent cannot finish or cancel a task",
+        403,
+        "Hand the result in for review; the person who reviews it marks the task done"
+      );
+    }
+    return;
+  }
+  // The person who handed the task to an agent reviews it and may close it.
+  const started = getDb().$client.prepare("SELECT 1 FROM agent_runs WHERE issue_id = ? AND user_id = ? AND status <> 'cancelled' LIMIT 1").get(row.id, actor.userId);
+  if (started) return;
+  // The manager of a shared agent that worked on the task reviews its runs, and approving closes it.
+  const manages = getDb().$client.prepare(`SELECT 1 FROM agent_runs r JOIN workspace_agents a ON a.id = r.agent_id
+    WHERE r.issue_id = ? AND a.personal = 0 AND a.manager_id = ? LIMIT 1`).get(row.id, actor.userId);
+  if (manages) return;
   const assigned = await getDb()
     .select({ userId: issueAssignees.userId })
     .from(issueAssignees)
@@ -3115,6 +3383,7 @@ async function notifyAssigned(
     .where(eq(issues.id, issueId))
     .limit(1);
   if (issueRow && !(await memberSeesProject(workspaceId, issueRow.projectId, assigneeId))) return;
+  if (getDb().$client.prepare("SELECT 1 FROM users WHERE id = ? AND kind = 'agent'").get(assigneeId)) return;
   const who =
     actor.kind === "user" ? actor.displayName : `Agent (${actor.label})`;
   await notify({
@@ -3142,6 +3411,7 @@ export async function updateIssue(
   const changes: Array<{ type: string; data: Record<string, unknown> }> = [];
   const memberMap = await membersById(workspaceId);
   let addedAssignees: string[] = [];
+  let removedAssignees: string[] = [];
   let descriptionMentions = new Set<string>();
 
   if (patch.title !== undefined) {
@@ -3165,7 +3435,7 @@ export async function updateIssue(
     throw new TacosError("This task is waiting for review", 409);
   }
   if (patch.status !== undefined && patch.status !== row.status) {
-    await assertCanChangeStatus(row, actor);
+    await assertCanChangeStatus(row, actor, patch.status);
     sets.status = patch.status;
     changes.push({
       type: "status_changed",
@@ -3265,6 +3535,8 @@ export async function updateIssue(
           throw new TacosError("Assignee is not a member of this workspace", 400);
         }
       }
+      assertAgentAssignees(memberMap, actor, addedAssignees);
+      removedAssignees = removedIds;
       await db.delete(issueAssignees).where(eq(issueAssignees.issueId, row.id));
       const now = nowIso();
       for (const assigneeId of nextIds) {
@@ -3350,6 +3622,10 @@ export async function updateIssue(
         }
       }
     }
+  }
+
+  if (addedAssignees.length || removedAssignees.length) {
+    await syncAgentRuns({ workspaceId, issueId: row.id, actorUserId: actorViewerId(actor), added: addedAssignees, removed: removedAssignees });
   }
 
   await openNextOccurrence(workspaceId, row.id, actor);
@@ -3455,7 +3731,7 @@ export async function moveIssue(
   const changes: Array<{ type: string; data: Record<string, unknown> }> = [];
 
   if (input.status && input.status !== row.status) {
-    await assertCanChangeStatus(row, actor);
+    await assertCanChangeStatus(row, actor, input.status);
     sets.status = input.status;
     changes.push({ type: "status_changed", data: { from: row.status, to: input.status } });
   }
@@ -3642,6 +3918,7 @@ export async function bulkUpdateIssues(
     for (const assigneeId of patch.assigneeIds) {
       if (!members.has(assigneeId)) throw new TacosError("Assignee is not a member of this workspace", 400);
     }
+    assertAgentAssignees(members, actor, patch.assigneeIds);
   }
   if (patch.projectId !== undefined) {
     const target = await findProjectRow(workspaceId, patch.projectId);
@@ -3859,6 +4136,22 @@ async function notifyMentions(
     await autoFollow(workspaceId, member.id, "issue", issueId, "mention");
     await notify({ workspaceId, userId: member.id, issueId, type: "mentioned", body: who, data: { actorName: who } });
     sent.add(member.id);
+  }
+  // A personal agent does not take work from a mention; its owner hears about it instead.
+  const { mentionTargets } = await import("@/lib/org/mention-targets");
+  for (const agent of mentionTargets(workspaceId, names).personalAgents) {
+    if (agent.ownerId === actorUserId || skip.has(agent.ownerId) || sent.has(agent.ownerId)) continue;
+    if (issueRow && !(await memberSeesProject(workspaceId, issueRow.projectId, agent.ownerId))) continue;
+    await autoFollow(workspaceId, agent.ownerId, "issue", issueId, "mention");
+    await notify({
+      workspaceId,
+      userId: agent.ownerId,
+      issueId,
+      type: "mentioned",
+      body: who,
+      data: { actorName: who, agentName: agent.agentName },
+    });
+    sent.add(agent.ownerId);
   }
   return sent;
 }
@@ -4143,6 +4436,7 @@ async function announceApprovedTask(workspaceId: string, row: IssueRow, reviewer
     .from(issueAssignees)
     .where(eq(issueAssignees.issueId, row.id));
   if (assigned.length === 0) return;
+  await syncAgentRuns({ workspaceId, issueId: row.id, actorUserId: reviewerId ?? undefined, added: assigned.map((entry) => entry.userId), removed: [] });
   for (const { userId } of assigned) {
     if (userId !== reviewerId) await notifyAssigned(workspaceId, row.id, row.title, userId, reviewer);
   }
@@ -4195,12 +4489,10 @@ export async function deleteIssue(
     reviewStatus: row.reviewStatus as ReviewStatus,
     reviewedBy: row.reviewedBy ?? null,
     reviewedAt: row.reviewedAt ?? null,
-    delegatedAgentId: row.delegatedAgentId ?? null,
-    delegatedBy: row.delegatedBy ?? null,
-    delegatedAt: row.delegatedAt ?? null,
-    delegationStatus: row.delegationStatus ?? null,
-    delegationRunId: row.delegationRunId ?? null,
-    delegatedAgentName: null,
+    squadId: row.squadId ?? null,
+    squadName: null,
+    squadLeaderId: null,
+    ...NO_DELEGATION,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -4387,6 +4679,18 @@ export async function addComment(
   if (actorUserId) await autoFollow(workspaceId, actorUserId, "issue", row.id, "comment");
 
   const mentioned = await notifyMentions(workspaceId, row.id, text, actor);
+  // @ a shared agent: it works on the task once, without becoming an assignee.
+  if (row.reviewStatus === "approved" && row.status !== "done" && row.status !== "canceled") {
+    const usernames = parseMentions(text);
+    await runMentionedAgents({ workspaceId, issueId: row.id, actorUserId, usernames });
+    // A person's reply on a squad task goes to its leader (design-final p22/02).
+    if (actor.kind === "user" && row.squadId) {
+      const { wakeLeaderOnReply } = await import("@/lib/org/squads");
+      const { mentionTargets } = await import("@/lib/org/mention-targets");
+      const targets = mentionTargets(workspaceId, usernames);
+      await wakeLeaderOnReply({ workspaceId, issueId: row.id, actorUserId: actor.userId, mentionsAgent: usernames.some((name) => name.startsWith("agent.")) || targets.sharedAgents.length + targets.squads.length > 0 });
+    }
+  }
   const targets = new Set(await watcherIds(workspaceId, "issue", row.id));
   // A reply addresses the parent's author even if they stopped following; a review
   // decision addresses the publisher/creator who is waiting for it.
@@ -4679,7 +4983,18 @@ export type NotificationPage = {
   nextCursor: string | null;
 };
 
+/** Inbox › Show (design-final p01/05): narrows Unread or All to one kind of notice. */
+export type InboxShow = "everything" | "decision" | "suggestions" | "reviews" | "mentions" | "assigned";
+export const INBOX_SHOW_TYPES: Record<Exclude<InboxShow, "everything">, string[]> = {
+  decision: ["handoff_waiting", "squad_handoff_limit", "blocker"],
+  suggestions: ["agent_suggestion"],
+  reviews: ["delegation_review", "review_request", "review_decision", "delegation_changes_requested"],
+  mentions: ["mentioned", "doc_mentioned"],
+  assigned: ["assigned", "claim_transferred"],
+};
+
 export type NotificationOptions = {
+  show?: InboxShow;
   tab?: NotificationTab;
   q?: string;
   cursor?: string | null;
@@ -4769,7 +5084,7 @@ function notificationSearch(words: string[]) {
   return and(...clauses);
 }
 
-export type NotificationArchiveFilter = Pick<NotificationOptions, "tab" | "q">;
+export type NotificationArchiveFilter = Pick<NotificationOptions, "tab" | "q" | "show">;
 export type NotificationArchivePreview = { count: number; fingerprint: string };
 
 function archiveCandidates(
@@ -4789,7 +5104,8 @@ function archiveCandidates(
       notificationScope(workspaceId, userId),
       visibleNotification(now),
       inArray(notifications.state, ["read", "unread"]),
-      words.length ? notificationSearch(words) : tabCondition(tab)
+      words.length ? notificationSearch(words) : tabCondition(tab),
+      filter.show && filter.show !== "everything" ? inArray(notifications.type, INBOX_SHOW_TYPES[filter.show]) : undefined
     ))
     .orderBy(asc(notifications.id));
 }
@@ -4871,6 +5187,7 @@ export async function listNotificationPage(
     const tabWhere = tabCondition(tab);
     if (tabWhere) conditions.push(tabWhere);
   }
+  if (options.show && options.show !== "everything") conditions.push(inArray(notifications.type, INBOX_SHOW_TYPES[options.show]));
   if (options.cursor) {
     const after = decodeNotificationCursor(options.cursor);
     conditions.push(
@@ -5641,16 +5958,19 @@ export async function changeIssueCollection(workspaceId: string, id: string, cha
   const db = getDb();
   const memberMap = await membersById(workspaceId);
   let added: string | null = null;
+  let removed: string | null = null;
   db.transaction((tx) => {
     const now = nowIso();
     let before: string[], after: string[];
     if (change.kind === "assignee") {
       if (!memberMap.has(change.value)) throw new TacosError("Assignee is not a member of this workspace",400);
+      if (change.selected) assertAgentAssignees(memberMap, actor, [change.value]);
       before = tx.select().from(issueAssignees).where(eq(issueAssignees.issueId,id)).all().map((row) => row.userId);
       if (change.selected) tx.insert(issueAssignees).values({issueId:id,userId:change.value,createdAt:now}).onConflictDoNothing().run();
       else tx.delete(issueAssignees).where(and(eq(issueAssignees.issueId,id),eq(issueAssignees.userId,change.value))).run();
       after = tx.select().from(issueAssignees).where(eq(issueAssignees.issueId,id)).all().map((row) => row.userId);
       if (!before.includes(change.value) && change.selected) added = change.value;
+      if (before.includes(change.value) && !change.selected) removed = change.value;
     } else {
       const label = tx.select().from(labels).where(and(eq(labels.workspaceId,workspaceId),eq(labels.name,change.value))).get();
       if (!label) throw new TacosError("Label not found",404);
@@ -5664,6 +5984,7 @@ export async function changeIssueCollection(workspaceId: string, id: string, cha
     tx.update(issues).set({updatedAt:now}).where(eq(issues.id,id)).run();
     tx.insert(events).values({id:crypto.randomUUID(),issueId:id,type:change.kind === "assignee" ? "assignee_changed" : "labels_changed",data:JSON.stringify({from:before,to:after}),createdAt:now,...actorFields(actor)}).run();
   });
+  if (added || removed) await syncAgentRuns({ workspaceId, issueId: id, actorUserId: actor.userId, added: added ? [added] : [], removed: removed ? [removed] : [] });
   const detail = await getIssueDetail(workspaceId,id,actor.userId);
   if (!detail) throw new TacosError("Task not found",404);
   if (added && added !== actor.userId) await notifyAssigned(workspaceId,id,detail.issue.title,added,actor);

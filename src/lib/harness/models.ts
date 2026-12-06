@@ -100,6 +100,17 @@ export function parseCodebuddyModels(help: string): ModelOption[] {
   return list("--model <model>", "Currently supported: ").map((id) => ({ id, label: id, efforts }));
 }
 
+/**
+ * `agy models`: one "id<TAB>name" line per model. The effort is part of the id
+ * (gemini-4-neon-high), so each line is its own choice with no separate levels.
+ */
+export function parseAgyModels(output: string): ModelOption[] {
+  return output.split("\n").flatMap((line) => {
+    const [id, name] = line.split("\t").map((part) => part.trim());
+    return id && name && !/\s/.test(id) ? [{ id, label: name, description: id, efforts: [] }] : [];
+  });
+}
+
 /** dsh has no list command either; its catalog ships in the installed provider package. */
 export function parseDshModels(source: string): ModelOption[] {
   const block = /const DEFAULT_MODELS = \[([\s\S]*?)\];/.exec(source)?.[1] ?? "";
@@ -142,6 +153,8 @@ async function readModels(id: Exclude<HarnessId, "codex">, binary: string): Prom
       return parseCodebuddyModels(await runCli(binary, ["--help"]));
     case "dsh":
       return readDshModels(binary);
+    case "agy":
+      return parseAgyModels(await runCli(binary, ["models"]));
     case "acp":
       return [];
   }
@@ -209,6 +222,8 @@ export type ModelAccess = { endpoints: HarnessKeys["endpoints"]; signedIn: Harne
 async function composerModels(id: HarnessId, access: ModelAccess): Promise<CodexModel[]> {
   // dsh passes its catalog ids to DeepSeek and cannot talk to anything else.
   if (id === "dsh") return (await listHarnessModels("dsh")).map(toComposerModel);
+  // agy runs only on its own Google sign-in; a person's own APIs cannot reach it.
+  if (id === "agy") return access.signedIn.includes(id) ? (await listHarnessModels("agy")).map(toComposerModel) : [];
   const own = access.endpoints.flatMap((endpoint) =>
     endpoint.models.map((model) =>
       toComposerModel({ id: `${endpoint.id}/${model}`, label: model, description: endpoint.label, efforts: [] })

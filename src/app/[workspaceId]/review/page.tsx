@@ -1,40 +1,7 @@
-import { ListSkeleton } from "@/components/ui/skeleton";
-import { PAGE_HEADER, PAGE_TITLE } from "@/lib/page-chrome";
-import { Suspense } from "react";
-import { connection } from "next/server";
 import { redirect } from "next/navigation";
-import { getSessionUser, requireWorkspace } from "@/lib/auth";
-import { translator } from "@/lib/i18n";
-import { resolveLocale } from "@/lib/locale";
-import { listPendingReview } from "@/lib/issues";
-import { ReviewView } from "@/components/review-view";
 
-export default async function ReviewPage({
-  params,
-}: {
-  params: Promise<{ workspaceId: string }>;
-}) {
-  return (
-    <Suspense fallback={<ListSkeleton />}>
-      <View params={params} />
-    </Suspense>
-  );
-}
-
-async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
-  await connection();
+// The review queue lives in Inbox › Review (design-final-20261204 p05/03); old links land there.
+export default async function ReviewPage({ params }: { params: Promise<{ workspaceId: string }> }) {
   const { workspaceId } = await params;
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  await requireWorkspace(workspaceId);
-  const issues = await listPendingReview(workspaceId);
-  return (
-    <>
-      <header className={`${PAGE_HEADER}`}>
-        <h1 className={PAGE_TITLE}>{translator(await resolveLocale(user))("Review")}</h1>
-        <span className="text-small text-faint">{issues.length}</span>
-      </header>
-      <ReviewView workspaceId={workspaceId} issues={issues} />
-    </>
-  );
+  redirect(`/${workspaceId}/notifications?tab=review`);
 }

@@ -198,6 +198,8 @@ export async function POST(request: Request) {
           workspaceKey: access.workspace.key,
           userName: access.user.displayName,
           focusIssueId: thread.focusIssueId,
+          threadId: threadId,
+          message: storedMessage,
           // A conversation started with "Don't work in a project" gets the whole
           // workspace instead of one project's slice.
           ...(thread.projectId
@@ -403,7 +405,9 @@ export async function POST(request: Request) {
       const skills =
         engine === "codex" && storedMessage.includes("@") ? skillsInText(storedMessage, await listCodexSkills()) : [];
       const origin = new URL(request.url).origin;
-      const cwd = path.join(DATA_DIR, "agent", workspaceId, thread.projectId || "general");
+      // One folder per conversation: the brief file in it (decision 8) belongs to this thread,
+      // so two conversations in one project never overwrite each other's brief.
+      const cwd = path.join(DATA_DIR, "agent", workspaceId, thread.projectId || "general", threadId);
       // A missing cwd makes spawn report ENOENT for the binary, on every harness's first turn here.
       fs.mkdirSync(cwd, { recursive: true });
       const { prompt, images } = attachTurnFiles(
@@ -529,6 +533,13 @@ export async function POST(request: Request) {
       if (engine === "dsh") {
         return respondHarness(
           runHarness(getHarnessAdapter("dsh"), {
+            neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
+          })
+        );
+      }
+      if (engine === "agy") {
+        return respondHarness(
+          runHarness(getHarnessAdapter("agy"), {
             neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
           })
         );

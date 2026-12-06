@@ -13,6 +13,10 @@ export const users = sqliteTable("users", {
   lastWorkspaceId: text("last_workspace_id"),
   // interface language; null follows the browser's Accept-Language
   locale: text("locale"),
+  // person | agent. An agent member has no password and cannot sign in.
+  kind: text("kind").notNull().default("person"),
+  // contact email shown on Team; optional, not used to sign in
+  email: text("email"),
   createdAt: text("created_at").notNull(),
 });
 
@@ -79,6 +83,8 @@ export const joinCodes = sqliteTable("join_codes", {
   createdBy: text("created_by").notNull(),
   createdAt: text("created_at").notNull(),
   revokedAt: text("revoked_at"),
+  // Null for codes made before codes expired.
+  expiresAt: text("expires_at"),
 });
 
 export const workspaceMembers = sqliteTable(
@@ -451,13 +457,8 @@ export const issues = sqliteTable(
     reviewStatus: text("review_status").notNull().default("approved"),
     reviewedBy: text("reviewed_by"),
     reviewedAt: text("reviewed_at"),
-    // #79: an agent the task is delegated to. The human assignees keep ownership.
-    delegatedAgentId: text("delegated_agent_id"),
-    delegatedBy: text("delegated_by"),
-    delegatedAt: text("delegated_at"),
-    // queued | running | review | changes_requested | approved | failed | cancelled
-    delegationStatus: text("delegation_status"),
-    delegationRunId: text("delegation_run_id"),
+    /** A squad the task is assigned to (agent org decision 6); not an assignee. */
+    squadId: text("squad_id"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -762,6 +763,8 @@ export const agentThreads = sqliteTable(
     turnStartedAt: text("turn_started_at"),
     // #79: the workspace agent (or the author's personal agent) that opened this thread.
     agentId: text("agent_id"),
+    // design-final p04/05: 1 for a temporary chat (no memory in or out).
+    temporary: integer("temporary").notNull().default(0),
     // #79: compacted older history and the last message it covers.
     contextSummary: text("context_summary"),
     contextSummaryThrough: text("context_summary_through"),
@@ -884,9 +887,16 @@ export const agentRuns = sqliteTable("agent_runs", {
   // #79: who the work belongs to, and where it actually runs. "runner" waits for the
   // member's computer; "api" runs the built-in loop here.
   agentId: text("agent_id"),
+  // The computer that took the run. A shared agent's runs go to its manager's computer
+  // (design-final p23/01); user_id stays the person who asked, whose rights the tools use.
+  runnerUserId: text("runner_user_id"),
   source: text("source").notNull().default("runner"),
+  // null | "check" | "automation": a read-only run of My agent. Kept out of the payload, which is
+  // compressed once the run finishes and then no longer readable from SQL.
+  proactive: text("proactive"),
   // null | pending | approved | changes_requested. Set when a run finishes with output.
   reviewStatus: text("review_status"),
+  reviewedBy: text("reviewed_by"),
   model: text("model").notNull().default(""),
   // #79: plan usage snapshot captured when the run started; JSON SubscriptionInfo.
   subscription: text("subscription"),
@@ -912,7 +922,21 @@ export const workspaceAgents = sqliteTable(
     projectIds: text("project_ids").notNull().default("[]"),
     enabled: integer("enabled").notNull().default(1),
     personal: integer("personal").notNull().default(0),
+    // The users row that makes this agent a workspace member (kind = 'agent').
+    userId: text("user_id"),
     createdBy: text("created_by").notNull(),
+    // The person who manages the agent (design-final: "Managed by"). Null on a shared agent
+    // means its manager left and it is paused until a workspace admin picks a new one.
+    managerId: text("manager_id"),
+    formerManagerId: text("former_manager_id"),
+    formerManagerName: text("former_manager_name"),
+    managerLeftAt: text("manager_left_at"),
+    instructions: text("instructions").notNull().default(""),
+    // Plan items 10–11: a personal agent's tool rules and proactive mode (JSON).
+    toolRules: text("tool_rules").notNull().default("{}"),
+    proactive: text("proactive").notNull().default("{}"),
+    // design-final p16/01: reasoning effort for new chats and handed-off tasks; empty is the model's default.
+    effort: text("effort").notNull().default(""),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -1090,6 +1114,8 @@ export const automationRules = sqliteTable(
     // JSON array of action objects, executed in order.
     actions: text("actions").notNull().default("[]"),
     lastRunAt: text("last_run_at"),
+    // Plan item 13 (design-final p16/05): a person's own automation; null for a workspace rule.
+    ownerUserId: text("owner_user_id"),
     // Bumped on every edit; the run log keeps the trigger it actually ran with.
     version: integer("version").notNull().default(1),
     createdAt: text("created_at").notNull(),
@@ -1326,3 +1352,27 @@ export const opsSettings = sqliteTable("ops_settings", {
   value: text("value").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+// Agent org decision 15: what a personal agent keeps about its person, per workspace.
+export const personalMemories = sqliteTable(
+  "personal_memories",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    userId: text("user_id").notNull(),
+    // preference | fact | commitment
+    kind: text("kind").notNull(),
+    body: text("body").notNull(),
+    // commitment only: open | done | dropped
+    status: text("status"),
+    dueAt: text("due_at"),
+    // task | comment | message: where the agent learned it
+    sourceType: text("source_type"),
+    sourceId: text("source_id"),
+    // person | agent
+    writtenBy: text("written_by").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("personal_memories_owner_idx").on(t.workspaceId, t.userId, t.kind)]
+);

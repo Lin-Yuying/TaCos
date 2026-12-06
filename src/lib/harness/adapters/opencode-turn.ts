@@ -5,12 +5,14 @@
  * Built-in edit/bash stay denied. MCP tools are allowed; TaCos gates writes.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import path from "node:path";
 import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessions";
 import { findHarnessBinary } from "../detect-bin";
 import { ownEndpoint } from "../own-endpoint";
 import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
+import { writeBriefFile } from "../brief-file";
 
 const TURN_TIMEOUT_MS = 300_000;
 const PROXY_KEYS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
@@ -29,6 +31,9 @@ function buildConfig(input: TurnInput): Record<string, unknown> {
   return {
     $schema: "https://opencode.ai/config.json",
     mcp,
+    // OPENCODE_DISABLE_PROJECT_CONFIG also stops OpenCode reading AGENTS.md from the folder,
+    // so the brief file (decision 8) is named here. Checked with OpenCode 1.19.5, 2026-12-03.
+    instructions: [path.join(input.cwd, "AGENTS.md")],
     ...(own
       ? {
           provider: {
@@ -75,11 +80,9 @@ function buildEnv(input: TurnInput): NodeJS.ProcessEnv {
   return env;
 }
 
+// Decision 8: the brief reaches the harness through its instruction file, not the message.
 function messageText(input: TurnInput): string {
-  const system = input.prompt.system?.trim() ?? "";
-  const body = input.prompt.body?.trim() ?? "";
-  if (system && body) return `${system}\n\n${body}`;
-  return body || system || "Hello";
+  return input.prompt.body?.trim() || "Hello";
 }
 
 /** OpenCode keeps its own keys, so the fix is on its side, not in TaCos. The raw text stays in the turn log. */
@@ -98,6 +101,8 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
     return;
   }
 
+  // Decision 8: OpenCode reads the brief from AGENTS.md in the --dir folder.
+  writeBriefFile(input.cwd, "opencode", input.prompt.system);
   const args = ["run", "--format", "json", "--thinking", "--auto", "--dir", input.cwd];
   // #79: reuse OpenCode's own session when one was saved. Without it, OpenCode starts a
   // fresh session and TaCos replays the thread history in the prompt.

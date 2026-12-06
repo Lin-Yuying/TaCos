@@ -1,6 +1,7 @@
 "use client";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { isTyping, useUI } from "@/components/ui-context";
 import { useT } from "@/components/i18n-context";
 type Source = { ids: string[]; url: string; breadcrumb?: string[] };
@@ -134,12 +135,15 @@ export function DetailNavigation({
   workspaceId,
   panel,
   fallback = [],
+  chevrons = false,
 }: {
   kind: "task" | "document";
   id: string;
   workspaceId: string;
   panel: boolean;
   fallback?: string[];
+  /** The task panel's up and down chevrons (design-final p02/01); hidden outside a list. */
+  chevrons?: boolean;
 }) {
   const t = useT(),
     router = useRouter(),
@@ -181,6 +185,20 @@ export function DetailNavigation({
     window.addEventListener("keydown", navigate);
     return () => window.removeEventListener("keydown", navigate);
   }, [go, next, previous, searchTask]);
+  if (chevrons) {
+    if (at < 0) return null;
+    const button = "inline-flex size-[26px] items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-text disabled:opacity-30 disabled:hover:bg-transparent";
+    return (
+      <span className="flex shrink-0">
+        <button type="button" disabled={!previous} aria-label={t("Previous item")} title={t("Previous item")} onClick={() => go(previous)} className={button}>
+          <ChevronUp size={14} aria-hidden />
+        </button>
+        <button type="button" disabled={!next} aria-label={t("Next item")} title={t("Next item")} onClick={() => go(next)} className={button}>
+          <ChevronDown size={14} aria-hidden />
+        </button>
+      </span>
+    );
+  }
   return (
     <span className="flex shrink-0 gap-1">
       <button

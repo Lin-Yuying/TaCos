@@ -15,9 +15,10 @@ async function main() {
   assert(fs.existsSync(path.join(root, "src/app/join/[code]/page.tsx")), "an invite link page /join/[code] must exist");
   const dialog = fs.readFileSync(path.join(root, "src/components/invite-dialog.tsx"), "utf8");
   assert(dialog.includes("/join/"), "the invite dialog must show the invite link");
-  assert(dialog.includes("inviteMemberAction"), "the invite dialog must invite by user name");
+  assert(dialog.includes("inviteTeammatesAction"), "the invite dialog must invite by email or user name");
   const actions = fs.readFileSync(path.join(root, "src/app/auth-actions.ts"), "utf8");
   assert(/inviteMemberAction[\s\S]{0,400}requireAdmin/.test(actions), "only an admin may invite directly");
+  assert(/inviteTeammatesAction[\s\S]{0,300}requireAdmin/.test(actions), "only an admin may invite by email");
 
   const { getDb } = await import("../src/db/client");
   const { users, workspaceMembers, workspaces } = await import("../src/db/schema");

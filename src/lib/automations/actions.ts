@@ -23,7 +23,7 @@ export type AutomationActionContext = {
 };
 
 function ruleActor(rule: AutomationRuleView) {
-  return { kind: "agent" as const, label: `Automation · ${rule.name}`, via: "api" as const };
+  return { kind: "key" as const, label: `Automation · ${rule.name}`, via: "api" as const };
 }
 
 function creatorActor(rule: AutomationRuleView) {

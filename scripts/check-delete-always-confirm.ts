@@ -51,6 +51,9 @@ assert(sidebar.includes("<ThreadMenu")&&sidebar.includes("thread={thread}"),"sid
 const remove=threadMenu.split("async function remove()")[1]?.split("const actions")[0]??"";
 assert(remove.includes("await confirm(")&&remove.includes("thread.title")&&remove.includes("deleteAgentThreadAction"),"thread deletion must confirm its target before mutation");
 assert(remove.indexOf("await confirm(")<remove.indexOf("deleteAgentThreadAction"),"confirmation must precede thread deletion");
-assert(chat.includes('Delete the skill "${skillToken(skill)}"') || chat.includes('Delete the skill "{name}"'), "skill delete confirm required");
+// Skills are deleted on their page under Team › Skills (p23/06), only from a confirm dialog.
+const skillsView=read("src/components/skills-view.tsx");
+assert(skillsView.includes('t("Delete skill · {name}"')&&skillsView.split("deleteSkillAction(").length===2,"skill delete confirm required");
+assert(skillsView.indexOf('t("Delete skill · {name}"')<skillsView.lastIndexOf("deleteSkillAction("),"the skill is deleted from its confirm dialog");
 
 console.log("check-delete-always-confirm: pass");

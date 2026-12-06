@@ -3,9 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { loginAction, registerAction } from "@/app/auth-actions";
+import { CircleAlert } from "lucide-react";
 import { OtterMark } from "@/components/icons";
 import { useT } from "@/components/i18n-context";
-import { GATE, GATE_CARD, GATE_INPUT } from "@/lib/page-chrome";
+import { GATE, GATE_BTN, GATE_CARD, GATE_INPUT, GATE_LABEL, GATE_LINK, GATE_TEXT, GATE_TITLE } from "@/lib/page-chrome";
 
 // invite: H-COLLAB-12 join code from an invite link; after sign-in the user goes back
 // to /join/<code>.
@@ -19,6 +20,8 @@ export function AuthForm({ mode, invite, addAccountBackHref }: {
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // design-final p18/03: a password that is too short is marked on the field itself.
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const recoveryHref = invite
@@ -27,8 +30,13 @@ export function AuthForm({ mode, invite, addAccountBackHref }: {
 
   async function submit() {
     if (busy) return;
-    setBusy(true);
     setError(null);
+    setPasswordError(null);
+    if (mode === "register" && password.length < 8) {
+      setPasswordError(t("At least 8 characters"));
+      return;
+    }
+    setBusy(true);
     try {
       const result =
         mode === "login"
@@ -57,100 +65,79 @@ export function AuthForm({ mode, invite, addAccountBackHref }: {
           <OtterMark className="h-7 w-7" />
           <span className="text-body font-semibold">TaCos</span>
         </div>
-        <h1 className="text-title font-semibold">
+        <h1 className={GATE_TITLE}>
           {addAccountBackHref ? t("Add account") : mode === "login" ? t("Sign in") : t("Create your account")}
         </h1>
-        {addAccountBackHref && (
-          <p className="text-body text-muted">{t("Sign in to another account to add it to the account switcher.")}</p>
-        )}
+        {addAccountBackHref && <p className={`-mt-1 ${GATE_TEXT}`}>{t("Sign in to another account to add it to the account switcher.")}</p>}
         {mode === "register" && (
-          <p className="text-body text-muted">
-            {t("Open registration. Join an existing workspace with a code, or create your own.")}
-          </p>
+          <p className={`-mt-1 ${GATE_TEXT}`}>{t("Open registration. Join an existing workspace with a code, or create your own.")}</p>
         )}
 
         <form
-          className="space-y-3"
+          className="flex flex-col gap-3.5"
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
           }}
         >
           <label className="block">
-            <span className="mb-1 block text-small font-medium text-muted">{t("Username")}</span>
-            <input
-              autoFocus
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoComplete="username"
-              className={GATE_INPUT}
-              placeholder={t("e.g. alex")}
-            />
+            <span className={GATE_LABEL}>{t("Username")}</span>
+            <input autoFocus value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" spellCheck={false} autoCapitalize="none" className={GATE_INPUT} placeholder={t("e.g. alex")} />
           </label>
           {mode === "register" && (
             <label className="block">
-              <span className="mb-1 block text-small font-medium text-muted">{t("Display name")}</span>
-              <input
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className={GATE_INPUT}
-                placeholder={t("e.g. Alex Chen")}
-              />
+              <span className={GATE_LABEL}>{t("Display name")}</span>
+              <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} className={GATE_INPUT} placeholder={t("e.g. Alex Chen")} />
             </label>
           )}
           <div>
-            <div className="mb-1 flex items-baseline justify-between gap-2 text-small">
-              <label htmlFor="auth-password" className="font-medium text-muted">{t("Password")}</label>
-              {mode === "login" && (
-                <Link href={recoveryHref} className="text-accent hover:underline">
-                  {t("Forgot password?")}
-                </Link>
-              )}
-            </div>
+            <label htmlFor="auth-password" className={GATE_LABEL}>{t("Password")}</label>
             <input
               id="auth-password"
               type="password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => { setPassword(e.target.value); setPasswordError(null); }}
               autoComplete={mode === "login" ? "current-password" : "new-password"}
+              aria-invalid={passwordError ? true : undefined}
+              aria-describedby={passwordError ? "auth-password-error" : undefined}
               className={GATE_INPUT}
-              placeholder={mode === "register" ? t("At least 8 characters") : ""}
             />
+            {passwordError && <FieldError id="auth-password-error">{passwordError}</FieldError>}
           </div>
 
-          {error && <div className="text-small text-danger">{t(error)}</div>}
+          {error && <FieldError>{t(error)}</FieldError>}
 
-          <button
-            type="submit"
-            disabled={busy || !username.trim() || !password}
-            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small w-full bg-accent font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
-          >
+          <button type="submit" disabled={busy || !username.trim() || !password} className={`mt-1 ${GATE_BTN}`}>
             {addAccountBackHref ? t("Add account") : mode === "login" ? t("Sign in") : t("Create account")}
           </button>
         </form>
 
-        <div className="text-center text-small text-muted">
+        <div className="mt-1 text-center text-small text-muted">
           {addAccountBackHref ? (
-            <Link href={addAccountBackHref} className="text-accent hover:underline">
-              {t("Back to current account")}
-            </Link>
+            <Link href={addAccountBackHref} className={GATE_LINK}>{t("Back to current account")}</Link>
           ) : mode === "login" ? (
             <>
-              {t("No account yet?")}{" "}
-              <Link href={invite ? `/register?invite=${encodeURIComponent(invite)}` : "/register"} className="text-accent hover:underline">
-                {t("Register")}
-              </Link>
+              <Link href={recoveryHref} className={GATE_LINK}>{t("Forgot password?")}</Link>
+              {" · "}{t("No account yet?")}{" "}
+              <Link href={invite ? `/register?invite=${encodeURIComponent(invite)}` : "/register"} className={GATE_LINK}>{t("Register")}</Link>
             </>
           ) : (
             <>
               {t("Already registered?")}{" "}
-              <Link href={invite ? `/login?invite=${encodeURIComponent(invite)}` : "/login"} className="text-accent hover:underline">
-                {t("Sign in")}
-              </Link>
+              <Link href={invite ? `/login?invite=${encodeURIComponent(invite)}` : "/login"} className={GATE_LINK}>{t("Sign in")}</Link>
             </>
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+/** A red line with an alert icon under a field (design-final p18/03, p18/05). */
+export function FieldError({ id, children }: { id?: string; children: React.ReactNode }) {
+  return (
+    <p id={id} role="alert" className="mt-2.5 flex items-center gap-1.5 text-small text-danger">
+      <CircleAlert size={14} aria-hidden className="shrink-0" />{children}
+    </p>
   );
 }

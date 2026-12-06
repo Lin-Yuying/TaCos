@@ -65,7 +65,7 @@ function runnerAdminRowsUnsafe(workspaceId: string): RunnerAdminRow[] {
       `SELECT wm.user_id AS userId, u.display_name AS displayName, u.username AS username,
               rs.last_seen_at AS lastSeenAt, rs.capabilities AS capabilities
        FROM workspace_members wm
-       JOIN users u ON u.id = wm.user_id
+       JOIN users u ON u.id = wm.user_id AND u.kind = 'person'
        LEFT JOIN runner_status rs ON rs.user_id = wm.user_id
        WHERE wm.workspace_id = ?
        ORDER BY u.display_name COLLATE NOCASE, u.username`

@@ -166,7 +166,7 @@ export function SystemView({
 
   return (
     <div className={SETTINGS_SCROLL} data-testid="system-page">
-      <div className={`max-w-[720px] ${SETTINGS_PAGE}`}>
+      <div className={`max-w-[864px] ${SETTINGS_PAGE}`}>
         <header className="flex flex-wrap items-center gap-3">
           <div className="min-w-0">
             <h1 className={SETTINGS_TITLE}>{t("System")}</h1>

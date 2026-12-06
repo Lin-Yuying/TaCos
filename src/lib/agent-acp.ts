@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import type { ApprovalRequest, TurnEvent, TurnInput } from "@/lib/harness/types";
 import type { TurnLog } from "@/lib/harness/turn-log";
+import { thinkingStep } from "@/lib/harness/thinking";
 
 // #79: one adapter for agents that speak the Agent Client Protocol (JSON-RPC over stdio).
 // It maps ACP sessions and permission requests onto the same TurnEvent and approval cards
@@ -36,7 +37,24 @@ function acpMcpServers(input: TurnInput): Record<string, unknown>[] {
   ];
 }
 
-function promptText(input: TurnInput): string {
+/**
+ * How to start one ACP agent. The generic entry reads TACOS_ACP_BIN and starts it bare; a built-in
+ * harness such as agy names its binary and subcommand, and may set things up on the new session.
+ */
+export type AcpLaunch = {
+  binary: string;
+  args: string[];
+  label: string;
+  /** The brief already sits in a file the agent reads (decision 8): send only the message. */
+  briefInFile?: boolean;
+  /** Mode set right after the session opens, so the agent's own global setting cannot skip asking. */
+  mode?: string;
+  /** Answers the agent's own permission request without a card; TaCos's tool route asks for these. */
+  autoAllow?: (toolCall: Record<string, unknown>) => boolean;
+};
+
+function promptText(input: TurnInput, launch: AcpLaunch | null): string {
+  if (launch?.briefInFile) return input.prompt.body?.trim() || "Hello";
   const system = input.prompt.system?.trim() ?? "";
   const body = input.prompt.body?.trim() ?? "";
   return system && body ? `${system}\n\n${body}` : body || system;
@@ -58,10 +76,11 @@ function permissionOption(options: unknown): { allow: string | null; deny: strin
   return { allow, deny };
 }
 
-export async function* openAcpTurn(input: TurnInput, log?: TurnLog): AsyncGenerator<TurnEvent> {
-  const binary = (process.env.TACOS_ACP_BIN ?? "").trim();
+export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpLaunch | null = null): AsyncGenerator<TurnEvent> {
+  const binary = launch?.binary ?? (process.env.TACOS_ACP_BIN ?? "").trim();
+  const label = launch?.label ?? "ACP agent";
   if (!binary) {
-    yield { type: "error", message: "No ACP agent is configured. Set TACOS_ACP_BIN to an ACP-compatible command." };
+    yield { type: "error", message: launch ? `${label} is not installed on this machine.` : "No ACP agent is configured. Set TACOS_ACP_BIN to an ACP-compatible command." };
     yield { type: "done" };
     return;
   }
@@ -78,15 +97,24 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog): AsyncGenera
     queue.push(event);
     wake?.();
   };
+  // Thinking arrives in chunks; it becomes one row when something else follows it.
+  let thought = "";
+  let thoughts = 0;
+  const flushThought = () => {
+    const step = thinkingStep(`thought-${++thoughts}`, thought);
+    thought = "";
+    if (step) push(step);
+  };
   const finish = (error?: string) => {
     if (finished) return;
+    flushThought();
     finished = true;
     if (error) failure = error;
     wake?.();
   };
 
   try {
-    child = spawn(binary, [], {
+    child = spawn(binary, launch?.args ?? [], {
       cwd: input.cwd,
       env: { ...process.env, ...(input.mcp?.env ?? {}) },
       stdio: ["pipe", "pipe", "pipe"],
@@ -150,6 +178,11 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog): AsyncGenera
 
   const answerPermission = (id: number | string, params: Record<string, unknown>) => {
     const toolCall = (params.toolCall ?? {}) as { title?: string; toolCallId?: string; kind?: string };
+    if (launch?.autoAllow?.(params.toolCall && typeof params.toolCall === "object" ? params.toolCall as Record<string, unknown> : {})) {
+      const { allow } = permissionOption(params.options);
+      send({ jsonrpc: "2.0", id, result: allow ? { outcome: { outcome: "selected", optionId: allow } } : { outcome: { outcome: "cancelled" } } });
+      return;
+    }
     const requestId = `approval-${input.sessionId}-${String(toolCall.toolCallId ?? id)}`;
     const options = permissionOption(params.options);
     const card: ApprovalRequest = {
@@ -180,6 +213,13 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog): AsyncGenera
     });
   };
 
+  const sendPrompt = () => request(3, "session/prompt", { sessionId, prompt: [{ type: "text", text: promptText(input, launch) }] });
+  // The generic entry has no model list, so only a built-in harness picks one.
+  const afterMode = () => {
+    if (launch && input.model) request(5, "session/set_model", { sessionId, modelId: input.model });
+    else sendPrompt();
+  };
+
   const handle = (line: string) => {
     let message: JsonRpcResponse;
     try {
@@ -204,18 +244,13 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog): AsyncGenera
         usage?: { inputTokens?: number; outputTokens?: number };
       };
       const kind = update.sessionUpdate ?? "";
-      if (kind === "agent_message_chunk" && update.content?.type === "text" && typeof update.content.text === "string") {
-        push({ type: "delta", text: update.content.text });
+      if (kind === "agent_thought_chunk") {
+        if (typeof update.content?.text === "string") thought += update.content.text;
         return;
       }
-      if (kind === "agent_thought_chunk" && typeof update.content?.text === "string") {
-        push({
-          type: "step",
-          id: `thought-${Date.now()}`,
-          kind: "thinking",
-          title: update.content.text,
-          status: "done",
-        });
+      flushThought();
+      if (kind === "agent_message_chunk" && update.content?.type === "text" && typeof update.content.text === "string") {
+        push({ type: "delta", text: update.content.text });
         return;
       }
       if (kind === "tool_call" || kind === "tool_call_update") {
@@ -249,7 +284,7 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog): AsyncGenera
     if (message.id === 1) {
       if (message.error) return finish(message.error.message ?? "ACP initialize failed.");
       const version = Number(message.result?.protocolVersion ?? 1);
-      push({ type: "step", id: "acp-init", kind: "info", title: `ACP agent ready (protocol ${version})`, status: "done" });
+      if (!launch) push({ type: "step", id: "acp-init", kind: "info", title: `ACP agent ready (protocol ${version})`, status: "done" });
       if (input.nativeSessionId) {
         request(2, "session/load", {
           sessionId: input.nativeSessionId,
@@ -272,10 +307,19 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog): AsyncGenera
       if (typeof id !== "string" || !id) return finish("ACP agent did not name a session.");
       sessionId = id;
       push({ type: "session", id });
-      request(3, "session/prompt", {
-        sessionId,
-        prompt: [{ type: "text", text: promptText(input) }],
-      });
+      if (launch?.mode) request(4, "session/set_mode", { sessionId, modeId: launch.mode });
+      else afterMode();
+      return;
+    }
+    if (message.id === 4) {
+      // Without the mode the agent would follow its owner's global setting and might not ask.
+      if (message.error) return finish(`${label} could not switch to asking first: ${message.error.message ?? "unknown error"}`);
+      afterMode();
+      return;
+    }
+    if (message.id === 5) {
+      if (message.error) return finish(`${label} does not offer the model ${input.model}: ${message.error.message ?? "unknown error"}`);
+      sendPrompt();
       return;
     }
     if (message.id === 3) {

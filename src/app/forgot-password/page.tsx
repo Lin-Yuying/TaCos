@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { I18nProvider } from "@/components/i18n-context";
 import { OtterMark } from "@/components/icons";
 import { getSessionUser } from "@/lib/auth";
-import { GATE, GATE_CARD } from "@/lib/page-chrome";
+import { GATE, GATE_BTN, GATE_CARD, GATE_TEXT, GATE_TITLE } from "@/lib/page-chrome";
 import { resolveLocale } from "@/lib/locale";
 import { translate } from "@/lib/i18n";
 
@@ -37,14 +37,14 @@ async function RecoveryInstructions({ searchParams }: Props) {
             <OtterMark className="h-7 w-7" />
             <span className="text-body font-semibold">TaCos</span>
           </div>
-          <h1 className="text-title font-semibold">{t("Reset your password")}</h1>
-          <p className="text-body text-muted">
+          <h1 className={GATE_TITLE}>{t("Reset your password")}</h1>
+          <p className={GATE_TEXT}>
             {t("TaCos does not send password reset emails. Contact your TaCos site administrator through a channel you already know and ask them to reset your password. Do not share your old password.")}
           </p>
-          <p className="text-body text-muted">
+          <p className={`-mt-1 ${GATE_TEXT}`}>
             {t("The site administrator can verify your identity and use Admin console → Set a new password. After the reset, sign in again with the new password.")}
           </p>
-          <Link href={backHref} className="text-small text-accent hover:underline">
+          <Link href={backHref} className={`mt-1 ${GATE_BTN} !font-normal`}>
             {t("Back to sign in")}
           </Link>
         </div>

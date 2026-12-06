@@ -4,7 +4,9 @@ import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import { HelpContents } from "@/components/help-contents";
-import { PAGE_INSET } from "@/lib/page-chrome";
+import Link from "next/link";
+import { Search } from "lucide-react";
+import { PageHead, ICON_BTN } from "@/components/ui/page-head";
 import { Markdown } from "@/components/markdown";
 import { translator } from "@/lib/i18n";
 import { resolveLocale } from "@/lib/locale";
@@ -205,27 +207,35 @@ async function HelpContent({ params }: { params: Promise<{ workspaceId: string }
   const locale = await resolveLocale(user);
   const zh = locale === "zh";
   const parts = (zh ? GUIDE_ZH : GUIDE).split(/\n(?=## )/);
+  const t = translator(locale);
+  const titles = parts.map((part) => part.replace(/^#+ /, "").split("\n")[0]);
+  // design-final p17/05: a page head with search, "On this page" over the contents, and the
+  // guide's own title and introduction as its first section.
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 max-[760px]:flex-col">
-      <nav
-        aria-label={translator(locale)("Help contents")}
-        className="flex w-[216px] shrink-0 flex-col gap-px overflow-auto border-r border-border px-2 py-3 max-[760px]:w-full max-[760px]:flex-row max-[760px]:border-b max-[760px]:border-r-0"
-      >
-        <HelpContents titles={parts.slice(1).map((part) => part.slice(3, part.indexOf("\n")))} />
-      </nav>
-      <article data-help-article className={`min-h-0 min-w-0 flex-1 overflow-y-auto pb-8 pt-6 ${PAGE_INSET}`}>
-        <div className="max-w-[720px]">
-          {parts.slice(1).map((part, index) => (
-            <section
-              key={index}
-              id={`help-${index + 1}`}
-              className="mb-7 scroll-mt-6 [&_h2]:!mb-2.5 [&_h2]:!mt-0 [&_h2]:!text-lead [&_h2]:!font-semibold [&_li]:!my-1.5"
-            >
-              <Markdown source={part} />
-            </section>
-          ))}
-        </div>
-      </article>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <PageHead title={t("Help")} actions={<Link href={`/${workspaceId}/search`} aria-label={t("Search")} className={ICON_BTN}><Search /></Link>} />
+      <div className="flex min-h-0 min-w-0 flex-1 max-[760px]:flex-col">
+        <nav
+          aria-label={t("Help contents")}
+          className="flex w-[256px] shrink-0 flex-col gap-px overflow-auto border-r border-border px-2 py-3 max-[760px]:w-full max-[760px]:flex-row max-[760px]:border-b max-[760px]:border-r-0"
+        >
+          <p className="px-2.5 pb-1.5 pt-0.5 text-small text-faint max-[760px]:hidden">{t("On this page")}</p>
+          <HelpContents titles={titles} />
+        </nav>
+        <article data-help-article className="min-h-0 min-w-0 flex-1 overflow-y-auto px-10 pb-8 pt-7 max-[760px]:px-5">
+          <div className="max-w-[692px]">
+            {parts.map((part, index) => (
+              <section
+                key={index}
+                id={`help-${index + 1}`}
+                className="mb-7 scroll-mt-6 [&_h1]:!mb-2.5 [&_h1]:!mt-0 [&_h1]:!text-heading [&_h1]:!font-semibold [&_h2]:!mb-2.5 [&_h2]:!mt-0 [&_h2]:!text-lead [&_h2]:!font-semibold [&_li]:!my-1 [&:first-child_p]:!text-muted [&:first-child_p]:!leading-relaxed [&:first-child_p]:max-w-[640px]"
+              >
+                <Markdown source={part} />
+              </section>
+            ))}
+          </div>
+        </article>
+      </div>
     </div>
   );
 }

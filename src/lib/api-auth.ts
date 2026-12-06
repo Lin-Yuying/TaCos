@@ -105,7 +105,7 @@ export function assertKeyProjectId(key: ApiKeyRecord, projectId: string, label: 
 // A write from the REST surface is attributed to the key that made it, not to the
 // person the key belongs to.
 export function apiActor(key: ApiKeyRecord): MutationActor {
-  return { kind: "agent", label: `api:${key.name}`, via: "api" };
+  return { kind: "key", label: `api:${key.name}`, via: "api" };
 }
 
 // The task routes name a task, not a project, so resolve the task's project first.

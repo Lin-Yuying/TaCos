@@ -40,6 +40,10 @@ export type AgentThread = {
   // team-2.3: who is running an Agent turn on this shared chat, if anyone.
   turnUserId: string | null;
   turnUserName: string | null;
+  /** design-final p04/05: no memory in or out. */
+  temporary: boolean;
+  /** The agent the chat is with: the person's own agent for a chat they start on My agent. */
+  agentId: string | null;
 };
 
 export type AgentStepRecord = {
@@ -110,6 +114,9 @@ export async function startAgentThread(input: {
   effort?: string;
   approval?: AgentApproval;
   userId: string;
+  /** design-final p04/05. */
+  temporary?: boolean;
+  agentId?: string | null;
 }): Promise<AgentThread> {
   const db = getDb();
   // An empty project id means "no project": a plain conversation over the whole workspace.
@@ -135,6 +142,8 @@ export async function startAgentThread(input: {
     effort: (input.effort ?? "").trim(),
     approval: asApproval(input.approval),
     visibility: asVisibility(input.visibility),
+    temporary: input.temporary ? 1 : 0,
+    agentId: input.agentId ?? null,
     createdBy: input.userId,
     createdAt: now,
     updatedAt: now,
@@ -161,7 +170,10 @@ export async function listAgentThreads(
   page?:{query:string;offset:number}
 ): Promise<AgentThread[]> {
   const db = getDb();
-  const conditions = [eq(agentThreads.workspaceId, workspaceId), visibleTo(userId)];
+  // design-final p04/01: the My agent page lists the person's own chats with their own agent;
+  // a shared agent's runs live on its page, and a temporary chat is never listed.
+  const conditions = [eq(agentThreads.workspaceId, workspaceId), eq(agentThreads.createdBy, userId), eq(agentThreads.temporary, 0),
+    sql`(${agentThreads.agentId} IS NULL OR ${agentThreads.agentId} IN (SELECT id FROM workspace_agents WHERE personal = 1 AND created_by = ${userId}))`];
   if (projectId) conditions.push(eq(agentThreads.projectId, projectId));
   if(page?.query.trim())conditions.push(sql`(instr(lower(${agentThreads.title}),lower(${page.query.trim()})) > 0 OR EXISTS (SELECT 1 FROM agent_messages m WHERE m.thread_id=${agentThreads.id} AND instr(lower(m.content),lower(${page.query.trim()}))>0))`);
   const recent = db.select({id:agentThreads.id}).from(agentThreads).where(and(...conditions)).orderBy(desc(agentThreads.updatedAt)).limit(100);
@@ -280,6 +292,8 @@ function threadRow(
     unread: Boolean(meta.unread),
     turnUserId: meta.turnUserId ?? null,
     turnUserName: meta.turnUserName ?? null,
+    temporary: Boolean(thread.temporary),
+    agentId: thread.agentId ?? null,
   };
 }
 
@@ -1052,5 +1066,8 @@ export async function saveContextSummary(
 
 export async function searchAgentThreads(workspaceId:string,userId:string,query:string,offset=0){
  if(query.length>500||!Number.isSafeInteger(offset)||offset<0)throw new TacosError("Invalid search",400);
- const rows=await listAgentThreads(workspaceId,userId,undefined,{query,offset});return {threads:rows.slice(0,40),nextOffset:rows.length>40?offset+40:null};
+ const rows=await listAgentThreads(workspaceId,userId,undefined,{query,offset});const threads=rows.slice(0,40);
+ // design-final p04/01: older rows carry their run state like the first page.
+ const {myAgentRowStates}=await import("@/lib/org/my-agent");
+ return {threads,nextOffset:rows.length>40?offset+40:null,rowStates:myAgentRowStates(threads.map(thread=>thread.id))};
 }

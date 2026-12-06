@@ -252,7 +252,7 @@ async function main() {
   assert(docHit.target === "page", "a document hit opens the page panel");
   assert(docHit.byline === "Owner", "a document hit names its author");
   const taskHit = member.find((hit) => hit.kind === "task" && hit.id === "i1")!;
-  assert(taskHit.ref === "Zephyr Core-1", "a task hit carries its reference");
+  assert(taskHit.ref === "ZC-1", "a task hit carries its identifier (project prefix), not the project name");
   assert(taskHit.target === "issue", "a task hit opens the task panel");
   assert(taskHit.snippet.toLowerCase().includes("task body"), "a task snippet contains the body match");
   assert(member.find((hit) => hit.kind === "project" && hit.id === "p1")?.href === "/w1/projects/p1", "a project hit links to the project");

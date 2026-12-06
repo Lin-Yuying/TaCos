@@ -1,13 +1,17 @@
 import crypto from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { getDb } from "@/db/client";
-import { projects, users, workspaceAgents } from "@/db/schema";
+import { ensureAgentMember, getDb } from "@/db/client";
+import { projects, users, workspaceAgents, workspaceMembers } from "@/db/schema";
 import { getWorkspaceHarnessGate } from "@/lib/harness";
 import { harnessViewFor } from "@/lib/model-keys";
 import { resolveAgentApiEndpoints } from "@/lib/agent-api-config";
 import { runnerViewFor } from "@/lib/runner/hub";
 import { isServerMode } from "@/lib/server-mode";
 import { TacosError } from "@/lib/tacos-error";
+import { assertCanManageAgent, canManageAgent } from "@/lib/org/managers";
+import { dropAgentSkills } from "@/lib/org/skills";
+import { dropFromSquads, squadLedBy } from "@/lib/org/squads";
+import { instructionsChange, recordAgentHistory } from "@/lib/org/agent-history";
 
 // #79: agents are teammates with an identity. A workspace can name shared agents; each
 // member also has one personal agent (the old "hand my task to my Agent" run). Delegation
@@ -24,13 +28,26 @@ export type AgentView = {
   source: AgentSource;
   engine: string;
   model: string;
+  /** Reasoning effort new runs start with; empty is the model's default (design-final p16/01). */
+  effort: string;
   approval: AgentApproval;
+  /** Standing instructions, written into each run's brief (design-final p23/08). */
+  instructions: string;
   projectIds: string[];
   enabled: boolean;
   personal: boolean;
   createdBy: string;
   createdByName: string;
   mine: boolean;
+  /** "Managed by": null on a paused shared agent. */
+  managerId: string | null;
+  managerName: string | null;
+  /** The manager left and no one has been picked yet (design-final p23/03). */
+  paused: boolean;
+  formerManagerName: string | null;
+  managerLeftAt: string | null;
+  /** The viewer is its manager or a workspace admin. */
+  canManage: boolean;
   available: boolean;
   availabilityHint: string | null;
 };
@@ -49,6 +66,7 @@ export type AgentOption = {
 const SOURCES: AgentSource[] = ["harness", "api"];
 const APPROVALS: AgentApproval[] = ["ask", "auto", "full"];
 const DEFAULT_PERSONAL_NAME = "My agent";
+const PAUSED_HINT = "This agent is paused until the workspace owner or a co-admin picks a new manager.";
 
 export function asAgentSource(value: unknown): AgentSource {
   return value === "api" ? "api" : "harness";
@@ -114,14 +132,17 @@ async function toViews(
   userId: string,
   rows: (typeof workspaceAgents.$inferSelect)[]
 ): Promise<AgentView[]> {
-  const names = await creatorNames(rows.map((row) => row.createdBy));
+  const names = await creatorNames(rows.flatMap((row) => [row.createdBy, row.managerId ?? ""]));
   const checks = new Map<string, { available: boolean; hint: string | null }>();
+  // A shared agent runs on its manager's computer (design-final p23/01), so that is the one checked.
+  // An API agent runs here with the asker's endpoints.
+  const runsOn = (row: (typeof rows)[number]) => (row.source !== "api" && !row.personal && row.managerId ? row.managerId : userId);
   for (const row of rows) {
-    const key = `${row.source}:${row.engine}`;
-    if (!checks.has(key)) checks.set(key, await availability(workspaceId, userId, asAgentSource(row.source), row.engine));
+    const key = `${row.source}:${row.engine}:${runsOn(row)}`;
+    if (!checks.has(key)) checks.set(key, await availability(workspaceId, runsOn(row), asAgentSource(row.source), row.engine));
   }
   return rows.map((row) => {
-    const check = checks.get(`${row.source}:${row.engine}`) ?? { available: true, hint: null };
+    const check = checks.get(`${row.source}:${row.engine}:${runsOn(row)}`) ?? { available: true, hint: null };
     return {
       id: row.id,
       name: row.name,
@@ -129,16 +150,30 @@ async function toViews(
       source: asAgentSource(row.source),
       engine: row.engine,
       model: row.model,
+      effort: row.effort,
       approval: asAgentApproval(row.approval),
+      instructions: row.instructions,
       projectIds: projectIdsOf(row.projectIds),
       enabled: Boolean(row.enabled),
       personal: Boolean(row.personal),
       createdBy: row.createdBy,
       createdByName: names.get(row.createdBy) ?? "Member",
       mine: row.createdBy === userId,
-      // A disabled agent still appears in Settings; delegation refuses it below.
-      available: Boolean(row.enabled) && check.available,
-      availabilityHint: row.enabled ? check.hint : "This agent is turned off.",
+      managerId: row.managerId,
+      managerName: row.managerId ? names.get(row.managerId) ?? "Member" : null,
+      paused: !row.personal && !row.managerId,
+      formerManagerName: row.formerManagerName,
+      managerLeftAt: row.managerLeftAt,
+      canManage: canManageAgent(workspaceId, userId, row.id),
+      // A disabled or paused agent still appears in Settings; delegation refuses it below.
+      available: Boolean(row.enabled) && !(!row.personal && !row.managerId) && check.available,
+      availabilityHint: !row.enabled
+        ? "This agent is turned off."
+        : !row.personal && !row.managerId
+          ? PAUSED_HINT
+          : runsOn(row) !== userId && check.hint
+            ? check.hint.replace(/your computer/g, `${names.get(row.managerId ?? "") ?? "the manager"}’s computer`)
+            : check.hint,
     };
   });
 }
@@ -205,9 +240,11 @@ export async function ensurePersonalAgent(workspaceId: string, userId: string): 
     enabled: 1,
     personal: 1,
     createdBy: userId,
+    managerId: userId,
       createdAt: now,
       updatedAt: now,
     });
+    ensureAgentMember(db.$client, { id, workspaceId, name: DEFAULT_PERSONAL_NAME, createdAt: now });
   } catch {
     // Two polls raced; the other request created it.
     const [raced] = await db
@@ -250,6 +287,7 @@ export async function createAgent(input: {
   engine?: string;
   model?: string;
   approval?: string;
+  instructions?: string;
   projectIds?: string[];
   personal?: boolean;
 }): Promise<AgentView> {
@@ -270,13 +308,17 @@ export async function createAgent(input: {
     engine,
     model: (input.model ?? "").trim().slice(0, 200),
     approval: asAgentApproval(input.approval),
+    instructions: (input.instructions ?? "").trim().slice(0, 4000),
     projectIds: JSON.stringify(projectIds),
     enabled: 1,
     personal: input.personal ? 1 : 0,
     createdBy: input.userId,
+    managerId: input.userId,
     createdAt: now,
     updatedAt: now,
   });
+  ensureAgentMember(getDb().$client, { id, workspaceId: input.workspaceId, name, createdAt: now });
+  recordAgentHistory(id, input.userId, "created", { source, engine });
   return (await getAgentView(input.workspaceId, input.userId, id))!;
 }
 
@@ -290,7 +332,9 @@ export async function updateAgent(input: {
     source?: string;
     engine?: string;
     model?: string;
+    effort?: string;
     approval?: string;
+    instructions?: string;
     projectIds?: string[];
     enabled?: boolean;
   };
@@ -298,6 +342,7 @@ export async function updateAgent(input: {
   const current = await getAgentView(input.workspaceId, input.userId, input.agentId);
   if (!current) throw new TacosError("Agent not found", 404);
   if (current.personal && !current.mine) throw new TacosError("Not your agent", 403);
+  assertCanManageAgent(input.workspaceId, input.userId, input.agentId);
   const db = getDb();
   const [row] = await db.select().from(workspaceAgents).where(eq(workspaceAgents.id, input.agentId)).limit(1);
   const source = input.patch.source ? asAgentSource(input.patch.source) : asAgentSource(row.source);
@@ -311,12 +356,25 @@ export async function updateAgent(input: {
   if (input.patch.source !== undefined) patch.source = source;
   if (input.patch.engine !== undefined) patch.engine = source === "api" ? "api" : input.patch.engine.trim();
   if (input.patch.model !== undefined) patch.model = input.patch.model.trim().slice(0, 200);
+  if (input.patch.effort !== undefined) patch.effort = input.patch.effort.trim().slice(0, 40);
   if (input.patch.approval !== undefined) patch.approval = asAgentApproval(input.patch.approval);
   if (input.patch.projectIds !== undefined) {
     patch.projectIds = JSON.stringify(await validateProjects(input.workspaceId, input.patch.projectIds));
   }
+  if (input.patch.instructions !== undefined) patch.instructions = input.patch.instructions.trim().slice(0, 4000);
   if (input.patch.enabled !== undefined) patch.enabled = input.patch.enabled ? 1 : 0;
   await db.update(workspaceAgents).set(patch).where(eq(workspaceAgents.id, input.agentId));
+  // The agent's Activity (design-final p23/10): one row per setting that changed.
+  const changed = <K extends keyof typeof row>(key: K) => patch[key as keyof typeof patch] !== undefined && patch[key as keyof typeof patch] !== row[key];
+  if (changed("name")) recordAgentHistory(input.agentId, input.userId, "renamed", { from: row.name, to: patch.name ?? "" });
+  if (changed("description")) recordAgentHistory(input.agentId, input.userId, "purpose", { to: patch.description ?? "" });
+  if (changed("source") || changed("engine")) recordAgentHistory(input.agentId, input.userId, "harness", { from: row.engine, to: patch.engine ?? row.engine, source: patch.source ?? row.source });
+  if (changed("model")) recordAgentHistory(input.agentId, input.userId, "model", { from: row.model, to: patch.model ?? "" });
+  if (changed("approval")) recordAgentHistory(input.agentId, input.userId, "approval", { from: row.approval, to: patch.approval ?? "" });
+  if (changed("instructions")) recordAgentHistory(input.agentId, input.userId, "instructions", { note: instructionsChange(row.instructions, patch.instructions ?? "") });
+  if (patch.name !== undefined && row.userId) {
+    await db.update(users).set({ displayName: patch.name }).where(eq(users.id, row.userId));
+  }
   return (await getAgentView(input.workspaceId, input.userId, input.agentId))!;
 }
 
@@ -324,9 +382,26 @@ export async function deleteAgent(workspaceId: string, userId: string, agentId: 
   const current = await getAgentView(workspaceId, userId, agentId);
   if (!current) throw new TacosError("Agent not found", 404);
   if (current.personal && !current.mine) throw new TacosError("Not your agent", 403);
-  await getDb()
+  assertCanManageAgent(workspaceId, userId, agentId);
+  const leads = squadLedBy(workspaceId, agentId);
+  if (leads) throw new TacosError(`${current.name} leads ${leads}. Pick another leader first.`, 409);
+  const db = getDb();
+  const [row] = await db
+    .select({ userId: workspaceAgents.userId })
+    .from(workspaceAgents)
+    .where(and(eq(workspaceAgents.workspaceId, workspaceId), eq(workspaceAgents.id, agentId)))
+    .limit(1);
+  await db
     .delete(workspaceAgents)
     .where(and(eq(workspaceAgents.workspaceId, workspaceId), eq(workspaceAgents.id, agentId)));
+  dropAgentSkills(agentId);
+  if (row?.userId) dropFromSquads(db.$client, workspaceId, row.userId);
+  // The users row stays so earlier history still names the agent; membership ends.
+  if (row?.userId) {
+    await db
+      .delete(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, row.userId)));
+  }
 }
 
 /** Agents this viewer can delegate to, with availability said plainly. */
@@ -364,6 +439,7 @@ export async function resolveDelegationAgent(input: {
   const agent = await getAgentView(input.workspaceId, input.userId, input.agentId);
   if (!agent) throw new TacosError("Agent not found", 404);
   if (!agent.enabled) throw new TacosError("This agent is turned off", 409);
+  if (agent.paused) throw new TacosError(PAUSED_HINT, 409);
   if (agent.source === "api") {
     return { ...agent, runSource: "api", resolvedEngine: "api" };
   }

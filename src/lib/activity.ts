@@ -1,6 +1,8 @@
 import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import { personalAgentLabel, personalAgentOwnerId, personalAgentOwnerNames } from "@/lib/org/personal-agents";
 import { getDb } from "../db/client";
 import {
+  comments,
   events,
   issues,
   pages,
@@ -8,6 +10,7 @@ import {
   projects,
   users,
   watchers,
+  workspaceAgents,
   workspaceMembers,
   workspaces,
 } from "../db/schema";
@@ -25,10 +28,12 @@ import {
  */
 export type ActivityObjectType = "task" | "document" | "project";
 export type ActivityScope = "all" | "mine" | "following";
+/** Team › Activity "Agents and people": whose actions are listed. */
+export type ActivityActorKind = "all" | "people" | "agents";
 
 export type ActivityActor =
   | { kind: "user"; userId: string; displayName: string }
-  | { kind: "agent"; label: string };
+  | { kind: "key"; label: string };
 
 export type RecordActivityInput = {
   workspaceId: string;
@@ -58,8 +63,17 @@ export type WorkspaceActivityItem = {
   projectIcon: string | null;
   title: string;
   identifier: string | null;
+  /** The task's current status, for its icon. */
+  status: string | null;
   actor: { id: string; displayName: string; avatar: string | null } | null;
   agentActor: string | null;
+  agentOwner: string | null;
+  /** The owner of the personal agent that acted, so the viewer's own reads "My agent". */
+  agentOwnerId: string | null;
+  /** What was said: the comment for a task comment, the preview for a project update. */
+  quote: string | null;
+  /** Who an agent asked for review (agent_review_requested). */
+  reviewer: { id: string; displayName: string } | null;
   data: Record<string, unknown>;
   createdAt: string;
 };
@@ -71,6 +85,7 @@ export type WorkspaceActivityPage = {
 
 export type WorkspaceActivityQuery = {
   scope?: ActivityScope;
+  kind?: ActivityActorKind;
   objectType?: ActivityObjectType;
   projectId?: string;
   personId?: string;
@@ -195,14 +210,19 @@ async function hydrate(rows: (typeof events.$inferSelect)[]): Promise<WorkspaceA
   const issueIds = [...new Set(rows.filter((row) => row.objectType === "task").map((row) => row.objectId ?? ""))].filter(Boolean);
   const pageIds = [...new Set(rows.filter((row) => row.objectType === "document").map((row) => row.objectId ?? ""))].filter(Boolean);
   const projectIds = [...new Set(rows.filter((row) => row.objectType === "project").map((row) => row.objectId ?? ""))].filter(Boolean);
-  const actorIds = [...new Set(rows.map((row) => row.actorId).filter((id): id is string => Boolean(id)))];
+  const reviewerOf = (row: typeof events.$inferSelect) => {
+    const value = row.type === "agent_review_requested" ? parseData(row.data).reviewerId : null;
+    return typeof value === "string" ? value : null;
+  };
+  const actorIds = [...new Set([...rows.map((row) => row.actorId), ...rows.map(reviewerOf)].filter((id): id is string => Boolean(id)))];
+  const commentIds = [...new Set(rows.filter((row) => row.type === "commented").map((row) => parseData(row.data).commentId).filter((id): id is string => typeof id === "string"))];
   const projectIdsForNames = [
     ...new Set(rows.map((row) => row.projectId).filter((id): id is string => Boolean(id))),
   ];
-  const [issueRows, pageRows, projectRows, actorRows, projectNameRows] = await Promise.all([
+  const [issueRows, pageRows, projectRows, actorRows, projectNameRows, commentRows] = await Promise.all([
     issueIds.length
       ? db
-          .select({ id: issues.id, title: issues.title, identifier: issues.identifier, projectId: issues.projectId })
+          .select({ id: issues.id, title: issues.title, identifier: issues.identifier, projectId: issues.projectId, status: issues.status })
           .from(issues)
           .where(inArray(issues.id, issueIds))
       : Promise.resolve([]),
@@ -224,11 +244,19 @@ async function hydrate(rows: (typeof events.$inferSelect)[]): Promise<WorkspaceA
           .from(projects)
           .where(inArray(projects.id, projectIdsForNames))
       : Promise.resolve([]),
+    commentIds.length
+      ? db
+          .select({ id: comments.id, body: comments.body, deletedAt: comments.deletedAt })
+          .from(comments)
+          .where(inArray(comments.id, commentIds))
+      : Promise.resolve([]),
   ]);
+  const commentMap = new Map(commentRows.map((row) => [row.id, row]));
   const issueMap = new Map(issueRows.map((row) => [row.id, row]));
   const pageMap = new Map(pageRows.map((row) => [row.id, row]));
   const projectMap = new Map(projectRows.map((row) => [row.id, row]));
   const actorMap = new Map(actorRows.map((row) => [row.id, row]));
+  const agentOwners = await personalAgentOwnerNames(rows.map((row) => row.agentActor));
   const projectNameMap = new Map(projectNameRows.map((row) => [row.id, row]));
 
   return rows.map((row) => {
@@ -246,6 +274,12 @@ async function hydrate(rows: (typeof events.$inferSelect)[]): Promise<WorkspaceA
       page?.title ??
       project?.name ??
       (typeof data.title === "string" && data.title ? data.title : "");
+    const comment = row.type === "commented" && typeof data.commentId === "string" ? commentMap.get(data.commentId) : undefined;
+    const quote = comment && !comment.deletedAt
+      ? comment.body
+      : row.type === "project_commented" && typeof data.preview === "string" ? data.preview : null;
+    const reviewerId = reviewerOf(row);
+    const reviewer = reviewerId ? actorMap.get(reviewerId) : undefined;
     return {
       id: row.id,
       type: row.type,
@@ -259,14 +293,28 @@ async function hydrate(rows: (typeof events.$inferSelect)[]): Promise<WorkspaceA
       projectIcon: projectMeta?.icon ?? null,
       title,
       identifier: issue?.identifier ?? null,
+      status: issue?.status ?? null,
       actor: actor
         ? { id: actor.id, displayName: actor.displayName, avatar: actor.avatar }
         : null,
       agentActor: row.agentActor,
+      agentOwner: row.agentActor ? agentOwners.get(row.agentActor) ?? null : null,
+      agentOwnerId: personalAgentOwnerId(row.agentActor),
+      quote: quote ? quote.slice(0, 280) : null,
+      reviewer: reviewer ? { id: reviewer.id, displayName: reviewer.displayName } : null,
       data,
       createdAt: row.createdAt,
     };
   });
+}
+
+/** The actor labels a person's agents write under: their personal agent and the shared agents they manage. */
+export async function agentLabelsOf(workspaceId: string, personId: string): Promise<string[]> {
+  const managed = await getDb()
+    .select({ name: workspaceAgents.name })
+    .from(workspaceAgents)
+    .where(and(eq(workspaceAgents.workspaceId, workspaceId), eq(workspaceAgents.managerId, personId), eq(workspaceAgents.personal, 0)));
+  return [personalAgentLabel(personId), ...managed.map((row) => row.name)];
 }
 
 export async function listWorkspaceActivity(
@@ -285,7 +333,18 @@ export async function listWorkspaceActivity(
   const conditions = [eq(events.workspaceId, workspaceId), ne(events.objectType, "workspace")];
   if (query.objectType) conditions.push(eq(events.objectType, query.objectType));
   if (query.projectId) conditions.push(eq(events.projectId, query.projectId));
-  if (query.personId) conditions.push(eq(events.actorId, query.personId));
+  const kind: ActivityActorKind = query.kind ?? "all";
+  if (kind === "people") conditions.push(isNotNull(events.actorId));
+  if (kind === "agents") conditions.push(isNotNull(events.agentActor));
+  if (query.personId) {
+    // A person's agents are their personal agent and the shared agents they manage; with
+    // "Agents and people" the person and their agents are listed together.
+    const own = kind === "agents" ? null : eq(events.actorId, query.personId);
+    const labels = kind === "people" ? [] : await agentLabelsOf(workspaceId, query.personId);
+    const theirs = labels.length ? inArray(events.agentActor, labels) : null;
+    const either = own && theirs ? or(own, theirs) : own ?? theirs;
+    conditions.push(either ?? sql`0`);
+  }
   if (scope === "mine") conditions.push(eq(events.actorId, viewerId));
 
   const canSee = (row: typeof events.$inferSelect) => {

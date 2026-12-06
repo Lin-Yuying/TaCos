@@ -11,12 +11,8 @@ import {
   planningMembers,
   syncCycleLifecycle,
 } from "@/lib/planning/cycles";
-import {
-  buildRoadmap,
-  listInitiatives,
-  listWorkspaceMilestones,
-  projectViewsForRoadmap,
-} from "@/lib/planning/initiatives";
+import { listInitiatives, roadmapBars } from "@/lib/planning/initiatives";
+import { workspacePluginOn } from "@/lib/plugins";
 import { PlanningView, type PlanningTab } from "@/components/planning-view";
 
 const TABS: PlanningTab[] = ["cycles", "roadmap", "initiatives"];
@@ -48,6 +44,8 @@ async function View({
   const user = await getSessionUser();
   if (!user) redirect("/login");
   const ctx = await requireWorkspace(workspaceId);
+  // Planning is a workspace plugin: when it is off the page is gone for everyone, data kept.
+  if (!workspacePluginOn(workspaceId, "planning")) redirect(`/${workspaceId}/settings#plugins`);
   const rawTab = typeof query.tab === "string" ? query.tab : "cycles";
   const tab: PlanningTab = (TABS as string[]).includes(rawTab) ? (rawTab as PlanningTab) : "cycles";
 
@@ -85,19 +83,11 @@ async function View({
       : Promise.resolve([]),
   ]);
 
-  let initiatives: Awaited<ReturnType<typeof listInitiatives>> = [];
-  let projectViews: Awaited<ReturnType<typeof projectViewsForRoadmap>> = [];
-  if (tab !== "cycles") {
-    [initiatives, projectViews] = await Promise.all([
-      listInitiatives(workspaceId, {}, user.id),
-      projectViewsForRoadmap(workspaceId, user.id),
-    ]);
-  }
-  const milestones =
-    tab === "roadmap"
-      ? await listWorkspaceMilestones(workspaceId, projectViews.map((project) => project.id))
-      : [];
-  const roadmap = tab === "roadmap" ? buildRoadmap(initiatives, projectViews, milestones) : [];
+  // Initiatives load on every tab: the Initiatives tab shows their count (design-final p12).
+  const [initiatives, roadmap] = await Promise.all([
+    listInitiatives(workspaceId, {}, user.id),
+    tab === "roadmap" ? roadmapBars(workspaceId, user.id) : Promise.resolve([]),
+  ]);
 
   return (
     <PlanningView

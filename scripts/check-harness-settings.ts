@@ -25,7 +25,7 @@ assert(settings.includes("setHarnessEnabled"), "missing setHarnessEnabled");
 const view = read("src/components/settings-view.tsx");
 assert(view.includes('data-testid="harness-settings"'), "missing Harness panel");
 assert(view.includes("toggleHarness"), "missing toggle");
-assert(view.includes("Version:"), "missing version display");
+assert(view.includes("Version {version}"), "missing version display");
 
 const actions = read("src/app/ai-actions.ts");
 assert(actions.includes("setHarnessEnabledAction"), "missing action");

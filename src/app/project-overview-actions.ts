@@ -2,7 +2,7 @@
 
 import { requireWorkspace } from "@/lib/auth";
 import { invalidatePath } from "@/lib/revalidation";
-import { deleteProjectOverviewUpdate, editProjectOverviewUpdate, patchProjectOverview, publishProjectOverviewUpdate, saveOverviewCover, setOverviewSpacing } from "@/lib/project-overview-store";
+import { deleteProjectOverviewUpdate, editProjectOverviewUpdate, listProjectOverviewUpdates, patchProjectOverview, publishProjectOverviewUpdate, saveOverviewCover, setOverviewSpacing } from "@/lib/project-overview-store";
 import type { ProjectCover, ProjectHealth, ProjectProperties, ProjectUpdate } from "@/lib/project-overview-details";
 import type { OverviewSpacing, ParagraphSpacing } from "@/lib/overview-paragraph-spacing";
 import type { ActionResult } from "./actions";
@@ -30,6 +30,12 @@ export async function postProjectOverviewUpdate(workspaceId: string, projectId: 
   } catch (error) { return { ok: false, error: error instanceof Error ? error.message : "Could not save. Retry." }; }
 }
 
+export async function projectUpdatesAction(workspaceId: string, projectId: string): Promise<ActionResult<ProjectUpdate[]>> {
+  try {
+    const { user } = await requireWorkspace(workspaceId);
+    return { ok: true, data: await listProjectOverviewUpdates(workspaceId, projectId, user.id) };
+  } catch (error) { return { ok: false, error: error instanceof Error ? error.message : "Could not load. Retry." }; }
+}
 
 export async function editProjectUpdate(workspaceId: string, projectId: string, id: string, health: ProjectHealth, body: string): Promise<ActionResult<ProjectUpdate | null>> {
   try {

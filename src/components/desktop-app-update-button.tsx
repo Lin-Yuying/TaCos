@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Loader2, RotateCcw, X } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
+import { DesktopUpdateDialog, DesktopUpdateReady } from "@/components/desktop-update-dialog";
 
 /**
  * H-DESKTOP-UPDATE-03: top-bar pill for the desktop app binary update.
@@ -108,6 +109,9 @@ export function DesktopAppUpdateButton() {
   const [clicking, setClicking] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [preparing, setPreparing] = useState(false);
+  // p20/04: the pill opens the details first; p20/05: a finished download shows a card until dismissed.
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [dismissed, setDismissed] = useState<string | null>(null);
   const preparingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -161,40 +165,38 @@ export function DesktopAppUpdateButton() {
     }
   }, [api]);
 
+  const installDownloaded = useCallback(async () => {
+    if (!api || clicking || preparing) return;
+    setClicking(true);
+    try {
+      // An older shell has no dialog-free restart; its install() runs the native
+      // prompt, so do not add the in-app confirmation on top of it.
+      if (!api.restart) await api.install();
+      else if (await agentIsWorking()) setConfirmOpen(true);
+      else await restart();
+    } finally {
+      setClicking(false);
+    }
+  }, [api, clicking, preparing, restart]);
+
+  const startDownload = useCallback(async () => {
+    if (!api || clicking) return;
+    setClicking(true);
+    try {
+      // After a failed download the check starts it over.
+      if (status?.state === "error") await api.check();
+      else await api.install();
+    } finally {
+      setClicking(false);
+    }
+  }, [api, clicking, status?.state]);
+
   const onClick = useCallback(async () => {
     if (!api || clicking || preparing) return;
-    if (status?.state === "downloaded") {
-      setClicking(true);
-      try {
-        // An older shell has no dialog-free restart; its install() runs the native
-        // prompt, so do not add the in-app confirmation on top of it.
-        if (!api.restart) await api.install();
-        else if (await agentIsWorking()) setConfirmOpen(true);
-        else await restart();
-      } finally {
-        setClicking(false);
-      }
-      return;
-    }
-    if (status?.state === "error") {
-      setClicking(true);
-      try {
-        // After a failed download the check starts it over.
-        await api.check();
-      } finally {
-        setClicking(false);
-      }
-      return;
-    }
-    if (status?.state === "available") {
-      setClicking(true);
-      try {
-        await api.install();
-      } finally {
-        setClicking(false);
-      }
-    }
-  }, [api, clicking, preparing, restart, status?.state]);
+    if (status?.state === "downloaded") return installDownloaded();
+    if (status?.state === "error") return startDownload();
+    if (status?.state === "available") setDetailsOpen(true);
+  }, [api, clicking, preparing, status?.state, installDownloaded, startDownload]);
 
   if (!api) return null;
 
@@ -215,9 +217,11 @@ export function DesktopAppUpdateButton() {
   const pulsing = status?.state === "downloading" && !unpacking;
   const cancelable = status?.state === "downloading" && Boolean(status.cancelable) && Boolean(api.cancel);
 
+  // While the Ready to install card is up (p20/05) it is the one place to restart from.
+  const readyCard = status?.state === "downloaded" && !preparing && dismissed !== (status.availableVersion ?? "");
   return (
     <>
-      <div className="ml-1 flex shrink-0 items-center">
+      {!readyCard && <div className="ml-1 flex shrink-0 items-center">
         <div className={PILL}>
           <button
             type="button"
@@ -252,7 +256,26 @@ export function DesktopAppUpdateButton() {
             {title}
           </span>
         </div>
-      </div>
+      </div>}
+
+      <DesktopUpdateDialog
+        open={detailsOpen}
+        onClose={() => setDetailsOpen(false)}
+        status={status}
+        onInstall={() => {
+          setDetailsOpen(false);
+          void (status?.state === "downloaded" ? installDownloaded() : startDownload());
+        }}
+      />
+      {readyCard && (
+        <DesktopUpdateReady
+          version={status?.availableVersion ?? null}
+          unsigned={status?.unsigned === true}
+          onDismiss={() => setDismissed(status?.availableVersion ?? "")}
+          onNotes={() => setDetailsOpen(true)}
+          onInstall={() => void installDownloaded()}
+        />
+      )}
 
       <Modal
         open={confirmOpen}

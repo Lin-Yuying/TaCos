@@ -1,9 +1,9 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { Bot, CircleUser, Inbox, Menu as MenuIcon, Search } from "lucide-react";
+import { Bot, Inbox, List, Menu as MenuIcon, Search } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { useT } from "@/components/i18n-context";
 
@@ -16,32 +16,31 @@ function PhoneTab({ href, active, icon, badge, children }: {
     <Link href={href} aria-current={active ? "page" : undefined} className={`${TAB} ${active ? "font-semibold text-text" : "text-faint"}`}>
       {icon}
       {children}
-      {!!badge && <span className="absolute left-1/2 top-1 ml-1.5 rounded-full bg-accent px-1 text-caption leading-4 text-white tabular-nums">{badge}</span>}
+      {!!badge && <span className="absolute left-1/2 top-0.5 ml-2 text-caption font-medium leading-4 text-text tabular-nums">{badge}</span>}
     </Link>
   );
 }
 
-// Phones get five fixed destinations at the bottom; everything else in the sidebar sits behind "More".
+// design-final p21/03–08: Inbox, Tasks, My agent and Search at the bottom. Everything else in the
+// sidebar (Team, projects, docs, plugins, Settings) sits behind "More", which the boards do not draw.
 export function PhoneNav({ workspaceId, workspaceName, switcher, projects, account, unread, agentAllowed, hidden }: {
   workspaceId: string; workspaceName: string; switcher: ReactNode; projects: { id: string; name: string }[]; account: ReactNode; unread: number; agentAllowed: boolean; hidden: string[];
 }) {
   const t = useT();
   const pathname = usePathname();
-  const params = useSearchParams();
   const [drawer, setDrawer] = useState(false);
   const base = `/${workspaceId}`;
   const onTasks = pathname === base;
-  const mine = onTasks && params.get("assignee") === "me";
   const entries = [
     { key: "tasks", href: `${base}?view=all`, label: t("All Tasks") },
     { key: "open", href: `${base}?view=open`, label: t("Open Tasks") },
-    { key: "review", href: `${base}/review`, label: t("Review") },
+    { key: "review", href: `${base}/notifications?tab=review`, label: t("Review") },
     { key: "all-projects", href: `${base}/projects`, label: t("All projects") },
     ...projects.map((project) => ({ key: project.id, href: `${base}/projects/${project.id}`, label: project.name })),
     { key: "docs", href: `${base}/docs`, label: t("Documents") },
     { key: "daily-papers", href: `${base}/daily-papers`, label: t("Daily Papers") },
     { key: "planning", href: `${base}/planning`, label: t("Planning") },
-    { key: "activity", href: `${base}/activity`, label: t("Activity") },
+    { key: "activity", href: `${base}/team?tab=activity`, label: t("Activity") },
     { key: "insights", href: `${base}/insights`, label: t("Insights") },
     { key: "settings", href: `${base}/settings`, label: t("Settings") },
     { key: "help", href: `${base}/help`, label: t("Help") },
@@ -51,8 +50,8 @@ export function PhoneNav({ workspaceId, workspaceName, switcher, projects, accou
     <>
       <nav aria-label={t("Main navigation")} data-phone-nav hidden={/\/docs\/[^/]+$/.test(pathname)} className="flex shrink-0 border-t border-border bg-bg pb-[env(safe-area-inset-bottom)] min-[601px]:hidden">
         <PhoneTab href={`${base}/notifications`} active={pathname.endsWith("/notifications")} badge={unread} icon={<Inbox size={18} />}>{t("Inbox")}</PhoneTab>
-        <PhoneTab href={`${base}?view=all&assignee=me`} active={mine} icon={<CircleUser size={18} />}>{t("My Tasks")}</PhoneTab>
-        {agentAllowed && <PhoneTab href={`${base}/agent`} active={pathname.endsWith("/agent")} icon={<Bot size={18} />}>{t("Agent")}</PhoneTab>}
+        <PhoneTab href={`${base}?tab=assigned`} active={onTasks} icon={<List size={18} />}>{t("Tasks")}</PhoneTab>
+        {agentAllowed && <PhoneTab href={`${base}/agent`} active={pathname.endsWith("/agent")} icon={<Bot size={18} />}>{t("My agent")}</PhoneTab>}
         <PhoneTab href={`${base}/search`} active={pathname.endsWith("/search")} icon={<Search size={18} />}>{t("Search")}</PhoneTab>
         <button type="button" onClick={() => setDrawer(true)} className={`${TAB} text-faint`}>
           <MenuIcon size={18} />

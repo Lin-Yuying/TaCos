@@ -469,7 +469,8 @@ export async function writeWorkspaceExport(
       createdAt: workspaceMembers.createdAt,
     })
     .from(workspaceMembers)
-    .innerJoin(users, eq(users.id, workspaceMembers.userId))
+    // Agent members are rebuilt from the agents table, not imported as accounts.
+    .innerJoin(users, and(eq(users.id, workspaceMembers.userId), eq(users.kind, "person")))
     .where(eq(workspaceMembers.workspaceId, workspaceId))
     .orderBy(asc(workspaceMembers.createdAt), asc(users.username));
   const people = memberNameMap(memberRows);

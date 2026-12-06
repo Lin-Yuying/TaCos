@@ -30,6 +30,10 @@ type LiveRun = {
   sequence?:number;
   receiving?: {sequence:number;body:string;promise:Promise<number|undefined>};
   pending: Map<string, ToolApprovalCard>;
+  /** Plan item 12: the computer said the harness takes an instruction into this turn now. */
+  steerable?: boolean;
+  /** Instructions waiting for the computer's next check. */
+  instructions?: string[];
 };
 
 type Hub = {
@@ -111,12 +115,31 @@ function wake(userId: string): void {
   for (const waiter of set) waiter();
 }
 
-function capacity(userId:string,slots:number){return sql`(SELECT count(*) FROM agent_runs active WHERE active.user_id=${userId} AND active.status='running') < ${slots} AND NOT EXISTS(SELECT 1 FROM agent_runs active WHERE active.user_id=${userId} AND active.status='running' AND (active.thread_id=${agentRuns.threadId} OR (active.workspace_id=${agentRuns.workspaceId} AND json_extract(CASE WHEN json_valid(active.payload) THEN active.payload ELSE '{}' END,'$.kind')<>'edit' AND json_extract(CASE WHEN json_valid(${agentRuns.payload}) THEN ${agentRuns.payload} ELSE '{}' END,'$.kind')<>'edit' AND coalesce(json_extract(CASE WHEN json_valid(active.payload) THEN active.payload ELSE '{}' END,'$.projectId'),(SELECT project_id FROM issues WHERE id=active.issue_id))=coalesce(json_extract(CASE WHEN json_valid(${agentRuns.payload}) THEN ${agentRuns.payload} ELSE '{}' END,'$.projectId'),(SELECT project_id FROM issues WHERE id=${agentRuns.issueId})))))`;}
+function capacity(userId:string,slots:number){return sql`(SELECT count(*) FROM agent_runs active WHERE coalesce(active.runner_user_id,active.user_id)=${userId} AND active.status='running') < ${slots} AND NOT EXISTS(SELECT 1 FROM agent_runs active WHERE coalesce(active.runner_user_id,active.user_id)=${userId} AND active.status='running' AND (active.thread_id=${agentRuns.threadId} OR (active.workspace_id=${agentRuns.workspaceId} AND json_extract(CASE WHEN json_valid(active.payload) THEN active.payload ELSE '{}' END,'$.kind')<>'edit' AND json_extract(CASE WHEN json_valid(${agentRuns.payload}) THEN ${agentRuns.payload} ELSE '{}' END,'$.kind')<>'edit' AND coalesce(json_extract(CASE WHEN json_valid(active.payload) THEN active.payload ELSE '{}' END,'$.projectId'),(SELECT project_id FROM issues WHERE id=active.issue_id))=coalesce(json_extract(CASE WHEN json_valid(${agentRuns.payload}) THEN ${agentRuns.payload} ELSE '{}' END,'$.projectId'),(SELECT project_id FROM issues WHERE id=${agentRuns.issueId})))))`;}
+/** A paused agent's runs wait for a new manager (design-final p23/03); resumeWaitingRuns wakes them. */
+export function wakeRunner(userId: string): void {
+  wake(userId);
+}
+
+/**
+ * The computer a queued run waits for: a shared agent's manager (design-final p23/01 "on Alex's
+ * Mac"); anything else runs on the computer of the person who asked.
+ */
+function runsOnUser(userId: string) {
+  return sql`coalesce((SELECT wa.manager_id FROM workspace_agents wa WHERE wa.id = ${agentRuns.agentId} AND wa.personal = 0), ${agentRuns.userId}) = ${userId}`;
+}
+
+/** The computer that has the run, or would take it: who may report on it. */
+function heldBy(userId: string) {
+  return sql`coalesce(${agentRuns.runnerUserId}, ${agentRuns.userId}) = ${userId}`;
+}
+
 async function nextQueued(userId: string, slots:number) {
   const [row] = await getDb()
     .select()
     .from(agentRuns)
-    .where(and(eq(agentRuns.userId, userId), eq(agentRuns.status, "queued"),capacity(userId,slots)))
+    .where(and(runsOnUser(userId), eq(agentRuns.status, "queued"),capacity(userId,slots),
+      sql`NOT EXISTS (SELECT 1 FROM workspace_agents wa WHERE wa.id = ${agentRuns.agentId} AND wa.personal = 0 AND wa.manager_id IS NULL)`))
     .orderBy(asc(agentRuns.createdAt))
     .limit(1);
   return row ?? null;
@@ -140,6 +163,7 @@ async function grantFor(row: typeof agentRuns.$inferSelect, payload: RunPayload)
     autoApproveTools: payload.autoApproveTools,
     neverAutoApproveTools: payload.neverAutoApproveTools,
     approvalWaitMs: payload.approvalWaitMs,
+    readOnly: payload.readOnly,
   });
   return grant.token;
 }
@@ -153,7 +177,7 @@ export async function claimRun(userId: string, signal: AbortSignal, slots=1): Pr
     if (row) {
       const taken = await getDb()
         .update(agentRuns)
-        .set({ status: "running" })
+        .set({ status: "running", runnerUserId: userId })
         .where(and(eq(agentRuns.id, row.id), eq(agentRuns.status, "queued"),capacity(userId,slots)));
       if (taken.changes === 0) continue;
       // A handed-off task has been waiting for this moment, so its prompt reads the task as it is now.
@@ -161,6 +185,11 @@ export async function claimRun(userId: string, signal: AbortSignal, slots=1): Pr
       if (payload.kind === "delegation") {
         const { beginDelegation } = await import("@/lib/agent-delegation");
         const started = await beginDelegation(row);
+        if (!started) continue;
+        payload = started;
+      } else if (payload.kind === "proactive") {
+        const { beginProactive } = await import("@/lib/org/proactive");
+        const started = await beginProactive(row);
         if (!started) continue;
         payload = started;
       } else if (row.issueId && !hub().live.has(row.id)) {
@@ -197,7 +226,7 @@ export async function claimRun(userId: string, signal: AbortSignal, slots=1): Pr
 }
 
 export async function finishRun(runId: string, status: string, error?: string): Promise<void> {
-  const row=await getDb().select({userId:agentRuns.userId,payload:agentRuns.payload,payloadCompressed:agentRuns.payloadCompressed}).from(agentRuns).where(eq(agentRuns.id,runId)).get();
+  const row=await getDb().select({userId:sql<string>`coalesce(${agentRuns.runnerUserId},${agentRuns.userId})`,payload:agentRuns.payload,payloadCompressed:agentRuns.payloadCompressed}).from(agentRuns).where(eq(agentRuns.id,runId)).get();
   const packed=row?await packText(await unpackText(row.payload,row.payloadCompressed)):null;
   await getDb()
     .update(agentRuns)
@@ -246,6 +275,8 @@ export async function queueDelegationRun(input: {
   model: string;
   payload: string;
   subscription?: string | null;
+  /** The computer it waits for, when that is not the asker's (a shared agent's manager). */
+  runsOn?: string;
 }): Promise<string> {
   const id = crypto.randomUUID();
   await getDb().insert(agentRuns).values({
@@ -262,7 +293,7 @@ export async function queueDelegationRun(input: {
     status: "queued",
     createdAt: new Date().toISOString(),
   });
-  wake(input.userId);
+  wake(input.runsOn ?? input.userId);
   return id;
 }
 
@@ -369,7 +400,7 @@ export async function ownsRun(userId: string, runId: string): Promise<boolean> {
   const [row] = await getDb()
     .select({ id: agentRuns.id })
     .from(agentRuns)
-    .where(and(eq(agentRuns.id, runId), eq(agentRuns.userId, userId)))
+    .where(and(eq(agentRuns.id, runId), heldBy(userId)))
     .limit(1);
   return Boolean(row);
 }
@@ -391,6 +422,31 @@ export async function pushRunEvents(runId: string, events: TurnEvent[], sequence
  try{return await promise;}finally{if(live.receiving?.promise===promise)live.receiving=undefined;}
 }
 export async function touchRunnerStatus(userId:string){await getDb().update(runnerStatus).set({lastSeenAt:new Date().toISOString()}).where(eq(runnerStatus.userId,userId));}
+
+/**
+ * The computer's check on a running run (every two seconds): whether it was stopped, and the
+ * instructions to add to the turn. `steerable` is the computer's word that the harness takes one now.
+ */
+export function runControl(runId: string, steerable: boolean): { cancelled: boolean; instructions: string[] } {
+  const cancelled = runCancelled(runId);
+  const live = hub().live.get(runId);
+  if (!live) return { cancelled, instructions: [] };
+  live.steerable = steerable && !cancelled;
+  const instructions = live.steerable ? live.instructions ?? [] : [];
+  live.instructions = live.steerable ? [] : live.instructions;
+  return { cancelled, instructions };
+}
+
+/**
+ * Plan item 12: an instruction for a running turn. Taken only once the harness said the turn
+ * started; before that it is refused, never kept and dropped.
+ */
+export function addRunInstruction(runId: string, text: string): void {
+  const live = hub().live.get(runId);
+  if (!live || live.cancelled) throw new TacosError("This run is not running", 409);
+  if (!live.steerable) throw new TacosError("It can’t take an instruction yet. Try again once the run has started.", 409);
+  (live.instructions ??= []).push(text);
+}
 
 export function runCancelled(runId: string): boolean {
   const live = hub().live.get(runId);
@@ -447,7 +503,7 @@ export async function failInterruptedRuns(): Promise<void> {
   }
 }
 
-export async function readRunPayload(userId:string,runId:string):Promise<unknown>{const row=await getDb().select().from(agentRuns).where(and(eq(agentRuns.id,runId),eq(agentRuns.userId,userId))).get();if(!row)throw new TacosError("Run not found",404);return JSON.parse(await unpackText(row.payload,row.payloadCompressed));}
+export async function readRunPayload(userId:string,runId:string):Promise<unknown>{const row=await getDb().select().from(agentRuns).where(and(eq(agentRuns.id,runId),or(eq(agentRuns.userId,userId),heldBy(userId)))).get();if(!row)throw new TacosError("Run not found",404);return JSON.parse(await unpackText(row.payload,row.payloadCompressed));}
 
 export async function compressRunArchives(limit=20){const db=getDb().$client;
  const rows=db.prepare("SELECT id,payload FROM agent_runs WHERE status NOT IN ('queued','running') AND payload_compressed IS NULL LIMIT ?").all(limit) as {id:string;payload:string}[];

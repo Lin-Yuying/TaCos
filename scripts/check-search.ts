@@ -56,7 +56,7 @@ async function main() {
   // 3+ characters, case-insensitive, through the index.
   let hits = await searchWorkspace(ws, "member", "ROADMAP");
   assert(kinds(hits) === "doc,doc_comment,task,task_comment", `3+ characters hit every kind once: ${kinds(hits)}`);
-  assert(hits.find((hit) => hit.kind === "task")?.ref === "open-1", "task hit carries its reference");
+  assert(hits.find((hit) => hit.kind === "task")?.ref === "T-1", "task hit carries its identifier");
   assert(hits.find((hit) => hit.kind === "doc_comment")?.openId === shared.id, "comment opens its page");
   assert(hits.find((hit) => hit.kind === "task_comment")?.openId === "i-open", "comment opens its task");
   assert(!JSON.stringify(hits).includes("salary") && !JSON.stringify(hits).includes("Hidden"), "nothing hidden leaks");

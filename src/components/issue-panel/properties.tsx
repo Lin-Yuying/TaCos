@@ -1,155 +1,174 @@
 "use client";
-import { PROPERTY_TRIGGER } from "@/components/ui/property-control";
 import { OptionSearch,matchesOption } from "@/components/ui/option-search";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Users } from "lucide-react";
 import { Menu, MenuItem } from "@/components/menu";
-import { LabelPill, PRIORITY_META, PriorityIcon } from "@/components/icons";
+import { LabelPill, PRIORITY_META, PriorityIcon, STATUS_META, StatusIcon } from "@/components/icons";
 import { AssigneeAvatar, AssigneeStack } from "@/components/issue-table";
-import type { Priority } from "@/lib/constants";
+import { DuePicker } from "@/components/ui/due-picker";
+import { STATUS_ORDER, type Priority } from "@/lib/constants";
 import type { Member } from "@/lib/issues";
 import type { FlatDetail, IssueUpdate } from "./types";
-import { useT } from "@/components/i18n-context";
+import { useLocale, useT } from "@/components/i18n-context";
+import { SquadFace } from "@/components/squads-view";
 
-export function PropertiesRow({
+/** A value you can click; the cell is pulled left so the text lines up with the column and the hover box reaches past it. */
+const VALUE = "flex min-h-7 min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-body text-text transition-colors hover:bg-elevated focus-visible:outline-2 focus-visible:outline-accent";
+
+function Field({ name, children }: { name: string; children: ReactNode }) {
+  return <>
+    <span className="text-small text-faint">{name}</span>
+    <div className="-ml-1.5 flex min-h-7 min-w-0 items-center">{children}</div>
+  </>;
+}
+
+function dueText(date: string, locale: string): string {
+  const [year, month, day] = date.split("-").map(Number);
+  const at = new Date(year, month - 1, day);
+  return at.toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric", ...(year === new Date().getFullYear() ? {} : { year: "numeric" }) });
+}
+
+/**
+ * The task's properties as two columns of name and value (design-final p02/01, p02/03):
+ * Status, Priority, Assignee, Reviewer (a squad task: who gave it to the squad), Due, Labels.
+ */
+export function PropertiesGrid({
   detail,
   members,
+  canChangeStatus,
   onUpdate,
   onCollection,
+  squad,
+  reviewer,
+  more,
+  recurrence,
 }: {
   detail: FlatDetail;
   members: Member[];
+  canChangeStatus: boolean;
   onUpdate: IssueUpdate;
   onCollection: (change: {kind: "assignee" | "label"; value: string; selected: boolean}) => void;
+  /** The squad the task is given to: the assignee line when no one else is on it (p22/02). */
+  squad?: { name: string; leaderName: string } | null;
+  /** Who reviews the result of a squad task. */
+  reviewer?: { name: string; avatar: string | null } | null;
+  /** The 3.0 controls the design does not draw (labels, claim, recurrence); shown on hover. */
+  more?: ReactNode;
+  /** A repeating task shows its cadence as a field. */
+  recurrence?: ReactNode;
 }) {
   const t = useT();
+  const locale = useLocale();
   const [memberQuery,setMemberQuery]=useState("");
 
-  const assigneeList = detail.assignees.map((assignee, index) => (
-    <span key={assignee.id} className="inline-flex min-w-0 max-w-full items-center">
-      <span title={assignee.displayName} className="min-w-0 max-w-[220px] truncate">
-        {assignee.displayName}{index < detail.assignees.length - 1 ? "," : ""}
-      </span>
-    </span>
-  ));
+  const names = detail.assignees.map((assignee) => assignee.displayName).join(", ");
   const allAssigned = members.every((member) =>
     detail.assignees.some((assignee) => assignee.id === member.id)
   );
+  const status = <><StatusIcon status={detail.status} size={14} />{t(STATUS_META[detail.status].label)}</>;
+  const assignee = detail.assignees.length === 0
+    ? squad
+      ? <><SquadFace size={20} /><span className="truncate">{squad.name}</span><span className="text-faint">{t("· leader {name}", { name: squad.leaderName })}</span></>
+      : <span className="text-faint">{t("Unassigned")}</span>
+    : <>
+        {detail.assignees.length === 1
+          ? <AssigneeAvatar displayName={detail.assignees[0].displayName} avatar={detail.assignees[0].avatar} size={20} />
+          : <AssigneeStack assignees={detail.assignees} size={20} max={3} />}
+        <span title={names} className="min-w-0 truncate">{names}</span>
+      </>;
 
   return (
-    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-0.5">
-      <Menu
-        width={180}
-        className="max-w-full"
-        triggerClassName={PROPERTY_TRIGGER}
-        trigger={
-          <>
-            <PriorityIcon priority={detail.priority} size={13} />
-            {t(PRIORITY_META[detail.priority].label)}
-          </>
-        }
-      >
-        {(close) => (
-          <>
-            {([4, 3, 2, 1, 0] as Priority[]).map((priority) => (
-              <MenuItem
-                key={priority}
-                active={priority === detail.priority}
-                onSelect={() => {
-                  close();
-                  void onUpdate({ priority });
-                }}
-              >
-                <PriorityIcon priority={priority} size={13} />
-                {t(PRIORITY_META[priority].label)}
+    <div className="group/props relative grid grid-cols-[64px_minmax(0,1fr)_64px_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5" data-testid="task-toolbar">
+      <Field name={t("Status")}>
+        {canChangeStatus ? (
+          <Menu width={180} className="min-w-0" triggerClassName={VALUE} trigger={status}>
+            {(close) => STATUS_ORDER.map((next) => (
+              <MenuItem key={next} active={next === detail.status} onSelect={() => { close(); void onUpdate({ status: next }); }}>
+                <StatusIcon status={next} size={13} />{t(STATUS_META[next].label)}
               </MenuItem>
             ))}
-          </>
+          </Menu>
+        ) : (
+          <span title={t("Only assignees can change a task's status")} className={VALUE.replace(" hover:bg-elevated", "")} data-testid="task-status-locked">{status}</span>
         )}
-      </Menu>
+      </Field>
 
-      {detail.reviewStatus !== "approved" ? (
-        <span
-          title={t("Assignees can change after the task is approved")}
-          className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 rounded-md px-2 py-1 text-small text-faint"
-        >
-          {detail.assignees.length === 0 ? t("Unassigned") : assigneeList}
-        </span>
-      ) : (
-      <Menu
-        width={220}
-        className="min-w-0 max-w-full"
-        triggerClassName={`${PROPERTY_TRIGGER} min-w-0 max-w-full flex-wrap`}
-        trigger={
-          <>
-            {detail.assignees.length === 0 ? (
-              t("Assignee…")
-            ) : (
+      <Field name={t("Priority")}>
+        <Menu width={180} className="min-w-0" triggerClassName={VALUE}
+          trigger={detail.priority ? <><PriorityIcon priority={detail.priority} size={14} />{t(PRIORITY_META[detail.priority].label)}</> : <span className="text-faint">{t("No priority")}</span>}>
+          {(close) => ([4, 3, 2, 1, 0] as Priority[]).map((priority) => (
+            <MenuItem key={priority} active={priority === detail.priority} onSelect={() => { close(); void onUpdate({ priority }); }}>
+              <PriorityIcon priority={priority} size={13} />{t(PRIORITY_META[priority].label)}
+            </MenuItem>
+          ))}
+        </Menu>
+      </Field>
+
+      <Field name={t("Assignee")}>
+        {detail.reviewStatus !== "approved" ? (
+          <span title={t("Assignees can change after the task is approved")} className={VALUE.replace(" hover:bg-elevated", "")}>{assignee}</span>
+        ) : (
+          <Menu width={220} className="min-w-0 max-w-full" triggerClassName={VALUE} trigger={assignee}>
+            {(close) => (
               <>
-                <AssigneeStack assignees={detail.assignees} size={16} max={3} />
-                <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-0.5 text-left">
-                  {assigneeList}
-                </span>
+                <MenuItem active={detail.assignees.length === 0} onSelect={() => {
+                  close();
+                  for (const one of detail.assignees) onCollection({ kind: "assignee", value: one.id, selected: false });
+                }}>
+                  <span className="text-faint">—</span> {t("Unassigned")}
+                </MenuItem>
+                <MenuItem active={members.length > 0 && allAssigned} onSelect={() => {
+                  close();
+                  for (const member of members) if (!detail.assignees.some((a) => a.id === member.id)) onCollection({ kind: "assignee", value: member.id, selected: true });
+                }}>
+                  <Users size={14} className="text-muted" /> {t("Everyone")}
+                </MenuItem>
+                <div className="my-1 border-t border-border" />
+                <OptionSearch value={memberQuery} onChange={setMemberQuery} selected={detail.assignees.length}/>{members.filter(member=>matchesOption(memberQuery,member.displayName,member.username)).map((member) => {
+                  const on = detail.assignees.some((one) => one.id === member.id);
+                  return (
+                    <MenuItem key={member.id} active={on} onSelect={() => onCollection({ kind: "assignee", value: member.id, selected: !on })}>
+                      <AssigneeAvatar displayName={member.displayName} avatar={member.avatar} size={16} />
+                      <span title={member.displayName} className="min-w-0 flex-1 truncate text-left">{member.displayName}</span>
+                    </MenuItem>
+                  );
+                })}
               </>
             )}
-          </>
-        }
-      >
-        {(close) => (
-          <>
-            <MenuItem
-              active={detail.assignees.length === 0}
-              onSelect={() => {
-                close();
-                for(const assignee of detail.assignees)onCollection({kind:"assignee",value:assignee.id,selected:false});
-              }}
-            >
-              <span className="text-faint">—</span> {t("Unassigned")}
-            </MenuItem>
-            <MenuItem
-              active={members.length > 0 && allAssigned}
-              onSelect={() => {
-                close();
-                for(const member of members)if(!detail.assignees.some(a=>a.id===member.id))onCollection({kind:"assignee",value:member.id,selected:true});
-              }}
-            >
-              <Users size={14} className="text-muted" /> {t("Everyone")}
-            </MenuItem>
-            <div className="my-1 border-t border-border" />
-            <OptionSearch value={memberQuery} onChange={setMemberQuery} selected={detail.assignees.length}/>{members.filter(member=>matchesOption(memberQuery,member.displayName,member.username)).map((member) => {
-              const on = detail.assignees.some((assignee) => assignee.id === member.id);
-              return (
-                <MenuItem
-                  key={member.id}
-                  active={on}
-                  onSelect={() => {
-                    onCollection({kind:"assignee", value:member.id, selected:!on});
-                  }}
-                >
-                  <AssigneeAvatar
-                    displayName={member.displayName}
-                    avatar={member.avatar}
-                    size={16}
-                  />
-                  <span title={member.displayName} className="min-w-0 flex-1 truncate text-left">
-                    {member.displayName}
-                  </span>
-                </MenuItem>
-              );
-            })}
-          </>
+          </Menu>
         )}
-      </Menu>
+      </Field>
+
+      {reviewer && (
+        <Field name={t("Reviewer")}>
+          <span className={VALUE.replace(" hover:bg-elevated", "")} data-testid="task-reviewer">
+            <AssigneeAvatar displayName={reviewer.name} avatar={reviewer.avatar} size={20} />{reviewer.name}
+          </span>
+        </Field>
       )}
 
+      <Field name={t("Due")}>
+        <DuePicker value={detail.dueDate} reminder={detail.reminder} onSave={(dueDate, reminder) => onUpdate({ dueDate, reminder })} triggerClassName={VALUE}
+          triggerContent={detail.dueDate ? <span className="tabular-nums">{dueText(detail.dueDate, locale)}</span> : <span className="text-faint">{t("No due date")}</span>} />
+      </Field>
+
       {detail.labels.length > 0 && (
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 px-2 py-1 text-small text-muted"
-          title={detail.labels.map((label) => label.name).join(", ")}>
-          {detail.labels.slice(0, 2).map((label) => (
-            <LabelPill key={label.id} name={label.name} color={label.color} small maxWidth={140} />
-          ))}
-          {detail.labels.length > 2 && <span className="text-faint">+{detail.labels.length - 2}</span>}
+        <Field name={t("Labels")}>
+          <div className="flex min-w-0 items-center gap-1.5 px-1.5" title={detail.labels.map((label) => label.name).join(", ")}>
+            {detail.labels.slice(0, 2).map((label) => (
+              <LabelPill key={label.id} name={label.name} color={label.color} small maxWidth={120} />
+            ))}
+            {detail.labels.length > 2 && <span className="text-small text-faint">+{detail.labels.length - 2}</span>}
+          </div>
+        </Field>
+      )}
+
+      {detail.recurrence && recurrence && <Field name={t("Repeats")}>{recurrence}</Field>}
+
+      {more && (
+        <div className="absolute -top-1 right-0 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/props:opacity-100 has-[[aria-expanded=true]]:opacity-100" data-testid="task-more-properties">
+          {more}
         </div>
       )}
     </div>

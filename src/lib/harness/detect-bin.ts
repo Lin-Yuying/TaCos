@@ -29,6 +29,7 @@ export const HARNESS_BIN_ENV: Record<HarnessId, string> = {
   opencode: "TACOS_OPENCODE_BIN",
   dsh: "TACOS_DSH_BIN",
   codebuddy: "TACOS_CODEBUDDY_BIN",
+  agy: "TACOS_AGY_BIN",
   acp: "TACOS_ACP_BIN",
 };
 
@@ -63,6 +64,12 @@ export const HARNESS_CANDIDATES: Record<HarnessId, string[]> = {
     "/opt/homebrew/bin/codebuddy",
     "/usr/local/bin/codebuddy",
   ],
+  // Antigravity's installer puts agy in ~/.local/bin.
+  agy: [
+    path.join(HOME, ".local/bin/agy"),
+    "/opt/homebrew/bin/agy",
+    "/usr/local/bin/agy",
+  ],
   acp: [
     path.join(HOME, ".local/bin/acp"),
     "/opt/homebrew/bin/acp",
@@ -77,6 +84,7 @@ export const HARNESS_SHELL_NAMES: Record<HarnessId, string[]> = {
   opencode: ["opencode"],
   dsh: ["dsh"],
   codebuddy: ["codebuddy", "cbc"],
+  agy: ["agy"],
   acp: ["acp"],
 };
 
@@ -86,6 +94,7 @@ export const HARNESS_VERSION_ARGS: Record<HarnessId, string[]> = {
   opencode: ["--version"],
   dsh: ["-V"],
   codebuddy: ["--version"],
+  agy: ["--version"],
   acp: ["--version"],
 };
 

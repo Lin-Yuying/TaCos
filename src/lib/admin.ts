@@ -18,6 +18,7 @@ import {
 import { TacosError } from "./issues";
 import { BUILTIN_AVATARS, nextFreeAvatar } from "./avatars";
 import { normalizeUsername, validUsername } from "./mentions";
+import { pauseAgentsManagedBy } from "@/lib/org/managers";
 
 export type SiteMember = {
   id: string;
@@ -45,6 +46,7 @@ export async function listSiteMembers(): Promise<SiteMember[]> {
       )`,
     })
     .from(users)
+    .where(eq(users.kind, "person"))
     .orderBy(users.createdAt);
 
   return rows.map((row) => ({
@@ -138,6 +140,17 @@ export async function setMemberDisplayName(userId: string, displayName: string) 
   await getDb().update(users).set({ displayName: name }).where(eq(users.id, userId));
 }
 
+// Loose on purpose: one @, a dot in the domain, no spaces. The address is shown, not mailed.
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Set or clear (empty string) the contact email in Your profile. Stored lower-case. */
+export async function setMemberEmail(userId: string, email: string) {
+  await requireSiteMember(userId);
+  const value = email.trim().toLowerCase();
+  if (value && (value.length > 254 || !EMAIL.test(value))) throw new TacosError("Enter an email like name@example.com");
+  await getDb().update(users).set({ email: value || null }).where(eq(users.id, userId));
+}
+
 export async function deleteSiteMember(actorId: string, userId: string) {
   if (actorId === userId) throw new TacosError("You cannot delete your own account", 400);
   const target = await requireSiteMember(userId);
@@ -156,6 +169,7 @@ export async function deleteSiteMember(actorId: string, userId: string) {
     const [successor] = await db
       .select({ userId: workspaceMembers.userId })
       .from(workspaceMembers)
+      .innerJoin(users, and(eq(users.id, workspaceMembers.userId), eq(users.kind, "person")))
       .where(and(eq(workspaceMembers.workspaceId, workspace.id), ne(workspaceMembers.userId, userId)))
       .orderBy(workspaceMembers.createdAt)
       .limit(1);
@@ -174,6 +188,7 @@ export async function deleteSiteMember(actorId: string, userId: string) {
     const [successor] = await db
       .select({ userId: workspaceMembers.userId })
       .from(workspaceMembers)
+      .innerJoin(users, and(eq(users.id, workspaceMembers.userId), eq(users.kind, "person")))
       .where(and(eq(workspaceMembers.workspaceId, workspaceId), ne(workspaceMembers.userId, userId)))
       .orderBy(workspaceMembers.createdAt)
       .limit(1);
@@ -200,6 +215,8 @@ export async function deleteSiteMember(actorId: string, userId: string) {
   await db.delete(notifications).where(eq(notifications.userId, userId));
   await db.delete(apiKeys).where(eq(apiKeys.createdBy, userId));
   await db.delete(workspaceMembers).where(eq(workspaceMembers.userId, userId));
+  // Before the users row goes, so the banner can still name who left.
+  pauseAgentsManagedBy(db.$client, userId, null);
   await db.delete(users).where(eq(users.id, userId));
   await db
     .insert(retiredUsernames)

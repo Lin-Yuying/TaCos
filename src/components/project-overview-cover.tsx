@@ -58,7 +58,9 @@ export function ProjectOverviewCover({ workspaceId, projectId, savedCover, canEd
   </Menu>;
 
   return (
-    <div className="group/cover mb-3" data-testid="project-cover-slot">
+    // design-final p03 draws no cover: without one, "Add cover" waits in the page's top padding,
+    // out of the column's flow, and shows on hover.
+    <div className={cover ? "group/cover" : "group/cover absolute inset-x-14 top-0.5 z-10 h-6"} data-testid="project-cover-slot">
       {canEdit && <input ref={input} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden
         onChange={(event) => {
           const file = event.target.files?.[0];

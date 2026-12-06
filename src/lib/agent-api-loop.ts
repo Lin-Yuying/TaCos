@@ -1,5 +1,6 @@
 import { AGENT_TOOLS, executeAgentTool, namesWriteTarget, NO_WRITE_TARGET, writesElsewhere } from "@/lib/agent-tools";
-import { decideToolApproval } from "@/lib/agent-tool-policy";
+import { decideToolApproval, deniedText } from "@/lib/agent-tool-policy";
+import { toolRulesForThread } from "@/lib/org/tool-rules";
 import { publishToolApproval, waitForAgentApproval, type ToolGrant } from "@/lib/agent-sessions";
 import type { TurnEvent, TurnUsage } from "@/lib/harness/types";
 import type { AgentApiEndpoint } from "@/lib/agent-api-config";
@@ -232,7 +233,7 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
         };
         continue;
       }
-      if (spec.write && !namesWriteTarget(parsed.value)) {
+      if (spec.write && !spec.memory && !namesWriteTarget(parsed.value)) {
         messages.push({ role: "tool", tool_call_id: call.id, content: NO_WRITE_TARGET });
         yield {
           type: "step",
@@ -261,7 +262,15 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
         userId: input.grant.userId,
         threadId: input.grant.threadId,
       };
-      let needsCard = decideToolApproval(spec, input.grant) === "confirm";
+      // Plan items 10–11: a proactive run only reads; a personal agent's Deny rule refuses.
+      const verdict = decideToolApproval(spec, input.grant, toolRulesForThread(input.grant.threadId));
+      if (verdict === "deny") {
+        const text = deniedText(call.name, input.grant);
+        messages.push({ role: "tool", tool_call_id: call.id, content: text });
+        yield { type: "step", id: call.id, kind: "tool", title: `tacos.${call.name}`, status: "denied", detail: text };
+        continue;
+      }
+      let needsCard = verdict === "confirm";
       if (!needsCard && spec.write) {
         needsCard = await writesElsewhere(ctx, call.name, parsed.value).catch(() => false);
       }

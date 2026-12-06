@@ -1,6 +1,9 @@
 "use server";
 
-import { changeIssueCollection } from "@/lib/issues";
+import { changeIssueCollection, listMembers } from "@/lib/issues";
+import { getDb } from "@/db/client";
+import { patchProjectOverview } from "@/lib/project-overview-store";
+import type { ProjectProperties } from "@/lib/project-overview-details";
 
 import { createTaskField, deleteTaskField, setTaskFieldValue, taskFieldImpact, restoreTaskField } from "@/lib/task-fields";
 import type { TaskField } from "@/lib/task-view";
@@ -49,6 +52,7 @@ import {
   setOverviewGrant,
   setProjectCollaborator,
   setWorkspaceIcon,
+  setWorkspaceName,
   TacosError,
   toggleFavoriteProject,
   trashProject,
@@ -435,13 +439,39 @@ export async function setWatchMutedAction(
 
 export async function createProjectAction(
   workspaceId: string,
-  input: { name: string; description?: string }
+  input: {
+    name: string; description?: string;
+    /** design-final p08/02: the task prefix, the status, the target date, the lead and members. */
+    key?: string; status?: ProjectProperties["status"]; targetDate?: string | null; leadId?: string | null; memberIds?: string[];
+  }
 ) {
   return run<Project>(async () => {
     const { user } = await requireWorkspace(workspaceId);
-    const project = await createProject({ workspaceId, createdBy: user.id, ...input });
+    const people = new Set((await listMembers(workspaceId)).map((member) => member.id));
+    const lead = input.leadId && input.leadId !== user.id ? input.leadId : null;
+    if (lead && !people.has(lead)) throw new TacosError("Pick a lead from this workspace");
+    const project = await createProject({ workspaceId, createdBy: user.id, name: input.name, description: input.description, key: input.key });
+    if (input.status) await patchProjectOverview(workspaceId, project.id, user.id, "status", input.status);
+    if (input.targetDate) await patchProjectOverview(workspaceId, project.id, user.id, "targetDate", input.targetDate);
+    for (const id of new Set(input.memberIds ?? [])) {
+      if (id !== user.id && id !== lead && people.has(id)) await setProjectCollaborator(workspaceId, project.id, user.id, id, "edit");
+    }
+    if (lead) {
+      // The lead is the project's owner (its creator); someone who starts a project for another
+      // person hands it over and stays on as a member who can edit.
+      getDb().$client.prepare("UPDATE projects SET created_by = ? WHERE id = ? AND workspace_id = ?").run(lead, project.id, workspaceId);
+      await setProjectCollaborator(workspaceId, project.id, lead, user.id, "edit");
+    }
     refresh(workspaceId,"layout");
-    return project;
+    return { ...project, createdBy: lead ?? project.createdBy };
+  });
+}
+
+/** The prefixes already used, so New project can suggest a free one as the name is typed. */
+export async function projectKeysAction(workspaceId: string) {
+  return run<string[]>(async () => {
+    await requireWorkspace(workspaceId);
+    return (getDb().$client.prepare("SELECT key FROM projects WHERE workspace_id = ?").all(workspaceId) as { key: string }[]).map((row) => row.key);
   });
 }
 
@@ -644,6 +674,19 @@ export async function purgeProjectAction(workspaceId: string, projectId: string)
 // Clients resize to 128x128 first, so the cap only has to catch abuse.
 const MAX_ICON_CHARS = 300_000;
 const ICON_DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+/** Renames the workspace; admins only. The task key stays, so references like CORE-1 keep working. */
+export async function renameWorkspaceAction(workspaceId: string, name: string) {
+  return run<string>(async () => {
+    await requireAdmin(workspaceId);
+    const trimmed = name.trim();
+    if (!trimmed) throw new TacosError("Workspace name can't be empty");
+    if (trimmed.length > 80) throw new TacosError("Workspace name must be 80 characters or fewer");
+    await setWorkspaceName(workspaceId, trimmed);
+    refresh(workspaceId,"layout");
+    return trimmed;
+  });
+}
 
 export async function saveWorkspaceIconAction(workspaceId: string, icon: string | null) {
   return run<string | null>(async () => {

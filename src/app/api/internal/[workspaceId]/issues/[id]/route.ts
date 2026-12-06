@@ -1,6 +1,7 @@
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import { findVisibleIssueRow, getIssueDetail, PRIORITY_NAMES } from "@/lib/issues";
 import { TacosError } from "@/lib/issues";
+import { taskRuns } from "@/lib/org/task-runs";
 
 type Ctx = { params: Promise<{ workspaceId: string; id: string }> };
 
@@ -24,6 +25,8 @@ export async function GET(req: Request, ctx: Ctx) {
       children: detail.children,
       dependencies: detail.dependencies,
       blocked: detail.blocked,
+      // The panel's Activity shows each agent run on the task (design-final p02/01, p02/03).
+      runs: taskRuns(detail.issue.id),
       // Relation writes use the same workspace membership and task/project
       // visibility checks as this read. Overview grants and status locks are separate.
       canEditRelations: true,

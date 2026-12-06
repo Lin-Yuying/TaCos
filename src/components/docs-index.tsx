@@ -8,33 +8,31 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useScrollMemory } from "@/lib/ui/scroll-memory";
 import { useMemo, useRef, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, FileText, FolderOpen, Link2, Lock, MoreHorizontal, Plus, Search, Upload, X } from "lucide-react";
-import { PinnedIcon } from "@/components/ui/pinned-icon";
+import { ArrowDownUp, Check, ChevronDown, ChevronRight, FileText, FolderOpen, Link2, Lock, Search, Upload, X } from "lucide-react";
 import { importMarkdownAction } from "@/app/pages-actions";
 import { Menu, MenuItem } from "@/components/menu";
-import { TemplateChoices, useCreateDocument } from "@/components/new-page-menu";
+import { NewPageMenu } from "@/components/new-page-menu";
 import { documentIndex } from "@/lib/ui/document-index";
-import { usePins } from "@/components/ui-context";
-import type { PageAuthor, PageMetadata } from "@/lib/pages";
+import type { PageEditor, PageMetadata } from "@/lib/pages";
 import type { Project } from "@/lib/issues";
 import { AssigneeAvatar } from "@/components/issue-table";
-import { ProjectIcon } from "@/components/icons";
+import { OtterMark, ProjectIcon } from "@/components/icons";
+import { AgentFace } from "@/components/team-view";
 import type { UnresolvedPageLink } from "@/lib/page-links";
 import { useLocale, useT } from "@/components/i18n-context";
 import { Modal } from "@/components/ui/modal";
-import { BADGE_ORANGE, BOX, LINE, LINE_NO_DIVIDER, LINE_SUB, PAGE_HEADER, PAGE_INSET, PAGE_LEFT, PAGE_TITLE, SEARCH_FIELD, SEC, SEGMENTED, SEC_TITLE, segment } from "@/lib/page-chrome";
+import { ICON_BTN, PageHead, PRIMARY_BTN } from "@/components/ui/page-head";
+import { BADGE_ORANGE, BOX, LINE, SEARCH_FIELD, SEC, SEC_TITLE } from "@/lib/page-chrome";
 
-const DOC_COLUMNS = "min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-0.5 @max-[420px]:grid-cols-2 @min-[640px]:grid-cols-[minmax(0,1fr)_minmax(0,21%)_minmax(0,16%)_94px_94px]";
-const DOC_DATE = "min-w-0 whitespace-nowrap text-small tabular-nums text-faint";
-const COMPACT_LABEL = "text-caption @max-[420px]:block @min-[640px]:sr-only";
+const GRID = "grid grid-cols-[20px_minmax(0,1fr)_150px_130px_110px] items-center gap-3 @max-[760px]:grid-cols-[20px_minmax(0,1fr)_110px]";
+const WIDE = "@max-[760px]:hidden";
+const TOOL = "flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small text-muted hover:bg-elevated hover:text-text [&>svg]:size-3.5";
+const GHOST_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5";
 
 const MARKDOWN_FILE = /\.(md|markdown|mdx|txt)$/i;
 
-const VISIBILITY = [
-  { key: "private", label: "Private" },
-  { key: "shared", label: "Shared" },
-] as const;
-type DocumentVisibility = "all" | typeof VISIBILITY[number]["key"];
+type Sort = "updated" | "title" | "created";
+const SORTS: [Sort, string][] = [["updated", "Recently updated"], ["title", "Title"], ["created", "Created"]];
 
 function relativePath(file: File): string {
   return (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
@@ -45,20 +43,44 @@ function junkPath(path: string): boolean {
   return path.split("/").some((part) => part.startsWith(".") || part === "node_modules");
 }
 
+// Older SQLite timestamps have no explicit timezone; SQLite stored them in UTC.
+function toIso(value: string) {
+  return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value) ? value.replace(" ", "T") + "Z" : value;
+}
+
+/** "Just now", "12m ago", "2h ago" today; "Yesterday"; then "Nov 30" (with the year when not this year). */
+export function editedWords(value: string, locale: string, t: (text: string, vars?: Record<string, string | number>) => string) {
+  const at = new Date(toIso(value));
+  const now = new Date();
+  const minutes = Math.floor((now.getTime() - at.getTime()) / 60_000);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (at.getTime() >= today) {
+    if (minutes < 1) return t("Just now");
+    if (minutes < 60) return t("{count}m ago", { count: minutes });
+    return t("{count}h ago", { count: Math.floor(minutes / 60) });
+  }
+  if (at.getTime() >= today - 86_400_000) return t("Yesterday");
+  return at.toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric", ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+}
+
 export function DocsIndex({
   workspaceId,
   pages,
   projects,
-  ownerProfiles,
+  editors,
+  owners,
+  currentUserId,
   unresolvedLinks,
-  backlinkCounts,
 }: {
   workspaceId: string;
   pages: PageMetadata[];
-  ownerProfiles: Record<string, Pick<PageAuthor, "displayName" | "avatar">>;
+  /** Who saved each document last (design-final p09/01 "Edited by"). */
+  editors: Record<string, PageEditor>;
+  /** Who created each document: the list's "Owner" column (annotations 2026-12-05, p09). */
+  owners: Record<string, PageEditor>;
+  currentUserId: string;
   projects: Pick<Project, "id" | "name" | "color" | "icon">[];
   unresolvedLinks: UnresolvedPageLink[];
-  backlinkCounts: Record<string, number>;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -69,41 +91,43 @@ export function DocsIndex({
   const filesRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
   const importing = useRef(false);
-  const { pins } = usePins();
-  const [actionView, setActionView] = useState<"root" | "new" | "import">("root");
-  const actionTrigger = useRef<HTMLButtonElement>(null);
-  function changeActionView(view: typeof actionView) {
-    const index = view === "root" && actionView === "new" ? 0 : 1;
-    setActionView(view);
-    requestAnimationFrame(() => {
-      const menuId = actionTrigger.current?.getAttribute("aria-controls");
-      if (menuId) document.getElementById(menuId)?.querySelectorAll<HTMLElement>('[role="menuitem"]')[index]?.focus();
-    });
-  }
-  const creation = useCreateDocument({ workspaceId });
   const scroller=useRef<HTMLDivElement>(null);useScrollMemory(scroller,"documents-index");
   const [query,setQuery]=useState("");
-  const [visibility, setVisibility] = useState<DocumentVisibility>("all");
+  const [searching, setSearching] = useState(false);
+  const [sort, setSort] = useState<Sort>("updated");
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [importResults,setImportResults]=useState<{file:File;stripRoot:boolean;status:string;error?:string}[]>([]);
   const index=useMemo(()=>documentIndex(pages),[pages]);
-  const documentPins = useMemo(() => new Map(pins.filter((pin) => pin.kind === "document").map((pin) => [pin.id, pin.pinnedAt])), [pins]);
   const projectById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
-  const visibleGroups = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
-    const sorted = pages.filter((page) => (visibility === "all" || page.shared === (visibility === "shared"))
-      && (!needle || index.search.get(page.id)?.includes(needle)
-        || (page.projectId && projectById.get(page.projectId)?.name.toLocaleLowerCase().includes(needle))))
-      .sort((a, b) => (documentPins.get(b.id) ?? "").localeCompare(documentPins.get(a.id) ?? "")
-        || b.updatedAt.localeCompare(a.updatedAt));
-    if (visibility !== "all") return [{ key: visibility, title: visibility === "shared" ? "Shared" : "Private", pages: sorted }];
-    // Keep Private and Shared separate underneath the top set, without duplicating pins.
-    return [
-      { key: "pinned", title: "Pinned", pages: sorted.filter((page) => documentPins.has(page.id)) },
-      { key: "private", title: "Private", pages: sorted.filter((page) => !page.shared && !documentPins.has(page.id)) },
-      { key: "shared", title: "Shared", pages: sorted.filter((page) => page.shared && !documentPins.has(page.id)) },
-    ];
-  }, [pages, index, query, documentPins, projectById, visibility]);
-  const shown = useMemo(() => visibleGroups.flatMap((group) => group.pages), [visibleGroups]);
+  const byId = useMemo(() => new Map(pages.map((page) => [page.id, page])), [pages]);
+  const needle = query.trim().toLocaleLowerCase();
+  const order = (a: PageMetadata, b: PageMetadata) => sort === "title" ? a.title.localeCompare(b.title)
+    : sort === "created" ? b.createdAt.localeCompare(a.createdAt) : b.updatedAt.localeCompare(a.updatedAt);
+  // design-final p09/01: subpages sit under their parent, indented, and the parent folds them away.
+  // A search lists every match flat.
+  const rows = useMemo(() => {
+    if (needle) return pages.filter((page) => index.search.get(page.id)?.includes(needle)
+      || (page.projectId && projectById.get(page.projectId)?.name.toLocaleLowerCase().includes(needle)))
+      .sort(order).map((page) => ({ page, depth: 0, children: 0 }));
+    const kids = new Map<string | null, PageMetadata[]>();
+    for (const page of pages) {
+      const parent = page.parentId && byId.has(page.parentId) ? page.parentId : null;
+      kids.set(parent, [...(kids.get(parent) ?? []), page]);
+    }
+    const out: { page: PageMetadata; depth: number; children: number }[] = [];
+    const walk = (parent: string | null, depth: number) => {
+      for (const page of [...(kids.get(parent) ?? [])].sort(order)) {
+        const children = kids.get(page.id)?.length ?? 0;
+        out.push({ page, depth, children });
+        if (children && !collapsed.has(page.id)) walk(page.id, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- order follows sort
+  }, [pages, index, needle, projectById, byId, sort, collapsed]);
+  // Top-level documents only; a subpage shows under its parent in the list below.
+  const recent = useMemo(() => pages.filter((page) => !page.parentId || !byId.has(page.parentId)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 4), [pages, byId]);
 
   async function importFiles(picked: File[], stripRoot: boolean) {
     if (importing.current) return;
@@ -132,122 +156,84 @@ export function DocsIndex({
     router.refresh();
   }
 
-  useDetailSource("document",shown.map(page=>page.id));
+  useDetailSource("document",rows.map((row)=>row.page.id));
 
-  function docDate(value: string, field: "Created" | "Updated") {
-    // Older SQLite timestamps have no explicit timezone; SQLite stored them in UTC.
-    const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value) ? value.replace(" ", "T") + "Z" : value;
-    const date = new Date(iso);
-    const tag = locale === "zh" ? "zh-CN" : "en";
-    const dateParts = { year: "numeric", month: "short", day: "numeric" } as const;
-    return (
-      <time dateTime={iso} title={`${t(field)}: ${date.toLocaleString(tag, { ...dateParts, hour: "numeric", minute: "2-digit" })}`}
-        data-doc-created-date={field === "Created" ? "" : undefined}
-        data-doc-updated-date={field === "Updated" ? "" : undefined}
-        className={DOC_DATE} suppressHydrationWarning>
-        <span className={COMPACT_LABEL}>{t(field)} </span>{date.toLocaleDateString(tag, dateParts)}
-      </time>
-    );
+  function editor(page: PageMetadata, size: number, from: Record<string, PageEditor> = editors) {
+    const who = from[page.id];
+    if (!who) return <span className="text-faint">–</span>;
+    return <>
+      <span aria-hidden className="shrink-0">{who.agent ? <AgentFace size={size} /> : <AssigneeAvatar displayName={who.displayName} avatar={who.avatar} size={size} />}</span>
+      <span className="min-w-0 truncate">{who.id === currentUserId ? t("You") : who.agent ? who.displayName : who.displayName.split(" ")[0]}</span>
+    </>;
   }
 
-  function docRow(page: PageMetadata) {
-    const project = page.projectId ? projectById.get(page.projectId) : undefined;
-    const path = index.paths.get(page.id);
-    const owner = ownerProfiles[page.createdBy];
+  // The "Project" column: the project a document belongs to; a private one says so; else a dash.
+  function where(page: PageMetadata) {
+    // A subpage sits in its parent's project.
+    let owner: PageMetadata | undefined = page;
+    for (let hops = 0; owner && !owner.projectId && owner.parentId && hops < 20; hops++) owner = byId.get(owner.parentId);
+    const projectId = owner?.projectId ?? page.projectId;
+    const project = projectId ? projectById.get(projectId) : undefined;
+    if (project) return <><span className="shrink-0"><ProjectIcon color={project.color} icon={project.icon} size={13} /></span><span className="truncate">{project.name}</span></>;
+    if (!page.shared) return <><Lock size={13} aria-hidden className="shrink-0" />{t("Private")}</>;
+    return <span className="text-faint">–</span>;
+  }
+
+  const icon = (page: PageMetadata) => page.icon ? <span className="text-body leading-none">{page.icon}</span> : <FileText size={16} aria-hidden className="text-muted" />;
+
+  function docRow({ page, depth, children }: { page: PageMetadata; depth: number; children: number }) {
+    const open = !collapsed.has(page.id);
     return (
-      <EntityRow key={page.id} kind="document" id={page.id} title={page.title} inlinePin>
-        <Link href={`/${workspaceId}/docs/${page.id}`} className={`${LINE_NO_DIVIDER} ${PAGE_INSET} text-text`}>
-          <span className={`${DOC_COLUMNS} grid flex-1`}>
-            <span className="relative col-span-full flex min-w-0 items-center gap-2.5 @min-[640px]:col-span-1">
-              {documentPins.has(page.id) && (
-                <span data-document-pin role="img" aria-label={t("Pinned")} className="pointer-events-none absolute -left-4 top-1/2 -translate-y-1/2">
-                  <PinnedIcon />
-                </span>
-              )}
-              <span className="shrink-0">{page.icon ?? (page.shared ? <FileText size={14} className="text-muted" /> : <Lock size={14} className="text-muted" />)}</span>
-              <span className="min-w-0">
-                <span className="block truncate">{page.title}</span>
-                {path && path !== page.title && <span className={`block truncate ${LINE_SUB}`}>{path}</span>}
-                {backlinkCounts[page.id] > 0 && (
-                  <span data-doc-backlink-count={backlinkCounts[page.id]} title={t("Linked from")} className={`block truncate ${LINE_SUB}`}>
-                    {t("Linked from {count}", { count: backlinkCounts[page.id] })}
-                  </span>
-                )}
-              </span>
-            </span>
-            {project ? (
-              <span data-doc-project className="col-span-full flex min-w-0 items-center gap-1.5 text-small text-muted @min-[640px]:col-span-1" title={project.name}>
-                <span className="shrink-0"><ProjectIcon color={project.color} icon={project.icon} size={13} /></span>
-                <span className="truncate">{project.name}</span>
-              </span>
-            ) : <span aria-hidden className="hidden @min-[640px]:block" />}
-            <span data-doc-owner title={owner ? `${t("Owner")}: ${owner.displayName}` : t("Owner")} className="flex min-w-0 items-center gap-1.5 text-small text-muted @max-[420px]:col-span-full">
-              <span className="sr-only">{t("Owner")} </span>
-              {owner ? <>
-                <span aria-hidden="true" className="shrink-0"><AssigneeAvatar displayName={owner.displayName} avatar={owner.avatar} size={16} /></span>
-                <span className="min-w-0 truncate">{owner.displayName}</span>
-              </> : <span>–</span>}
-            </span>
-            {docDate(page.createdAt, "Created")}
-            {docDate(page.updatedAt, "Updated")}
+      <EntityRow key={page.id} kind="document" id={page.id} title={page.title} placement="overlay">
+        <Link href={`/${workspaceId}/docs/${page.id}`} data-doc-row={page.id} data-doc-depth={depth}
+          className={`${GRID} -mx-3 h-11 rounded-lg px-3 text-body text-text transition-colors hover:bg-active`}>
+          {children > 0 && depth === 0 ? (
+            <button type="button" aria-label={t(open ? "Collapse" : "Expand")} aria-expanded={open}
+              onClick={(event) => { event.preventDefault(); event.stopPropagation(); setCollapsed((all) => { const next = new Set(all); if (open) next.add(page.id); else next.delete(page.id); return next; }); }}
+              className="grid size-5 place-items-center rounded text-muted hover:bg-elevated">
+              {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+          ) : depth > 0 ? <span /> : <span className="grid place-items-center">{icon(page)}</span>}
+          <span className="flex min-w-0 items-center gap-2" style={depth > 0 ? { paddingLeft: 22 * depth } : undefined}>
+            {depth > 0 && <span className="grid w-4 shrink-0 place-items-center">{icon(page)}</span>}
+            <span className="truncate">{page.title}</span>
           </span>
+          <span data-doc-where className={`flex min-w-0 items-center gap-1.5 text-small text-faint ${WIDE}`}>{where(page)}</span>
+          <span data-doc-editor className={`flex min-w-0 items-center gap-1.5 text-small text-faint ${WIDE}`}>{editor(page, 18, owners)}</span>
+          <time dateTime={toIso(page.updatedAt)} data-doc-edited className="whitespace-nowrap text-right text-small tabular-nums text-faint" suppressHydrationWarning>
+            {editedWords(page.updatedAt, locale, t)}
+          </time>
         </Link>
       </EntityRow>
     );
   }
 
+  const importMenu = (trigger: React.ReactNode, className: string) => (
+    <Menu ariaLabel={t("Import")} align="right" width={200} triggerClassName={className} trigger={trigger}>
+      {(close) => <>
+        <MenuItem disabled={progress !== null} onSelect={() => { close(); filesRef.current?.click(); }}><FileText size={13} />{t("Markdown files…")}</MenuItem>
+        <MenuItem disabled={progress !== null} onSelect={() => { close(); folderRef.current?.click(); }}><FolderOpen size={13} />{t("Folder…")}</MenuItem>
+      </>}
+    </Menu>
+  );
+  const empty = pages.length === 0;
+
   return (
     <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className={PAGE_HEADER}>
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className={PAGE_TITLE}>
-              <button type="button" aria-pressed={visibility === "all"} onClick={() => setVisibility("all")}
-                className="block truncate rounded-sm text-left focus-visible:outline-2 focus-visible:outline-accent">
-                {t("All documents")}
-              </button>
-            </h1>
-            <span className="tabular-nums text-small text-faint">{pages.length}</span>
-          </div>
-          <div role="group" aria-label={t("Document visibility")} className={`${SEGMENTED} max-[460px]:[&>button]:px-1.5`}>
-            {VISIBILITY.map(({key, label}) => (
-              <button key={key} type="button" aria-pressed={visibility === key} onClick={() => setVisibility((current) => current === key ? "all" : key)} className={segment(visibility === key)}>
-                {t(label)}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="ml-auto flex min-w-0 max-w-full items-center gap-2">
-          <label className={`${SEARCH_FIELD} w-[260px] flex-1 max-[600px]:w-[132px]`}>
+      <PageHead title={t("Documents")} actions={<>
+        {!empty && (searching || query ? (
+          <label className={`${SEARCH_FIELD} w-[220px]`}>
             <Search size={13} className="shrink-0" aria-hidden />
-            <input aria-label={t("Search documents")} placeholder={t("Search documents")} value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-0 flex-1 border-0 bg-transparent text-small text-text outline-none placeholder:text-faint" />
+            <input autoFocus={!query} aria-label={t("Search documents")} placeholder={t("Search documents")} value={query} onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Escape" && !query) setSearching(false); }}
+              className="min-w-0 flex-1 border-0 bg-transparent text-small text-text outline-none placeholder:text-faint" />
+            <button type="button" aria-label={t("Clear search")} onClick={() => { setQuery(""); setSearching(false); }} className="shrink-0 text-faint hover:text-text"><X size={12} /></button>
           </label>
-          <Menu ariaLabel={t("Document actions")} triggerRef={actionTrigger} align="right" width={230}
-            onOpenChange={(open) => { if (!open) setActionView("root"); }}
-            triggerClassName="inline-flex size-[30px] items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
-            trigger={<MoreHorizontal size={15} aria-hidden />}>
-            {(close) => actionView === "new" ? (
-              <>
-                <MenuItem onSelect={() => changeActionView("root")}><ChevronLeft size={13} aria-hidden />{t("Back")}</MenuItem>
-                <TemplateChoices workspaceId={workspaceId} busy={creation.busy} onClose={close}
-                  onPick={(templateId) => { close(); void creation.create(templateId); }} />
-              </>
-            ) : actionView === "import" ? (
-              <>
-                <MenuItem onSelect={() => changeActionView("root")}><ChevronLeft size={13} aria-hidden />{t("Back")}</MenuItem>
-                <MenuItem onSelect={() => { close(); filesRef.current?.click(); }}><FileText size={13} />{t("Markdown files…")}</MenuItem>
-                <MenuItem onSelect={() => { close(); folderRef.current?.click(); }}><FolderOpen size={13} />{t("Folder…")}</MenuItem>
-              </>
-            ) : (
-              <>
-                <MenuItem disabled={creation.busy} onSelect={() => changeActionView("new")}><Plus size={13} />{t("New document")}<ChevronRight size={13} className="ml-auto text-faint" aria-hidden /></MenuItem>
-                <MenuItem disabled={progress !== null} onSelect={() => changeActionView("import")}><Upload size={13} />{t("Import")}<ChevronRight size={13} className="ml-auto text-faint" aria-hidden /></MenuItem>
-              </>
-            )}
-          </Menu>
-        </div>
-      </header>
-      <div ref={scroller} data-doc-index-scroll className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain pb-6">
+        ) : <button type="button" aria-label={t("Search documents")} title={t("Search documents")} onClick={() => setSearching(true)} className={ICON_BTN}><Search /></button>)}
+        {importMenu(<><Upload aria-hidden />{t("Import")}</>, `${TOOL} mx-1`)}
+        <NewPageMenu workspaceId={workspaceId} className={PRIMARY_BTN} />
+      </>} />
+      <div ref={scroller} data-doc-index-scroll className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain px-8 pb-8 pt-6">
         {/* Folder structure becomes the page tree, so subfolders arrive as subpages. */}
         <input
           ref={filesRef}
@@ -274,9 +260,9 @@ export function DocsIndex({
             void importFiles(list, true);
           }}
         />
-        {progress && <p role="status" className={`py-2 text-small text-muted ${PAGE_INSET}`}>{t("Importing {done}/{total}", { done: progress.done + 1, total: progress.total })}</p>}
-        {creation.error && <p role="alert" className={`py-2 text-small text-danger ${PAGE_INSET}`}>{t(creation.error)}</p>}
-        <Modal open={importResults.length>0&&!progress} onClose={()=>setImportResults([])} title={t("Import results")} className="max-w-[480px] !p-0">
+        <div className="mx-auto max-w-[880px]">
+        {progress && <p role="status" className="pb-2 text-small text-muted">{t("Importing {done}/{total}", { done: progress.done + 1, total: progress.total })}</p>}
+          <Modal open={importResults.length>0&&!progress} onClose={()=>setImportResults([])} title={t("Import results")} className="max-w-[480px] !p-0">
           <div>
             <div className="flex items-center justify-between border-b border-border px-4 py-3">
               <h2 className="text-lead font-semibold text-text">{t("Import results")}</h2>
@@ -322,30 +308,51 @@ export function DocsIndex({
             </div>
           </div>
         </Modal>
-        {error && <div className={`pt-3 text-small text-danger ${PAGE_INSET}`}>{t(error)}</div>}
-        {!error && note && <div className={`pt-3 text-small text-muted ${PAGE_INSET}`}>{note}</div>}
-        {shown.length > 0 && (
-          <div aria-hidden className={`${DOC_COLUMNS} ${PAGE_LEFT} grid border-b border-border py-2 pr-[calc(var(--page-gutter,24px)+32px)] text-small text-muted @max-[640px]:hidden`} data-doc-columns>
-            <span>{t("Document")}</span>
-            <span>{t("Project")}</span>
-            <span>{t("Owner")}</span>
-            <span>{t("Created")}</span>
-            <span>{t("Updated")}</span>
-          </div>
-        )}
-        {shown.length === 0 ? (
-          <p className={`py-3 text-small text-muted ${PAGE_INSET}`}>{t(query.trim() ? "No matching documents" : visibility === "private" ? "No private documents." : visibility === "shared" ? "No shared documents." : "No documents yet")}</p>
-        ) : visibleGroups.filter((group) => group.pages.length > 0).map((group) => (
-          <section key={group.key} data-doc-index data-doc-visibility={group.key} aria-labelledby={`doc-group-${group.key}`}>
-            <div className={`flex items-center gap-2 border-b border-border bg-elevated/45 py-2 ${PAGE_INSET}`}>
-              <h2 id={`doc-group-${group.key}`} className="text-small font-semibold text-text">{t(group.title)}</h2>
-              <span className="text-caption tabular-nums text-faint">{group.pages.length}</span>
+        {error && <div className="pb-3 text-small text-danger">{t(error)}</div>}
+        {!error && note && <div className="pb-3 text-small text-muted">{note}</div>}
+        {empty ? (
+          <div data-testid="docs-empty" className="mx-auto mt-[146px] flex max-w-[360px] flex-col items-center text-center">
+            <OtterMark className="mb-4 size-[72px] opacity-90" />
+            <h2 className="m-0 mb-1.5 text-lead font-semibold text-text">{t("No documents yet")}</h2>
+            <p className="m-0 mb-4 text-body leading-[1.6] text-muted">{t("Write a plan, a protocol or meeting notes. Agents can read them when they work on tasks.")}</p>
+            <div className="flex gap-2">
+              {importMenu(<><Upload aria-hidden />{t("Import Markdown")}</>, GHOST_BTN)}
+              <NewPageMenu workspaceId={workspaceId} className={PRIMARY_BTN} />
             </div>
-            <div className="flex flex-col gap-[2px]" data-doc-group-rows>{group.pages.map(docRow)}</div>
-          </section>
-        ))}
+          </div>
+        ) : <>
+          {!needle && <>
+            <h2 className="m-0 text-small font-normal text-faint">{t("Recent documents")}</h2>
+            <div data-testid="docs-recent" className="mb-8 mt-2.5 grid grid-cols-4 gap-3 @max-[760px]:grid-cols-2">
+              {recent.map((page) => (
+                <Link key={page.id} href={`/${workspaceId}/docs/${page.id}`} data-doc-recent={page.id}
+                  className="flex min-h-[120px] min-w-0 flex-col gap-2 rounded-xl border border-border p-3.5 transition-colors hover:bg-active">
+                  <span className="grid size-7 place-items-center rounded-lg bg-surface text-muted [&>svg]:size-[15px]">{page.icon ? <span className="text-body leading-none">{page.icon}</span> : <FileText aria-hidden />}</span>
+                  <b className="line-clamp-2 text-body font-medium leading-[1.4] text-text">{page.title}</b>
+                  <span className="mt-auto flex min-w-0 items-center gap-1.5 text-small text-faint">
+                    {editor(page, 18)}<span className="shrink-0">· {editedWords(page.updatedAt, locale, t)}</span>
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </>}
+          <div className="mb-1 flex items-center">
+            <h2 className="m-0 text-small font-normal text-faint">{t(needle ? "Matching documents" : "All documents")}</h2>
+            <span className="flex-1" />
+            <Menu ariaLabel={t("Sort")} width={200} align="right" triggerClassName={TOOL}
+              trigger={<><ArrowDownUp aria-hidden />{t(SORTS.find(([value]) => value === sort)![1])}</>}>
+              {(close) => SORTS.map(([value, label]) => <MenuItem key={value} active={sort === value} onSelect={() => { setSort(value); close(); }}>{t(label)}</MenuItem>)}
+            </Menu>
+          </div>
+          <div aria-hidden className={`${GRID} h-8 text-small text-faint`}>
+            <span /><span>{t("Title")}</span><span className={WIDE}>{t("Project")}</span><span className={WIDE}>{t("Owner")}</span><span className="text-right">{t("Edited")}</span>
+          </div>
+          {rows.length === 0
+            ? <p className="py-3 text-small text-muted">{t("No matching documents")}</p>
+            : <div data-doc-index className="flex flex-col">{rows.map(docRow)}</div>}
+        </>}
         {unresolvedLinks.length > 0 && (
-          <section data-doc-unresolved className={`${SEC} pt-6 ${PAGE_INSET}`}>
+          <section data-doc-unresolved className={`${SEC} pt-8`}>
             <h2 className={SEC_TITLE}>{t("Unresolved links")}</h2>
             <p className="text-small text-faint">
               {t("These references point at a document in the Trash or one that is no longer available.")}
@@ -371,6 +378,7 @@ export function DocsIndex({
             </div>
           </section>
         )}
+        </div>
       </div>
     </div>
   );

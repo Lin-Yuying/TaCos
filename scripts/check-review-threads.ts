@@ -25,7 +25,7 @@ async function main() {
 
   // An agent publishes a task; the person who ran the agent is its publisher/reviewer.
   const agent = {
-    kind: "agent" as const,
+    kind: "key" as const,
     label: "codex",
     via: "mcp" as const,
     publishedBy: alex.id,

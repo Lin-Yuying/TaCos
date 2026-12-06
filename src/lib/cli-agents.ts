@@ -223,22 +223,33 @@ export function listCodexModels(): CodexModel[] {
     });
   }
   models.sort((a, b) => a.priority - b.priority);
+  // The model the person set in config.toml runs when nobody passes one, even when the
+  // catalogue does not list it (a newer or account-only model). It leads the list so the
+  // composer shows what really runs; its levels are unknown, so effort stays with the config.
+  const configured = codexConfigModel();
+  if (configured.model && !models.some((entry) => entry.slug === configured.model)) {
+    models.unshift({ slug: configured.model, label: configured.model, description: "From your Codex config", defaultEffort: configured.effort, efforts: [], priority: -1, fast: false });
+  }
   modelCache = { at: Date.now(), value: models };
   return models;
 }
 
 // What `codex` would use if nobody passed a model: the user's config, else the catalogue's
 // top entry. The composer shows this instead of inventing a default.
-export function codexDefaults(): { model: string; effort: string } {
-  let model = "";
-  let effort = "";
+function codexConfigModel(): { model: string; effort: string } {
   try {
     const config = fs.readFileSync(path.join(HOME, ".codex", "config.toml"), "utf8");
-    model = config.match(/^\s*model\s*=\s*"([^"]+)"/m)?.[1] ?? "";
-    effort = config.match(/^\s*model_reasoning_effort\s*=\s*"([^"]+)"/m)?.[1] ?? "";
+    return {
+      model: config.match(/^\s*model\s*=\s*"([^"]+)"/m)?.[1] ?? "",
+      effort: config.match(/^\s*model_reasoning_effort\s*=\s*"([^"]+)"/m)?.[1] ?? "",
+    };
   } catch {
-    /* no user config */
+    return { model: "", effort: "" }; // no user config
   }
+}
+
+export function codexDefaults(): { model: string; effort: string } {
+  const { model, effort } = codexConfigModel();
   const models = listCodexModels();
   const picked = models.find((entry) => entry.slug === model) ?? models[0];
   return {
@@ -270,6 +281,14 @@ export async function listCodexSkills(): Promise<AgentSkill[]> {
 // minutes later.
 export function clearSkillCache(): void {
   skillCache = null;
+}
+
+function modifiedAt(file: string): string | undefined {
+  try {
+    return fs.statSync(file).mtime.toISOString();
+  } catch {
+    return undefined;
+  }
 }
 
 function readSkills(binary: string): Promise<AgentSkill[]> {
@@ -328,6 +347,7 @@ function readSkills(binary: string): Promise<AgentSkill[]> {
                 description: typeof skill.description === "string" ? skill.description : "",
                 scope: scope === "repo" || scope === "system" || scope === "admin" ? scope : "user",
                 managed: isManagedSkillPath(skill.path),
+                updatedAt: modifiedAt(skill.path),
               });
             }
           }

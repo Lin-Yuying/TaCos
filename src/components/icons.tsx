@@ -1,3 +1,4 @@
+import { Boxes } from "lucide-react";
 import { useT } from "@/components/i18n-context";
 import { PRIORITY_META, STATUS_META, type Priority, type Status } from "@/lib/constants";
 
@@ -83,20 +84,8 @@ export function ProjectIcon({
       </span>
     );
   }
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
-      <g
-        fill="none"
-        stroke={color}
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M6.92 2.13Q8 1.5 9.08 2.13L12.55 4.13Q13.63 4.75 13.63 6L13.63 10Q13.63 11.25 12.55 11.88L9.08 13.88Q8 14.5 6.92 13.88L3.45 11.88Q2.37 11.25 2.37 10L2.37 6Q2.37 4.75 3.45 4.12Z" />
-        <path d="M2.37 4.75 8 8 13.63 4.75M8 8v6.5" />
-      </g>
-    </svg>
-  );
+  // design-final-20261204 draws every project with the "boxes" glyph in the project colour.
+  return <Boxes size={size} color={color} strokeWidth={1.75} aria-hidden />;
 }
 
 export function PriorityIcon({ priority, size = 14 }: { priority: Priority; size?: number }) {

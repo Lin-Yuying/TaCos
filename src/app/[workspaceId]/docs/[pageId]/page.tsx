@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { notFound, redirect } from "next/navigation";
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
+import { recordOpened } from "@/lib/org/sidebar-rows";
 import {
   getPage,
   listChildPages,
@@ -14,6 +15,7 @@ import {
   pageLevel,
   pageLookup,
 } from "@/lib/pages";
+import { pageByline } from "@/lib/page-links";
 import { DocPageView } from "@/components/doc-page";
 
 export default function DocPageRoute({
@@ -41,8 +43,9 @@ async function DocContent({
 
   const page = await getPage(workspaceId, pageId, user.id);
   if (!page) notFound();
+  recordOpened(workspaceId, user.id, "document", page.id);
 
-  const [subpages, refs, embeds, author, level, ancestors, favorite] = await Promise.all([
+  const [subpages, refs, embeds, author, level, ancestors, favorite, byline] = await Promise.all([
     listChildPages(workspaceId, page.id, user.id),
     listPageRefs(workspaceId, user.id),
     pageEmbedSources(workspaceId, user.id, page.doc),
@@ -50,6 +53,7 @@ async function DocContent({
     pageLevel(page, user.id),
       pageAncestors(workspaceId, page, user.id),
       isPageFavorite(page.id, user.id),
+    pageByline(workspaceId, page, user.id),
   ]);
 
   return (
@@ -61,6 +65,7 @@ async function DocContent({
       level={level ?? "view"}
       ancestors={ancestors}
       favorite={favorite}
+      byline={byline}
       isOwner={page.createdBy === user.id}
       viewerId={user.id}
       subpages={subpages}

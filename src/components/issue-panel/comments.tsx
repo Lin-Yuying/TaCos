@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { CheckCircle2, CornerUpLeft, Pencil, RotateCcw, SmilePlus, Trash2 } from "lucide-react";
 import { Markdown } from "@/components/markdown";
 import { MentionBox } from "@/components/mention-box";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { Menu } from "@/components/menu";
-import { MODAL_BODY, MODAL_HEAD, MODAL_TITLE, Modal } from "@/components/ui/modal";
-import { timeAgo } from "@/lib/format";
+import { AgentFace } from "@/components/team-view";
+import { activityTime } from "@/lib/format";
 import { COMMENT_REACTIONS, COMMENT_REACTION_META } from "@/lib/constants";
 import {
   deleteCommentAction,
@@ -20,10 +20,14 @@ import type { Comment, IssueDetail, Member } from "@/lib/issues";
 import { commentAuthorName } from "./format";
 import { useLocale, useT } from "@/components/i18n-context";
 
+/** Something on the task's Activity that is not a comment: an assignment, a run, a handoff. */
+export type TimelineEntry = { key: string; at: string; node: ReactNode };
+
 /**
  * U-11 task comments: one reply level, quoted parent, edit/delete, resolve/reopen and
- * the fixed reaction set. The composer stays the existing MentionBox so a comment is
- * still two rows and Cmd+Enter.
+ * the fixed reaction set. Laid out as the panel's Activity (design-final p02/01, p02/03): a
+ * 28px face, "Name commented  time", the text; other entries interleave by time. The comment
+ * box is the panel's TaskComposer.
  */
 export function CommentsSection({
   workspaceId,
@@ -32,13 +36,10 @@ export function CommentsSection({
   canModerate,
   comments,
   members = [],
-  comment,
-  busy,
-  onCommentChange,
-  composeOpen,
-  onOpenComposer,
-  onCloseComposer,
-  onSubmit,
+  onReply,
+  timeline = [],
+  afterComment,
+  leaderName,
   onDetail,
 }: {
   workspaceId: string;
@@ -47,19 +48,16 @@ export function CommentsSection({
   canModerate: boolean;
   comments: Comment[];
   members?: Member[];
-  comment: string;
-  busy: boolean;
-  onCommentChange: (value: string) => void;
-  composeOpen: boolean;
-  onOpenComposer: (trigger: HTMLElement) => void;
-  onCloseComposer: () => void;
-  onSubmit: (parentId?: string) => Promise<{ ok: boolean; error?: string }>;
+  onReply: (item: Comment, name: string) => void;
+  timeline?: TimelineEntry[];
+  /** What follows a comment, such as the run it started. */
+  afterComment?: (item: Comment) => ReactNode;
+  /** The squad leader's name: its comments read "Triage leader commented". */
+  leaderName?: string | null;
   onDetail: (detail: IssueDetail) => void;
 }) {
   const t = useT();
   const locale = useLocale();
-  const [replyTo, setReplyTo] = useState<Comment | null>(null);
-  const [composeError, setComposeError] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
@@ -105,7 +103,7 @@ export function CommentsSection({
   }
 
   function authorName(item: Comment) {
-    return commentAuthorName(item, t);
+    return item.author?.id === currentUserId ? t("You") : commentAuthorName(item, t);
   }
 
   function quote(item: Comment) {
@@ -127,15 +125,20 @@ export function CommentsSection({
         data-testid={`comment-${item.id}`}
         data-comment-state={item.deletedAt ? "deleted" : item.resolvedAt ? "resolved" : "open"}
         tabIndex={-1}
-        className={`group rounded-md px-1 py-1 ${isReply ? "ml-5 border-l border-border pl-3" : ""}`}
+        className={`group grid gap-x-3 ${isReply ? "mt-3 grid-cols-[20px_1fr] pl-10" : "grid-cols-[28px_1fr]"}`}
       >
-        <div className="flex items-baseline gap-2">
-          {item.author ? (
-            <AssigneeAvatar displayName={item.author.displayName} avatar={item.author.avatar} size={16} />
-          ) : null}
-          <span className="text-small font-medium text-muted">{authorName(item)}</span>
-          <span suppressHydrationWarning className="text-caption text-faint">
-            {timeAgo(item.createdAt, locale)}
+        {item.author ? (
+          <AssigneeAvatar displayName={item.author.displayName} avatar={item.author.avatar} size={isReply ? 20 : 28} />
+        ) : (
+          <AgentFace size={isReply ? 20 : 28} />
+        )}
+        <div className="min-w-0">
+        <div className={`flex items-center gap-2 text-body ${isReply ? "h-5" : "h-7"}`}>
+          <span className="truncate"><b className="font-semibold">{authorName(item)}</b>
+            {leaderName && !item.author && item.agentAuthor === leaderName && <span className="text-small text-faint"> {t("leader")}</span>}
+            {" "}{isReply ? t("replied") : t("commented")}</span>
+          <span suppressHydrationWarning className="ml-0.5 shrink-0 text-small text-faint" title={item.createdAt}>
+            {activityTime(item.createdAt, locale)}
           </span>
           {item.editedAt && !item.deletedAt && (
             <span className="text-caption text-faint" title={item.editedAt}>
@@ -202,11 +205,7 @@ export function CommentsSection({
             {!item.deletedAt && !isReply && (
               <button
                 type="button"
-                onClick={(event) => {
-                  setReplyTo(item);
-                  setComposeError(null);
-                  onOpenComposer(event.currentTarget);
-                }}
+                onClick={() => onReply(item, authorName(item))}
                 data-testid={`comment-reply-${item.id}`}
                 title={t("Reply")}
                 aria-label={t("Reply")}
@@ -305,7 +304,7 @@ export function CommentsSection({
             </button>
           </div>
         ) : (
-          <div className="text-body leading-relaxed text-text" data-testid="comment-body">
+          <div className="text-body leading-[1.7] text-text" data-testid="comment-body">
             {item.body ? (
               <Markdown source={item.body} />
             ) : item.reviewState ? (
@@ -348,99 +347,65 @@ export function CommentsSection({
             ))}
           </div>
         )}
+        </div>
       </div>
     );
   }
 
+  // Comments and the other entries in time order; a comment's replies and what it started stay under it.
+  const entries: { at: string; key: string; node: ReactNode }[] = [
+    ...visible.map((item) => ({
+      at: item.createdAt,
+      key: item.id,
+      node: (
+        <div data-testid="comment-thread">
+          {commentRow(item, false)}
+          {(replies.get(item.id) ?? []).map((reply) => commentRow(reply, true))}
+          {afterComment?.(item)}
+        </div>
+      ),
+    })),
+    ...timeline,
+  ].sort((a, b) => a.at.localeCompare(b.at));
+
   return (
-    <>
-      <div data-testid="task-comments" className="space-y-1">
-        {visible.map((item) => (
-          <div key={item.id} data-testid="comment-thread">
-            {commentRow(item, false)}
-            {(replies.get(item.id) ?? []).map((reply) => commentRow(reply, true))}
-          </div>
-        ))}
-        {resolved.length > 0 && (
+    <div data-testid="task-comments" className="flex flex-col gap-4">
+      {entries.map((entry) => <Fragment key={entry.key}>{entry.node}</Fragment>)}
+      {resolved.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowResolved((current) => !current)}
+          data-testid="toggle-resolved-comments"
+          className="self-start pl-10 text-small text-faint hover:text-text"
+        >
+          {showResolved
+            ? t("Hide {count} resolved", { count: resolved.length })
+            : t("Show {count} resolved", { count: resolved.length })}
+        </button>
+      )}
+      {error && (
+        <p role="alert" className="pl-10 text-small text-danger">
+          {t(error)}
+        </p>
+      )}
+      {undo && (
+        <div className="flex items-center gap-2 pl-10 text-small text-faint">
+          <span>{t("Comment deleted")}</span>
           <button
             type="button"
-            onClick={() => setShowResolved((current) => !current)}
-            data-testid="toggle-resolved-comments"
-            className="px-1 py-1 text-small text-faint hover:text-text"
-          >
-            {showResolved
-              ? t("Hide {count} resolved", { count: resolved.length })
-              : t("Show {count} resolved", { count: resolved.length })}
-          </button>
-        )}
-        {error && (
-          <p role="alert" className="px-1 text-small text-danger">
-            {t(error)}
-          </p>
-        )}
-        {undo && (
-          <div className="flex items-center gap-2 px-1 text-caption text-faint">
-            <span>{t("Comment deleted")}</span>
-            <button
-              type="button"
-              onClick={() => {
-                void run(undo.id, () =>
-                  restoreCommentAction(workspaceId, issueId, undo.id)
-                );
-                setUndo(null);
-              }}
-              data-testid="comment-undo-delete"
-              className="text-accent hover:underline"
-            >
-              {t("Undo")}
-            </button>
-          </div>
-        )}
-      </div>
-
-      <Modal
-        open={composeOpen}
-        onClose={() => {
-          if (busy) return;
-          setReplyTo(null);
-          setComposeError(null);
-          onCloseComposer();
-        }}
-        title={replyTo ? t("Reply") : t("Write a comment")}
-        bare
-        className="max-w-[520px]"
-      >
-        <div className={MODAL_HEAD}>
-          <h2 className={MODAL_TITLE}>{replyTo ? t("Replying to {name}", { name: authorName(replyTo) }) : t("Write a comment")}</h2>
-          <button type="button" disabled={busy} className="rounded px-1.5 py-1 text-small text-muted hover:bg-elevated" onClick={() => {
-            setReplyTo(null);
-            setComposeError(null);
-            onCloseComposer();
-          }}>{t("Cancel")}</button>
-        </div>
-        <div className={MODAL_BODY} data-testid="comment-composer">
-          {composeError && <p role="alert" className="text-small text-danger">{t(composeError)}</p>}
-          <MentionBox
-            value={comment}
-            members={members}
-            busy={busy}
-            onChange={onCommentChange}
-            onSubmit={() => {
-              if (busy || !comment.trim()) return;
-              setComposeError(null);
-              void onSubmit(replyTo?.id).then((result) => {
-                if (!result.ok) {
-                  setComposeError(result.error ?? "Could not save. Retry.");
-                  return;
-                }
-                setReplyTo(null);
-                onCloseComposer();
-              });
+            onClick={() => {
+              void run(undo.id, () =>
+                restoreCommentAction(workspaceId, issueId, undo.id)
+              );
+              setUndo(null);
             }}
-            focusOn={composeOpen}
-          />
+            data-testid="comment-undo-delete"
+            className="text-accent hover:underline"
+          >
+            {t("Undo")}
+          </button>
         </div>
-      </Modal>
-    </>
+      )}
+    </div>
   );
 }

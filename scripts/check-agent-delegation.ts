@@ -48,7 +48,7 @@ async function main() {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
   const { getDb } = await import("../src/db/client");
-  const { agentRuns, comments, issueAssignees, issues, notifications, projectMembers, projects, users, workspaceMembers, workspaces } =
+  const { agentRuns, comments, issueAssignees, issues, notifications, projectMembers, projects, users, workspaceAgents, workspaceMembers, workspaces } =
     await import("../src/db/schema");
   const { eq } = await import("drizzle-orm");
   const { saveModelEndpoint } = await import("../src/lib/model-keys");
@@ -121,11 +121,17 @@ async function main() {
   });
   const [run] = db.select().from(agentRuns).where(eq(agentRuns.issueId, "i1")).all();
   assert(run.reviewStatus === "pending", "a finished run waits for review");
-  const [issue] = db.select().from(issues).where(eq(issues.id, "i1")).all();
+  // Team › Activity says who reviews the result and how long the run took.
+  const finished = db.$client.prepare("SELECT data FROM events WHERE issue_id = 'i1' AND type = 'agent_review_requested'").get() as { data: string } | undefined;
+  const finishedData = JSON.parse(finished?.data ?? "{}") as { reviewerId?: string; minutes?: number };
+  assert(finishedData.reviewerId === run.userId && (finishedData.minutes ?? 0) >= 1, "the finish event names the reviewer and the minutes");
+  const [issue] = await listIssues("w1", { ids: ["i1"] });
   assert(issue.delegationStatus === "review", "the task shows review");
   assert(issue.delegatedAgentId === api.id, "the task names its agent");
-  const assigned = db.select().from(issueAssignees).where(eq(issueAssignees.issueId, "i1")).all();
-  assert(assigned.length === 1 && assigned[0].userId === "u2", "the human assignee keeps ownership");
+  const assigned = db.select().from(issueAssignees).where(eq(issueAssignees.issueId, "i1")).all().map((row) => row.userId);
+  assert(assigned.includes("u2"), "the human assignee keeps ownership");
+  const agentUser = db.select().from(workspaceAgents).where(eq(workspaceAgents.id, api.id)).get()?.userId;
+  assert(agentUser && assigned.includes(agentUser), "assigning is delegating: the agent is an assignee too");
   const said = db.select().from(comments).where(eq(comments.issueId, "i1")).all();
   assert(said.some((comment) => comment.body.includes("The task is done")), "the result is a comment");
   assert(said.some((comment) => comment.agentAuthor === "Builder"), "the comment names the agent");
@@ -146,6 +152,11 @@ async function main() {
   assert(approved.status === "approved", "approval is recorded");
   const [approvedRun] = db.select().from(agentRuns).where(eq(agentRuns.id, run.id)).all();
   assert(approvedRun.reviewStatus === "approved", "the run is approved");
+  // Decision 7: approval is the human closing the task.
+  const [closed] = db.select({ status: issues.status }).from(issues).where(eq(issues.id, "i1")).all();
+  assert(closed.status === "done", "approval marks the task done");
+  // A reviewer who changes their mind reopens the task first.
+  await db.update(issues).set({ status: "todo" }).where(eq(issues.id, "i1"));
 
   // Request changes starts the same agent again with the note.
   const changes = await reviewDelegation({
@@ -169,7 +180,7 @@ async function main() {
     engine: "acp",
     projectIds: [],
   });
-  await db.update(issues).set({ status: "todo", delegationRunId: null, delegationStatus: null, delegatedAgentId: null }).where(eq(issues.id, "i1"));
+  await db.update(issues).set({ status: "todo" }).where(eq(issues.id, "i1"));
   const fallback = await delegateTask({ workspaceId: "w1", issueId: "i1", userId: "u1", agentId: fallbackAgent.id });
   assert(fallback.run?.source === "api", "an unavailable harness falls back to the API agent");
   assert(fallback.run?.fallback === true, "the run panel shows the fallback");

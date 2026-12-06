@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ArrowLeft, LogOut, ShieldCheck, UserPlus } from "lucide-react";
+import { ArrowLeft, CircleHelp, LogOut, ShieldCheck, UserPlus } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { Menu, MenuItem } from "@/components/menu";
 import { listSwitchableUsersAction, switchUserAction, type SwitchUser } from "@/app/admin-actions";
@@ -23,9 +23,12 @@ export function UserMenu({
   user,
   workspaceUrl,
   adminUrl,
+  helpUrl,
 }: {
   user: UserInfo;
   workspaceUrl?: string;
+  // The Help guide. design-final p25 keeps it out of the sidebar footer, so it lives here.
+  helpUrl?: string;
   // Where t("Admin console") goes for this person: the site console for a site admin, the
   // workspace-scoped one for a workspace admin, nothing for everyone else.
   adminUrl?: string | null;
@@ -166,6 +169,12 @@ export function UserMenu({
           <MenuItem onSelect={() => void addAccount()}>
             <UserPlus size={13} /> {t("Add account")}
           </MenuItem>
+
+          {helpUrl && (
+            <MenuItem onSelect={() => { close(); window.location.href = helpUrl; }}>
+              <CircleHelp size={13} /> {t("Help")}
+            </MenuItem>
+          )}
 
           {adminUrl && (
             <>

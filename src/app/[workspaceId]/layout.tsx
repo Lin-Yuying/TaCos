@@ -10,13 +10,19 @@ import {
 } from "@/lib/auth";
 import {
   countOpenTasks,
-  countPendingReview,
-  getJoinCode,
+  getJoinInvite,
   listFavoriteProjects,
   listMembers,
   listProjects,
 } from "@/lib/issues";
+import { sidebarSections } from "@/lib/org/sidebar-rows";
+import { sharedAgentNames } from "@/lib/org/team";
+import { skillNames } from "@/lib/org/skill-page";
+import { squadNames } from "@/lib/org/squad-page";
+import { pluginState } from "@/lib/plugins";
+import { markSeen, onlineMembers } from "@/lib/org/presence";
 import { listPersonalTaskFavorites } from "@/lib/personal-entities";
+import { myAgentState, reviewRequestCount } from "@/lib/org/sidebar-counts";
 import { listFavoritePages, listPageTree } from "@/lib/pages";
 import { UIProvider } from "@/components/ui-context";
 import { RunnerBridge } from "@/components/runner-bridge";
@@ -68,12 +74,14 @@ export default async function WorkspaceLayout({
     taskFavorites,
     pages,
     aiEnabled,
-    joinCode,
+    joinInvite,
     harnessGate,
     locale,
     hasThreads,
     openTasks,
     reviewTasks,
+    agentState,
+    sidebarRows,
   ] = await Promise.all([
     listProjects(workspaceId, user.id),
     listMembers(workspaceId),
@@ -82,13 +90,17 @@ export default async function WorkspaceLayout({
     listPersonalTaskFavorites(workspaceId, user.id),
     listPageTree(workspaceId, user.id),
     aiReady(workspaceId, user.id),
-    getJoinCode(workspaceId),
+    getJoinInvite(workspaceId),
     getWorkspaceHarnessGate(workspaceId, ...(await harnessViewFor(user.id))),
     resolveLocale(user),
     hasAgentThreads(workspaceId, user.id),
     countOpenTasks(workspaceId, user.id),
-    countPendingReview(workspaceId),
+    reviewRequestCount(workspaceId, user.id),
+    myAgentState(workspaceId, user.id),
+    sidebarSections(workspaceId, user.id),
   ]);
+  markSeen(workspaceId, user.id);
+  const sidebar = { ...sidebarRows, plugins: pluginState(workspaceId, user.id), online: onlineMembers(workspaceId), agents: sharedAgentNames(workspaceId), skills: skillNames(workspaceId), squads: squadNames(workspaceId) };
 
   return (
     <I18nProvider locale={locale}>
@@ -109,15 +121,17 @@ export default async function WorkspaceLayout({
           favoritePages={favoritePages}
           members={members}
           pages={pages}
-          joinCode={joinCode}
+          joinInvite={joinInvite}
           agentAllowed={harnessGate.agentAllowed || hasThreads}
           openTasks={openTasks}
           reviewTasks={reviewTasks}
+          agentState={agentState}
+          sidebar={sidebar}
         >
           {children}
         </WorkspaceShell>
         <NewIssueDialog workspaceId={active.id} />
-        <NewProjectDialog workspaceId={active.id} />
+        <NewProjectDialog workspaceId={active.id} members={members} currentUserId={user.id} />
         <CommandPalette workspaceId={active.id} />
         {isServerMode() && <RunnerBridge userId={user.id} />}
       </UIProvider>

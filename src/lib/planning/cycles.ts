@@ -105,11 +105,18 @@ export type CycleCapacity = {
 
 export type BurndownPoint = { day: string; remaining: number; ideal: number };
 
+/**
+ * design-final p12/01 "Capacity": a person's tasks in this cycle ("6 of 8"), against how many they
+ * finished per cycle over the last three completed cycles (null before any completed cycle).
+ */
+export type MemberLoad = { id: string; displayName: string; avatar: string | null; count: number; usual: number | null };
+
 export type CycleDetail = {
   cycle: CycleSummary;
   tasks: IssueWithLabels[];
   burndown: BurndownPoint[];
   capacity: CycleCapacity;
+  members: MemberLoad[];
 };
 
 export type CycleSweepResult = {
@@ -131,7 +138,7 @@ export const DEFAULT_CYCLE_SETTINGS: Omit<CycleSettings, "workspaceId" | "update
 // Lifecycle writes need an actor. Planning is internal automation, so it uses the same
 // shape an automation rule uses and every moved task still gets its own timeline row.
 const LIFECYCLE_ACTOR: MutationActor = {
-  kind: "agent",
+  kind: "key",
   label: "Planning · Cycle rollover",
   via: "web",
 };
@@ -709,7 +716,35 @@ export async function getCycleDetail(
     cycleCapacity(workspaceId, cycleId),
   ]);
   const burndown = await cycleBurndown(cycle, tasks, today);
-  return { cycle, tasks, burndown, capacity };
+  return { cycle, tasks, burndown, capacity, members: memberLoad(workspaceId, tasks) };
+}
+
+function memberLoad(workspaceId: string, tasks: IssueWithLabels[]): MemberLoad[] {
+  const people = new Map<string, MemberLoad>();
+  for (const task of tasks) {
+    if (task.status === "canceled") continue;
+    for (const person of task.assignees) {
+      if (person.kind === "agent") continue;
+      const row = people.get(person.id) ?? { id: person.id, displayName: person.displayName, avatar: person.avatar, count: 0, usual: null };
+      row.count += 1;
+      people.set(person.id, row);
+    }
+  }
+  if (people.size === 0) return [];
+  const recent = getDb().$client.prepare(
+    "SELECT id FROM cycles WHERE workspace_id = ? AND status = 'completed' ORDER BY ends_at DESC LIMIT 3"
+  ).all(workspaceId) as { id: string }[];
+  if (recent.length) {
+    const marks = recent.map(() => "?").join(",");
+    const done = getDb().$client.prepare(
+      `SELECT a.user_id AS id, count(*) AS n FROM issue_assignees a JOIN issues i ON i.id = a.issue_id
+       WHERE i.cycle_id IN (${marks}) AND i.status = 'done' AND i.deleted_at IS NULL GROUP BY a.user_id`
+    ).all(...recent.map((row) => row.id)) as { id: string; n: number }[];
+    const byId = new Map(done.map((row) => [row.id, row.n]));
+    // Someone who finished nothing in those cycles has no usual load yet: show the count alone.
+    for (const row of people.values()) { const n = byId.get(row.id); row.usual = n ? Math.round(n / recent.length) : null; }
+  }
+  return [...people.values()].sort((a, b) => b.count - a.count || a.displayName.localeCompare(b.displayName));
 }
 
 /** Create a cycle by hand (tests and imports); the UI uses the scheduled lifecycle. */

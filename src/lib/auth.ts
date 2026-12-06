@@ -14,6 +14,7 @@ export type SessionUser = {
   username: string;
   displayName: string;
   avatar: string | null;
+  email: string | null;
   // site-wide role; per-workspace roles live in workspace_members
   siteRole: "admin" | "member";
   lastWorkspaceId: string | null;
@@ -40,6 +41,7 @@ export async function signIn(
     throw new TacosError("Too many sign-in attempts. Try again later.", 429);
   }
   const [user] = await db.select().from(users).where(eq(users.username, name)).limit(1);
+  if (user?.kind === "agent") throw new TacosError("Agent members cannot sign in", 403);
   if (!user || !verifyPassword(password, user.passwordHash)) {
     // Misses for names nobody signs in with would otherwise stay forever.
     await db.delete(loginAttempts).where(lt(loginAttempts.createdAt, since));
@@ -108,6 +110,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
       username: users.username,
       displayName: users.displayName,
       avatar: users.avatar,
+      email: users.email,
       siteRole: users.role,
       lastWorkspaceId: users.lastWorkspaceId,
       locale: users.locale,
@@ -127,6 +130,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     username: row.username,
     displayName: row.displayName,
     avatar: row.avatar ?? null,
+    email: row.email ?? null,
     siteRole: row.siteRole === "admin" ? "admin" : "member",
     lastWorkspaceId: row.lastWorkspaceId ?? null,
     locale: asLocale(row.locale),

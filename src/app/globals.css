@@ -138,40 +138,38 @@ input[type="search"]:focus-visible { outline: none; }
 }
 [role="menuitem"]:focus-visible { outline-offset: -2px; }
 
-/* cmdk */
+/* cmdk — design-final p10/03: 16px input, sentence-case group names, 36px rows */
 
 .cmdk-palette [cmdk-input] {
   width: 100%;
   background: transparent;
   border: none;
-  padding: 14px 16px;
-  font-size: 14px;
+  padding: 15px 16px;
+  font-size: 16px;
   color: var(--color-text);
 }
 .cmdk-palette [cmdk-input]::placeholder {
   color: var(--color-faint);
 }
 .cmdk-palette [cmdk-group-heading] {
-  padding: 8px 12px 4px;
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  padding: 9px 10px 4px;
+  font-size: 12.5px;
+  font-weight: 400;
   color: var(--color-faint);
 }
 .cmdk-palette [cmdk-item] {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
-  margin: 1px 8px;
-  border-radius: 6px;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 7px;
   font-size: 14px;
   color: var(--color-text);
   cursor: pointer;
 }
 .cmdk-palette [cmdk-item][data-selected="true"] {
-  background: var(--color-elevated);
+  background: var(--color-active);
 }
 .cmdk-palette [cmdk-item][aria-disabled="true"] {
   color: var(--color-faint);
@@ -194,10 +192,16 @@ html[data-desktop] .app-windowbar {
 }
 
 html[data-desktop] .app-windowbar .app-windowbar-left {
-  /* Reserve room for the fixed toggle next to the native window controls. */
+  /* Native window controls take 16 + 52 px; the switcher starts 18 px after them. */
   min-width: 118px;
-  padding-left: 78px;
+  padding-left: 86px;
   -webkit-app-region: drag;
+}
+
+/* Folded to the 56 px rail (design-final p25/04): the tabs start right after the window
+   controls, at 100 px; the expand button sits over the gap and shows on hover. */
+html[data-desktop] .app-windowbar .app-windowbar-left[data-rail] {
+  min-width: 100px;
 }
 
 html[data-desktop] .app-windowbar .app-windowbar-left > * {
@@ -271,6 +275,18 @@ html[data-desktop] .app-auth-menu {
   white-space: pre-wrap;
 }
 .document-editor .ProseMirror > * + * { margin-block-start: var(--markdown-row-gap); }
+/* design-final p09/02: a document page reads at 16px / 1.75 with 12px between blocks; a section
+   heading takes 26px above and 8px below; list items sit line by line. Scoped to the document
+   page so the project overview's editor keeps its own size. */
+.doc-reading .document-editor .ProseMirror { --markdown-row-gap: 12px; --markdown-list-gutter: 22px; padding: 0; font-size: var(--text-lead); line-height: 1.75; }
+.doc-reading .document-editor .ProseMirror > :is(h1, h2, h3):not(:first-child) { margin-block-start: 26px; }
+.doc-reading .document-editor .ProseMirror > :is(h1, h2, h3) + * { margin-block-start: 8px; }
+.doc-reading .document-editor .ProseMirror li + li { margin-block-start: 0; }
+.doc-reading .document-editor .ProseMirror li { min-height: 0; }
+/* With the comments panel open the threads are listed there, so the margin counts step aside. */
+.doc-reading[data-comments-open] [data-testid="doc-comment-count"] { display: none; }
+/* The 28px comment gutter sits in the page padding, so the text keeps its full 680px. */
+.doc-reading .document-editor[data-comment-gutter] { margin-right: -28px; }
 .document-editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; letter-spacing: -0.025em; }
 .document-editor .ProseMirror h1 { font-size: var(--text-heading); line-height: var(--text-heading--line-height); }
 .document-editor .ProseMirror h2 { font-size: var(--text-title); line-height: var(--text-title--line-height); }
@@ -365,8 +381,9 @@ html[data-desktop] .app-auth-menu {
 .document-editor .ProseMirror div[data-page-embed] { border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); padding: 8px 12px; font-size: 14px; color: var(--color-text); }
 .document-editor .ProseMirror div[data-page-embed] [data-embed-title] { color: var(--color-muted); font-weight: 600; cursor: pointer; }
 .document-editor .doc-mention { border-radius: 4px; padding: 1px 4px; font-weight: 500; color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
-.document-editor .doc-comment-anchor { background: color-mix(in srgb, var(--color-code-number) 16%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--color-code-number) 60%, transparent); }
-.document-editor .doc-comment-anchor.is-active { background: color-mix(in srgb, var(--color-code-number) 32%, transparent); }
+/* design-final p09/02: a commented passage sits on a light grey wash with a 2px yellow underline. */
+.document-editor .doc-comment-anchor { background: var(--color-elevated); border-bottom: 2px solid #f2c94c; padding-block: 1px; }
+.document-editor .doc-comment-anchor.is-active { background: var(--color-border); }
 .document-editor .ProseMirror hr { margin: 16px 0; border-color: var(--color-border); }
 .document-editor .ProseMirror img.doc-image { max-height: 520px; max-width: 100%; border-radius: 8px; border: 1px solid var(--color-border); }
 .document-editor .ProseMirror img.doc-image.ProseMirror-selectednode {
@@ -614,16 +631,16 @@ body:has([data-workspace-shell]) {
   line-height: calc(var(--text-body) * var(--overview-custom-line, var(--overview-line-height)));
 }
 
-/* Keep native selection the same in Overview, Task, and Document. */
+/* Keep native selection the same in Overview, Task, and Document: the border grey of design-final p09/03. */
 :is([data-overview-typography], [data-nested-bullets], .document-editor .ProseMirror) {
-  --markdown-selection-blue: rgba(35, 124, 224, 0.29);
+  --markdown-selection: var(--color-border);
 }
 :is([data-overview-typography], [data-nested-bullets], .document-editor .ProseMirror) ::selection {
-  background-color: var(--markdown-selection-blue);
+  background-color: var(--markdown-selection);
 }
 .md-painted-selection {
-  background-color: var(--markdown-selection-blue, rgba(35, 124, 224, 0.29));
+  background-color: var(--markdown-selection, var(--color-border));
 }
 :is([data-overview-typography], [data-nested-bullets]) .md-block-selected {
-  background-color: var(--markdown-selection-blue);
+  background-color: var(--markdown-selection);
 }

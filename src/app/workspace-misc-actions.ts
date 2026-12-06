@@ -19,6 +19,7 @@ import {
   saveNotificationPrefs,
   setNotificationState,
   snoozeNotification,
+  type InboxShow,
 } from "@/lib/issues";
 
 export async function markNotificationsReadAction(workspaceId: string) {
@@ -202,7 +203,7 @@ export async function unmuteNotificationScopeAction(
 
 export async function loadNotificationsAction(
   workspaceId: string,
-  options: { tab?: "unread" | "mentions" | "assigned" | "reviews" | "all"; q?: string; cursor?: string | null }
+  options: { tab?: "unread" | "mentions" | "assigned" | "reviews" | "all"; q?: string; cursor?: string | null; show?: InboxShow }
 ) {
   try {
     const ws = await requireWorkspace(workspaceId);

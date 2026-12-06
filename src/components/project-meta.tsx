@@ -4,13 +4,11 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  CalendarDays,
   Circle,
   CirclePause,
   ChevronRight,
   FileText,
   Link2,
-  MoreHorizontal,
   Upload,
   Plus,
   X,
@@ -27,7 +25,6 @@ import { PriorityIcon, PRIORITY_META, StatusIcon } from "@/components/icons";
 import { AssigneeAvatar, AssigneeStack } from "@/components/issue-table";
 import { DuePicker } from "@/components/ui/due-picker";
 import { OptionSearch, matchesOption } from "@/components/ui/option-search";
-import { PROPERTY_DATE_TRIGGER, PROPERTY_TRIGGER } from "@/components/ui/property-control";
 import { Menu, MenuItem, MenuSub } from "@/components/menu";
 import { useUI } from "@/components/ui-context";
 import type { PageSummary } from "@/lib/pages";
@@ -41,7 +38,7 @@ import type {
   OverviewGrant,
   ProjectMember,
 } from "@/lib/issues";
-import { useT } from "@/components/i18n-context";
+import { useLocale, useT } from "@/components/i18n-context";
 
 type OverviewRole = "view" | "comment" | "edit";
 const OVERVIEW_LEVELS = [
@@ -54,7 +51,7 @@ const PRIORITY_OPTIONS = [
   ["urgent", 4], ["high", 3], ["medium", 2], ["low", 1], [null, 0],
 ] as const;
 
-function ProjectStatusGlyph({ status }: { status: ProjectProperties["status"] }) {
+export function ProjectStatusGlyph({ status }: { status: ProjectProperties["status"] }) {
   if (status === "paused") return <CirclePause size={14} className="shrink-0 text-faint" aria-hidden />;
   if (status === null) return <Circle size={14} className="shrink-0 text-faint" aria-hidden />;
   return <StatusIcon size={14} status={status === "planned" ? "todo" : status === "active" ? "in_progress" : "done"} />;
@@ -101,44 +98,33 @@ export function useMetaRows() {
   return { hidden, toggle };
 }
 
-// Only the header menu changes visibility. Row captions remain stable.
-function MetaLabel({ label }: { label: string }) {
-  return <span className="text-small leading-7 text-muted">{label}</span>;
-}
-
-// The header overflow keeps secondary actions and row visibility in one place.
-export function MetaRowsMenu({
+// The header's "…" menu ends with the Overview's secondary actions and row visibility.
+export function MetaRowsItems({
   hidden,
   onToggle,
   onComments,
+  onWriteUpdate,
+  close,
 }: {
   hidden: MetaRowKey[];
   onToggle: (key: MetaRowKey) => void;
   onComments?: () => void;
+  /** design-final p03/02 draws the composer but no button for it; the header menu opens it. */
+  onWriteUpdate?: () => void;
+  close: () => void;
 }) {
   const t = useT();
   return (
-    <Menu
-      width={190}
-      align="right"
-      ariaLabel={t("Show project details")}
-      triggerClassName="flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text"
-      trigger={
-        <MoreHorizontal size={14} aria-hidden="true" />
-      }
-    >
-      {(close) => (
-        <>
-          {onComments && <MenuItem onSelect={() => { close(); onComments(); }}>{t("Comments")}</MenuItem>}
-          <div className="my-1 border-t border-border" />
-          {META_ROWS.map(({ key, label }) => (
-            <MenuItem key={key} active={!hidden.includes(key)} onSelect={() => onToggle(key)}>
-              {t(label)}
-            </MenuItem>
-          ))}
-        </>
-      )}
-    </Menu>
+    <>
+      {onWriteUpdate && <MenuItem onSelect={() => { close(); onWriteUpdate(); }}>{t("Write a project update")}</MenuItem>}
+      {onComments && <MenuItem onSelect={() => { close(); onComments(); }}>{t("Comments")}</MenuItem>}
+      <div className="my-1 border-t border-border" />
+      {META_ROWS.map(({ key, label }) => (
+        <MenuItem key={key} active={!hidden.includes(key)} onSelect={() => onToggle(key)}>
+          {t(label)}
+        </MenuItem>
+      ))}
+    </>
   );
 }
 
@@ -156,6 +142,9 @@ export function ProjectMeta({
   access,
   grants,
   rows,
+  part,
+  progress,
+  currentUserId,
 }: {
   workspaceId: string;
   projectId: string;
@@ -168,8 +157,14 @@ export function ProjectMeta({
   access: OverviewAccess;
   grants: OverviewGrant[];
   rows: ReturnType<typeof useMetaRows>;
+  /** design-final p03/01: the properties grid under the title, or the Resources block after the latest update. */
+  part: "properties" | "resources";
+  /** Done tasks of all tasks in the project, for "5 of 12". */
+  progress: { done: number; total: number };
+  currentUserId: string;
 }) {
   const t = useT();
+  const locale = useLocale();
   const router = useRouter();
   const { openPage, confirm } = useUI();
   // Resources are read with the page, then kept locally so adding one lands in the row
@@ -377,295 +372,220 @@ export function ProjectMeta({
       : undefined;
   }
 
-  const hasResourceRow = showResources;
-  const showPropertyRow = showProperties;
-  if (!showPropertyRow && !hasResourceRow) return null;
+  const cell = "flex min-h-[30px] min-w-0 items-center gap-1.5 whitespace-nowrap text-body text-text";
+  // Annotation p03-1 (2026-12-05): one row of values; a label is read out and shown on hover.
+  const setNamed = (name: string) => <span className="inline-flex items-center gap-1 text-small text-faint"><Plus size={13} aria-hidden />{name}</span>;
+  const plain = "-mx-1.5 inline-flex h-[28px] min-w-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-body text-text transition-colors hover:bg-elevated";
+  const key = "sr-only";
+  const targetText = properties.targetDate
+    ? new Date(`${properties.targetDate}T00:00:00`).toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric", year: "numeric" })
+    : null;
+  const resourceMeta = (resource: ProjectResource) => {
+    if (resource.kind === "link" && resource.url) {
+      try { return new URL(resource.url).hostname.replace(/^www\./, ""); } catch { return ""; }
+    }
+    const who = resource.createdBy === currentUserId ? t("You") : workspaceMembers.find((person) => person.id === resource.createdBy)?.displayName ?? "";
+    const when = new Date(resource.createdAt).toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric" });
+    return who ? `${who} · ${when}` : when;
+  };
 
-  return (
-    <div data-testid="project-overview-metadata" className={`mb-3 flex min-w-0 flex-col gap-1.5 text-body ${access.canEdit ? "px-2" : ""}`}>
-      {showPropertyRow && (
-        <section data-testid="project-properties" className="flex min-w-0 items-start gap-2">
-          <div className="w-24 shrink-0"><MetaLabel label={t("Properties")} /></div>
-          <div className="flex min-w-0 flex-wrap items-center gap-0.5 text-small text-text">
-            {(access.canEdit || properties.status) && (access.canEdit ? (
-              <Menu ariaLabel={t("Project status")} width={180}
-                triggerClassName={`${PROPERTY_TRIGGER} whitespace-nowrap`}
-                trigger={<><ProjectStatusGlyph status={properties.status} />{properties.status ? t(PROJECT_PHASES[properties.status]) : t("Status")}</>}>
-                {(close) => <>
-                  {(Object.entries(PROJECT_PHASES) as [Exclude<ProjectProperties["status"], null>, string][]).map(([value, label]) => (
-                    <MenuItem key={value} active={properties.status === value} disabled={Boolean(savingProperty)}
-                      onSelect={() => { close(); void changeProperty("status", value); }}>
-                      <ProjectStatusGlyph status={value} />{t(label)}
-                    </MenuItem>
-                  ))}
-                  <MenuItem active={!properties.status} disabled={Boolean(savingProperty)}
-                    onSelect={() => { close(); void changeProperty("status", null); }}>
-                    <ProjectStatusGlyph status={null} />{t("No status")}
+  if (part === "properties") {
+    if (!showProperties) return null;
+    return (
+      // design-final p03/01 drew six properties in two labelled columns; annotation p03-1
+      // (2026-12-05) asked for a shorter top, so they sit in one row that wraps when narrow.
+      <div data-testid="project-properties" className="mt-3 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
+        <span className={key}>{t("Status")}</span>
+        <span className={cell}>
+          {access.canEdit ? (
+            <Menu ariaLabel={t("Project status")} width={180} triggerClassName={plain}
+              trigger={properties.status ? <><ProjectStatusGlyph status={properties.status} />{t(PROJECT_PHASES[properties.status])}</> : setNamed(t("Status"))}>
+              {(close) => <>
+                {(Object.entries(PROJECT_PHASES) as [Exclude<ProjectProperties["status"], null>, string][]).map(([value, label]) => (
+                  <MenuItem key={value} active={properties.status === value} disabled={Boolean(savingProperty)}
+                    onSelect={() => { close(); void changeProperty("status", value); }}>
+                    <ProjectStatusGlyph status={value} />{t(label)}
                   </MenuItem>
-                </>}
-              </Menu>
-            ) : properties.status && (
-              <span className={PROPERTY_TRIGGER}>
-                <ProjectStatusGlyph status={properties.status} />{t(PROJECT_PHASES[properties.status])}
-              </span>
-            ))}
-            {(access.canEdit || properties.priority) && (access.canEdit ? <Menu ariaLabel={t("Project priority")} width={180}
-              triggerClassName={PROPERTY_TRIGGER}
-              trigger={<><PriorityIcon priority={priority} size={13} />{t(PRIORITY_META[priority].label)}</>}>
+                ))}
+                <MenuItem active={!properties.status} disabled={Boolean(savingProperty)}
+                  onSelect={() => { close(); void changeProperty("status", null); }}>
+                  <ProjectStatusGlyph status={null} />{t("No status")}
+                </MenuItem>
+              </>}
+            </Menu>
+          ) : properties.status ? <><ProjectStatusGlyph status={properties.status} />{t(PROJECT_PHASES[properties.status])}</> : <span className="text-faint">—</span>}
+        </span>
+        <span className={key}>{t("Lead")}</span>
+        <span className={cell} data-testid="project-lead" title={t("Lead")}>
+          {lead ? <><AssigneeAvatar displayName={lead.displayName} avatar={lead.avatar} size={20} />{lead.displayName}</> : <span className="text-faint">—</span>}
+        </span>
+        <span className={key}>{t("Target")}</span>
+        <span className={cell}>
+          {access.canEdit ? (
+            <DuePicker label={t("Target date")} showReminder={false} value={properties.targetDate} reminder={null}
+              onSave={(date) => changeProperty("targetDate", date)} triggerClassName={plain}
+              triggerContent={targetText ? <span className="tabular-nums" title={t("Target")}>{targetText}</span> : setNamed(t("Target"))} />
+          ) : targetText ? <time dateTime={properties.targetDate ?? undefined}>{targetText}</time> : <span className="text-faint">—</span>}
+        </span>
+        <span className={key}>{t("Priority")}</span>
+        <span className={cell}>
+          {access.canEdit ? (
+            <Menu ariaLabel={t("Project priority")} width={180} triggerClassName={plain}
+              trigger={properties.priority ? <><PriorityIcon priority={priority} size={13} />{t(PRIORITY_META[priority].label)}</> : setNamed(t("Priority"))}>
               {(close) => PRIORITY_OPTIONS.map(([value, level]) => <MenuItem key={level} active={priority === level} disabled={Boolean(savingProperty)}
                 onSelect={() => { close(); void changeProperty("priority", value); }}>
                 <PriorityIcon priority={level} size={13} />{t(PRIORITY_META[level].label)}
               </MenuItem>)}
-            </Menu> : <span className={PROPERTY_TRIGGER}><PriorityIcon priority={priority} size={13} />{t(PRIORITY_META[priority].label)}</span>)}
-            <Menu ariaLabel={t("Project members")} width={285} openOnHover className="min-w-0 max-w-full"
-              onOpenChange={(open) => {
-                if (!open) { choosePerson(null); setPersonQuery(""); setError(null); }
-              }}
-              triggerClassName={`${PROPERTY_TRIGGER} min-w-0 max-w-full flex-wrap`}
-              trigger={assigned.length ? <>
-                <AssigneeStack assignees={assigned} size={16} max={3} />
-                <span className="min-w-0 max-w-44 truncate text-left">{assigned.slice(0, 2).map((person) => person.displayName).join(", ")}</span>
-              </> : t("Members") + "…"}>
-              {() => <div data-testid="project-overview-access">
-                <OptionSearch value={personQuery} onChange={setPersonQuery} selected={assigned.length} />
-                {lead && matchesOption(personQuery, lead.displayName, lead.username) &&
-                  <div className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-body text-muted">
-                    <AssigneeAvatar displayName={lead.displayName} avatar={lead.avatar} size={16} />
-                    <span className="min-w-0 flex-1 truncate">{lead.displayName}</span>
-                    <span className="shrink-0 text-caption text-faint">{t("Project lead")} · {roleLabel(lead.id)}</span>
-                  </div>}
-                {roster.filter((person) => matchesOption(personQuery, person.displayName)).map((person) =>
-                  access.manage ? personMenu(person, true) : (
-                    <div key={person.id} className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-body">
-                      <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={16} />
-                      <span className="min-w-0 flex-1 truncate">{person.displayName}</span>
-                      <span className="shrink-0 text-caption text-faint">{roleLabel(person.id)}</span>
-                    </div>
-                  )
-                )}
-                {access.manage && candidates.some((person) => matchesOption(personQuery, person.displayName, person.username)) && <>
-                  <div className="my-1 border-t border-border" />
-                  <p className="px-2 pt-1 text-caption text-faint">{t("Add project member")}</p>
-                  {candidates.filter((person) => matchesOption(personQuery, person.displayName, person.username)).map((person) => personMenu(person, false))}
-                </>}
-                {error && <p role="alert" className="px-2 py-1 text-caption text-danger">{t(error)}</p>}
-              </div>}
             </Menu>
-            {(access.canEdit || properties.targetDate) && (access.canEdit ? <DuePicker label={t("Target date")}
-              showReminder={false} value={properties.targetDate} reminder={null}
-              onSave={(date) => changeProperty("targetDate", date)} triggerClassName={PROPERTY_DATE_TRIGGER}
-            /> : <span className={PROPERTY_DATE_TRIGGER}><CalendarDays size={13} aria-hidden />
-              <time dateTime={properties.targetDate ?? undefined}>{properties.targetDate}</time>
-            </span>)}
-            {propertyError && <span role="alert" className="text-caption text-danger">{t(propertyError)}</span>}
-          </div>
-        </section>
-      )}
-      {hasResourceRow && (
-        <section data-testid="project-resources" className="min-w-0">
-          {access.canEdit && <input hidden type="file" ref={fileInput} data-testid="project-resource-import"
-            accept=".md,.markdown,.mdx,.txt,text/markdown,text/plain" onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file) void importResource(file);
-            }} />}
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="w-24 shrink-0"><MetaLabel label={t("Resources")} /></div>
-            {resources.length > 0 && (
-              <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
-                {linkResources.map((resource) => {
-                  const title = resource.title;
-                  return (
-                    <span
-                      key={resource.id}
-                      className="group flex max-w-52 shrink-0 items-center gap-1 rounded-md px-1 py-0.5 text-small text-text transition-colors hover:bg-elevated/60"
-                    >
-                      <a
-                        href={resource.url ?? "#"}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex min-w-0 flex-1 items-center gap-2"
-                      >
-                        <Link2 size={13} className="shrink-0 text-muted" />
-                        <span className="min-w-0 flex-1 truncate">{title}</span>
-                      </a>
-                      {access.canEdit && (
-                        <button
-                          type="button"
-                          aria-label={t("Remove {name}", { name: title })}
-                          title={t("Remove")}
-                          onClick={() => void removeResource(resource.id)}
-                          className="shrink-0 rounded-lg p-0.5 text-faint opacity-0 transition-opacity hover:bg-elevated hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
-                        >
-                          <X size={11} />
-                        </button>
-                      )}
-                    </span>
-                  );
-                })}
-                {docResources.map((resource) => {
-                  const page = documentOf(resource);
-                  const title = page?.title ?? resource.title;
-                  const icon = page?.icon ? (
-                    <span className="text-small leading-none">{page.icon}</span>
-                  ) : (
-                    <FileText size={13} className="shrink-0 text-muted" />
-                  );
-                  return (
-                    <span
-                      key={resource.id}
-                      className="group flex max-w-52 shrink-0 items-center gap-1 rounded-md px-1 py-0.5 text-small text-text transition-colors hover:bg-elevated/60"
-                    >
-                      {page ? (
-                        <Link
-                          href={`/${workspaceId}/docs/${page.id}`}
-                          onClick={(event) => {
-                            if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-                            event.preventDefault();
-                            openPage(page.id);
-                          }}
-                          className="flex min-w-0 flex-1 items-center gap-2"
-                        >
-                          {icon}
-                          <span className="min-w-0 flex-1 truncate">{title}</span>
-                        </Link>
-                      ) : (
-                        <span className="flex min-w-0 flex-1 items-center gap-2">
-                          {icon}
-                          <span className="min-w-0 flex-1 truncate">{title}</span>
-                        </span>
-                      )}
-                      {access.canEdit && (
-                        <button
-                          type="button"
-                          aria-label={t("Remove {name}", { name: title })}
-                          title={t("Remove")}
-                          onClick={() => void removeResource(resource.id)}
-                          className="shrink-0 rounded-lg p-0.5 text-faint opacity-0 transition-opacity hover:bg-elevated hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
-                        >
-                          <X size={11} />
-                        </button>
-                      )}
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-            {access.canEdit && (
-              <Menu
-                width={260}
-                align="left"
-                ariaLabel={t("Add resource")}
-                triggerClassName="flex size-6 shrink-0 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated/60 hover:text-text"
-                trigger={
+          ) : properties.priority ? <><PriorityIcon priority={priority} size={13} />{t(PRIORITY_META[priority].label)}</> : <span className="text-faint">—</span>}
+        </span>
+        <span className={key}>{t("Members")}</span>
+        <span className={cell}>
+          <Menu ariaLabel={t("Project members")} width={285} openOnHover className="min-w-0 max-w-full"
+            onOpenChange={(open) => {
+              if (!open) { choosePerson(null); setPersonQuery(""); setError(null); }
+            }}
+            triggerClassName={plain}
+            trigger={assigned.length ? <>
+              <AssigneeStack assignees={assigned} size={20} max={4} />
+              <span className="text-faint tabular-nums">{assigned.length}</span>
+            </> : setNamed(t("Members"))}>
+            {() => <div data-testid="project-overview-access">
+              <OptionSearch value={personQuery} onChange={setPersonQuery} selected={assigned.length} />
+              {lead && matchesOption(personQuery, lead.displayName, lead.username) &&
+                <div className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-body text-muted">
+                  <AssigneeAvatar displayName={lead.displayName} avatar={lead.avatar} size={16} />
+                  <span className="min-w-0 flex-1 truncate">{lead.displayName}</span>
+                  <span className="shrink-0 text-caption text-faint">{t("Project lead")} · {roleLabel(lead.id)}</span>
+                </div>}
+              {roster.filter((person) => matchesOption(personQuery, person.displayName)).map((person) =>
+                access.manage ? personMenu(person, true) : (
+                  <div key={person.id} className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-body">
+                    <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={16} />
+                    <span className="min-w-0 flex-1 truncate">{person.displayName}</span>
+                    <span className="shrink-0 text-caption text-faint">{roleLabel(person.id)}</span>
+                  </div>
+                )
+              )}
+              {access.manage && candidates.some((person) => matchesOption(personQuery, person.displayName, person.username)) && <>
+                <div className="my-1 border-t border-border" />
+                <p className="px-2 pt-1 text-caption text-faint">{t("Add project member")}</p>
+                {candidates.filter((person) => matchesOption(personQuery, person.displayName, person.username)).map((person) => personMenu(person, false))}
+              </>}
+              {error && <p role="alert" className="px-2 py-1 text-caption text-danger">{t(error)}</p>}
+            </div>}
+          </Menu>
+        </span>
+        <span className={key}>{t("Progress")}</span>
+        <span className={cell} data-testid="project-progress" title={t("Progress")}>
+          <span className="relative inline-block h-1 w-24 rounded-sm bg-elevated">
+            <i className="absolute inset-y-0 left-0 rounded-sm bg-[#4cb782]" style={{ width: `${progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%` }} />
+          </span>
+          <span className="text-faint tabular-nums">{t("{done} of {total}", { done: String(progress.done), total: String(progress.total) })}</span>
+        </span>
+        {propertyError && <span role="alert" className="basis-full text-small text-danger">{t(propertyError)}</span>}
+      </div>
+    );
+  }
+
+  if (!showResources) return null;
+  const rowClass = "group -mx-2 flex h-9 min-w-0 items-center gap-2.5 rounded-lg px-2 text-body text-text transition-colors hover:bg-active";
+  const remove = (resource: ProjectResource, title: string) => access.canEdit && (
+    <button type="button" aria-label={t("Remove {name}", { name: title })} title={t("Remove")}
+      onClick={() => void removeResource(resource.id)}
+      className="shrink-0 rounded-md p-1 text-faint opacity-0 transition-opacity hover:bg-elevated hover:text-danger group-hover:opacity-100 focus-visible:opacity-100">
+      <X size={12} />
+    </button>
+  );
+  return (
+    // design-final p03/01: Resources, one row each with who added it and when (a link shows its site).
+    <section data-testid="project-resources" className="min-w-0">
+      {access.canEdit && <input hidden type="file" ref={fileInput} data-testid="project-resource-import"
+        accept=".md,.markdown,.mdx,.txt,text/markdown,text/plain" onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (file) void importResource(file);
+        }} />}
+      <h2 className="mb-2.5 text-body font-semibold text-text">{t("Resources")}</h2>
+      <div className="flex flex-col gap-0.5">
+        {[...docResources, ...linkResources].map((resource) => {
+          const page = documentOf(resource);
+          const title = page?.title ?? resource.title;
+          const icon = resource.kind === "link" ? <Link2 size={16} className="shrink-0 text-muted" aria-hidden />
+            : page?.icon ? <span className="w-4 shrink-0 text-center text-body leading-none">{page.icon}</span>
+            : <FileText size={16} className="shrink-0 text-muted" aria-hidden />;
+          const label = <><span className="min-w-0 truncate">{title}</span><span className="ml-auto shrink-0 text-small text-faint">{resourceMeta(resource)}</span></>;
+          return (
+            <div key={resource.id} data-testid="project-resource" className={rowClass}>
+              {icon}
+              {resource.kind === "link" ? (
+                <a href={resource.url ?? "#"} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-2.5">{label}</a>
+              ) : page ? (
+                <Link href={`/${workspaceId}/docs/${page.id}`} className="flex min-w-0 flex-1 items-center gap-2.5"
+                  onClick={(event) => {
+                    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                    event.preventDefault();
+                    openPage(page.id);
+                  }}>{label}</Link>
+              ) : <span className="flex min-w-0 flex-1 items-center gap-2.5">{label}</span>}
+              {remove(resource, title)}
+            </div>
+          );
+        })}
+        {access.canEdit && (
+          <Menu
+            width={260}
+            align="left"
+            ariaLabel={t("Add resource")}
+            triggerClassName={`${rowClass.replace(" text-text ", " text-faint ")} w-[calc(100%+16px)] hover:text-text`}
+            trigger={<><Plus size={16} aria-hidden />{t("Add resource")}</>}
+          >
+            {(close) => (
+              <>
+                <MenuItem onSelect={() => { close(); setResourceError(null); setLinkOpen(true); }}>
+                  <Link2 size={13} className="text-muted" />{t("Link")}
+                </MenuItem>
+                <MenuItem onSelect={() => { close(); void createDocument(); }}>
+                  <FileText size={13} className="text-muted" />{t("Document")}
+                </MenuItem>
+                <MenuItem disabled={importing} onSelect={() => { close(); fileInput.current?.click(); }}>
+                  <Upload size={13} className="text-muted" />{t("Import")}
+                </MenuItem>
+                {attachableDocs.length > 0 && (
                   <>
-                    <Plus size={13} aria-hidden="true" />
-                  </>
-                }
-              >
-                {(close) => (
-                  <>
-                    <MenuItem
-                      onSelect={() => {
-                        close();
-                        setResourceError(null);
-                        setLinkOpen(true);
-                      }}
-                    >
-                      <Link2 size={13} className="text-muted" />
-                      {t("Link")}
-                    </MenuItem>
-                    <MenuItem
-                      onSelect={() => {
-                        close();
-                        void createDocument();
-                      }}
-                    >
-                      <FileText size={13} className="text-muted" />
-                      {t("Document")}
-                    </MenuItem>
-                    <MenuItem disabled={importing} onSelect={() => { close(); fileInput.current?.click(); }}>
-                      <Upload size={13} className="text-muted" />{t("Import")}
-                    </MenuItem>
-                    {attachableDocs.length > 0 && (
-                      <>
-                        <div className="my-1 border-t border-border" />
-                        <div className="px-2 py-1 text-caption font-medium text-faint">
-                          {t("Project documents")}
-                        </div>
-                        {attachableDocs.map((page) => (
-                          <MenuItem
-                            key={page.id}
-                            onSelect={() => {
-                              close();
-                              void attachDocument(page.id);
-                            }}
-                          >
-                            {page.icon ? (
-                              <span className="text-body leading-none">{page.icon}</span>
-                            ) : (
-                              <FileText size={13} className="text-muted" />
-                            )}
-                            <span className="min-w-0 flex-1 truncate">
-                              {page.title || t("Untitled")}
-                            </span>
-                          </MenuItem>
-                        ))}
-                      </>
-                    )}
+                    <div className="my-1 border-t border-border" />
+                    <div className="px-2 py-1 text-caption font-medium text-faint">{t("Project documents")}</div>
+                    {attachableDocs.map((page) => (
+                      <MenuItem key={page.id} onSelect={() => { close(); void attachDocument(page.id); }}>
+                        {page.icon ? <span className="text-body leading-none">{page.icon}</span> : <FileText size={13} className="text-muted" />}
+                        <span className="min-w-0 flex-1 truncate">{page.title || t("Untitled")}</span>
+                      </MenuItem>
+                    ))}
                   </>
                 )}
-              </Menu>
+              </>
             )}
-            {!access.canEdit && resources.length === 0 && <span className="text-small text-muted">{t("No resources yet")}</span>}
+          </Menu>
+        )}
+        {!access.canEdit && resources.length === 0 && <span className="text-small text-muted">{t("No resources yet")}</span>}
+      </div>
+      {resourceError && <span className="text-small text-danger">{t(resourceError)}</span>}
+      {linkOpen && access.canEdit && (
+        <form onSubmit={addLink} className="mt-1 flex w-full max-w-md flex-col gap-2 rounded-lg border border-border bg-overlay p-2.5 shadow-sm">
+          <input autoFocus value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} placeholder={t("Paste a link")}
+            className="h-[34px] w-full rounded-lg border border-border-strong bg-bg px-2.5 text-body text-text placeholder:text-faint focus:border-border-strong focus:outline-none" />
+          <input value={linkTitle} onChange={(event) => setLinkTitle(event.target.value)} placeholder={t("Title (optional)")}
+            className="h-[34px] w-full rounded-lg border border-border-strong bg-bg px-2.5 text-body text-text placeholder:text-faint focus:border-border-strong focus:outline-none" />
+          <div className="flex items-center justify-end gap-2">
+            <button type="button" onClick={() => { setLinkOpen(false); setLinkUrl(""); setLinkTitle(""); setResourceError(null); }}
+              className="rounded-md px-2 py-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text">{t("Cancel")}</button>
+            <button type="submit" disabled={!linkUrl.trim() || resourceBusy}
+              className="inline-flex h-[30px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border-strong bg-bg px-3 text-small font-medium text-text hover:bg-active disabled:opacity-40">
+              {resourceBusy ? t("Adding…") : t("Add link")}
+            </button>
           </div>
-          {resourceError && (
-            <span className="text-small text-danger">{t(resourceError)}</span>
-          )}
-          {linkOpen && access.canEdit && (
-            <form
-              onSubmit={addLink}
-              className="mt-1 flex w-full max-w-md flex-col gap-2 rounded-lg border border-border bg-overlay p-2.5 shadow-sm"
-            >
-              <input
-                autoFocus
-                value={linkUrl}
-                onChange={(event) => setLinkUrl(event.target.value)}
-                placeholder={t("Paste a link")}
-                className="h-[34px] rounded-lg px-2.5 w-full border border-border-strong bg-bg text-body text-text placeholder:text-faint focus:border-border-strong focus:outline-none"
-              />
-              <input
-                value={linkTitle}
-                onChange={(event) => setLinkTitle(event.target.value)}
-                placeholder={t("Title (optional)")}
-                className="h-[34px] rounded-lg px-2.5 w-full border border-border-strong bg-bg text-body text-text placeholder:text-faint focus:border-border-strong focus:outline-none"
-              />
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLinkOpen(false);
-                    setLinkUrl("");
-                    setLinkTitle("");
-                    setResourceError(null);
-                  }}
-                  className="rounded-md px-2 py-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text"
-                >
-                  {t("Cancel")}
-                </button>
-                <button
-                  type="submit"
-                  disabled={!linkUrl.trim() || resourceBusy}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white disabled:opacity-40 hover:bg-accent-hover"
-                >
-                  {resourceBusy ? t("Adding…") : t("Add link")}
-                </button>
-              </div>
-            </form>
-          )}
-        </section>
+        </form>
       )}
-      {error && <span className="text-small text-danger">{t(error)}</span>}
-    </div>
+    </section>
   );
 }

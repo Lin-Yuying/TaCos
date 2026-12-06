@@ -1,0 +1,139 @@
+import { getDb } from "@/db/client";
+import { ensurePersonalAgent } from "@/lib/workspace-agents";
+import { listSuggestions, proactiveSettings, type Suggestion } from "@/lib/org/proactive";
+import { runnerPlace } from "@/lib/org/agent-page";
+import { isServerMode } from "@/lib/server-mode";
+import type { PersonalMemory } from "@/lib/org/memories";
+
+/**
+ * The My agent page (design-final-20261204 p04/01): who the person's own agent is and where it
+ * runs, and what each conversation in its sidebar is doing. A task run shows its task and how
+ * the latest run stands; a proactive check shows its suggestions; a chat shows its project.
+ */
+export type MyAgentHeader = {
+  agentId: string;
+  name: string;
+  engine: string;
+  /** The model and reasoning effort new chats start with (design-final p16/01); empty is the harness default. */
+  model: string;
+  effort: string;
+  /** "Mac", "PC", "Linux computer" or null when no computer has reported. */
+  device: string | null;
+  online: boolean;
+  proactive: boolean;
+};
+
+export type MyAgentRowState =
+  | {
+      kind: "task";
+      identifier: string;
+      /** "running", "queued", "review" (waiting for the person), "failed", "cancelled" or "done". */
+      state: "running" | "queued" | "review" | "failed" | "cancelled" | "done";
+      startedAt: string;
+      error: string | null;
+    }
+  | { kind: "proactive"; suggestions: number }
+  | { kind: "chat" };
+
+const DEVICE: Record<string, string> = { darwin: "Mac", win32: "PC", linux: "Linux computer" };
+
+export async function myAgentHeader(workspaceId: string, userId: string): Promise<MyAgentHeader> {
+  const agent = await ensurePersonalAgent(workspaceId, userId);
+  const engine = agent.engine || "codex";
+  // On a server the agent runs on the person's computer through the desktop runner; locally it is this computer.
+  const place = isServerMode() ? await runnerPlace(userId, engine) : { device: DEVICE[process.platform] ?? "computer", online: true };
+  return { agentId: agent.id, name: "My agent", engine, model: agent.model, effort: agent.effort, device: place.device, online: place.online, proactive: proactiveSettings(workspaceId, userId).on };
+}
+
+export function myAgentRowStates(threadIds: string[]): Record<string, MyAgentRowState> {
+  if (!threadIds.length) return {};
+  const sqlite = getDb().$client;
+  const marks = threadIds.map(() => "?").join(",");
+  const threads = sqlite.prepare(`SELECT t.id, i.identifier FROM agent_threads t LEFT JOIN issues i ON i.id = t.focus_issue_id AND i.deleted_at IS NULL
+    WHERE t.id IN (${marks})`).all(...threadIds) as { id: string; identifier: string | null }[];
+  const latest = sqlite.prepare(`SELECT status, review_status, error, created_at,
+      proactive IS NOT NULL AS proactive
+    FROM agent_runs WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`);
+  const open = sqlite.prepare("SELECT count(*) AS n FROM agent_suggestions WHERE thread_id = ? AND status = 'open'");
+  const out: Record<string, MyAgentRowState> = {};
+  for (const thread of threads) {
+    const run = latest.get(thread.id) as { status: string; review_status: string | null; error: string | null; created_at: string; proactive: number | null } | undefined;
+    if (run?.proactive === 1) {
+      out[thread.id] = { kind: "proactive", suggestions: (open.get(thread.id) as { n: number }).n };
+    } else if (thread.identifier) {
+      const state = !run ? "done"
+        : run.status === "running" || run.status === "queued" ? run.status
+        : run.status === "failed" ? "failed"
+        : run.status === "cancelled" ? "cancelled"
+        : run.review_status === "pending" ? "review"
+        : "done";
+      out[thread.id] = { kind: "task", identifier: thread.identifier, state, startedAt: run?.created_at ?? "", error: run?.error ?? null };
+    } else out[thread.id] = { kind: "chat" };
+  }
+  return out;
+}
+
+/**
+ * The open conversation on the My agent page (p04/02–04): for a task run, the task and its latest
+ * run (Stop, add an instruction); for a proactive check, what woke it and its suggestions.
+ */
+export type MyAgentThreadView = {
+  kind: "task" | "proactive" | "chat";
+  identifier: string | null;
+  taskTitle: string | null;
+  taskStatus: string | null;
+  run: { id: string; status: string; startedAt: string; review: string | null } | null;
+  suggestions: Suggestion[];
+};
+
+export function myAgentThreadView(workspaceId: string, userId: string, threadId: string): MyAgentThreadView {
+  const sqlite = getDb().$client;
+  const task = sqlite.prepare(`SELECT i.identifier, i.title, i.status FROM agent_threads t JOIN issues i ON i.id = t.focus_issue_id AND i.deleted_at IS NULL
+    WHERE t.id = ? AND t.workspace_id = ?`).get(threadId, workspaceId) as { identifier: string; title: string; status: string } | undefined;
+  const run = sqlite.prepare(`SELECT id, status, review_status, created_at,
+      proactive IS NOT NULL AS proactive
+    FROM agent_runs WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(threadId) as
+    { id: string; status: string; review_status: string | null; created_at: string; proactive: number | null } | undefined;
+  const kind = run?.proactive === 1 ? "proactive" : task ? "task" : "chat";
+  return {
+    kind,
+    identifier: task?.identifier ?? null,
+    taskTitle: task?.title ?? null,
+    taskStatus: task?.status ?? null,
+    run: run ? { id: run.id, status: run.status, startedAt: run.created_at, review: run.review_status } : null,
+    suggestions: kind === "proactive" ? listSuggestions(workspaceId, userId, { threadId }) : [],
+  };
+}
+
+/**
+ * design-final p16/03: one memory as the Memory section lists it, with where it came from:
+ * "From FIELD-6 comment", "From chat · Weekly progress summary", "From CORE-4" or "Added by you".
+ */
+export type MemoryRowView = PersonalMemory & {
+  source: { kind: "comment" | "task" | "chat" | "you" | "agent"; label: string };
+};
+
+export function memoryRows(workspaceId: string, memories: PersonalMemory[]): MemoryRowView[] {
+  const sqlite = getDb().$client;
+  const comment = sqlite.prepare(`SELECT i.identifier FROM comments c JOIN issues i ON i.id = c.issue_id
+    WHERE c.id = ? AND i.workspace_id = ?`);
+  const task = sqlite.prepare("SELECT identifier FROM issues WHERE id = ? AND workspace_id = ?");
+  const chat = sqlite.prepare(`SELECT t.title FROM agent_messages m JOIN agent_threads t ON t.id = m.thread_id
+    WHERE m.id = ? AND t.workspace_id = ?`);
+  return memories.map((memory) => {
+    const id = memory.sourceId;
+    if (memory.sourceType === "comment" && id) {
+      const row = comment.get(id, workspaceId) as { identifier: string } | undefined;
+      if (row) return { ...memory, source: { kind: "comment", label: `From ${row.identifier} comment` } };
+    }
+    if (memory.sourceType === "task" && id) {
+      const row = task.get(id, workspaceId) as { identifier: string } | undefined;
+      if (row) return { ...memory, source: { kind: "task", label: `From ${row.identifier}` } };
+    }
+    if (memory.sourceType === "message") {
+      const row = id ? chat.get(id, workspaceId) as { title: string } | undefined : undefined;
+      return { ...memory, source: { kind: "chat", label: row?.title ? `From chat · ${row.title}` : "From chat" } };
+    }
+    return { ...memory, source: memory.writtenBy === "person" ? { kind: "you", label: "Added by you" } : { kind: "agent", label: "Noted by My agent" } };
+  });
+}

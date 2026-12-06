@@ -22,8 +22,10 @@ function FollowButtonContent({ following, muted }: { following: boolean; muted: 
   </>;
 }
 
-export function TaskFollowButton({ following, muted, busy, onToggle, scope = "issue" }: {
+export function TaskFollowButton({ following, muted, busy, onToggle, scope = "issue", iconOnly = false }: {
   scope?: WatchScopeType;
+  /** The task panel's bell (design-final p02): the icon alone, darker while you follow. */
+  iconOnly?: boolean;
   following: boolean;
   muted: boolean;
   busy: boolean;
@@ -39,9 +41,13 @@ export function TaskFollowButton({ following, muted, busy, onToggle, scope = "is
       aria-disabled={busy || undefined}
       title={t(following ? "Unfollow" : "Follow")}
       onClick={() => { if (!busy) onToggle(); }}
-      className={followButtonClass(following)}
+      className={iconOnly
+        ? `inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent aria-disabled:cursor-wait ${following ? "text-text" : "text-muted"}`
+        : followButtonClass(following)}
     >
-      <FollowButtonContent following={following} muted={muted} />
+      {iconOnly
+        ? <>{following && muted ? <BellOff size={15} aria-hidden /> : <Bell size={15} aria-hidden />}<span className="sr-only">{t(following ? "Following" : "Follow")}</span></>
+        : <FollowButtonContent following={following} muted={muted} />}
     </button>
   );
 }
@@ -52,10 +58,12 @@ export function WatchControl({
   workspaceId,
   scopeType,
   scopeId,
+  iconOnly,
 }: {
   workspaceId: string;
   scopeType: WatchScopeType;
   scopeId: string;
+  iconOnly?: boolean;
 }) {
   const t = useT();
   const live = useLiveTick();
@@ -117,7 +125,7 @@ export function WatchControl({
   const muted = state?.muted ?? false;
   return (
     <span className="relative inline-flex shrink-0 items-center" data-testid={`watch-${scopeType}`}>
-      <TaskFollowButton scope={scopeType} following={following} muted={muted} busy={busy} onToggle={() => void apply(async () => {
+      <TaskFollowButton scope={scopeType} iconOnly={iconOnly} following={following} muted={muted} busy={busy} onToggle={() => void apply(async () => {
         let current = state;
         // A click during initial loading must read the actual state before toggling.
         if (!current) {

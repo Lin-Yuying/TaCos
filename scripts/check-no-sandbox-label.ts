@@ -23,7 +23,7 @@ for (const row of listHarnessDetect()) {
   assert(!("riskLabel" in row) && !("osSandbox" in row), `${row.id} detect must not return the sandbox label`);
 }
 const chat = read("src/components/agent-chat.tsx");
-const chip = chat.slice(chat.indexOf("function HarnessChip("), chat.indexOf("function ModelChip("));
-assert(chip.length > 0, "HarnessChip required");
-assert(!chip.includes("option.detail"), "harness menu must not show the version");
+const chip = chat.slice(chat.indexOf("function ChatHarnessChip("), chat.indexOf("function TemporaryToggle("));
+assert(chip.length > 0, "ChatHarnessChip required");
+assert(!chip.includes("entry.detail"), "harness menu must not show the version");
 console.log("check-no-sandbox-label: pass");

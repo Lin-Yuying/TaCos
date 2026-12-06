@@ -3,6 +3,7 @@
 import { requireWorkspace } from "@/lib/auth";
 import {
   listWorkspaceActivity,
+  type ActivityActorKind,
   type ActivityScope,
   type ActivityObjectType,
   type WorkspaceActivityPage,
@@ -11,6 +12,7 @@ import type { ActionResult } from "./actions";
 
 export type ActivityQueryInput = {
   scope?: ActivityScope;
+  kind?: ActivityActorKind;
   objectType?: ActivityObjectType;
   projectId?: string;
   personId?: string;
@@ -25,6 +27,7 @@ export async function loadActivityAction(
     const { user } = await requireWorkspace(workspaceId);
     const data = await listWorkspaceActivity(workspaceId, user.id, {
       scope: query.scope,
+      kind: query.kind,
       objectType: query.objectType,
       projectId: query.projectId,
       personId: query.personId,

@@ -3,6 +3,7 @@ import { getDb } from "@/db/client";
 import { personalEntityState, favorites, pageFavorites, workspaces } from "@/db/schema";
 import { findVisibleIssueRow, isFavoriteProject, getOverviewAccess, getProject, listFavoriteProjects, TacosError } from "@/lib/issues";
 import { listPageMetadata, isPageFavorite } from "@/lib/pages";
+import { setSidebarPin } from "@/lib/org/sidebar-rows";
 import { entityHref, type EntityKind, type EntityCapabilities, type PersonalPin, type TaskFavorite } from "@/lib/ui/entity-actions";
 
 // A distinct personal-state record, so starring a task never pins it or changes its order.
@@ -68,6 +69,8 @@ export async function listPersonalPins(ws: string, user: string): Promise<Person
 }
 export async function setPersonalPin(ws: string, user: string, kind: EntityKind, id: string, pinned: boolean) {
   await inspectEntity(ws, user, kind, id);
+  // Pin and star are one action for projects and docs (design-final p25): both mean "in my sidebar".
+  if (kind === "project" || kind === "document") { setSidebarPin(ws, user, kind, id, pinned); return; }
   const key = { userId: user, workspaceId: ws, entityType: kind, entityId: id };
   const now = pinned ? new Date().toISOString() : null;
   getDb().insert(personalEntityState).values({ ...key, pinnedAt: now, position: Date.now() }).onConflictDoUpdate({ target: [personalEntityState.userId, personalEntityState.workspaceId, personalEntityState.entityType, personalEntityState.entityId], set: { pinnedAt: now } }).run();

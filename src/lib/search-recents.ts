@@ -8,7 +8,7 @@ import { useStoredJson } from "./use-stored-json";
 export type RecentSearch = { text: string; group: SearchGroup; at: string };
 export type RecentItem = Pick<
   SearchHit,
-  "kind" | "id" | "openId" | "title" | "ref" | "target" | "href" | "context"
+  "kind" | "id" | "openId" | "title" | "ref" | "target" | "href" | "context" | "status"
 > & { at: string };
 
 const MAX = 8;
@@ -51,6 +51,7 @@ export function useSearchRecents(scope: string) {
           target: hit.target,
           href: hit.href,
           context: hit.context,
+          ...(hit.status ? { status: hit.status } : {}),
           at: new Date().toISOString(),
         },
         ...previous.filter((entry) => entry.kind !== hit.kind || entry.id !== hit.id),

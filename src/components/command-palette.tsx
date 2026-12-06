@@ -4,11 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
 import { useUI } from "@/components/ui-context";
-import { useContentColumnOffset } from "@/components/ui/modal";
-import { Search } from "lucide-react";
-import { StatusIcon, STATUS_META } from "@/components/icons";
+import { FilePlus2, Inbox, Plus, Search, Settings, SquarePen } from "lucide-react";
+import { ProjectIcon, StatusIcon, STATUS_META } from "@/components/icons";
+import { useCreateDocument } from "@/components/new-page-menu";
 import { updateIssueAction } from "@/app/actions";
-import { STATUS_ORDER } from "@/lib/constants";
+import { STATUS_ORDER, type Status } from "@/lib/constants";
 import type { SearchHit } from "@/lib/search";
 import { useT } from "@/components/i18n-context";
 import { SearchHitLabel, SearchKindIcon } from "@/components/search-result";
@@ -16,18 +16,25 @@ import { useSearchRecents, type RecentItem } from "@/lib/search-recents";
 import {
   GROUP_LABELS,
   GROUP_ORDER,
-  PREFIXES,
   KIND_GROUP,
   kindsForGroup,
   parseSearchInput,
   removeSearchToken,
-  type SearchGroup,
 } from "@/lib/search-query";
 
 const PER_KIND = 4;
+const KBD = "inline-grid h-[18px] min-w-[18px] place-items-center rounded border border-border bg-bg px-1 text-caption leading-none text-faint";
 
-function prefixForGroup(group: SearchGroup): string | null {
-  return PREFIXES.find((entry) => entry.group === group)?.key ?? null;
+/** Keys drawn as small caps on the right of a row ("⌘ J", "G I"). */
+function Keys({ keys }: { keys: string[] }) {
+  return <span className="ml-auto flex shrink-0 items-center gap-1">{keys.map((key) => <kbd key={key} className={KBD}>{key}</kbd>)}</span>;
+}
+
+/** A recent item's icon: a task's status, a project's mark, or the kind's icon. */
+function RecentIcon({ item }: { item: RecentItem }) {
+  if (item.kind === "task" && item.status && item.status in STATUS_META) return <StatusIcon status={item.status as Status} size={14} />;
+  if (item.kind === "project") return <ProjectIcon color="var(--color-muted)" size={15} />;
+  return <SearchKindIcon kind={item.kind} size={15} />;
 }
 
 export function CommandPalette({ workspaceId }: { workspaceId: string }) {
@@ -39,7 +46,6 @@ export function CommandPalette({ workspaceId }: { workspaceId: string }) {
 
 function PaletteInner({ workspaceId }: { workspaceId: string }) {
   const t = useT();
-  const paletteOffset = useContentColumnOffset(true);
   const { setPaletteOpen, openIssue, openPage, focused, setComposerOpen, scope } = useUI();
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -47,8 +53,8 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
   const [commandError, setCommandError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [response, setResponse] = useState<{ key: string; hits: SearchHit[]; error?: string } | null>(null);
-  const { searches, items, rememberSearch, rememberItem, clearSearches, clearItems } =
-    useSearchRecents(scope);
+  const { items, rememberSearch, rememberItem, clearItems } = useSearchRecents(scope);
+  const { create: createDocument } = useCreateDocument({ workspaceId });
 
   const parsed = parseSearchInput(query);
   const content = parsed.text;
@@ -122,6 +128,32 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
     close();
   };
 
+  /** Cmd/Ctrl Enter: the shell opens a Cmd-clicked workspace link in a new tab (workspace-shell.tsx). */
+  const openInNewTab = (hit: SearchHit | RecentItem) => {
+    const href = hit.target === "issue" ? `/${workspaceId}?issue=${hit.openId}`
+      : hit.target === "page" ? `/${workspaceId}/docs/${hit.openId}`
+        : hit.target === "thread" ? `/${workspaceId}/agent?thread=${hit.openId}` : hit.href;
+    if (!href) return openHit(hit);
+    rememberItem(hit as SearchHit);
+    close();
+    const link = document.createElement("a");
+    link.href = href;
+    document.body.appendChild(link);
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true, button: 0 }));
+    link.remove();
+  };
+  const byKey = new Map<string, SearchHit | RecentItem>();
+
+  // design-final p10/03 "Actions"; the keys are the shortcuts that work anywhere.
+  const go = (path: string) => { router.push(`/${workspaceId}${path}`); close(); };
+  const actions = [
+    { id: "new-task", label: t("New task"), icon: <Plus size={15} />, keys: ["C"], run: () => { setComposerOpen(true); close(); } },
+    { id: "new-chat", label: t("New chat with My agent"), icon: <SquarePen size={15} />, keys: ["⌘", "J"], run: () => go("/agent") },
+    { id: "new-document", label: t("New document"), icon: <FilePlus2 size={15} />, keys: [], run: () => { void createDocument(); close(); } },
+    { id: "inbox", label: t("Go to Inbox"), icon: <Inbox size={15} />, keys: ["G", "I"], run: () => go("/notifications") },
+    { id: "settings", label: t("Settings"), icon: <Settings size={15} />, keys: ["⌘", ","], run: () => go("/settings") },
+  ].filter((action) => !content || action.label.toLowerCase().includes(content.toLowerCase()));
+
   const searchAll = () => {
     const params = new URLSearchParams();
     if (content) params.set("q", content);
@@ -131,14 +163,6 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
     rememberSearch(content, parsed.group);
     close();
     router.push(`/${workspaceId}/search${params.toString() ? `?${params.toString()}` : ""}`);
-  };
-
-  const insertPrefix = (prefix: string) => {
-    const next = query.match(/^[ipudaf](?::\s*|\s+)/i)
-      ? query.replace(/^[ipudaf](?::\s*|\s+)/i, `${prefix} `)
-      : `${prefix} ${query}`;
-    setQuery(next);
-    inputRef.current?.focus();
   };
 
   const removeScope = () => {
@@ -161,31 +185,37 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-black/40" onClick={close} />
-      <div
-        className="fixed left-1/2 top-[12vh] z-50 w-[620px] max-w-[94vw] -translate-x-1/2"
-        style={{ left: `calc(50% + ${paletteOffset}px)` }}
-      >
+      <div className="fixed inset-0 z-40 bg-black/20" onClick={close} />
+      <div className="fixed left-1/2 top-[110px] z-50 w-[640px] max-w-[94vw] -translate-x-1/2">
         <Command
           loop
           shouldFilter={false}
           data-testid="command-palette"
           className="cmdk-palette overflow-hidden rounded-xl border border-border bg-overlay shadow-2xl shadow-black/15"
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+            const key = document.querySelector<HTMLElement>('[cmdk-item][data-selected="true"]')?.dataset.hitKey;
+            const hit = key ? byKey.get(key) : undefined;
+            if (!hit) return;
+            event.preventDefault();
+            openInNewTab(hit);
+          }}
         >
           <div className="relative border-b border-border">
             <Search
-              size={15}
+              size={16}
               aria-hidden
-              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-faint"
+              className="pointer-events-none absolute left-4 top-[26px] -translate-y-1/2 text-muted"
             />
+            <kbd className={`${KBD} absolute right-5 top-[26px] -translate-y-1/2`}>esc</kbd>
             <Command.Input
               ref={inputRef}
               data-testid="palette-input"
               autoFocus
               value={query}
               onValueChange={setQuery}
-              placeholder={t("Search or jump to…")}
-              className="!pl-10 outline-none"
+              placeholder={t("Open something")}
+              className="!pl-11 !pr-14 outline-none"
               // The global :focus-visible ring is unlayered, so a utility class cannot remove
               // it; the palette already marks focus by opening itself, so the input stays flat.
               style={{ outline: "none" }}
@@ -227,7 +257,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
               </div>
             )}
           </div>
-          <Command.List className="max-h-[420px] overflow-y-auto p-1 pb-2">
+          <Command.List className="max-h-[420px] overflow-y-auto px-1.5 pb-1.5">
             {error && hasSearch ? (
               <Command.Item
                 value="search error retry"
@@ -239,119 +269,38 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
               </Command.Item>
             ) : null}
 
-            {!hasSearch ? (
-              <>
-                {searches.length > 0 && (
-                  <Command.Group heading={t("Recent searches")}>
-                    {searches.map((entry, index) => {
-                      const prefix = prefixForGroup(entry.group);
-                      const raw = prefix ? `${prefix} ${entry.text}` : entry.text;
-                      return (
-                        <Command.Item
-                          key={`${entry.text}:${entry.group}:${entry.at}`}
-                          value={`recent search ${entry.text} ${entry.group}`}
-                          keywords={[entry.text]}
-                          data-testid={`palette-recent-search-${index}`}
-                          onSelect={() => setQuery(raw)}
-                        >
-                          <Search size={13} className="shrink-0 text-faint" />
-                          <span className="min-w-0 flex-1 truncate">{entry.text}</span>
-                          <span className="shrink-0 text-caption text-faint">
-                            {t(GROUP_LABELS[entry.group])}
-                          </span>
-                        </Command.Item>
-                      );
-                    })}
+            {!hasSearch && items.length > 0 && (
+              <Command.Group heading={
+                <div data-testid="palette-recent-items-heading" className="group/recent-heading flex min-h-5 items-center justify-between gap-2">
+                  <span>{t("Recent")}</span>
+                  <button type="button" data-testid="palette-clear-items" aria-label={t("Clear recent items")}
+                    onClick={() => { clearItems(); inputRef.current?.focus({ preventScroll: true }); }}
+                    className="pointer-events-none h-5 shrink-0 rounded px-1.5 text-caption text-muted opacity-0 hover:bg-active hover:text-text focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/recent-heading:pointer-events-auto group-hover/recent-heading:opacity-100">
+                    {t("Clear")}
+                  </button>
+                </div>
+              }>
+                {items.slice(0, 3).map((item, index) => {
+                  byKey.set(`recent:${item.kind}:${item.id}`, item);
+                  return (
                     <Command.Item
-                      value="clear recent searches"
-                      data-testid="palette-clear-searches"
-                      onSelect={clearSearches}
-                      className="!text-faint"
+                      key={`${item.kind}:${item.id}`}
+                      value={`recent item ${item.kind} ${item.id}`}
+                      keywords={[item.title]}
+                      data-testid={`palette-recent-item-${index}`}
+                      data-hit-key={`recent:${item.kind}:${item.id}`}
+                      onSelect={() => openHit(item)}
+                      className="group/row"
                     >
-                      {t("Clear recent searches")}
+                      <span className="grid w-4 shrink-0 place-items-center"><RecentIcon item={item} /></span>
+                      <span className="min-w-0 truncate">{item.title || t("Untitled")}</span>
+                      {item.kind === "task" && item.ref && <span className="shrink-0 text-small text-faint">{item.ref}</span>}
+                      <kbd className="ml-auto hidden h-[18px] min-w-[18px] place-items-center rounded border border-border bg-bg px-1 text-caption leading-none text-faint group-data-[selected=true]/row:inline-grid">↵</kbd>
                     </Command.Item>
-                  </Command.Group>
-                )}
-                {items.length > 0 && (
-                  <Command.Group heading={
-                    <div data-testid="palette-recent-items-heading" className="group/recent-heading flex min-h-5 items-center justify-between gap-2">
-                      <span>{t("Recent items")}</span>
-                      <button type="button" data-testid="palette-clear-items" aria-label={t("Clear recent items")}
-                        onClick={() => { clearItems(); inputRef.current?.focus({ preventScroll: true }); }}
-                        className="pointer-events-none h-5 shrink-0 rounded px-1.5 text-caption font-normal normal-case tracking-normal text-muted opacity-0 hover:bg-elevated hover:text-text focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/recent-heading:pointer-events-auto group-hover/recent-heading:opacity-100">
-                        {t("Clear")}
-                      </button>
-                    </div>
-                  }>
-                    {items.map((item, index) => (
-                      <Command.Item
-                        key={`${item.kind}:${item.id}`}
-                        value={`recent item ${item.kind} ${item.id}`}
-                        keywords={[item.title]}
-                        data-testid={`palette-recent-item-${index}`}
-                        onSelect={() => openHit(item)}
-                      >
-                        <SearchKindIcon kind={item.kind} />
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-2">
-                            {item.ref && (
-                              <span className="shrink-0 font-mono text-small text-faint">
-                                {item.ref}
-                              </span>
-                            )}
-                            <span className="min-w-0 flex-1 truncate">
-                              {item.title || t("Untitled")}
-                            </span>
-                          </span>
-                          {item.context && (
-                            <span className="block truncate text-small text-faint">
-                              {item.context}
-                            </span>
-                          )}
-                        </span>
-                      </Command.Item>
-                    ))}
-                  </Command.Group>
-                )}
-                <Command.Group heading={t("Suggestions")}>
-                  <Command.Item
-                    value="suggestion assigned to me"
-                    data-testid="palette-suggestion-me"
-                    onSelect={() => {
-                      setQuery(query.trim() ? `${query.trim()} @me` : "@me");
-                    }}
-                  >
-                    <Search size={13} className="shrink-0 text-faint" />
-                    {t("Tasks assigned to me")}
-                    <kbd className="ml-auto rounded border border-border bg-elevated px-1 font-mono text-caption text-faint">
-                      @me
-                    </kbd>
-                  </Command.Item>
-                  <Command.Item
-                    value="suggestion documents"
-                    data-testid="palette-suggestion-d"
-                    onSelect={() => insertPrefix("d")}
-                  >
-                    <Search size={13} className="shrink-0 text-faint" />
-                    {t("Browse documents")}
-                    <kbd className="ml-auto rounded border border-border bg-elevated px-1 font-mono text-caption text-faint">
-                      d
-                    </kbd>
-                  </Command.Item>
-                  <Command.Item
-                    value="suggestion people"
-                    data-testid="palette-suggestion-u"
-                    onSelect={() => insertPrefix("u")}
-                  >
-                    <Search size={13} className="shrink-0 text-faint" />
-                    {t("Find a person")}
-                    <kbd className="ml-auto rounded border border-border bg-elevated px-1 font-mono text-caption text-faint">
-                      u
-                    </kbd>
-                  </Command.Item>
-                </Command.Group>
-              </>
-            ) : null}
+                  );
+                })}
+              </Command.Group>
+            )}
 
             {hasSearch && !error ? (
               <>
@@ -377,12 +326,13 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
                 )}
                 {ordered.length > 0 && (
                   <Command.Group heading={t("Search results")}>
-                    {ordered.map((hit) => (
+                    {ordered.map((hit) => (byKey.set(`hit:${hit.kind}:${hit.id}`, hit),
                       <Command.Item
                         key={`${hit.kind}:${hit.id}`}
                         value={`${hit.kind} ${hit.id}`}
                         keywords={[content]}
                         data-testid={`palette-result-${hit.kind}-${hit.id}`}
+                        data-hit-key={`hit:${hit.kind}:${hit.id}`}
                         onSelect={() => openHit(hit)}
                       >
                         <SearchHitLabel
@@ -412,20 +362,22 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
               </>
             ) : null}
 
+            {actions.length > 0 && (
+              <Command.Group heading={t("Actions")}>
+                {actions.map((action) => (
+                  <Command.Item key={action.id} value={`action ${action.id}`} data-testid={`palette-action-${action.id}`} onSelect={action.run}>
+                    <span className="grid w-4 shrink-0 place-items-center text-muted">{action.icon}</span>
+                    <span className="min-w-0 flex-1 truncate">{action.label}</span>
+                    {action.keys.length > 0 && <Keys keys={action.keys} />}
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
             {content && (
             <>
+            {focused && (
             <Command.Group heading={t("Commands")}>
-              <Command.Item
-                value="new task create"
-                data-testid="palette-command-new-task"
-                onSelect={() => {
-                  setComposerOpen(true);
-                  close();
-                }}
-              >
-                <span className="min-w-0 flex-1 truncate">{t("New task")}</span>
-                <kbd className="rounded border border-border bg-elevated px-1 font-mono text-caption text-faint">C</kbd>
-              </Command.Item>
               {focused &&
                 STATUS_ORDER.map((status) => (
                   <Command.Item
@@ -461,6 +413,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
                 </Command.Item>
               )}
             </Command.Group>
+            )}
 
             <Command.Group heading={t("Navigation")}>
               <Command.Item
@@ -517,19 +470,10 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
             </>
             )}
           </Command.List>
-          <div className="flex flex-wrap items-center gap-3 border-t border-border px-3 py-2 text-caption text-faint">
-            <span>
-              <kbd className="rounded border border-border bg-elevated px-1 font-mono">↑↓</kbd>{" "}
-              {t("navigate")}
-            </span>
-            <span>
-              <kbd className="rounded border border-border bg-elevated px-1 font-mono">↵</kbd>{" "}
-              {t("select")}
-            </span>
-            <span>
-              <kbd className="rounded border border-border bg-elevated px-1 font-mono">esc</kbd>{" "}
-              {t("close")}
-            </span>
+          <div className="flex h-[33px] items-center gap-3.5 border-t border-border bg-surface px-4 text-caption text-muted">
+            <span className="flex items-center gap-1"><kbd className={KBD}>↑</kbd><kbd className={KBD}>↓</kbd>{t("Move")}</span>
+            <span className="flex items-center gap-1"><kbd className={KBD}>↵</kbd>{t("Open")}</span>
+            <span className="flex items-center gap-1"><kbd className={KBD}>⌘</kbd><kbd className={KBD}>↵</kbd>{t("Open in new tab")}</span>
           </div>
         </Command>
       </div>

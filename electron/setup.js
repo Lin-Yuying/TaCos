@@ -6,6 +6,8 @@ const historyEl = document.getElementById("recent");
 const historyList = document.getElementById("recent-list");
 const menu = document.getElementById("server-menu");
 
+const HISTORY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>';
+
 let history = [];
 let suggestions = [];
 let activeIndex = -1;
@@ -73,7 +75,8 @@ function renderHistory(items) {
     ...history.map((url) => {
       const chip = document.createElement("button");
       chip.type = "button";
-      chip.textContent = url;
+      chip.innerHTML = HISTORY_ICON;
+      chip.append(url);
       chip.title = `Use ${url}`;
       chip.addEventListener("click", () => choose(url));
       return chip;
@@ -247,8 +250,8 @@ function chooseMode(mode) {
   localError.textContent = "";
   form.hidden = mode !== "join";
   sshForm.hidden = mode !== "ssh";
-  joinChoice.setAttribute("aria-pressed", String(mode === "join"));
-  sshChoice.setAttribute("aria-pressed", String(mode === "ssh"));
+  joinChoice.hidden = mode !== "ssh";
+  sshChoice.hidden = mode === "ssh";
   if (mode === "join") { input.focus(); input.select(); }
   if (mode === "ssh") sshTarget.focus();
 }
@@ -276,7 +279,7 @@ async function initChoices() {
   } catch {
     localChoice.hidden = true;
   }
-  if (localChoice.hidden && sshForm.hidden && form.hidden) chooseMode("join");
+  if (sshForm.hidden) chooseMode("join");
 }
 
 void initSsh();

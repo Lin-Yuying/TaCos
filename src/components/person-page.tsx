@@ -1,197 +1,142 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { PAGE_HEADER, PAGE_INSET, PAGE_TITLE, SEARCH_FIELD } from "@/lib/page-chrome";
-import Link from "next/link";
-import { ArrowUpRight, FileText, Lock, Search, Users, X } from "lucide-react";
-import { IssueLayout, LayoutToggle } from "@/components/issue-layout";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Ellipsis, MessageSquare } from "lucide-react";
 import { ProjectIcon } from "@/components/icons";
-import { AssigneeAvatar } from "@/components/issue-table";
-import { issueRef } from "@/lib/format";
-import type { PageSummary } from "@/lib/pages";
-import type { IssueWithLabels, Member, PersonProject } from "@/lib/issues";
+import { AssigneeAvatar, IssueTable } from "@/components/issue-table";
 import { useT } from "@/components/i18n-context";
+import { Menu, MenuItem } from "@/components/menu";
+import { AgentFace } from "@/components/team-view";
+import { ICON_BTN, PageHead } from "@/components/ui/page-head";
+import type { IssueWithLabels, Member, PersonProject } from "@/lib/issues";
+import type { PersonProfile } from "@/lib/org/team";
+import type { ViewProperty } from "@/lib/task-view";
 
-type PersonTab = "projects" | "tasks" | "documents";
+export type PersonTab = "assigned" | "created";
 
-// One teammate's page: what they own, what they were added to, the tasks on their
-// plate and the documents they wrote. Same pills and same list/board switch as a
-// project page, so it is a place in the workspace rather than a report about a user.
+// The person is named on the page, so the assignee column would only repeat them.
+const PROPERTIES: ViewProperty[] = ["id", "status", "priority", "dates"];
+
+/**
+ * A teammate's page (design-final-20261204 p14/02): breadcrumbs from Team, tabs Assigned,
+ * Created and Activity, their tasks by status on the left, and who they are on the right
+ * (role, email, projects, joined, the shared agents they manage, this cycle).
+ */
 export function PersonPage({
   workspaceId,
   person,
   workspaceRole,
   projects,
-  issues,
-  documents,
-  currentUserId,
+  assigned,
+  created,
+  profile,
+  tab,
 }: {
   workspaceId: string;
   person: Member;
   workspaceRole: string;
   projects: PersonProject[];
-  issues: IssueWithLabels[];
-  documents: PageSummary[];
-  currentUserId: string;
+  assigned: IssueWithLabels[];
+  created: IssueWithLabels[];
+  profile: PersonProfile;
+  tab: PersonTab;
 }) {
   const t = useT();
-  const [tab, setTab] = useState<PersonTab>("projects");
-  const [q, setQ] = useState("");
-
-  const shown = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    if (!needle) return issues;
-    return issues.filter(
-      (issue) =>
-        issue.title.toLowerCase().includes(needle) ||
-        issue.identifier.toLowerCase().includes(needle) ||
-        issueRef(issue).toLowerCase().includes(needle)
-    );
-  }, [issues, q]);
-
-  const tabs: { key: PersonTab; label: string; count: number }[] = [
-    { key: "projects", label: t("Projects"), count: projects.length },
-    { key: "tasks", label: t("Tasks"), count: issues.length },
-    { key: "documents", label: t("Documents"), count: documents.length },
-  ];
+  const router = useRouter();
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const base = `/${workspaceId}/people/${person.id}`;
+  const issues = tab === "created" ? created : assigned;
+  const joined = profile.joinedAt ? new Date(profile.joinedAt).toLocaleDateString("en-US", { month: "short", year: "numeric" }) : "—";
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className={`${PAGE_HEADER}`}>
-        <div className="flex min-w-0 items-center gap-2.5">
-          <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={26} />
-          <h1 className={PAGE_TITLE}>
-            {person.displayName}
-          </h1>
-          <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap shrink-0 bg-elevated text-caption text-muted">
-            {t(workspaceRole)}
-          </span>
-        </div>
-        <nav className="ml-auto flex flex-wrap items-center gap-1">
-          {tabs.map((item) => {
-            const active = item.key === tab;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setTab(item.key)}
-                aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-small transition-colors ${
-                  active
-                    ? "bg-elevated font-medium text-text"
-                    : "text-muted hover:text-text"
-                }`}
-              >
-                {item.label}
-                {item.count > 0 && (
-                  <span className={active ? "text-muted" : "text-faint"}>{item.count}</span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-      </header>
-
-      {tab === "projects" ? (
-        <div className="flex-1 overflow-y-auto">
-          <div className={`w-full py-5 ${PAGE_INSET}`}>
-            {projects.length === 0 ? (
-              <p className="text-body text-faint">
-                {firstName(person.displayName)} does not own or belong to any project yet.
-              </p>
-            ) : (
-              <div className="overflow-hidden rounded-xl border border-border">
-                {projects.map((project, index) => (
-                  <Link
-                    key={project.id}
-                    href={`/${workspaceId}/projects/${project.id}`}
-                    className={`group flex items-center gap-2.5 px-3.5 py-2 text-body text-text transition-colors hover:bg-elevated/60 ${
-                      index > 0 ? "border-t border-border" : ""
-                    }`}
-                  >
-                    <span className="flex w-4 shrink-0 items-center justify-center">
-                      <ProjectIcon color={project.color} icon={project.icon} size={15} />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                    {/* Owner is the project's creator; everyone else in the list was
-                        added through project membership, so the badge says which. */}
-                    <span
-                      className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap shrink-0 text-caption ${
-                        project.role === "owner"
-                          ? "bg-elevated font-medium text-text"
-                          : "border border-border text-muted"
-                      }`}
-                    >
-                      {project.role === "owner" ? t("Owner") : t("Member")}
-                    </span>
-                    <ArrowUpRight
-                      size={13}
-                      className="shrink-0 text-faint opacity-0 transition-opacity group-hover:opacity-100"
-                    />
-                  </Link>
-                ))}
-              </div>
+    <div className="flex min-h-0 flex-1 flex-col" data-person-page={person.id}>
+      <PageHead
+        crumbs={[
+          { label: t("Team"), href: `/${workspaceId}/team` },
+          { label: t("Members"), href: `/${workspaceId}/team?tab=members` },
+          { label: person.displayName },
+        ]}
+        actions={(
+          <>
+            {person.email && (
+              <a href={`mailto:${person.email}`} className="inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5">
+                <MessageSquare />{t("Message")}
+              </a>
             )}
-          </div>
+            <Menu align="right" width={200} ariaLabel={t("More for {name}", { name: person.displayName })} triggerClassName={ICON_BTN} trigger={<Ellipsis size={16} />}>
+              {() => (
+                <>
+                  {person.email && <MenuItem onSelect={() => void navigator.clipboard?.writeText(person.email ?? "")}>{t("Copy email")}</MenuItem>}
+                  <MenuItem onSelect={() => router.push(`/${workspaceId}/settings#members`)}>{t("Manage members")}</MenuItem>
+                </>
+              )}
+            </Menu>
+          </>
+        )}
+        tabs={[
+          { label: t("Assigned"), count: assigned.length, href: base, on: tab === "assigned" },
+          { label: t("Created"), count: created.length, href: `${base}?tab=created`, on: tab === "created" },
+          { label: t("Activity"), href: `/${workspaceId}/team?tab=activity&person=${person.id}`, on: false },
+        ]}
+      />
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
+        <div className="min-h-0 min-w-0 overflow-y-auto px-3 pt-4" data-person-tasks>
+          {issues.length ? (
+            <IssueTable
+              issues={issues}
+              properties={PROPERTIES}
+              collapsedStatuses={collapsed}
+              onToggleStatus={(key) => setCollapsed((list) => (list.includes(key) ? list.filter((item) => item !== key) : [...list, key]))}
+            />
+          ) : (
+            <p className="px-3 py-6 text-small text-faint">{tab === "created" ? t("No tasks created yet.") : t("Nothing assigned.")}</p>
+          )}
         </div>
-      ) : tab === "documents" ? (
-        <div className="flex-1 overflow-y-auto">
-          <div className={`w-full py-5 ${PAGE_INSET}`}>
-            {documents.length === 0 ? (
-              <p className="text-body text-faint">
-                {firstName(person.displayName)} has not written any documents you can see.
-              </p>
-            ) : (
-              <div className="space-y-0.5">
-                {documents.map((page) => (
-                  <Link
-                    key={page.id}
-                    href={`/${workspaceId}/docs/${page.id}`}
-                    className="flex items-center gap-2 rounded-md px-2 py-1.5 text-body text-text transition-colors hover:bg-elevated/60"
-                  >
-                    <span className="flex w-4 shrink-0 items-center justify-center text-faint">
-                      {page.icon ? (
-                        <span className="text-body leading-none">{page.icon}</span>
-                      ) : (
-                        <FileText size={14} />
-                      )}
-                    </span>
-                    <span className="truncate">{page.title}</span>
-                    <span className="ml-auto flex shrink-0 items-center gap-1 text-caption text-faint">
-                      {page.shared ? <Users size={11} /> : <Lock size={11} />}
-                      {page.shared ? t("Shared") : t("Private")}
-                    </span>
-                  </Link>
-                ))}
-              </div>
+        <aside className="flex min-h-0 flex-col gap-[18px] overflow-y-auto border-l border-border px-5 pt-6" data-person-side>
+          <div className="mb-0.5 flex items-center gap-3.5">
+            <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={48} />
+            <span className="min-w-0">
+              <b className="block truncate text-title font-semibold text-text">{person.displayName}</b>
+              <span className="flex items-center gap-1 text-small text-faint">
+                {profile.online
+                  ? <><i className="inline-block size-[7px] rounded-full bg-[#4cb782]" aria-hidden />{t("Online")}</>
+                  : <><i className="inline-block size-[7px] rounded-full border-[1.5px] border-border-strong" aria-hidden />{t("Away")}</>}
+              </span>
+            </span>
+          </div>
+          <dl className="m-0 grid grid-cols-[96px_minmax(0,1fr)] items-center gap-y-2.5 text-body">
+            <dt className="text-small text-faint">{t("Role")}</dt><dd className="m-0">{t(workspaceRole)}</dd>
+            <dt className="text-small text-faint">{t("Email")}</dt><dd className="m-0 truncate">{person.email ?? "—"}</dd>
+            <dt className="text-small text-faint">{t("Projects")}</dt>
+            <dd className="m-0 flex min-w-0 items-center gap-1.5">
+              {projects.length ? (
+                <>
+                  {projects.map((project) => <ProjectIcon key={project.id} color={project.color} icon={project.icon} size={14} />)}
+                  <span className="truncate text-faint">{projects.map((project) => project.name).join(", ")}</span>
+                </>
+              ) : <span className="text-faint">—</span>}
+            </dd>
+            <dt className="text-small text-faint">{t("Joined")}</dt><dd className="m-0">{joined}</dd>
+            {profile.manages.length > 0 && (
+              <>
+                <dt className="text-small text-faint">{t("Manages")}</dt>
+                <dd className="m-0 flex min-w-0 flex-wrap items-center gap-1.5">
+                  {profile.manages.map((agent) => (
+                    <span key={agent.id} className="flex items-center gap-1.5"><AgentFace size={18} />{agent.name}</span>
+                  ))}
+                </dd>
+              </>
             )}
-          </div>
-        </div>
-      ) : (
-        <IssueLayout issues={shown} workspaceId={workspaceId} currentUserId={currentUserId} sourceLabels={[t("My Tasks")]} newTaskInMenu
-          toolbarStart={
-            <div className="mr-1.5 flex shrink-0 items-center gap-2">
-              <span className="text-body font-medium text-muted">{t("Tasks")}</span>
-              <span className="rounded-[5px] bg-elevated px-1.5 text-caption text-muted">{shown.length}</span>
+          </dl>
+          {profile.cycleTasks !== null && (
+            <div>
+              <div className="mb-2 text-small text-faint">{t("This cycle")}</div>
+              <div className="text-body">{profile.cycleTasks === 1 ? t("1 task") : t("{n} tasks", { n: profile.cycleTasks })}</div>
             </div>
-          }
-          toolbarEnd={
-            <div className="flex min-w-0 max-w-full items-center gap-2">
-              <label data-task-search className={`${SEARCH_FIELD} w-[clamp(118px,23cqw,190px)]`}>
-                <Search size={13} className="shrink-0 text-faint" aria-hidden />
-                <input value={q} onChange={(event) => setQ(event.target.value)} placeholder={t("Search tasks…")}
-                  className="min-w-0 flex-1 bg-transparent text-small text-text placeholder:text-muted" />
-                {q && <button type="button" onClick={() => setQ("")} aria-label={t("Clear search")} className="shrink-0 text-faint hover:text-muted"><X size={12} /></button>}
-              </label>
-              <LayoutToggle />
-            </div>
-          }
-        />
-      )}
+          )}
+        </aside>
+      </div>
     </div>
   );
-}
-
-function firstName(displayName: string): string {
-  return displayName.split(" ")[0] || displayName;
 }

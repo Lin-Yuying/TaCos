@@ -24,6 +24,7 @@ import {
   listAgentThreads,
 } from "@/lib/agent-threads";
 import { AgentWorkspace } from "@/components/agent-chat";
+import { myAgentHeader, myAgentRowStates, myAgentThreadView } from "@/lib/org/my-agent";
 
 export default function AgentPage({
   params,
@@ -50,7 +51,7 @@ async function AgentContent({
   const { workspaceId } = await params;
   const user = await getSessionUser();
   if (!user) redirect("/login");
-  const { role } = await requireWorkspace(workspaceId);
+  await requireWorkspace(workspaceId);
   const ai = await getAiSettingsView(workspaceId);
   const gate = await getWorkspaceHarnessGate(workspaceId, ...(await harnessViewFor(user.id)));
 
@@ -58,10 +59,12 @@ async function AgentContent({
   const usable = (id: string | undefined): AgentEngineId | undefined =>
     engines.find((engine) => engine.id === id && engine.available)?.id;
   const saved = (await cookies()).get(ENGINE_COOKIE)?.value;
+  // design-final p04/01: a new chat starts on My agent's own harness.
+  const myAgent = await myAgentHeader(workspaceId, user.id);
   // Agent reopens on the harness the user picked last. Default to Codex when it is ready.
   const settingsPreferred = ai.engine === "api" ? undefined : usable(ai.engine);
   const defaultEngine: AgentEngineId =
-    (saved && (AGENT_ENGINE_IDS as readonly string[]).includes(saved) ? saved as AgentEngineId : undefined) ?? settingsPreferred ?? usable("codex") ?? engines[0]?.id ?? "codex";
+    usable(myAgent.engine) ?? (saved && (AGENT_ENGINE_IDS as readonly string[]).includes(saved) ? saved as AgentEngineId : undefined) ?? settingsPreferred ?? usable("codex") ?? engines[0]?.id ?? "codex";
 
   // On a server these belong to this person's computer, which reported them.
   const computer = isServerMode() ? (await runnerViewFor(user.id)).capabilities : undefined;
@@ -96,11 +99,12 @@ async function AgentContent({
       viewerId={user.id}
       ready={ready}
       engines={engines}
+      notSetUp={(gate.enabledNotReady ?? []).filter((row) => !engines.some((engine) => engine.id === row.id))
+        .map((row) => ({ id: row.id as AgentEngineId, label: row.label, detail: row.version, available: false, hint: row.hint }))}
       defaultEngine={defaultEngine}
       modelsByEngine={modelsByEngine}
       skills={computer?.skills ?? []}
       loadLocalSkills={!isServerMode()}
-      canManageSkills={role === "admin" && !isServerMode()}
       codexDefault={isServerMode() ? (computer?.codexDefaults ?? { model: "", effort: "" }) : codexDefaults()}
       projects={projects.map((project) => ({
         id: project.id,
@@ -110,6 +114,10 @@ async function AgentContent({
       }))}
       threads={threads}
       active={active}
+      myAgent={myAgent}
+      activeView={active ? myAgentThreadView(workspaceId, user.id, active.id) : null}
+      startTemporary={sp.temporary === "1"}
+      rowStates={myAgentRowStates(threads.map((thread) => thread.id))}
     />
   );
 }

@@ -10,7 +10,7 @@ import {
   listHarnessDetect,
 } from "../src/lib/harness";
 
-const expected = ["codex", "pi", "opencode", "dsh", "codebuddy"] as const;
+const expected = ["codex", "pi", "opencode", "dsh", "codebuddy", "agy"] as const;
 const adapters = listHarnessAdapters();
 const ids = adapters.map((a) => a.id);
 
@@ -24,8 +24,8 @@ function check(name: string, ok: boolean, detail = ""): void {
   }
 }
 
-check("five first-class adapters", ids.length === 5 && expected.every((id) => ids.includes(id)));
-check("FIRST_CLASS_HARNESS_IDS length", FIRST_CLASS_HARNESS_IDS.length === 5);
+check("six first-class adapters", ids.length === 6 && expected.every((id) => ids.includes(id)));
+check("FIRST_CLASS_HARNESS_IDS length", FIRST_CLASS_HARNESS_IDS.length === 6);
 
 for (const id of expected) {
   const adapter = getHarnessAdapter(id);
@@ -41,7 +41,7 @@ for (const id of expected) {
 }
 
 const all = listHarnessDetect();
-check("listHarnessDetect count", all.length === 5);
+check("listHarnessDetect count", all.length === 6);
 
 const gate = harnessGate();
 check("harnessGate fields", typeof gate.agentAllowed === "boolean" && Array.isArray(gate.enabledReady));

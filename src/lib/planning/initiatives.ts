@@ -20,6 +20,7 @@ import {
 import { listProjects, type Label } from "../issues";
 import { TacosError } from "../tacos-error";
 import { normalizeDay } from "./dates";
+import { projectDirectoryFacts } from "../project-overview-store";
 
 /**
  * U-03 initiatives: workspace objectives grouping projects (plan decision 3: the name is
@@ -616,5 +617,27 @@ export async function projectViewsForRoadmap(
     color: project.color,
     icon: project.icon,
     progress: progress.get(project.id) ?? emptyProgress(),
+  }));
+}
+
+/** design-final p12/02: one roadmap row, a bar from the project's start to its target date. */
+export type RoadmapBar = InitiativeProjectView & { startsAt: string; targetDate: string | null; leadId: string | null };
+
+export async function roadmapBars(workspaceId: string, viewerId?: string): Promise<RoadmapBar[]> {
+  const visible = await listProjects(workspaceId, viewerId);
+  const ids = visible.map((project) => project.id);
+  const [progress, facts] = [await projectProgress(workspaceId, ids), projectDirectoryFacts(ids)];
+  const created = new Map(ids.length ? (getDb().$client.prepare(`SELECT id, created_at AS at FROM projects WHERE id IN (${ids.map(() => "?").join(",")})`)
+    .all(...ids) as { id: string; at: string }[]).map((row) => [row.id, row.at]) : []);
+  return visible.map((project) => ({
+    id: project.id,
+    name: project.name,
+    key: project.key,
+    color: project.color,
+    icon: project.icon,
+    progress: progress.get(project.id) ?? emptyProgress(),
+    startsAt: (created.get(project.id) ?? new Date().toISOString()).slice(0, 10),
+    targetDate: facts.get(project.id)?.targetDate ?? null,
+    leadId: project.createdBy ?? null,
   }));
 }

@@ -2,320 +2,132 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { CalendarRange, List, Target } from "lucide-react";
+import { Plus } from "lucide-react";
 import { ProjectIcon } from "@/components/icons";
-import { useT, useLocale } from "@/components/i18n-context";
-import { INITIATIVE_STATUS_META } from "@/lib/constants";
-import type { RoadmapGroup, RoadmapMilestone } from "@/lib/planning/initiatives";
-import {
-  addMonths,
-  addQuarters,
-  formatDay,
-  monthKey,
-  monthLabel,
-  quarterKey,
-  quarterLabel,
-  todayDay,
-} from "@/lib/planning/dates";
-import { Pill, ProgressBar } from "@/components/planning-ui";
+import { AssigneeAvatar } from "@/components/issue-table";
+import { useLocale, useT } from "@/components/i18n-context";
+import { PageHead, type PageTab } from "@/components/ui/page-head";
+import { useUI } from "@/components/ui-context";
+import type { RoadmapBar } from "@/lib/planning/initiatives";
+import { addMonths, monthKey, todayDay } from "@/lib/planning/dates";
 
-type Zoom = "month" | "quarter";
-type Mode = "timeline" | "list";
+type Zoom = "months" | "quarters" | "year";
+const SPAN: Record<Zoom, number> = { months: 3, quarters: 6, year: 12 };
+const ZOOMS: { id: Zoom; label: string }[] = [
+  { id: "months", label: "Months" },
+  { id: "quarters", label: "Quarters" },
+  { id: "year", label: "Year" },
+];
+const GHOST_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5";
+const ROW = 52;
+const HEAD = 40;
+
+type Member = { id: string; displayName: string; avatar: string | null };
 
 /**
- * The roadmap is list/timeline only (plan decision 6): no drag scheduling, no project
- * bars. Milestones are the dated objects, so they are what lands in a month or quarter
- * column; an initiative's target date sits in its group header.
+ * design-final p12/02: every project the viewer can see, one row each, with a bar from the day it
+ * started to its target date. The bar fills with the share of its tasks done; an orange line marks
+ * today. Months, Quarters and Year show 3, 6 and 12 months. Dates change on the project, not here.
  */
-export function PlanningRoadmap({
-  workspaceId,
-  groups,
-}: {
+export function PlanningRoadmap({ workspaceId, projects, members, tabs }: {
   workspaceId: string;
-  groups: RoadmapGroup[];
+  projects: RoadmapBar[];
+  members: Member[];
+  tabs: PageTab[];
 }) {
   const t = useT();
   const locale = useLocale();
-  const [zoom, setZoom] = useState<Zoom>("month");
-  const [mode, setMode] = useState<Mode>("timeline");
-  const today = todayDay();
-  const columns =
-    zoom === "month"
-      ? Array.from({ length: 8 }, (_, index) => addMonths(monthKey(today), index - 1))
-      : Array.from({ length: 6 }, (_, index) => addQuarters(quarterKey(today), index - 1));
-  const columnLabel = (column: string) =>
-    zoom === "month" ? monthLabel(column, locale) : quarterLabel(column, locale);
-  const columnOf = (day: string) => (zoom === "month" ? monthKey(day) : quarterKey(day));
+  const { setProjectComposerOpen } = useUI();
+  const [zoom, setZoom] = useState<Zoom>("quarters");
+  const [today] = useState(todayDay);
+  const span = SPAN[zoom];
+  // The window starts at the earliest project's month, but never so early that today falls off.
+  const earliest = projects.reduce((min, project) => (monthKey(project.startsAt) < min ? monthKey(project.startsAt) : min), monthKey(today));
+  const latestStart = addMonths(monthKey(today), -(span - 2));
+  const first = earliest < latestStart ? latestStart : earliest;
+  const months = Array.from({ length: span }, (_, index) => addMonths(first, index));
+  const last = months.at(-1)!;
+  // Position of a day across the window, 0–100, with every month the same width.
+  const at = (day: string) => {
+    const month = monthKey(day);
+    if (month < first) return 0;
+    if (month > last) return 100;
+    const [year, m] = month.split("-").map(Number);
+    const days = new Date(Date.UTC(year, m, 0)).getUTCDate();
+    const index = months.indexOf(month) + (Number(day.slice(8, 10)) - 1) / days;
+    return (index / span) * 100;
+  };
+  const people = new Map(members.map((member) => [member.id, member]));
+  const label = (month: string) => {
+    const [year, m] = month.split("-").map(Number);
+    return new Date(year, m - 1, 1).toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", { month: "short" });
+  };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-body text-muted">
-          {t("Projects and their milestones by target date, grouped by initiative.")}
-        </p>
-        <div className="ml-auto flex items-center gap-1.5">
-          <div className="flex items-center gap-0.5 rounded-full border border-border bg-elevated/50 p-0.5" role="group" aria-label={t("Roadmap scale")}>
-            {(["month", "quarter"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={zoom === value}
-                data-testid={`roadmap-zoom-${value}`}
-                onClick={() => setZoom(value)}
-                className={`rounded-md px-2.5 py-1 text-small transition-colors ${
-                  zoom === value ? "bg-bg text-text shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-muted hover:text-text"
-                }`}
-              >
-                {t(value === "month" ? "Month" : "Quarter")}
+    <>
+      <PageHead
+        title={t("Planning")}
+        tabs={tabs}
+        actions={<button type="button" onClick={() => setProjectComposerOpen(true)} className={GHOST_BTN} data-testid="roadmap-new-project"><Plus />{t("New project")}</button>}
+        tabsRight={
+          <span className="inline-flex items-center gap-px rounded-lg bg-elevated p-0.5" role="group" aria-label={t("Zoom")} data-testid="roadmap-zoom">
+            {ZOOMS.map((one) => (
+              <button key={one.id} type="button" aria-pressed={zoom === one.id} onClick={() => setZoom(one.id)} data-testid={`roadmap-zoom-${one.id}`}
+                className={`h-[26px] rounded-md px-2.5 text-small transition-colors ${zoom === one.id ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)]" : "text-muted hover:text-text"}`}>
+                {t(one.label)}
               </button>
             ))}
-          </div>
-          <div className="flex items-center gap-0.5 rounded-full border border-border bg-elevated/50 p-0.5" role="group" aria-label={t("Roadmap view")}>
-            {(["timeline", "list"] as const).map((value) => {
-              const Icon = value === "timeline" ? CalendarRange : List;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={mode === value}
-                  aria-label={t(value === "timeline" ? "Timeline" : "List")}
-                  title={t(value === "timeline" ? "Timeline" : "List")}
-                  data-testid={`roadmap-mode-${value}`}
-                  onClick={() => setMode(value)}
-                  className={`flex h-7 w-8 items-center justify-center rounded-full transition-colors ${
-                    mode === value ? "bg-bg text-text shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-muted hover:text-text"
-                  }`}
-                >
-                  <Icon size={13} />
-                </button>
-              );
-            })}
-          </div>
+          </span>
+        }
+      />
+      <div className="grid min-h-0 flex-1 grid-cols-[240px_1fr] overflow-hidden" data-testid="roadmap">
+        <div className="min-h-0 overflow-y-auto border-r border-border">
+          <div className="flex items-center border-b border-border px-5 text-small text-faint" style={{ height: HEAD }}>{t("Projects")}</div>
+          {projects.length === 0 && <p className="px-5 py-4 text-small text-faint">{t("No projects yet.")}</p>}
+          {projects.map((project) => {
+            const lead = project.leadId ? people.get(project.leadId) : undefined;
+            return (
+              <Link key={project.id} href={`/${workspaceId}/projects/${project.id}`} data-testid="roadmap-row"
+                className="flex items-center gap-2.5 px-5 text-body text-text hover:bg-active" style={{ height: ROW }}>
+                <ProjectIcon color={project.color} icon={project.icon} size={16} />
+                <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                {lead && <span title={t("Lead: {name}", { name: lead.displayName })}><AssigneeAvatar displayName={lead.displayName} avatar={lead.avatar} size={20} /></span>}
+              </Link>
+            );
+          })}
         </div>
-      </div>
-
-      {groups.length === 0 ? (
-        <div className="rounded-lg border border-border p-6 text-body text-faint" data-testid="roadmap-empty">
-          {t("No projects yet. Create a project, then group it under an initiative.")}
-        </div>
-      ) : mode === "timeline" ? (
-        <div className="overflow-x-auto rounded-lg border border-border" data-testid="roadmap-timeline">
-          <div className="min-w-[680px]">
-            <div
-              className="grid border-b border-border bg-surface text-caption text-faint"
-              style={{
-                gridTemplateColumns: `160px repeat(${columns.length}, minmax(${zoom === "month" ? "64px" : "84px"}, 1fr))`,
-              }}
-            >
-              <div className="px-3 py-2">{t("Project")}</div>
-              {columns.map((column) => (
-                <div key={column} className="border-l border-border px-2 py-2">
-                  {columnLabel(column)}
-                </div>
-              ))}
-            </div>
-            {groups.map((group) => (
-              <section key={group.initiative?.id ?? "none"} data-testid="roadmap-group">
-                <div className="flex flex-wrap items-center gap-2 border-b border-border bg-elevated/40 px-3 py-2">
-                  <span className="text-body font-semibold">
-                    {group.initiative?.name ?? t("No initiative")}
-                  </span>
-                  {group.initiative && (
-                    <>
-                      <Pill color={INITIATIVE_STATUS_META[group.initiative.status].color}>
-                        {t(INITIATIVE_STATUS_META[group.initiative.status].label)}
-                      </Pill>
-                      {group.initiative.targetDate && (
-                        <span className="inline-flex items-center gap-1 text-caption text-faint">
-                          <Target size={11} /> {formatDay(group.initiative.targetDate, locale)}
-                        </span>
-                      )}
-                      <span className="text-caption text-faint tabular-nums">
-                        {group.initiative.progress.percent}%
-                      </span>
-                      <ProgressBar
-                        percent={group.initiative.progress.percent}
-                        className="w-24"
-                      />
-                    </>
-                  )}
-                </div>
-                {group.projects.length === 0 ? (
-                  <div className="border-b border-border px-4 py-3 text-small text-faint">
-                    {t("No projects linked to this initiative.")}
-                  </div>
-                ) : (
-                  group.projects.map((project) => (
-                    <div
-                      key={project.id}
-                      data-testid="roadmap-project-row"
-                      className="grid border-b border-border last:border-b-0"
-                      style={{
-                        gridTemplateColumns: `160px repeat(${columns.length}, minmax(${zoom === "month" ? "64px" : "84px"}, 1fr))`,
-                      }}
-                    >
-                      <div className="flex min-w-0 items-center gap-2 px-3 py-2">
-                        <ProjectIcon color={project.color} icon={project.icon} size={13} />
-                        <Link
-                          href={`/${workspaceId}/projects/${project.id}?tab=timeline`}
-                          className="truncate text-body hover:underline"
-                        >
-                          {project.name}
-                        </Link>
-                        <span className="ml-auto shrink-0 text-caption text-faint tabular-nums">
-                          {project.progress.percent}%
-                        </span>
-                      </div>
-                      {columns.map((column) => {
-                        const markers = project.milestones.filter(
-                          (milestone) =>
-                            milestone.targetDate && columnOf(milestone.targetDate) === column
-                        );
-                        return (
-                          <div key={column} className="border-l border-border px-1.5 py-1.5">
-                            {markers.map((milestone) => (
-                              <MilestoneChip
-                                key={milestone.id}
-                                workspaceId={workspaceId}
-                                projectId={project.id}
-                                milestone={milestone}
-                                locale={locale}
-                                t={t}
-                              />
-                            ))}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ))
-                )}
-              </section>
+        <div className="relative min-w-0 overflow-hidden">
+          <div className="flex border-b border-border" style={{ height: HEAD }}>
+            {months.map((month, index) => (
+              <span key={month} className={`flex flex-1 items-center px-2.5 text-small text-faint ${index ? "border-l border-border" : ""}`}>{label(month)}</span>
             ))}
           </div>
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex" style={{ top: HEAD }} aria-hidden>
+            {months.map((month, index) => <i key={month} className={`flex-1 ${index ? "border-l border-surface" : ""}`} />)}
+          </div>
+          {projects.map((project, row) => {
+            const end = project.targetDate ?? today;
+            if (end < `${first}-01` || project.startsAt > `${last}-31`) return null;
+            const left = at(project.startsAt);
+            const width = Math.max(2, at(end) - left);
+            const percent = project.progress.percent;
+            return (
+              <Link key={project.id} href={`/${workspaceId}/projects/${project.id}`} data-testid="roadmap-bar"
+                title={project.targetDate ? t("{name} · target {date}", { name: project.name, date: project.targetDate }) : t("{name} · no target date", { name: project.name })}
+                className="absolute z-[1] flex h-7 items-center gap-2 overflow-hidden whitespace-nowrap rounded-lg border border-border bg-bg px-2.5 text-small text-text shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-border-strong"
+                style={{ top: HEAD + row * ROW + 12, left: `${left}%`, width: `${width}%` }}>
+                <span className="absolute inset-y-0 left-0 -z-10 bg-surface" style={{ width: `${percent}%` }} aria-hidden />
+                <ProjectIcon color={project.color} icon={project.icon} size={13} />
+                <span className="min-w-0 truncate">{project.name}</span>
+                <span className="ml-auto pl-2 tabular-nums text-faint">{percent}%</span>
+              </Link>
+            );
+          })}
+          {today >= `${first}-01` && today <= `${last}-31` && (
+            <div className="pointer-events-none absolute bottom-0 w-px bg-[#f2994a]" style={{ top: HEAD, left: `${at(today)}%` }} data-testid="roadmap-today" aria-hidden />
+          )}
         </div>
-      ) : (
-        <div className="space-y-3" data-testid="roadmap-list">
-          {groups.map((group) => (
-            <section
-              key={group.initiative?.id ?? "none"}
-              data-testid="roadmap-group"
-              className="rounded-lg border border-border"
-            >
-              <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
-                <Target size={13} className="text-faint" />
-                <span className="text-body font-semibold">
-                  {group.initiative?.name ?? t("No initiative")}
-                </span>
-                {group.initiative && (
-                  <>
-                    <Pill color={INITIATIVE_STATUS_META[group.initiative.status].color}>
-                      {t(INITIATIVE_STATUS_META[group.initiative.status].label)}
-                    </Pill>
-                    {group.initiative.targetDate && (
-                      <span className="text-caption text-faint">
-                        {t("Target {date}", { date: formatDay(group.initiative.targetDate, locale) })}
-                      </span>
-                    )}
-                    <span className="ml-auto text-small text-faint tabular-nums">
-                      {t("{done} of {total} tasks", {
-                        done: group.initiative.progress.done,
-                        total: group.initiative.progress.total,
-                      })}
-                    </span>
-                  </>
-                )}
-              </div>
-              {group.projects.length === 0 ? (
-                <p className="px-4 py-3 text-small text-faint">
-                  {t("No projects linked to this initiative.")}
-                </p>
-              ) : (
-                <div className="divide-y divide-border">
-                  {group.projects.map((project) => (
-                    <div key={project.id} data-testid="roadmap-project-row" className="px-4 py-2.5">
-                      <div className="flex items-center gap-2">
-                        <ProjectIcon color={project.color} icon={project.icon} size={13} />
-                        <Link
-                          href={`/${workspaceId}/projects/${project.id}?tab=timeline`}
-                          className="text-body hover:underline"
-                        >
-                          {project.name}
-                        </Link>
-                        <span className="ml-auto text-caption text-faint tabular-nums">
-                          {t("{done}/{total} done", {
-                            done: project.progress.done,
-                            total: project.progress.total,
-                          })}
-                        </span>
-                      </div>
-                      {project.milestones.length === 0 ? (
-                        <p className="mt-1 pl-5 text-caption text-faint">{t("No milestones with dates.")}</p>
-                      ) : (
-                        <div className="mt-1.5 flex flex-wrap gap-1.5 pl-5">
-                          {[...project.milestones]
-                            .sort((a, b) =>
-                              (a.targetDate ?? "9999-12-31").localeCompare(b.targetDate ?? "9999-12-31")
-                            )
-                            .map((milestone) => (
-                              <MilestoneChip
-                                key={milestone.id}
-                                workspaceId={workspaceId}
-                                projectId={project.id}
-                                milestone={milestone}
-                                locale={locale}
-                                t={t}
-                              />
-                            ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          ))}
-        </div>
-      )}
-      <p className="text-caption text-faint">
-        {t("Dates move by editing the milestone target in the project's Timeline tab. The roadmap does not schedule by drag.")}
-      </p>
-    </div>
+      </div>
+    </>
   );
 }
-
-function MilestoneChip({
-  workspaceId,
-  projectId,
-  milestone,
-  locale,
-  t,
-}: {
-  workspaceId: string;
-  projectId: string;
-  milestone: RoadmapMilestone;
-  locale: "en" | "zh";
-  t: (text: string, params?: Record<string, string | number>) => string;
-}) {
-  return (
-    <Link
-      href={`/${workspaceId}/projects/${projectId}?tab=timeline`}
-      data-testid="roadmap-milestone"
-      title={
-        milestone.targetDate
-          ? t("{name} · {date}", { name: milestone.name, date: formatDay(milestone.targetDate, locale) })
-          : milestone.name
-      }
-      className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small mb-1 min-w-0 border border-border bg-bg transition-colors text-text hover:bg-active"
-    >
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-      <span className="truncate">{milestone.name}</span>
-      {milestone.targetDate && (
-        <span className="shrink-0 text-faint">{formatDay(milestone.targetDate, locale)}</span>
-      )}
-      <span className="shrink-0 text-faint tabular-nums">
-        {milestone.done}/{milestone.total}
-      </span>
-    </Link>
-  );
-}
-

@@ -3,34 +3,28 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
-import { ChevronDown, Download, Plus, X } from "lucide-react";
-import { ProjectIcon, StatusIcon } from "@/components/icons";
+import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, Download, Plus, Settings, X } from "lucide-react";
+import { PriorityIcon, ProjectIcon, StatusIcon } from "@/components/icons";
 import { AssigneeAvatar } from "@/components/issue-table";
-import { Menu } from "@/components/menu";
+import { Menu, MenuItem } from "@/components/menu";
 import { Modal } from "@/components/ui/modal";
+import { ICON_BTN, PageHead, PRIMARY_BTN, type PageTab } from "@/components/ui/page-head";
 import { useT, useLocale } from "@/components/i18n-context";
 import { useUI } from "@/components/ui-context";
 import { useDetailSource } from "@/components/detail-navigation";
 import { issueRef } from "@/lib/format";
-import { BOX, BTN, CHIP, FILTER_BAR, ICON_BTN, LINE, LINE_SUB, NARROW_PAGE, PAGE_HEADER, PAGE_INSET, PAGE_TITLE, SEC, SEC_TITLE } from "@/lib/page-chrome";
-import {
-  CYCLE_START_DAYS,
-  CYCLE_STATUSES,
-  CYCLE_STATUS_META,
-} from "@/lib/constants";
+import { CYCLE_STATUSES, CYCLE_STATUS_META, STATUS_META, STATUS_ORDER, type Status } from "@/lib/constants";
 import type { Label, IssueWithLabels } from "@/lib/issues";
-import type {
-  CycleCapacity,
-  CycleDetail,
-  CycleSettings,
-  CycleSummary,
-} from "@/lib/planning/cycles";
-import type { Initiative, RoadmapGroup } from "@/lib/planning/initiatives";
+import type { CycleDetail, CycleSettings, CycleSummary } from "@/lib/planning/cycles";
+import type { Initiative, RoadmapBar } from "@/lib/planning/initiatives";
 import { completeCycleAction, planIssuesAction, saveCycleSettingsAction } from "@/app/planning-actions";
 import { eachDay, formatDay, formatDayRange } from "@/lib/planning/dates";
 import { primaryButton, quietButton } from "@/components/planning-ui";
 import { PlanningRoadmap } from "@/components/planning-roadmap";
 import { PlanningInitiatives } from "@/components/planning-initiatives";
+
+const GHOST_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5";
+const SMALL_ICON = "grid size-7 place-items-center rounded-md text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5";
 
 export type PlanningTab = "cycles" | "roadmap" | "initiatives";
 
@@ -70,7 +64,7 @@ export function PlanningView({
   selectedCycleId: string;
   candidates: CandidateTask[];
   initiatives: Initiative[];
-  roadmap: RoadmapGroup[];
+  roadmap: RoadmapBar[];
   members: MemberOption[];
   projects: ProjectOption[];
   labels: Label[];
@@ -84,57 +78,34 @@ export function PlanningView({
     params.delete("cycle");
     return `${pathname}?${params.toString()}`;
   }
+  const tabs: PageTab[] = TABS.map(({ key, label }) => ({
+    label: t(label),
+    count: key === "initiatives" ? initiatives.length : undefined,
+    href: tabHref(key),
+    on: tab === key,
+  }));
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="planning-page">
-      <header
-        className={`${PAGE_HEADER}`}
-      >
-        <h1 className={PAGE_TITLE}>{t("Planning")}</h1>
-        <nav aria-label={t("Planning sections")} className="ml-auto flex flex-wrap items-center gap-0.5">
-          {TABS.map(({ key, label }) => (
-            <Link
-              key={key}
-              href={tabHref(key)}
-              scroll={false}
-              aria-current={tab === key ? "page" : undefined}
-              data-testid={`planning-tab-${key}`}
-              className={`rounded-md px-2.5 py-1 text-small transition-colors ${
-                tab === key ? "bg-elevated text-text" : "text-muted hover:bg-elevated/60 hover:text-text"
-              }`}
-            >
-              {t(label)}
-            </Link>
-          ))}
-        </nav>
-        <span id="planning-header-tools" className="contents" />
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className={tab === "cycles" ? "" : `${PAGE_INSET} py-5`}>
-          {tab === "cycles" && (
-            <CyclesTab
-              workspaceId={workspaceId}
-              isAdmin={isAdmin}
-              settings={settings}
-              cycles={cycles}
-              selected={selectedCycle}
-              selectedCycleId={selectedCycleId}
-              candidates={candidates}
-            />
-          )}
-          {tab === "roadmap" && <PlanningRoadmap workspaceId={workspaceId} groups={roadmap} />}
-          {tab === "initiatives" && (
-            <PlanningInitiatives
-              workspaceId={workspaceId}
-              currentUserId={currentUserId}
-              isAdmin={isAdmin}
-              initiatives={initiatives}
-              members={members}
-              projects={projects}
-              labels={labels}
-            />
-          )}
-        </div>
-      </div>
+      {tab === "cycles" && (
+        <CyclesTab
+          workspaceId={workspaceId}
+          isAdmin={isAdmin}
+          currentUserId={currentUserId}
+          settings={settings}
+          cycles={cycles}
+          selected={selectedCycle}
+          selectedCycleId={selectedCycleId}
+          candidates={candidates}
+          tabs={tabs}
+        />
+      )}
+      {tab === "roadmap" && (
+        <PlanningRoadmap workspaceId={workspaceId} projects={roadmap} members={members} tabs={tabs} />
+      )}
+      {tab === "initiatives" && (
+        <PlanningInitiatives workspaceId={workspaceId} tabs={tabs} currentUserId={currentUserId} isAdmin={isAdmin}
+          initiatives={initiatives} members={members} projects={projects} labels={labels} />
+      )}
     </div>
   );
 }
@@ -142,19 +113,23 @@ export function PlanningView({
 function CyclesTab({
   workspaceId,
   isAdmin,
+  currentUserId,
   settings,
   cycles,
   selected,
   selectedCycleId,
   candidates,
+  tabs,
 }: {
   workspaceId: string;
   isAdmin: boolean;
+  currentUserId: string;
   settings: CycleSettings;
   cycles: CycleSummary[];
   selected: CycleDetail | null;
   selectedCycleId: string;
   candidates: CandidateTask[];
+  tabs: PageTab[];
 }) {
   const t = useT();
   const locale = useLocale();
@@ -210,144 +185,104 @@ function CyclesTab({
       setError(result.error);
       return;
     }
-    toast(
-      t("Moved {count} unfinished tasks to the next cycle.", {
-        count: result.data.moved,
-      })
-    );
+    toast(t("Moved {count} unfinished tasks to the next cycle.", { count: result.data.moved }));
     router.refresh();
   }
 
+  // design-final p12/04: cycles off (or none yet) is an empty page with Cycle settings and Turn on cycles.
   if (cycles.length === 0) {
     return (
-      <div className="mx-auto max-w-md py-12 text-center" data-testid="planning-empty-cycles">
-        <div className="text-lead font-medium">{t("Plan work in cycles")}</div>
-        <p className="mt-1 text-body text-muted">
-          {t("Cycles add a start and end date to the tasks the team pulls in. Unfinished tasks move to the next cycle; done and canceled tasks stay.")}
-        </p>
-        {isAdmin ? (
-          <button
-            type="button"
-            onClick={enableCycles}
-            disabled={busy}
-            className={`${primaryButton} mt-4`}
-            data-testid="cycles-enable"
-          >
-            {t("Turn on cycles")}
-          </button>
-        ) : (
-          <p className="mt-4 text-small text-faint">
-            {t("Ask a workspace admin to turn on cycles in Settings.")}
+      <>
+        <PageHead title={t("Planning")} tabs={tabs} />
+        <div className="mx-auto mt-[154px] flex max-w-[370px] flex-col items-center text-center" data-testid="planning-empty-cycles">
+          <h2 className="text-lead font-semibold text-text">{t("Plan work in cycles")}</h2>
+          <p className="mt-2 text-body leading-[1.6] text-muted">
+            {t("A cycle is a fixed run of one or two weeks. Unfinished tasks move to the next one, and the burndown shows whether you will make it.")}
           </p>
-        )}
-        {error && <div className="mt-3 text-small text-danger">{error}</div>}
-      </div>
+          <span className="mt-4 flex items-center gap-2">
+            <Link href={`/${workspaceId}/settings#cycles`} className={GHOST_BTN} data-testid="cycle-settings-link">{t("Cycle settings")}</Link>
+            {isAdmin && (
+              <button type="button" onClick={enableCycles} disabled={busy} className={PRIMARY_BTN} data-testid="cycles-enable">
+                {t("Turn on cycles")}
+              </button>
+            )}
+          </span>
+          {!isAdmin && <p className="mt-3 text-small text-faint">{t("Ask a workspace admin to turn on cycles in Settings.")}</p>}
+          {error && <div className="mt-3 text-small text-danger">{error}</div>}
+        </div>
+      </>
     );
   }
 
+  // Oldest first, so the arrows step through time.
+  const ordered = [...cycles].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  const at = ordered.findIndex((cycle) => cycle.id === selectedCycleId);
+  const current = ordered[at];
+  const prev = at > 0 ? ordered[at - 1] : null;
+  const next = at >= 0 && at < ordered.length - 1 ? ordered[at + 1] : null;
   const grouped = CYCLE_STATUSES.map((status) => ({
     status,
     rows: cycles.filter((cycle) => cycle.status === status),
   })).filter((group) => group.rows.length > 0);
-  const current = cycles.find((cycle) => cycle.id === selectedCycleId);
-  const startLabel = CYCLE_START_DAYS.find((day) => day.value === settings.startDay)?.label ?? "Monday";
+
+  const picker = (
+    <span className="flex items-center gap-1" data-testid="cycle-nav">
+      {prev ? (
+        <Link href={cycleHref(prev.id)} scroll={false} aria-label={t("Previous cycle")} className={SMALL_ICON}><ChevronLeft aria-hidden /></Link>
+      ) : <span className={`${SMALL_ICON} opacity-30`} aria-hidden><ChevronLeft /></span>}
+      <Menu width={300} align="right" ariaLabel={t("Pick a cycle")}
+        triggerClassName="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-small text-muted transition-colors hover:bg-active hover:text-text"
+        trigger={<>{current ? `${current.name} · ${formatDayRange(current.startsAt, current.endsAt, locale)}` : t("Pick a cycle")}<ChevronDown size={12} className="text-faint" aria-hidden /></>}>
+        {(close) => (
+          <div data-testid="cycle-list">
+            {grouped.map((group) => (
+              <section key={group.status}>
+                <div className="px-2 pb-0.5 pt-1.5 text-caption text-faint">{t(CYCLE_STATUS_META[group.status].label)}</div>
+                {group.rows.map((cycle) => (
+                  <Link key={cycle.id} href={cycleHref(cycle.id)} scroll={false} onClick={close}
+                    data-testid={`cycle-row-${cycle.number}`} aria-current={cycle.id === selectedCycleId ? "true" : undefined}
+                    className={`flex items-baseline gap-2 rounded-md px-2 py-1.5 text-small transition-colors hover:bg-active ${cycle.id === selectedCycleId ? "bg-active" : ""}`}>
+                    <span className="truncate text-text">{cycle.name}</span>
+                    <span className="truncate text-caption text-faint">{formatDayRange(cycle.startsAt, cycle.endsAt, locale)}</span>
+                    <span className="ml-auto shrink-0 text-caption tabular-nums text-faint">{cycle.progress.done}/{cycle.progress.total - cycle.progress.canceled}</span>
+                  </Link>
+                ))}
+              </section>
+            ))}
+          </div>
+        )}
+      </Menu>
+      {next ? (
+        <Link href={cycleHref(next.id)} scroll={false} aria-label={t("Next cycle")} className={SMALL_ICON}><ChevronRight aria-hidden /></Link>
+      ) : <span className={`${SMALL_ICON} opacity-30`} aria-hidden><ChevronRight /></span>}
+    </span>
+  );
+
+  const actions = selected && (
+    <span className="flex items-center gap-1">
+      <button type="button" onClick={() => setAddOpen(true)} className={GHOST_BTN} data-testid="cycle-add-tasks"><Plus aria-hidden />{t("Add tasks")}</button>
+      <Menu width={220} align="right" ariaLabel={t("Cycle options")} triggerClassName={ICON_BTN} trigger={<Settings aria-hidden />}>
+        {(close) => (
+          <>
+            <MenuItem onSelect={() => { close(); router.push(`/${workspaceId}/settings#cycles`); }}><Settings size={14} aria-hidden />{t("Cycle settings")}</MenuItem>
+            <MenuItem onSelect={() => { close(); const link = document.createElement("a"); link.href = `/api/cycles/${selected.cycle.id}/calendar`; link.download = ""; link.click(); }}><Download size={14} aria-hidden />{t("Download as calendar file")}</MenuItem>
+            {isAdmin && selected.cycle.status !== "completed" && (
+              <MenuItem onSelect={() => { close(); void completeCycle(); }}><CircleCheck size={14} aria-hidden />{t("Complete cycle")}</MenuItem>
+            )}
+          </>
+        )}
+      </Menu>
+    </span>
+  );
 
   return (
-    <div>
-      <div className={`${FILTER_BAR} sticky top-0 z-10 bg-bg`}>
-        <Menu
-          width={300}
-          triggerClassName={CHIP}
-          trigger={
-            <>
-              {current
-                ? `${current.name} · ${formatDayRange(current.startsAt, current.endsAt, locale)}`
-                : t("Pick a cycle")}
-              <ChevronDown size={12} className="text-faint" />
-            </>
-          }
-        >
-          {(close) => (
-            <div data-testid="cycle-list">
-              {grouped.map((group) => (
-                <section key={group.status}>
-                  <div className="px-2 pb-0.5 pt-1.5 text-caption text-faint">
-                    {t(CYCLE_STATUS_META[group.status].label)}
-                  </div>
-                  {group.rows.map((cycle) => (
-                    <Link
-                      key={cycle.id}
-                      href={cycleHref(cycle.id)}
-                      scroll={false}
-                      onClick={close}
-                      data-testid={`cycle-row-${cycle.number}`}
-                      aria-current={cycle.id === selectedCycleId ? "true" : undefined}
-                      className={`flex items-baseline gap-2 rounded-md px-2 py-1.5 text-small transition-colors hover:bg-elevated ${
-                        cycle.id === selectedCycleId ? "bg-elevated" : ""
-                      }`}
-                    >
-                      <span className="truncate text-text">{cycle.name}</span>
-                      <span className="truncate text-caption text-faint">
-                        {formatDayRange(cycle.startsAt, cycle.endsAt, locale)}
-                      </span>
-                      <span className="ml-auto shrink-0 text-caption text-faint tabular-nums">
-                        {cycle.progress.done}/{cycle.progress.total - cycle.progress.canceled}
-                      </span>
-                    </Link>
-                  ))}
-                </section>
-              ))}
-            </div>
-          )}
-        </Menu>
-        <span className={`ml-1.5 ${LINE_SUB}`} data-testid="planning-cycle-summary">
-          {settings.cooldownWeeks > 0
-            ? t("{weeks} weeks · starts {day} · {cooldown} week cooldown", {
-                weeks: settings.durationWeeks,
-                day: t(startLabel),
-                cooldown: settings.cooldownWeeks,
-              })
-            : t("{weeks} weeks · starts {day}", {
-                weeks: settings.durationWeeks,
-                day: t(startLabel),
-              })}
-        </span>
-        <div className="ml-auto flex items-center gap-1.5">
-          {selected && (
-            <a
-              href={`/api/cycles/${selected.cycle.id}/calendar`}
-              aria-label={t("Download this cycle as a calendar file")}
-              title={t("Download this cycle as a calendar file")}
-              className={ICON_BTN}
-              data-testid="cycle-ics"
-            >
-              <Download size={14} />
-            </a>
-          )}
-          <Link href={`/${workspaceId}/settings#cycles`} className={BTN} data-testid="cycle-settings-link">
-            {t("Cycle settings")}
-          </Link>
-          {selected && (
-            <button type="button" onClick={() => setAddOpen(true)} className={BTN} data-testid="cycle-add-tasks">
-              <Plus size={14} />
-              {t("Add tasks")}
-            </button>
-          )}
-          {selected && isAdmin && selected.cycle.status !== "completed" && (
-            <button type="button" onClick={completeCycle} disabled={busy} className={BTN} data-testid="cycle-complete">
-              {t("Complete cycle")}
-            </button>
-          )}
-        </div>
-      </div>
-      {error && (
-        <div className={`border-b border-border py-2 text-small text-danger ${PAGE_INSET}`} role="alert">
-          {error}
-        </div>
-      )}
+    <>
+      <PageHead title={t("Planning")} tabs={tabs} actions={actions} tabsRight={picker} />
+      {error && <div className="border-b border-border px-5 py-2 text-small text-danger" role="alert">{error}</div>}
       {selected ? (
         <CycleDetailPanel
           workspaceId={workspaceId}
+          currentUserId={currentUserId}
           detail={selected}
           candidates={candidates}
           addOpen={addOpen}
@@ -356,14 +291,17 @@ function CyclesTab({
           onToast={toast}
         />
       ) : (
-        <p className={`py-6 text-body text-faint ${PAGE_INSET}`}>{t("Pick a cycle to see its tasks.")}</p>
+        <p className="px-5 py-6 text-body text-faint">{t("Pick a cycle to see its tasks.")}</p>
       )}
-    </div>
+    </>
   );
 }
 
+const TASK_GROUPS: Status[] = STATUS_ORDER;
+
 function CycleDetailPanel({
   workspaceId,
+  currentUserId,
   detail,
   candidates,
   addOpen,
@@ -372,6 +310,7 @@ function CycleDetailPanel({
   onToast,
 }: {
   workspaceId: string;
+  currentUserId: string;
   detail: CycleDetail;
   candidates: CandidateTask[];
   addOpen: boolean;
@@ -420,112 +359,105 @@ function CycleDetailPanel({
       onError(result.error);
       return;
     }
-    onToast(
-      t("Added {count} tasks to {cycle}.", {
-        count: result.data.moved,
-        cycle: cycle.name,
-      })
-    );
+    onToast(t("Added {count} tasks to {cycle}.", { count: result.data.moved, cycle: cycle.name }));
     setPicked(new Set());
     setQuery("");
     onAddOpen(false);
     router.refresh();
   }
 
+  const committed = cycle.progress.total - cycle.progress.canceled;
+  const days = eachDay(cycle.startsAt, cycle.endsAt).length;
+  const today = new Date().toISOString().slice(0, 10);
+  const dayOf = Math.min(days, Math.max(0, eachDay(cycle.startsAt, today < cycle.endsAt ? today : cycle.endsAt).length));
+  // Groups by status in the Tasks order.
+  // Within a status, by reference: CORE-1, CORE-2, FIELD-4 (design-final p12/01).
+  const byRef = (a: (typeof detail.tasks)[number], b: (typeof detail.tasks)[number]) => issueRef(a).localeCompare(issueRef(b), undefined, { numeric: true });
+  const groups = TASK_GROUPS.map((status) => ({ status, rows: detail.tasks.filter((task) => task.status === status).sort(byRef) }))
+    .filter((group) => group.rows.length > 0);
+  const members = [...detail.members].sort((a, b) => Number(b.id === currentUserId) - Number(a.id === currentUserId));
+
   return (
-    <div className={`${NARROW_PAGE} min-w-0 max-w-[1000px]`} data-testid={`cycle-detail-${cycle.number}`}>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-2.5">
-        <Stat
-          testId="cycle-progress"
-          label={t("Progress")}
-          value={t("{done} of {total} done", {
-            done: cycle.progress.done,
-            total: cycle.progress.total - cycle.progress.canceled,
-          })}
-          caption={t("{open} open tasks", { open: cycle.progress.open })}
-        />
-        <Stat
-          testId="cycle-committed"
-          label={t("Committed")}
-          value={
-            cycle.progress.unsized === 0 && cycle.progress.estimate > 0
-              ? t("{points} pts", { points: cycle.progress.estimate })
-              : t("{count} tasks", { count: cycle.progress.total - cycle.progress.canceled })
-          }
-          caption={t("{count} tasks", { count: cycle.progress.total - cycle.progress.canceled })}
-        />
-        <Stat
-          testId="cycle-capacity"
-          label={t("Capacity")}
-          value={capacityLabel(detail.capacity, t)}
-          caption={
-            detail.capacity.samples > 0
-              ? t("Last {count} completed cycles", { count: detail.capacity.samples })
-              : t("Needs one completed cycle")
-          }
-        />
-        <Stat
-          testId="cycle-remaining"
-          label={t("Remaining tasks")}
-          value={String(cycle.progress.open)}
-          caption={t("{count} at the start", {
-            count: detail.burndown[0]?.remaining ?? cycle.progress.total - cycle.progress.canceled,
-          })}
-        />
-      </div>
-
-      <section className={SEC} data-testid="cycle-burndown">
-        <h2 className={SEC_TITLE}>{t("Burndown")}</h2>
-        <div className="rounded-[10px] border border-border p-3.5">
-          <BurndownChart points={detail.burndown} endsAt={cycle.endsAt} />
-        </div>
-      </section>
-
-      <section className={SEC} data-testid="cycle-tasks">
-        <h2 className={SEC_TITLE}>{t("Tasks")}</h2>
+    <div className="flex min-h-0 flex-1" data-testid={`cycle-detail-${cycle.number}`}>
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 pb-8 pt-4" data-testid="cycle-tasks">
         {detail.tasks.length === 0 ? (
-          <p className="rounded-[10px] border border-border px-5 py-6 text-body text-faint" data-testid="cycle-tasks-empty">
+          <p className="px-1 py-6 text-body text-faint" data-testid="cycle-tasks-empty">
             {t("No tasks in this cycle yet. Add active tasks the team will finish in this period.")}
           </p>
-        ) : (
-          <div className={BOX}>
-            {detail.tasks.map((task) => (
-              <div key={task.id} className={LINE}>
-                <button
-                  type="button"
-                  onClick={() => openIssue(task.id)}
-                  data-testid="cycle-task-row"
-                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                >
+        ) : groups.map(({ status, rows }) => (
+          <section key={status} className="mb-2">
+            <h2 className="flex h-[34px] items-center gap-2 px-1 text-small font-medium text-text">
+              <StatusIcon status={status} size={13} />{t(STATUS_META[status].label)}
+              <span className="font-normal tabular-nums text-faint">{rows.length}</span>
+            </h2>
+            {rows.map((task) => (
+              <div key={task.id} className="group/row -mx-1 flex h-10 items-center rounded-lg px-2 hover:bg-active">
+                <button type="button" onClick={() => openIssue(task.id)} data-testid="cycle-task-row"
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left">
                   <StatusIcon status={task.status} size={14} />
-                  <span className={`shrink-0 ${LINE_SUB}`}>{issueRef(task)}</span>
-                  <span className="min-w-0 flex-1 truncate text-body">{task.title}</span>
-                  <span className={`flex min-w-0 max-w-[30%] items-center gap-1 ${LINE_SUB}`}>
-                    <ProjectIcon color={task.projectColor} icon={task.projectIcon} size={12} />
-                    <span className="truncate">{task.projectName}</span>
+                  <span className="w-[72px] shrink-0 text-small tracking-[0.02em] text-faint">{issueRef(task)}</span>
+                  <span className={`min-w-0 flex-1 truncate text-body ${task.status === "done" ? "text-muted" : "text-text"}`}>{task.title}</span>
+                  {task.priority > 0 && <PriorityIcon priority={task.priority} size={14} />}
+                  <span className="flex shrink-0 -space-x-1">
+                    {task.assignees.slice(0, 2).map((assignee) => (
+                      <AssigneeAvatar key={assignee.id} displayName={assignee.displayName} avatar={assignee.avatar} size={22} />
+                    ))}
                   </span>
-                  {task.assignees.map((assignee) => (
-                    <AssigneeAvatar key={assignee.id} displayName={assignee.displayName} avatar={assignee.avatar} size={22} />
-                  ))}
-                  {task.dueDate && (
-                    <span className={`shrink-0 tabular-nums ${LINE_SUB}`}>{formatDay(task.dueDate, locale)}</span>
-                  )}
                 </button>
-                <button
-                  type="button"
-                  aria-label={t("Remove {task} from this cycle", { task: issueRef(task) })}
-                  title={t("Remove from cycle")}
-                  disabled={removing === task.id}
-                  onClick={() => removeTask(task.id)}
-                  className={ICON_BTN}
-                >
-                  <X size={14} />
+                <button type="button" aria-label={t("Remove {task} from this cycle", { task: issueRef(task) })} title={t("Remove from cycle")}
+                  disabled={removing === task.id} onClick={() => removeTask(task.id)}
+                  className="ml-1 grid size-6 shrink-0 place-items-center rounded text-faint opacity-0 transition-opacity hover:bg-bg hover:text-text focus-visible:opacity-100 group-hover/row:opacity-100">
+                  <X size={13} />
                 </button>
               </div>
             ))}
+          </section>
+        ))}
+      </div>
+
+      <aside className="w-[340px] shrink-0 overflow-y-auto border-l border-border px-5 pb-8 pt-[18px]" data-testid="cycle-side">
+        <div className="flex items-baseline gap-2.5">
+          <h2 className="text-title font-semibold text-text">{cycle.name}</h2>
+          {cycle.status === "active" && <span className="text-small text-faint">{t("Day {day} of {days}", { day: dayOf, days })}</span>}
+        </div>
+        <div className="mt-4 grid grid-cols-3 overflow-hidden rounded-[10px] border border-border" data-testid="cycle-progress">
+          {[[committed, t("Committed")], [cycle.progress.done, t("Done")], [cycle.progress.open, t("Remaining")]].map(([value, label], index) => (
+            <div key={String(label)} className={`px-3.5 py-2.5 ${index > 0 ? "border-l border-border" : ""}`}>
+              <div className="text-heading font-semibold tabular-nums leading-tight text-text">{value}</div>
+              <div className="mt-0.5 text-small text-muted">{label}</div>
+            </div>
+          ))}
+        </div>
+        <section className="mt-6" data-testid="cycle-burndown">
+          <h3 className="text-small text-muted">{t("Burndown")}</h3>
+          <BurndownChart points={detail.burndown} startsAt={cycle.startsAt} endsAt={cycle.endsAt} total={committed} />
+          <div className="mt-2 flex justify-between text-small text-muted">
+            <span>{formatDay(cycle.startsAt, locale)}</span><span>{formatDay(cycle.endsAt, locale)}</span>
           </div>
-        )}
-      </section>
+        </section>
+        <section className="mt-6" data-testid="cycle-capacity">
+          <h3 className="text-small text-muted">{t("Capacity")}</h3>
+          {members.length === 0 ? (
+            <p className="mt-2 text-small text-faint">{t("No one has tasks in this cycle yet.")}</p>
+          ) : (
+            <div className="mt-1.5">
+              {members.map((member) => {
+                const over = member.usual !== null && member.count > member.usual;
+                return (
+                  <div key={member.id} className="flex h-[29px] items-center gap-2" data-testid="cycle-member">
+                    <AssigneeAvatar displayName={member.displayName} avatar={member.avatar} size={20} />
+                    <span className="min-w-0 flex-1 truncate text-body text-text">{member.id === currentUserId ? t("You") : member.displayName}</span>
+                    <span className={`shrink-0 text-small tabular-nums ${over ? "text-[#f2994a]" : "text-muted"}`}
+                      title={member.usual === null ? t("Needs one completed cycle") : t("Finished {count} per cycle over the last completed cycles", { count: member.usual })}>
+                      {member.usual === null ? member.count : t("{count} of {usual}", { count: member.count, usual: member.usual })}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </aside>
 
       <Modal open={addOpen} onClose={() => onAddOpen(false)} title={t("Add tasks to {cycle}", { cycle: cycle.name })} className="max-w-[480px] !p-0">
         <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
@@ -535,14 +467,8 @@ function CycleDetailPanel({
           </button>
         </div>
         <div className="space-y-3 p-4">
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t("Search tasks")}
-            aria-label={t("Search tasks")}
-            className="h-[34px] rounded-lg px-2.5 w-full border border-border-strong bg-bg text-body"
-            data-testid="cycle-add-search"
-          />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("Search tasks")} aria-label={t("Search tasks")}
+            className="h-[34px] w-full rounded-lg border border-border-strong bg-bg px-2.5 text-body" data-testid="cycle-add-search" />
           <div className="max-h-[46vh] divide-y divide-border overflow-y-auto rounded-lg border border-border" data-testid="cycle-candidates">
             {candidatesShown.length === 0 ? (
               <p className="px-3 py-4 text-small text-faint">{t("Every active task is already in a cycle.")}</p>
@@ -550,23 +476,15 @@ function CycleDetailPanel({
               candidatesShown.map((task) => {
                 const checked = picked.has(task.id);
                 return (
-                  <label
-                    key={task.id}
-                    data-testid="cycle-candidate"
-                    className="flex cursor-pointer items-center gap-2 px-3 py-2 hover:bg-elevated/50"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => {
-                        setPicked((prev) => {
-                          const next = new Set(prev);
-                          if (checked) next.delete(task.id);
-                          else next.add(task.id);
-                          return next;
-                        });
-                      }}
-                    />
+                  <label key={task.id} data-testid="cycle-candidate" className="flex cursor-pointer items-center gap-2 px-3 py-2 hover:bg-elevated/50">
+                    <input type="checkbox" checked={checked} onChange={() => {
+                      setPicked((prev) => {
+                        const nextSet = new Set(prev);
+                        if (checked) nextSet.delete(task.id);
+                        else nextSet.add(task.id);
+                        return nextSet;
+                      });
+                    }} />
                     <span className="min-w-0 flex-1 truncate text-body">{task.title}</span>
                     <span className="flex shrink-0 items-center gap-1 text-small text-faint">
                       <ProjectIcon color={task.projectColor} icon={task.projectIcon} size={12} />
@@ -579,16 +497,8 @@ function CycleDetailPanel({
           </div>
         </div>
         <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
-          <button type="button" onClick={() => onAddOpen(false)} className={quietButton}>
-            {t("Cancel")}
-          </button>
-          <button
-            type="button"
-            onClick={addTasks}
-            disabled={saving || picked.size === 0}
-            className={primaryButton}
-            data-testid="cycle-add-submit"
-          >
+          <button type="button" onClick={() => onAddOpen(false)} className={quietButton}>{t("Cancel")}</button>
+          <button type="button" onClick={addTasks} disabled={saving || picked.size === 0} className={primaryButton} data-testid="cycle-add-submit">
             {t("Add {count} tasks", { count: picked.size })}
           </button>
         </div>
@@ -597,79 +507,24 @@ function CycleDetailPanel({
   );
 }
 
-function Stat({
-  label,
-  value,
-  caption,
-  testId,
-}: {
-  label: string;
-  value: string;
-  caption: string;
-  testId: string;
-}) {
-  return (
-    <div className="flex flex-col gap-0.5 rounded-[10px] border border-border px-3.5 py-3" data-testid={testId}>
-      <div className="text-caption text-faint">{label}</div>
-      <div className="text-title font-semibold tabular-nums">{value}</div>
-      <div className={LINE_SUB}>{caption}</div>
-    </div>
-  );
-}
-
-function capacityLabel(
-  capacity: CycleCapacity,
-  t: (text: string, params?: Record<string, string | number>) => string
-): string {
-  if (capacity.average === null) return "—";
-  return capacity.unit === "points"
-    ? t("{value} pts", { value: capacity.average })
-    : t("{value} tasks", { value: capacity.average });
-}
-
-function BurndownChart({ points, endsAt }: { points: CycleDetail["burndown"]; endsAt: string }) {
+/** design-final p12/01: remaining tasks as a line, the even pace from the committed count to zero dashed. */
+function BurndownChart({ points, startsAt, endsAt, total }: { points: CycleDetail["burndown"]; startsAt: string; endsAt: string; total: number }) {
   const t = useT();
-  const locale = useLocale();
-  if (points.length === 0) {
-    return <p className="text-small text-faint">{t("The burndown starts when the cycle starts.")}</p>;
-  }
-  const last = points[points.length - 1];
-  // Days still to come slope from today's remaining count down to zero at the cycle end.
-  const future = eachDay(last.day, endsAt).slice(1);
-  const bars = [
-    ...points.map((point) => ({ day: point.day, value: point.remaining, future: false })),
-    ...future.map((day, index) => ({
-      day,
-      value: Math.round(last.remaining * (1 - (index + 1) / future.length)),
-      future: true,
-    })),
-  ];
-  const max = Math.max(1, ...bars.map((bar) => bar.value));
+  const days = eachDay(startsAt, endsAt);
+  const W = 300, H = 130, PAD = 6;
+  const span = Math.max(1, days.length - 1);
+  const max = Math.max(1, total, ...points.map((point) => point.remaining));
+  const x = (day: string) => PAD + (Math.max(0, days.indexOf(day)) / span) * (W - PAD * 2);
+  const y = (value: number) => PAD + (1 - value / max) * (H - PAD * 2);
+  const line = points.map((point) => `${x(point.day).toFixed(1)},${y(point.remaining).toFixed(1)}`).join(" ");
+  const last = points.at(-1);
   return (
-    <div>
-      <div
-        className="flex h-[120px] items-end gap-1 border-b border-border-strong"
-        role="img"
-        aria-label={t("Remaining tasks per day: {remaining} now, {total} at the start", {
-          remaining: last.remaining,
-          total: points[0].remaining,
-        })}
-      >
-        {bars.map((bar) => (
-          <i
-            key={bar.day}
-            title={`${formatDay(bar.day, locale)} · ${bar.value}`}
-            className={`block min-w-0 flex-1 rounded-t-[3px] ${bar.future ? "bg-border-strong" : "bg-text"}`}
-            style={{ height: `${(bar.value / max) * 100}%` }}
-          />
-        ))}
-      </div>
-      <p className="mt-1.5 text-small text-faint">
-        {t("Dark bars show remaining tasks, light bars show days to come · Remaining per day: {remaining} now, {total} at the start", {
-          remaining: last.remaining,
-          total: points[0].remaining,
-        })}
-      </p>
-    </div>
+    <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 block h-[130px] w-full" role="img"
+      aria-label={last ? t("Remaining tasks per day: {remaining} now, {total} at the start", { remaining: last.remaining, total: points[0].remaining }) : t("The burndown starts when the cycle starts.")}>
+      <line x1={PAD} y1={H - PAD} x2={W - PAD} y2={H - PAD} className="stroke-border" strokeWidth="1" />
+      <line x1={PAD} y1={y(total)} x2={W - PAD} y2={y(0)} className="stroke-faint" strokeWidth="1" strokeDasharray="3 3" />
+      {points.length > 1 && <polyline points={line} fill="none" className="stroke-text" strokeWidth="1.6" strokeLinejoin="round" />}
+      {last && <circle cx={x(last.day)} cy={y(last.remaining)} r="2.2" className="fill-text" />}
+    </svg>
   );
 }

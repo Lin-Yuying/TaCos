@@ -1,352 +1,291 @@
 "use client";
 
 import { useState } from "react";
-import { Bot, ChevronDown, Plus, Trash2, X } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ChevronDown, Ellipsis, Lock, Plus, Sparkles, X } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Menu, MenuItem } from "@/components/menu";
-import { createAgentAction, deleteAgentAction, updateAgentAction } from "@/app/agent-actions";
-import { AGENT_APPROVALS, AGENT_HARNESS_IDS } from "@/lib/ai-constants";
+import { createAgentAction, deleteAgentAction, setAgentManagerAction, updateAgentAction } from "@/app/agent-actions";
+import { setSkillOnAgentAction } from "@/app/skill-actions";
+import { AGENT_HARNESS_IDS } from "@/lib/ai-constants";
+import { HARNESS_LABEL } from "@/lib/org/harness-labels";
 import type { AgentView } from "@/lib/workspace-agents";
-import type { Project } from "@/lib/issues";
+import type { TeamAgent } from "@/lib/org/team";
+import type { Member, Project } from "@/lib/issues";
+import { ICON_BTN } from "@/lib/page-chrome";
+import { AssigneeAvatar } from "@/components/issue-table";
+import { AgentFace, AgentStatus } from "@/components/team-view";
+import { Segmented, SETTINGS_GHOST_BTN, SETTINGS_INPUT, SETTINGS_PRIMARY_BTN, SETTINGS_SELECT } from "@/components/settings-parts";
+import { useUI } from "@/components/ui-context";
 import { useT } from "@/components/i18n-context";
 
-const BUTTON =
-  "rounded-md border border-border px-2 py-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40";
-const INPUT =
-  "w-full rounded-md border border-border bg-elevated/50 px-2.5 py-1.5 text-small text-text placeholder:text-faint focus:border-border-strong";
-const SELECT = "w-full rounded-md border border-border bg-bg px-2 py-1.5 text-small text-text";
-const FIELD = "block space-y-1 text-small text-muted";
+export type SkillChoice = { id: string; name: string; agentIds: string[] };
 
 type Draft = {
   id: string | null;
   name: string;
+  managerId: string;
   description: string;
-  source: "harness" | "api";
+  /** "api" or a harness id: the dialog's one Harness select covers both sources. */
   engine: string;
   model: string;
-  approval: string;
+  approval: "ask" | "auto" | "full";
+  skillIds: string[];
   projectIds: string[];
 };
 
-const EMPTY: Draft = {
-  id: null,
-  name: "",
-  description: "",
-  source: "harness",
-  engine: "codex",
-  model: "",
-  approval: "ask",
-  projectIds: [],
-};
+const APPROVAL_LABEL = { ask: "Every write asks", auto: "Writes go through", full: "Full access" } as const;
+const ROW_GRID = "grid grid-cols-[28px_minmax(0,1fr)_150px_140px_120px_28px] items-center gap-3";
+const LABEL = "mb-1.5 block text-small text-faint";
 
-// #79: named workspace agents plus each member's personal agent. Shared agents are
-// admin-managed and project-scoped; a personal agent belongs to its creator.
-export function AgentSettingsSection({
-  workspaceId,
-  agents: initial,
-  projects,
-  isAdmin,
-}: {
+/**
+ * Settings › Shared agents (design-final p15/02–03): every shared agent with how it runs, its
+ * manager, approval and status, and the New agent dialog. Personal agents are not listed here;
+ * each member manages theirs under My agent.
+ */
+export function AgentSettingsSection({ workspaceId, viewerId, agents: initial, team, members, skills, projects, isAdmin, serverMode }: {
   workspaceId: string;
+  viewerId: string;
   agents: AgentView[];
+  team: TeamAgent[];
+  members: Member[];
+  skills: SkillChoice[];
   projects: Project[];
   isAdmin: boolean;
+  serverMode: boolean;
 }) {
   const t = useT();
-  const [agents, setAgents] = useState(initial);
+  const router = useRouter();
+  const { confirm } = useUI();
+  const [agents, setAgents] = useState(() => initial.filter((agent) => !agent.personal).sort((a, b) => a.name.localeCompare(b.name)));
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const people = new Map(members.map((member) => [member.id, member]));
+  const live = new Map(team.map((agent) => [agent.id, agent]));
+  const projectName = new Map(projects.map((project) => [project.id, project.name]));
 
-  function edit(agent: AgentView) {
-    setDraft({
-      id: agent.id,
-      name: agent.name,
-      description: agent.description,
-      source: agent.source,
-      engine: agent.engine,
-      model: agent.model,
-      approval: agent.approval,
-      projectIds: agent.projectIds,
-    });
+  /** "Codex · on Alex’s Mac · Core, Runner", "Codex · leads Core Squad". */
+  function line(agent: AgentView) {
+    const info = live.get(agent.id);
+    const parts: string[] = [t(HARNESS_LABEL[agent.source === "api" ? "api" : agent.engine] ?? agent.engine)];
+    if (info?.squad?.leader) parts.push(t("leads {squad}", { squad: info.squad.name }));
+    else if (agent.source === "api") parts.push(t("runs on the server"));
+    else if (!serverMode) parts.push(t("on this computer"));
+    else if (agent.managerId) {
+      const device = info?.device ?? t("computer");
+      parts.push(agent.managerId === viewerId ? t("on your {device}", { device }) : t("on {name}’s {device}", { name: (agent.managerName ?? "").split(/\s+/)[0], device }));
+    }
+    const names = agent.projectIds.map((id) => projectName.get(id)).filter(Boolean);
+    if (names.length) parts.push(names.join(", "));
+    return parts.join(" · ");
+  }
+
+  function open(agent: AgentView | null) {
     setError(null);
+    setDraft(agent
+      ? { id: agent.id, name: agent.name, managerId: agent.managerId ?? viewerId, description: agent.description, engine: agent.source === "api" ? "api" : agent.engine, model: agent.model, approval: agent.approval, skillIds: skills.filter((skill) => skill.agentIds.includes(agent.id)).map((skill) => skill.id), projectIds: agent.projectIds }
+      : { id: null, name: "", managerId: viewerId, description: "", engine: "codex", model: "", approval: "ask", skillIds: [], projectIds: [] });
   }
 
   async function save() {
     if (!draft || busy) return;
     setBusy(true);
     setError(null);
-    const input = {
-      name: draft.name,
-      description: draft.description,
-      source: draft.source,
-      engine: draft.engine,
-      model: draft.model,
-      approval: draft.approval,
-      projectIds: draft.projectIds,
-    };
-    const result = draft.id
-      ? await updateAgentAction(workspaceId, draft.id, input)
-      : await createAgentAction(workspaceId, input);
-    setBusy(false);
+    const input = { name: draft.name, description: draft.description, source: draft.engine === "api" ? "api" : "harness", engine: draft.engine, model: draft.model, approval: draft.approval, projectIds: draft.projectIds };
+    const result = draft.id ? await updateAgentAction(workspaceId, draft.id, input) : await createAgentAction(workspaceId, input);
     if (!result.ok) {
+      setBusy(false);
       setError(result.error);
       return;
     }
-    setAgents((rows) => {
-      const next = rows.filter((row) => row.id !== result.data.id);
-      return [...next, result.data];
-    });
-    setDraft(null);
+    let agent = result.data;
+    const steps: Promise<{ ok: boolean; error?: string }>[] = [];
+    const before = new Set(skills.filter((skill) => skill.agentIds.includes(agent.id)).map((skill) => skill.id));
+    for (const id of draft.skillIds) if (!before.has(id)) steps.push(setSkillOnAgentAction(workspaceId, id, agent.id, true));
+    for (const id of before) if (!draft.skillIds.includes(id)) steps.push(setSkillOnAgentAction(workspaceId, id, agent.id, false));
+    const failed = (await Promise.all(steps)).find((step) => !step.ok);
+    let managerError: string | null = null;
+    if (draft.managerId !== agent.managerId) {
+      const moved = await setAgentManagerAction(workspaceId, agent.id, draft.managerId);
+      if (moved.ok) agent = moved.data;
+      else managerError = moved.error;
+    }
+    setBusy(false);
+    setAgents((rows) => [...rows.filter((row) => row.id !== agent.id), agent].sort((a, b) => a.name.localeCompare(b.name)));
+    const problem = failed ? failed.error ?? "Could not save. Retry." : managerError;
+    if (problem) {
+      setError(problem);
+      // A new agent exists now; further saves edit it rather than creating another.
+      setDraft((current) => (current ? { ...current, id: agent.id } : current));
+    } else setDraft(null);
+    router.refresh();
   }
 
   async function toggle(agent: AgentView) {
-    setBusy(true);
     setError(null);
     const result = await updateAgentAction(workspaceId, agent.id, { enabled: !agent.enabled });
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
+    if (!result.ok) return setError(result.error);
     setAgents((rows) => rows.map((row) => (row.id === result.data.id ? result.data : row)));
   }
 
   async function remove(agent: AgentView) {
-    setBusy(true);
+    if (!(await confirm(t("Delete {name}?", { name: agent.name }), { body: t("Its tasks stay; they lose this assignee."), action: t("Delete") }))) return;
     setError(null);
     const result = await deleteAgentAction(workspaceId, agent.id);
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
+    if (!result.ok) return setError(result.error);
     setAgents((rows) => rows.filter((row) => row.id !== agent.id));
-    if (draft?.id === agent.id) setDraft(null);
+    router.refresh();
   }
 
-  return (
-    <section className="space-y-3" data-testid="agent-settings">
-      <div className="flex items-center gap-2">
-        <h2 className="min-w-0 flex-1 text-body font-semibold">{t("Agents · {count}", { count: String(agents.length) })}</h2>
-        <button
-          type="button"
-          onClick={() => {
-            setDraft({ ...EMPTY });
-            setError(null);
-          }}
-          disabled={!isAdmin || busy}
-          data-testid="agent-create"
-          className={`${BUTTON} inline-flex items-center gap-1`}
-        >
-          <Plus size={12} aria-hidden="true" /> {t("New agent")}
-        </button>
-      </div>
-      <div className="overflow-hidden rounded-lg border border-border">
-        {agents.length === 0 && <p className="px-4 py-3 text-small text-faint">{t("No agents yet.")}</p>}
-        {agents.map((agent, index) => (
-          <div
-            key={agent.id}
-            className={`flex flex-wrap items-center gap-3 px-4 py-3 ${index > 0 ? "border-t border-border" : ""}`}
-            data-testid="agent-row"
-            data-agent-id={agent.id}
-            title={agent.description || undefined}
-          >
-            <Bot size={14} className="shrink-0" aria-hidden="true" />
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-body font-medium text-text">{agent.name}</span>
-                {agent.personal && (
-                  <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap bg-elevated text-caption text-faint">{t("Personal")}</span>
-                )}
-              </div>
-              <p className="text-small text-faint">
-                {agent.source === "api" ? t("Built-in API agent") : `${t("Local harness")} · ${agent.engine}`}
-                {" · "}
-                {agent.approval === "ask"
-                  ? t("Every write asks")
-                  : agent.approval === "auto"
-                    ? t("Writes go through")
-                    : t("Full access")}
-                {" · "}
-                {agent.projectIds.length === 0
-                  ? t("All projects")
-                  : t("{count} projects", { count: String(agent.projectIds.length) })}
-              </p>
-              {!agent.available && agent.availabilityHint && (
-                <p className="text-small text-faint">{t(agent.availabilityHint)}</p>
-              )}
-            </div>
-            <span
-              className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap shrink-0 text-caption font-medium ${
-                agent.enabled && agent.available ? "bg-accent/10 text-accent" : "bg-elevated text-faint"
-              }`}
-            >
-              {agent.enabled ? (agent.available ? t("Available") : t("Not available")) : t("Off")}
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              {((isAdmin && !agent.personal) || agent.mine) && (
-                <>
-                  <button type="button" disabled={busy} onClick={() => edit(agent)} className={BUTTON}>
-                    {t("Edit")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void toggle(agent)}
-                    data-testid="agent-toggle"
-                    className={BUTTON}
-                  >
-                    {agent.enabled ? t("Turn off") : t("Turn on")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void remove(agent)}
-                    aria-label={t("Delete {name}", { name: agent.name })}
-                    className="rounded-md p-1.5 text-danger transition-colors hover:bg-elevated disabled:opacity-40"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
+  const mine = agents.filter((agent) => agent.managerId === viewerId).map((agent) => agent.name);
+  const chosen = draft ? skills.filter((skill) => draft.skillIds.includes(skill.id)) : [];
+  const left = draft ? skills.filter((skill) => !draft.skillIds.includes(skill.id)) : [];
 
-      {draft && (
-        <Modal open onClose={() => setDraft(null)} title={draft.id ? t("Edit agent") : t("New agent")} className="max-w-[480px] !p-0">
-          <div data-testid="agent-form">
-            <div className="flex items-center justify-between border-b border-border px-4 py-3">
-              <h2 className="text-lead font-semibold text-text">{draft.id ? t("Edit agent") : t("New agent")}</h2>
-              <button type="button" aria-label={t("Close")} onClick={() => setDraft(null)} className="rounded-md p-1 text-faint hover:bg-elevated hover:text-text">
-                <X size={14} />
-              </button>
+  return (
+    <section data-testid="agent-settings">
+      <div className="flex items-start gap-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="mb-1 text-title font-semibold">{t("Shared agents")}</h1>
+          <p className={`mb-5 text-body text-muted ${isAdmin ? "" : "max-w-[640px]"}`}>{isAdmin ? t("Shared agents are members of this workspace. Assign them a task or @ them in a comment; each run ends in review by a person.")
+            : t("Shared agents are members of this workspace. Each one has a manager who answers for its work.")}</p>
+        </div>
+        {isAdmin && (
+          <button type="button" onClick={() => open(null)} className={SETTINGS_PRIMARY_BTN} data-testid="agent-create"><Plus />{t("New agent")}</button>
+        )}
+      </div>
+      {isAdmin ? (<>
+      <div className={`${ROW_GRID} pb-2 text-small text-faint`}>
+        <span /><span>{t("Agent")}</span><span>{t("Managed by")}</span><span>{t("Approval")}</span><span>{t("Status")}</span><span />
+      </div>
+      {agents.length === 0 && <p className="border-t border-border py-3 text-body text-faint">{t("No shared agents yet.")}</p>}
+      {agents.map((agent) => {
+        const manager = agent.managerId ? people.get(agent.managerId) : undefined;
+        const info = live.get(agent.id);
+        return (
+          <div key={agent.id} className={`${ROW_GRID} border-b border-border py-3 text-body`} data-testid="agent-row" data-agent-id={agent.id}>
+            <AgentFace size={28} />
+            <div className="min-w-0">
+              <Link href={`/${workspaceId}/team/agents/${agent.id}`} className="block truncate font-medium hover:underline">{agent.name}</Link>
+              <div className="truncate text-small text-faint" title={agent.availabilityHint ? t(agent.availabilityHint) : undefined}>{line(agent)}</div>
             </div>
-            <div className="space-y-3 p-4">
-              <label className={FIELD}>
-                <span>{t("Agent name")}</span>
-                <input
-                  value={draft.name}
-                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-                  placeholder={t("e.g. Operations assistant")}
-                  data-testid="agent-name"
-                  className={INPUT}
-                />
-              </label>
-              <div className={FIELD}>
-                <span id="agent-source-label">{t("Source")}</span>
-                <div role="group" aria-labelledby="agent-source-label" data-testid="agent-source" className="flex w-fit gap-px rounded-lg bg-elevated p-0.5">
-                  {(
-                    [
-                      { id: "harness", label: t("Local harness") },
-                      { id: "api", label: t("Built-in API agent") },
-                    ] as const
-                  ).map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={draft.source === option.id}
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          source: option.id,
-                          engine: option.id === "api" ? "api" : draft.engine === "api" ? "codex" : draft.engine,
-                        })
-                      }
-                      className={`rounded-md px-2.5 py-1 text-small transition-colors ${
-                        draft.source === option.id ? "bg-bg text-text shadow-sm" : "text-muted hover:text-text"
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
+            <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted">
+              {manager ? <><AssigneeAvatar displayName={manager.displayName} avatar={manager.avatar} size={20} /><span className="truncate">{manager.id === viewerId ? t("You") : manager.displayName}</span></>
+                : <span className="text-faint">{t("No manager")}</span>}
+            </span>
+            <span className="whitespace-nowrap text-small text-muted">{t(APPROVAL_LABEL[agent.approval])}</span>
+            {!agent.enabled ? (
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-small text-muted"><i className="inline-block size-[7px] rounded-full bg-[#8a8f98]" aria-hidden />{t("Off")}</span>
+            ) : info ? <AgentStatus agent={info} t={t} /> : <span />}
+            {agent.canManage ? (
+              <Menu align="right" width={200} ariaLabel={t("More for {name}", { name: agent.name })} triggerClassName={`${ICON_BTN} -mr-1.5 justify-self-end`} trigger={<Ellipsis size={16} />}>
+                {(close) => (
+                  <>
+                    <MenuItem onSelect={() => { close(); open(agent); }}>{t("Edit")}</MenuItem>
+                    <MenuItem onSelect={() => { close(); void toggle(agent); }}>{agent.enabled ? t("Turn off") : t("Turn on")}</MenuItem>
+                    <MenuItem danger onSelect={() => { close(); void remove(agent); }}>{t("Delete")}</MenuItem>
+                  </>
+                )}
+              </Menu>
+            ) : <span />}
+          </div>
+        );
+      })}
+      <p className="mt-3.5 flex items-center gap-2 text-small text-faint"><Lock size={14} aria-hidden />{t("Personal agents are not listed. Each member manages their own under Personal › My agent.")}</p>
+      </>) : (
+        // design-final p19/05: a member sees who manages each agent; only their own has a menu.
+        <div className="max-w-[640px]" data-testid="agent-member-view">
+          <p className="mb-4 flex items-center gap-2.5 rounded-[10px] border border-border bg-surface px-3 py-2.5 text-body text-muted">
+            <Lock size={15} className="shrink-0 text-faint" aria-hidden />
+            <span>{t("Only an agent’s manager or a workspace admin can change it.")}{mine.length > 0 && <> {t("You manage {names}.", { names: mine.join(", ") })}</>}</span>
+          </p>
+          {agents.length === 0 && <p className="py-3 text-body text-faint">{t("No shared agents yet.")}</p>}
+          {agents.map((agent) => (
+            <div key={agent.id} className="grid grid-cols-[28px_1fr_auto] items-center gap-3 border-b border-border py-3 last:border-b-0" data-testid="agent-row" data-agent-id={agent.id}>
+              <AgentFace size={28} />
+              <div className="min-w-0">
+                <Link href={`/${workspaceId}/team/agents/${agent.id}`} className="block truncate text-body font-medium hover:underline">{agent.name}</Link>
+                <div className="truncate text-small text-muted">
+                  {line(agent)} · {agent.managerId === viewerId ? t("managed by you") : agent.managerName ? t("managed by {name}", { name: agent.managerName }) : t("No manager")}
                 </div>
               </div>
-              {draft.source === "harness" && (
-                <label className={FIELD}>
-                  <span>{t("Harness")}</span>
-                  <select
-                    value={draft.engine}
-                    onChange={(event) => setDraft({ ...draft, engine: event.target.value })}
-                    data-testid="agent-engine"
-                    className={SELECT}
-                  >
-                    {AGENT_HARNESS_IDS.map((id) => (
-                      <option key={id} value={id}>
-                        {id}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <label className={FIELD}>
-                <span>{t("Approval")}</span>
-                <select
-                  value={draft.approval}
-                  onChange={(event) => setDraft({ ...draft, approval: event.target.value })}
-                  data-testid="agent-approval"
-                  className={SELECT}
-                >
-                  {AGENT_APPROVALS.map((entry) => (
-                    <option key={entry.id} value={entry.id}>
-                      {t(entry.label)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className={FIELD}>
-                <span>{t("Model (leave empty for the default)")}</span>
-                <input
-                  value={draft.model}
-                  onChange={(event) => setDraft({ ...draft, model: event.target.value })}
-                  className={INPUT}
-                />
-              </label>
-              <label className={FIELD}>
-                <span>{t("Description")}</span>
-                <textarea
-                  value={draft.description}
-                  onChange={(event) => setDraft({ ...draft, description: event.target.value })}
-                  rows={2}
-                  placeholder={t("What this agent is for")}
-                  className={INPUT}
-                />
-              </label>
-              <div className={FIELD}>
-                <span>{t("Projects")}</span>
-                <Menu
-                  width={260}
-                  triggerClassName={`${SELECT} flex items-center justify-between gap-2`}
-                  className="block"
-                  trigger={
+              {agent.canManage ? (
+                <Menu align="right" width={200} ariaLabel={t("More for {name}", { name: agent.name })} triggerClassName={`${ICON_BTN} -mr-1.5`} trigger={<Ellipsis size={16} />}>
+                  {(close) => (
                     <>
-                      {draft.projectIds.length === 0
-                        ? t("All projects")
-                        : t("{count} projects", { count: String(draft.projectIds.length) })}
-                      <ChevronDown size={12} className="text-faint" />
+                      <MenuItem onSelect={() => { close(); open(agent); }}>{t("Edit")}</MenuItem>
+                      <MenuItem onSelect={() => { close(); void toggle(agent); }}>{agent.enabled ? t("Turn off") : t("Turn on")}</MenuItem>
+                      <MenuItem danger onSelect={() => { close(); void remove(agent); }}>{t("Delete")}</MenuItem>
                     </>
-                  }
-                >
+                  )}
+                </Menu>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-small text-muted"><Lock size={13} className="text-faint" aria-hidden />{t("Manager or admin")}</span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {!draft && error && <p className="mt-2 text-small text-danger">{t(error)}</p>}
+
+      {draft && (
+        <Modal open onClose={() => setDraft(null)} title={draft.id ? t("Edit agent") : t("New agent")} className="!top-[72px] max-w-[580px]" bare>
+          <div data-testid="agent-form">
+            <div className="flex h-12 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
+              <span>{draft.id ? t("Edit agent") : t("New agent")}</span>
+              <button type="button" aria-label={t("Close")} onClick={() => setDraft(null)} className={`${ICON_BTN} ml-auto`}><X size={16} /></button>
+            </div>
+            <div className="flex flex-col gap-3.5 px-5 pb-4">
+              <div className="grid grid-cols-2 gap-3">
+                <label><span className={LABEL}>{t("Agent name")}</span>
+                  <input autoFocus value={draft.name} maxLength={80} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder={t("e.g. Release Checker")} className={SETTINGS_INPUT} data-testid="agent-name" /></label>
+                <label><span className={LABEL}>{t("Manager")}</span>
+                  <select value={draft.managerId} onChange={(e) => setDraft({ ...draft, managerId: e.target.value })} className={SETTINGS_SELECT} data-testid="agent-manager">
+                    {members.map((member) => <option key={member.id} value={member.id}>{member.id === viewerId ? t("You") : member.displayName}</option>)}
+                  </select></label>
+              </div>
+              <label><span className={LABEL}>{t("Purpose")}</span>
+                <input value={draft.description} maxLength={500} onChange={(e) => setDraft({ ...draft, description: e.target.value })} placeholder={t("What this agent is for")} className={SETTINGS_INPUT} data-testid="agent-purpose" /></label>
+              <div className="grid grid-cols-2 gap-3">
+                <label><span className={LABEL}>{t("Harness")}</span>
+                  <select value={draft.engine} onChange={(e) => setDraft({ ...draft, engine: e.target.value })} className={SETTINGS_SELECT} data-testid="agent-engine">
+                    {AGENT_HARNESS_IDS.map((id) => <option key={id} value={id}>{t(HARNESS_LABEL[id] ?? id)} · {!serverMode ? t("on this computer") : draft.managerId === viewerId ? t("on your computer") : t("on {name}’s computer", { name: (people.get(draft.managerId)?.displayName ?? "").split(/\s+/)[0] })}</option>)}
+                    <option value="api">{t("Built-in API agent")} · {t("runs on the server")}</option>
+                  </select></label>
+                <label><span className={LABEL}>{t("Default model")}</span>
+                  <input value={draft.model} maxLength={200} onChange={(e) => setDraft({ ...draft, model: e.target.value })} placeholder={t("The harness default")} className={SETTINGS_INPUT} data-testid="agent-model" /></label>
+              </div>
+              <div>
+                <span className={LABEL}>{t("Skills")}</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {chosen.map((skill) => (
+                    <span key={skill.id} className="inline-flex h-[26px] items-center gap-1.5 rounded-lg border border-border px-2 text-small" data-testid="agent-skill-chip">
+                      <Sparkles size={13} className="text-faint" aria-hidden />{skill.name}
+                      <button type="button" aria-label={t("Remove {name}", { name: skill.name })} onClick={() => setDraft({ ...draft, skillIds: draft.skillIds.filter((id) => id !== skill.id) })} className="text-faint hover:text-text"><X size={13} /></button>
+                    </span>
+                  ))}
+                  {left.length > 0 ? (
+                    <Menu width={240} ariaLabel={t("Add skill")} triggerClassName="inline-flex h-[26px] items-center gap-1.5 rounded-lg border border-dashed border-border-strong px-2 text-small text-muted hover:text-text" trigger={<><Plus size={13} aria-hidden />{t("Add skill")}</>}>
+                      {(close) => left.map((skill) => <MenuItem key={skill.id} onSelect={() => { close(); setDraft({ ...draft, skillIds: [...draft.skillIds, skill.id] }); }}><Sparkles size={14} aria-hidden />{skill.name}</MenuItem>)}
+                    </Menu>
+                  ) : chosen.length === 0 && <span className="text-small text-faint">{t("No skills in this workspace yet.")}</span>}
+                </div>
+              </div>
+              <div>
+                <span className={LABEL}>{t("Approval")}</span>
+                <Segmented label={t("Approval")} value={draft.approval} onChange={(approval) => setDraft({ ...draft, approval })} testId="agent-approval"
+                  options={(["ask", "auto", "full"] as const).map((value) => ({ value, label: t(APPROVAL_LABEL[value]) }))} />
+              </div>
+              <div>
+                <span className={LABEL}>{t("Projects")}</span>
+                <Menu width={260} triggerClassName={`${SETTINGS_GHOST_BTN} gap-2`} trigger={<>{draft.projectIds.length === 0 ? t("All projects") : draft.projectIds.map((id) => projectName.get(id)).join(", ")}<ChevronDown size={13} className="text-faint" /></>}>
                   {() => (
                     <>
-                      <MenuItem active={draft.projectIds.length === 0} onSelect={() => setDraft({ ...draft, projectIds: [] })}>
-                        {t("All projects")}
-                      </MenuItem>
+                      <MenuItem active={draft.projectIds.length === 0} onSelect={() => setDraft({ ...draft, projectIds: [] })}>{t("All projects")}</MenuItem>
                       {projects.map((project) => (
-                        <MenuItem
-                          key={project.id}
-                          active={draft.projectIds.includes(project.id)}
-                          onSelect={() =>
-                            setDraft({
-                              ...draft,
-                              projectIds: draft.projectIds.includes(project.id)
-                                ? draft.projectIds.filter((id) => id !== project.id)
-                                : [...draft.projectIds, project.id],
-                            })
-                          }
-                        >
+                        <MenuItem key={project.id} active={draft.projectIds.includes(project.id)}
+                          onSelect={() => setDraft({ ...draft, projectIds: draft.projectIds.includes(project.id) ? draft.projectIds.filter((id) => id !== project.id) : [...draft.projectIds, project.id] })}>
                           {project.name}
                         </MenuItem>
                       ))}
@@ -354,28 +293,18 @@ export function AgentSettingsSection({
                   )}
                 </Menu>
               </div>
-              {error && <div className="text-small text-danger">{t(error)}</div>}
+              {error && <p className="text-small text-danger">{t(error)}</p>}
             </div>
-            <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
-              <button type="button" onClick={() => setDraft(null)} className={BUTTON}>
-                {t("Cancel")}
-              </button>
-              <button
-                type="button"
-                onClick={() => void save()}
-                disabled={busy || !draft.name.trim()}
-                data-testid="agent-save"
-                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white disabled:opacity-40 hover:bg-accent-hover"
-              >
-                {busy ? t("Saving…") : t("Save")}
+            <div className="flex items-center gap-2 border-t border-border py-3 pl-5 pr-4">
+              <span className="text-small text-faint">{t("The manager reviews its runs and gets its failures.")}</span>
+              <span className="flex-1" />
+              <button type="button" onClick={() => setDraft(null)} className={SETTINGS_GHOST_BTN}>{t("Cancel")}</button>
+              <button type="button" onClick={() => void save()} disabled={busy || !draft.name.trim()} className={SETTINGS_PRIMARY_BTN} data-testid="agent-save">
+                {busy ? t("Saving…") : draft.id ? t("Save") : t("Create agent")}
               </button>
             </div>
           </div>
         </Modal>
-      )}
-      {!draft && error && <div className="text-small text-danger">{t(error)}</div>}
-      {!isAdmin && (
-        <p className="text-small text-faint">{t("Only a workspace admin can add or change shared agents.")}</p>
       )}
     </section>
   );

@@ -41,21 +41,22 @@ assert(/\| Workspace \|/.test(glossary), "AGENTS.md glossary must define Workspa
 assert(!/\| Work space \||\| Work-space \|/.test(glossary), "Glossary Workspace must be one word");
 
 const shell = read("src/components/workspace-shell.tsx");
-const navBlock = shell.slice(shell.indexOf("data-sidebar-nav"), shell.indexOf("data-sidebar-footer"));
-const footerStart = shell.indexOf("data-sidebar-footer");
-const footerEnd = shell.indexOf("{/* The handle spans both looks", footerStart);
-const footerBlock = shell.slice(footerStart, footerEnd);
+const navBlock = shell.slice(shell.indexOf("data-sidebar-nav"), shell.indexOf("// Polled once by the shell"));
+const sections = read("src/components/sidebar-sections.tsx");
+const footerBlock = sections.slice(sections.indexOf("export function SidebarFooter"));
 function after(needle: string, block: string) {
   const at = block.indexOf(needle);
   assert(at >= 0, `workspace-shell missing ${needle}`);
   return at;
 }
+// Snapshot design-final-20261204 p25: Inbox (with review requests), Tasks, My agent, Team, then the groups.
 const navOrder = [
   't("Inbox")',
-  't("My Tasks")',
-  't("Agent")',
+  't("Tasks")',
+  't("My agent")',
+  't("Team")',
+  'data-sidebar-scroll',
   'sectionOrder.map(',
-  't("Planning")',
 ];
 for (let i = 1; i < navOrder.length; i++) {
   assert(
@@ -65,13 +66,16 @@ for (let i = 1; i < navOrder.length; i++) {
 }
 assert(!navBlock.includes('label={t("Workspace")}'), 'Sidebar must use "Tasks", not "Workspace" as a group');
 assert(!navBlock.includes('t("Your team")'), "Sidebar must not show the old Your team heading");
-assert(shell.includes('["tasks", "favorites", "projects", "documents"]'), "Sidebar must retain its four reorderable default groups");
-assert(footerBlock.includes('t("Team members, {count} people"') && footerBlock.includes('/settings#members'), "Team member shortcut stays accessible in the footer");
-
+// p25: the reorderable sections are Projects, Docs, Plugins (Planning, Insights, Daily Papers are plugins).
+assert(shell.includes('const DEFAULT_SIDEBAR_ORDER: SidebarGroup[] = ["projects", "documents", "plugins"];'), "Sidebar sections: Projects, Docs, Plugins");
+assert(!navBlock.includes('t("Activity")') && !navBlock.includes('t("Daily Papers")'), "Activity is on Team; Daily Papers sits under Plugins");
+assert(sections.includes('label: "Planning"') && sections.includes('label: "Insights"') && sections.includes('label: "Daily Papers"'), "Plugins section lists installed plugins");
+// p25 footer: who is online, then Trash and Settings.
 assert(
-  /t\("Help"\)[\s\S]*t\("Trash"\)[\s\S]*t\("Settings"\)/.test(footerBlock),
-  "Sidebar footer: Help, Trash, Settings"
+  /\{count\} online[\s\S]*t\("Trash"\)[\s\S]*t\("Settings"\)/.test(footerBlock),
+  "Sidebar footer: online members, Trash, Settings"
 );
+assert(!footerBlock.includes('t("Help")'), "Help is not in the sidebar footer");
 assert(!footerBlock.includes("/labels"), "Labels must not stay in the sidebar footer");
 assert(!footerBlock.includes("/review"), "Review belongs under Tasks, not the footer");
 

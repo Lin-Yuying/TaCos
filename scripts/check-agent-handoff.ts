@@ -58,7 +58,10 @@ const args = process.argv.slice(2);
 if (args.includes("--version")) { console.log("9.9.9"); process.exit(0); }
 const say = (m) => console.log(JSON.stringify(m));
 const text = args.join(" ");
-fs.appendFileSync(${JSON.stringify(piLog)}, JSON.stringify({ text }) + "\\n");
+// Decision 8: the brief arrives in AGENTS.md in the working directory, not in the arguments.
+let brief = "";
+try { brief = fs.readFileSync(require("node:path").join(process.cwd(), "AGENTS.md"), "utf8"); } catch {}
+fs.appendFileSync(${JSON.stringify(piLog)}, JSON.stringify({ text, brief }) + "\\n");
 (async () => {
   if (text.includes("SLOWLY")) await new Promise(() => setInterval(() => {}, 1000));
   const call = /TOOLCALL (\\S+)/.exec(text.split("Work on task").pop());
@@ -213,7 +216,7 @@ async function main() {
   await until("the result comment", async () => (await commentsOn(one)).length > 0);
   const denied = await commentsOn(one);
   assert(denied.length === 1 && denied[0].body === "the write was refused", `deny blocks the write: ${JSON.stringify(denied)}`);
-  assert(denied[0].agentAuthor === "pi", "the comment names the Agent");
+  assert(denied[0].agentAuthor === "personal:u1", "the comment names whose agent wrote it");
   await until("the done notice", async () => (await noticesOn(one)).some((row) => row.type === "handoff_done"));
   assert(!(await noticesOn(one)).some((row) => row.type === "commented" && row.userId === "u1"), "one notice, not two");
   console.log("ok   deny blocks the write; the result is a comment and a notification");

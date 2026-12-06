@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Check, Copy, ListTree, X } from "lucide-react";
 import { SidePanel } from "@/components/ui/side-panel";
 import type { DocHeading } from "@/lib/doc-outline";
@@ -28,33 +28,10 @@ export function DocOutlinePanel({
 }) {
   const t = useT();
   const [copied, setCopied] = useState<string | null>(null);
-  // -1 is the page title, 0..n-1 the document headings.
-  const [active, setActive] = useState(-1);
   const root = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const scroller = root.current?.closest("[data-document-root]")?.querySelector("[data-document-scroll]");
-    if (!scroller) return;
-    let frame = 0;
-    const onScroll = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        const top = scroller.getBoundingClientRect().top + 120;
-        let current = -1;
-        if (scroller.scrollTop > 4)
-          scroller.querySelectorAll(".tiptap h1,.tiptap h2,.tiptap h3").forEach((heading, index) => {
-            if (heading.getBoundingClientRect().top <= top) current = index;
-          });
-        setActive(current);
-      });
-    };
-    onScroll();
-    scroller.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      scroller.removeEventListener("scroll", onScroll);
-      cancelAnimationFrame(frame);
-    };
-  }, [headings]);
+  // -1 is the page title, 0..n-1 the document headings.
+  const active = useActiveHeading(root, headings);
+
 
   function copy(id: string) {
     const href = `${window.location.origin}${linkBase}?heading=${encodeURIComponent(id)}`;
@@ -130,5 +107,63 @@ export function DocOutlinePanel({
         </div>
       </aside>
     </SidePanel>
+  );
+}
+
+/** Which heading the reader is at: -1 above the first, else its index among h1–h3. */
+function useActiveHeading(root: RefObject<HTMLElement | null>, headings: DocHeading[]) {
+  const [active, setActive] = useState(-1);
+  useEffect(() => {
+    const scroller = root.current?.closest("[data-document-root]")?.querySelector("[data-document-scroll]");
+    if (!scroller) return;
+    let frame = 0;
+    const onScroll = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const top = scroller.getBoundingClientRect().top + 120;
+        let current = -1;
+        if (scroller.scrollTop > 4)
+          scroller.querySelectorAll(".tiptap h1,.tiptap h2,.tiptap h3").forEach((heading, index) => {
+            if (heading.getBoundingClientRect().top <= top) current = index;
+          });
+        setActive(current);
+      });
+    };
+    onScroll();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(frame);
+    };
+  }, [headings, root]);
+  return active;
+}
+
+/**
+ * design-final p09/02: the outline as a quiet column left of the text, "Outline" then each heading
+ * on a hairline, the one being read marked; deeper headings indent. Wide windows only; narrower
+ * ones keep the outline panel from the tools menu.
+ */
+export function DocOutlineColumn({ headings, onSelect }: { headings: DocHeading[]; onSelect: (id: string) => void }) {
+  const t = useT();
+  const root = useRef<HTMLElement>(null);
+  const active = useActiveHeading(root, headings);
+  const top = Math.min(...headings.map((heading) => heading.level));
+  return (
+    <nav ref={root} data-doc-outline-column aria-label={t("Outline")} className="flex min-h-0 w-[200px] shrink-0 flex-col overflow-y-auto pl-5 pr-3 pt-7 text-small text-faint">
+      <b className="mb-1.5 font-medium text-muted">{t("Outline")}</b>
+      {headings.map((heading, index) => {
+        const on = active === index || (active === -1 && index === 0);
+        return (
+          <button key={heading.id} type="button" data-outline-item={heading.id} onClick={() => onSelect(heading.id)} title={heading.text}
+            aria-current={on ? "location" : undefined}
+            style={{ paddingLeft: 10 + Math.max(0, heading.level - top) * 12 }}
+            className={`mb-0.5 truncate border-l py-[3px] pr-1 text-left transition-colors hover:text-text ${on ? "border-text text-text" : "border-border"}`}>
+            {heading.text || t("Untitled")}
+          </button>
+        );
+      })}
+    </nav>
   );
 }

@@ -45,6 +45,7 @@ import {
   normalizeInsightConfig,
   weekStartDay,
   type InsightAgentPanel,
+  type InsightAgentRow,
   type InsightAssignee,
   type InsightAutomationPanel,
   type InsightAutomationRuleRow,
@@ -229,6 +230,10 @@ function emptyAgentPanel(): InsightAgentPanel {
     reasoningTokens: 0,
     totalTokens: 0,
     byAgent: [],
+    agentRuns: 0,
+    agentFailed: 0,
+    medianDurationMs: null,
+    table: [],
     byModel: [],
     bySource: [],
   };
@@ -379,7 +384,7 @@ export async function aggregateInsights(
       createdVia: issues.createdVia,
       claimedBy: issues.claimedBy,
       estimate: issues.estimate,
-      delegatedAgentId: issues.delegatedAgentId,
+      delegatedAgentId: sql<string | null>`(SELECT r.agent_id FROM agent_runs r WHERE r.issue_id = ${issues.id} AND r.agent_id IS NOT NULL AND r.status <> 'cancelled' ORDER BY r.created_at DESC LIMIT 1)`,
       cycleId: issues.cycleId,
       milestoneId: issues.milestoneId,
     })
@@ -734,6 +739,7 @@ export async function aggregateInsights(
   type Workload = {
     assigneeId: string | null;
     active: number;
+    inProgress: number;
     completed: number;
     estimateActive: number;
     unsizedActive: number;
@@ -745,6 +751,7 @@ export async function aggregateInsights(
     const current = workload.get(key) ?? {
       assigneeId: id,
       active: 0,
+      inProgress: 0,
       completed: 0,
       estimateActive: 0,
       unsizedActive: 0,
@@ -763,11 +770,24 @@ export async function aggregateInsights(
       const bucket = ensureWorkload(owner);
       if (row.activeAtEnd) {
         bucket.active += 1;
+        if (row.statusAtEnd === "in_progress") bucket.inProgress += 1;
         if (row.estimate === null) bucket.unsizedActive += 1;
         else bucket.estimateActive += row.estimate;
       }
       if (row.completedInRange) bucket.completed += 1;
     }
+  }
+  // Agents can hold tasks too (design-final p13/01 lists Builder). A shared agent shows its
+  // name; a personal agent "My agent" for its owner and "<Owner>'s agent" for everyone else.
+  const agentHolder = getDb().$client.prepare(`SELECT wa.name, wa.personal, wa.created_by AS ownerId, owner.display_name AS ownerName, u.avatar
+    FROM users u JOIN workspace_agents wa ON u.username = 'agent.' || wa.id AND wa.workspace_id = ?
+    LEFT JOIN users owner ON owner.id = wa.created_by WHERE u.id = ?`);
+  for (const bucket of workload.values()) {
+    if (!bucket.assigneeId || memberNames.has(bucket.assigneeId)) continue;
+    const agent = agentHolder.get(workspaceId, bucket.assigneeId) as { name: string; personal: number; ownerId: string | null; ownerName: string | null; avatar: string | null } | undefined;
+    if (!agent) continue;
+    const displayName = !agent.personal ? agent.name : agent.ownerId === viewerId ? "My agent" : `${agent.ownerName ?? "Someone"}’s agent`;
+    memberNames.set(bucket.assigneeId, { id: bucket.assigneeId, displayName, avatar: agent.avatar ?? null });
   }
   const workloadRows: InsightWorkloadRow[] = [...workload.values()]
     .map((bucket) => {
@@ -777,6 +797,7 @@ export async function aggregateInsights(
         name: person?.displayName ?? (bucket.assigneeId ? "Removed member" : "Unassigned"),
         avatar: person?.avatar ?? null,
         active: bucket.active,
+        inProgress: bucket.inProgress,
         completed: bucket.completed,
         estimateActive: bucket.estimateActive > 0 ? bucket.estimateActive : null,
         unsizedActive: bucket.unsizedActive,
@@ -938,6 +959,9 @@ export async function aggregateInsights(
             status: agentRuns.status,
             reviewStatus: agentRuns.reviewStatus,
             source: agentRuns.source,
+            createdAt: agentRuns.createdAt,
+            finishedAt: agentRuns.finishedAt,
+            proactive: agentRuns.proactive,
           })
           .from(agentRuns)
           .where(and(...runConditions))
@@ -1047,6 +1071,93 @@ export async function aggregateInsights(
       };
     })
     .sort((a, b) => b.totalTokens - a.totalTokens || b.runs - a.runs);
+
+  // design-final p13/02: the Agents tab. Shared agents one row each with their manager; every
+  // personal agent in one row, so no one person's runs show.
+  const filteredIds = new Set(ids);
+  const tableIds = [...new Set([...runRows, ...usageRows].map((row) => row.agentId).filter((id): id is string => Boolean(id)))];
+  const agentInfo = new Map(
+    (tableIds.length
+      ? await db
+          .select({ id: workspaceAgents.id, name: workspaceAgents.name, personal: workspaceAgents.personal, managerId: workspaceAgents.managerId, engine: workspaceAgents.engine, source: workspaceAgents.source, userId: workspaceAgents.userId })
+          .from(workspaceAgents)
+          .where(and(eq(workspaceAgents.workspaceId, workspaceId), inArray(workspaceAgents.id, tableIds)))
+          .all()
+      : []
+    ).map((row) => [row.id, row])
+  );
+  // Review latency per agent: from the run finishing to the reviewer approving it.
+  const approvalRows = tableIds.length
+    ? (getDb().$client.prepare(`SELECT e.issue_id AS issueId, json_extract(e.data, '$.agent') AS agentId,
+          (julianday(e.created_at) - julianday((SELECT max(r.finished_at) FROM agent_runs r
+            WHERE r.issue_id = e.issue_id AND r.agent_id = json_extract(e.data, '$.agent') AND r.finished_at <= e.created_at))) * 24 AS hours
+        FROM events e JOIN issues i ON i.id = e.issue_id
+        WHERE i.workspace_id = ? AND e.type = 'agent_approved' AND e.created_at >= ? AND e.created_at < ?`)
+        .all(workspaceId, bounds.startIso, bounds.endIso) as { issueId: string; agentId: string | null; hours: number | null }[])
+        // A task filter scopes reviews to the same tasks as the runs.
+        .filter((row) => !taskFiltersActive || filteredIds.has(row.issueId))
+    : [];
+  type TableBucket = { row: InsightAgentRow; durations: number[]; reviews: number[]; people: Set<string>; harnesses: Set<string> };
+  const tableBuckets = new Map<string, TableBucket>();
+  const tableBucket = (agentId: string): TableBucket | null => {
+    const info = agentInfo.get(agentId);
+    if (!info) return null;
+    const key = info.personal ? "personal" : info.id;
+    let bucket = tableBuckets.get(key);
+    if (!bucket) {
+      const manager = info.managerId ? memberNames.get(info.managerId) : undefined;
+      bucket = {
+        row: {
+          key, agentId: info.personal ? null : info.id, name: info.personal ? "Personal agents" : info.name, personal: Boolean(info.personal),
+          managerId: info.personal ? null : (info.managerId ?? null), managerName: info.personal ? null : (manager?.displayName ?? null),
+          managerAvatar: info.personal ? null : (manager?.avatar ?? null), people: 0, harnesses: [], runs: 0, failed: 0,
+          medianDurationMs: null, reviewLatencyHours: null, totalTokens: 0,
+        },
+        durations: [], reviews: [], people: new Set(), harnesses: new Set(),
+      };
+      tableBuckets.set(key, bucket);
+    }
+    if (info.personal && info.userId) bucket.people.add(info.userId);
+    bucket.harnesses.add(info.source === "api" ? "api" : (info.engine || "codex"));
+    return bucket;
+  };
+  const allDurations: number[] = [];
+  // A personal automation's runs are the automation's, not the agent's: the table leaves them out.
+  const automationRunIds = new Set(runRows.filter((run) => run.proactive === "automation").map((run) => run.id));
+  for (const run of runRows) {
+    if (!run.agentId || automationRunIds.has(run.id)) continue;
+    const bucket = tableBucket(run.agentId);
+    if (!bucket) continue;
+    bucket.row.runs += 1;
+    if (run.status === "failed") bucket.row.failed += 1;
+    if (run.finishedAt && (run.status === "done" || run.status === "failed")) {
+      const ms = Date.parse(run.finishedAt) - Date.parse(run.createdAt);
+      if (Number.isFinite(ms) && ms >= 0) { bucket.durations.push(ms); allDurations.push(ms); }
+    }
+  }
+  for (const usage of usageRows) {
+    if (!usage.agentId || (usage.runId && automationRunIds.has(usage.runId))) continue;
+    const bucket = tableBucket(usage.agentId);
+    if (bucket) bucket.row.totalTokens += (Number(usage.inputTokens) || 0) + (Number(usage.outputTokens) || 0);
+  }
+  for (const approval of approvalRows) {
+    if (!approval.agentId || approval.hours === null || approval.hours < 0) continue;
+    const bucket = tableBuckets.get(agentInfo.get(approval.agentId)?.personal ? "personal" : approval.agentId);
+    if (bucket) bucket.reviews.push(approval.hours);
+  }
+  agents.table = [...tableBuckets.values()]
+    .map((bucket) => ({
+      ...bucket.row,
+      people: bucket.people.size,
+      harnesses: [...bucket.harnesses],
+      medianDurationMs: median(bucket.durations),
+      reviewLatencyHours: median(bucket.reviews),
+    }))
+    // Shared agents by runs, personal agents last.
+    .sort((a, b) => Number(a.personal) - Number(b.personal) || b.runs - a.runs || a.name.localeCompare(b.name));
+  agents.agentRuns = agents.table.reduce((sum, row) => sum + row.runs, 0);
+  agents.agentFailed = agents.table.reduce((sum, row) => sum + row.failed, 0);
+  agents.medianDurationMs = median(allDurations);
 
   const modelMap = new Map<string, InsightModelRow>();
   for (const usage of usageRows) {

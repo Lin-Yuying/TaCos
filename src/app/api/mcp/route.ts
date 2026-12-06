@@ -108,7 +108,7 @@ export async function POST(req: Request) {
 
   const server = createMcpServer({
     workspaceId: key.workspaceId,
-    actor: { kind: "agent", label: `api:${key.name}`, via: "mcp" },
+    actor: { kind: "key", label: `api:${key.name}`, via: "mcp" },
     readOnly,
     allowedProjectIds: key.projectIds,
     toolFilter: null,

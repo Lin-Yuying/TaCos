@@ -39,6 +39,7 @@ export const NOTIFICATION_EVENT_GROUPS: {
       "delegation_review",
       "delegation_failed",
       "delegation_changes_requested",
+      "squad_handoff_limit",
     ],
   },
   { id: "reminders", label: "Due reminders", types: ["due_soon"] },

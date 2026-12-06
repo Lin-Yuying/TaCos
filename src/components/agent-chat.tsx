@@ -21,8 +21,11 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Brain,
+  Cpu,
   Dot,
   ExternalLink,
+  EyeOff,
   FileText,
   Folder,
   GitBranch,
@@ -41,17 +44,17 @@ import {
   Sparkles,
   Square,
   Terminal,
-  Trash2,
-  Users,
+  Undo2,
+  User,
   Wrench,
   X,
   List,
+  LoaderCircle,
 } from "lucide-react";
-import { ProjectIcon } from "@/components/icons";
+import { ProjectIcon, StatusIcon } from "@/components/icons";
 import { Menu, MenuItem } from "@/components/menu";
 import { useUI } from "@/components/ui-context";
 import { ThreadGeneratedTasks } from "@/components/thread-generated-tasks";
-import { CONTEXT_COMPACT_CHARS } from "@/lib/agent-context.shared";
 import { Markdown } from "@/components/markdown";
 import {
   AGENT_ATTACHMENT_MAX_COUNT,
@@ -63,8 +66,6 @@ import {
 import { uploadPageFile } from "@/lib/upload-client";
 import { rememberHarness, streamAiEdit, type AgentApprovalCard, type AgentStepFrame } from "@/lib/ai-client";
 import {
-  createAgentSkillAction,
-  deleteAgentSkillAction,
   deleteAgentThreadAction,
   forkAgentThreadFromMessageAction,
   renameAgentThreadAction,
@@ -87,7 +88,11 @@ import {
   type CodexModel,
 } from "@/lib/ai-constants";
 import type { AgentApproval, AgentThread, AgentThreadDetail } from "@/lib/agent-threads";
+import type { MyAgentHeader, MyAgentRowState, MyAgentThreadView } from "@/lib/org/my-agent";
+import type { Status } from "@/lib/issues";
+import { addRunInstructionAction, dismissSuggestionAction, forgetMemoryAction, letItDoItAction, stopAgentRunAction } from "@/app/my-agent-actions";
 import { interpolate, useLocale, useT } from "@/components/i18n-context";
+import { MyAgentSettingsDialog, useMyAgentSettingsHref } from "@/components/my-agent-settings";
 
 type ProjectOption = { id: string; name: string; key: string; color: string; icon?: string | null };
 
@@ -145,7 +150,11 @@ function stepDetail(step: AgentStepFrame): string {
 function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boolean }) {
   const t = useT();
   const runs: AgentStepFrame[][] = [];
-  for (const step of steps) {
+  // design-final p04/04: a remember call shows as its own card below the reply.
+  // A thinking block the model kept to itself has nothing to open; the turn status already says it is thinking.
+  // ("Thinking…" is the title older Codex turns stored for such a block.)
+  const blank = (one: AgentStepFrame) => one.kind === "thinking" && !one.detail && !one.detailAvailable && (!one.title.trim() || one.title === "Thinking…");
+  for (const step of steps.filter((one) => !blank(one) && !(/(^|\.)remember$/.test(one.title) && one.status === "done"))) {
     const last = runs[runs.length - 1];
     if (step.kind !== "thinking" && last && last[0].kind !== "thinking") last.push(step);
     else runs.push([step]);
@@ -153,7 +162,8 @@ function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boole
   return (
     <div className="mb-2 space-y-0.5">
       {runs.map((run, index) => {
-        if (run.length === 1) return <StepLine key={run[0].key} step={run[0]} />;
+        // design-final p04/02: a short run reads as its lines; a long one folds.
+        if (run.length <= 4) return run.map((step) => <StepLine key={step.key} step={step} />);
         const failed = run.filter((step) => step.status === "error" || step.status === "denied").length;
         const running = run.some((step) => step.status === "running");
         return (
@@ -240,22 +250,19 @@ function StepLineContent({ step:source }: { step: AgentStepFrame }) {
     );
   }
   const Icon =
-    step.kind === "command" ? Terminal : step.kind === "file" ? FileText : step.kind === "tool" ? Wrench : Info;
+    step.kind === "command" ? Terminal : step.kind === "file" ? (/^(Edited|Wrote|Created)\b/.test(step.title) ? Pencil : FileText) : step.kind === "tool" ? Wrench : Info;
   const detail = expanded?(loadError??stepDetail(step)):"";
   const failed = step.status === "error" || step.status === "denied";
   return (
     <details className="group/step" onToggle={event=>{setExpanded(event.currentTarget.open);if(event.currentTarget.open)load();}}>
       <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-small text-muted transition-colors hover:bg-elevated [&::-webkit-details-marker]:hidden">
-        <Icon size={12} className="shrink-0 text-faint" />
-        <span className="min-w-0 truncate font-mono text-small">{step.title}</span>
-        {step.status === "running" ? (
-          <Loader2 size={11} className="shrink-0 animate-spin text-faint" />
-        ) : failed ? (
+        {/* design-final p04/02: the step's icon, or a spinner while it runs; no mark once it is done. */}
+        {step.status === "running" ? <LoaderCircle size={13} className="shrink-0 text-muted" /> : <Icon size={13} className="shrink-0 text-muted" />}
+        <span className="min-w-0 truncate text-small">{step.title}</span>
+        {failed && (
           <span className="shrink-0 text-caption text-danger">
             {t(step.status === "denied" ? "denied" : "failed")}
           </span>
-        ) : (
-          <Check size={11} className="shrink-0 text-faint" />
         )}
       </summary>
       {detail && (
@@ -345,11 +352,11 @@ function ProjectChip({
     <Menu
       width={240}
       align="left"
-      triggerClassName="flex items-center gap-1.5 rounded-full px-2 py-1 text-small text-text transition-colors hover:bg-elevated disabled:opacity-50"
+      triggerClassName="flex h-7 items-center gap-1.5 rounded-[7px] px-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-50"
       trigger={
         <>
           <Folder size={13} className="shrink-0" />
-          <span className="max-w-[clamp(68px,18cqw,150px)] truncate" title={current?.name}>{current?.name ?? t("Don't work in a project")}</span>
+          <span className="max-w-[clamp(68px,18cqw,150px)] truncate" title={current?.name}>{current?.name ?? t("No project")}</span>
           {!disabled && <ChevronDown size={11} className="shrink-0 text-muted" />}
         </>
       }
@@ -395,6 +402,11 @@ function ProjectChip({
   );
 }
 
+// design-final p04/06: a plain section label inside a menu.
+function MenuLabel({ children }: { children: ReactNode }) {
+  return <p className="px-2 pb-1 pt-1.5 text-small text-muted">{children}</p>;
+}
+
 function SectionLabel({ children }: { children: ReactNode }) {
   return (
     <p className="px-2 pb-1 pt-2 text-caption font-semibold uppercase tracking-[0.06em] text-faint">
@@ -435,7 +447,7 @@ function resetDay(at: string, locale: string) {
   return when.toLocaleDateString(locale, soon ? { weekday: "long" } : { month: "short", day: "numeric" });
 }
 
-function ComposerSubscription({ workspaceId, engine }: { workspaceId: string; engine: AgentEngineId }) {
+function ComposerSubscription({ workspaceId, engine, inline }: { workspaceId: string; engine: AgentEngineId; inline?: boolean }) {
   const t = useT();
   const locale = useLocale();
   const [info, setInfo] = useState<{ source: string; windows: { id: string; label: string; remainingPercent: number; resetsAt: string | null }[]; hint: string | null } | null>(null);
@@ -466,7 +478,7 @@ function ComposerSubscription({ workspaceId, engine }: { workspaceId: string; en
       ? t(info.hint)
       : t("This harness does not report plan usage.");
   return (
-    <p data-testid="composer-subscription" title={title} className="px-2 py-1 text-small tabular-nums text-faint">
+    <p data-testid="composer-subscription" title={title} className={inline ? "text-small tabular-nums text-muted" : "px-2 py-1 text-small tabular-nums text-faint"}>
       {first
         ? first.resetsAt
           ? t("Plan {percent}% left, resets {when}", { percent: String(Math.round(first.remainingPercent)), when: resetDay(first.resetsAt, locale) })
@@ -476,246 +488,240 @@ function ComposerSubscription({ workspaceId, engine }: { workspaceId: string; en
   );
 }
 
-// H-FIX-31: harness picker. Only enabled and ready harnesses reach `options`.
-function HarnessChip({
-  options,
-  value,
-  onChange,
-  disabled,
-}: {
-  options: AgentHarnessOption[];
-  value: AgentEngineId;
-  onChange: (engine: AgentEngineId) => void;
-  disabled?: boolean;
-}) {
-  const t = useT();
-  const current = options.find((option) => option.id === value);
-  if (options.length === 0) return null;
-  return (
-    <Menu
-      className="shrink-0"
-      width={300}
-      align="left"
-      triggerClassName={`flex items-center gap-1 rounded-full px-2 py-1 text-small text-text transition-colors hover:bg-elevated ${
-        disabled ? "pointer-events-none opacity-50" : ""
-      }`}
-      trigger={
-        <span data-testid="composer-harness" className="flex items-center gap-1">
-          <span className="max-w-[160px] truncate">{current?.label ?? value}</span>
-          <ChevronDown size={11} className="shrink-0 text-muted" />
-        </span>
-      }
-    >
-      {(close) => (
-        <>
-          <SectionLabel>{t("Harness")}</SectionLabel>
-          {options.map((option) => (
-            <MenuItem
-              key={option.id}
-              active={option.id === value}
-              onSelect={() => {
-                close();
-                onChange(option.id);
-              }}
-            >
-              <span className="min-w-0 flex-1 truncate text-left">{option.label}</span>
-            </MenuItem>
-          ))}
-        </>
-      )}
-    </Menu>
-  );
-}
-
-// Long lists (OpenCode with a few providers) get a filter; short ones don't need it.
-
-// Model and effort for the current harness. Each harness offers its own list; a harness
-// whose list could not be read runs on its own setting.
-function ModelChip({
+// design-final p04/06: one chip for this chat's harness, model and reasoning effort. Changing it
+// changes this chat only; My agent's own default is set in its settings.
+function ChatHarnessChip({
   workspaceId,
-  engine,
+  engines,
+  agentEngine,
+  value,
+  onEngine,
   models,
+  defaultModel,
   model,
   effort,
   onModel,
   disabled,
 }: {
   workspaceId: string;
-  engine: AgentEngineId;
+  engines: AgentHarnessOption[];
+  agentEngine: string;
+  value: AgentEngineId;
+  onEngine: (engine: AgentEngineId) => void;
   models: CodexModel[];
+  defaultModel: string;
   model: string;
   effort: string;
   onModel: (model: string, effort: string) => void;
   disabled?: boolean;
 }) {
   const t = useT();
+  const settingsHref = useMyAgentSettingsHref();
   const { scope } = useUI();
-  const [query, setQuery] = useState("");
-  const choices = useAgentModelChoices(workspaceId, scope, engine, !disabled);
-  const sourceModels = choices.models ?? models;
-  const picked = sourceModels.find((entry) => entry.slug === model);
+  const choices = useAgentModelChoices(workspaceId, scope, value, !disabled);
+  const list = choices.models ?? models;
+  const picked = list.find((entry) => entry.slug === model);
   const modelName = (entry: CodexModel) =>
-    !entry.slug ? t(entry.label) : engine === "codex" && !entry.slug.includes("/") ? prettyModel(entry.label) : entry.label;
+    !entry.slug ? t(entry.label) : value === "codex" && !entry.slug.includes("/") ? prettyModel(entry.label) : entry.label;
   const efforts = picked?.efforts.map((level) => ({ ...level, label: t(level.label) })) ?? [];
-  const effortLabel = efforts.find((level) => level.id === effort)?.label ?? effort;
-  const needle = query.trim().toLowerCase();
-  const shown = needle
-    ? sourceModels.filter((entry) => `${entry.label} ${entry.slug}`.toLowerCase().includes(needle))
-    : sourceModels;
+  const effortLabel = efforts.find((level) => level.id === effort)?.label;
+  const harness = engines.find((entry) => entry.id === value);
+  const label = [harness?.label ?? value, picked ? modelName(picked) : model || null, effortLabel ?? null].filter(Boolean).join(" · ");
   return (
     <Menu
-      width={280}
+      width={340}
       align="left"
       className="min-w-0"
       onOpenChange={(open) => { if (open) choices.refresh(); }}
-      triggerClassName={`flex max-w-full items-center gap-1 rounded-full px-2 py-1 text-small text-text transition-colors hover:bg-elevated ${
-        disabled ? "pointer-events-none opacity-50" : ""
-      }`}
+      triggerClassName={`flex h-7 max-w-full items-center gap-1.5 rounded-[7px] px-2 text-small text-muted transition-colors hover:bg-elevated hover:text-text ${disabled ? "pointer-events-none opacity-50" : ""}`}
       trigger={
-        <span data-testid="composer-model" className="flex min-w-0 items-center gap-1">
-          <span className="max-w-[220px] truncate">
-            {picked ? modelName(picked) : model || t("Default model")}
-            {effort && effortLabel && <span className="text-muted"> {effortLabel}</span>}
-          </span>
-          <ChevronDown size={11} className="shrink-0 text-muted" />
+        <span data-testid="composer-harness" className="flex min-w-0 items-center gap-1.5">
+          <Cpu size={13} className="shrink-0" aria-hidden />
+          <span className="max-w-[260px] truncate">{label}</span>
+          <ChevronDown size={11} className="shrink-0" aria-hidden />
         </span>
       }
     >
       {() => (
-        <>
-          {(
-            <div className="sticky -top-1 z-10 -mx-1 -mt-1 bg-overlay px-2 pb-1 pt-2">
-              <input
-                autoFocus
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("Search models")}
-                className="h-[34px] rounded-lg px-2.5 w-full border border-border-strong bg-transparent outline-none placeholder:text-faint focus:border-border-strong text-body"
-              />
-            </div>
-          )}
-          {choices.loading && <p role="status" className="px-2 py-1 text-small text-faint">{t("Loading…")}</p>}
-          {choices.stale && <div className="flex items-center justify-between gap-2 px-2 py-2 text-small text-muted">
-            <span>{t("Could not refresh models. Your selection has not changed.")}</span>
-            <button type="button" className="shrink-0 rounded px-2 hover:bg-elevated" onClick={choices.refresh}>{t("Retry")}</button>
-          </div>}
-          {shown.length === 0 && !choices.loading && !choices.stale && <p className="px-2 py-2 text-small text-faint">{t("No matching models.")}</p>}
-          {shown.map((entry) => (
-            <MenuItem
-              key={entry.slug}
-              active={entry.slug === model}
-              // Keep the menu open: picking a model usually leads straight to an effort.
-              onSelect={() => onModel(entry.slug, entry.efforts.some((level) => level.id === effort) ? effort : entry.defaultEffort)}
-            >
-              <span className="min-w-0 flex-1 text-left">
-                <span className="block truncate">{modelName(entry)}</span>
-                {entry.description && (
-                  <span className="block truncate text-caption text-faint">
-                    {entry.slug ? entry.description : t(entry.description)}
-                  </span>
-                )}
+        <div data-testid="composer-harness-menu">
+          <MenuLabel>{t("Harness for this chat")}</MenuLabel>
+          {engines.map((entry) => (
+            <MenuItem key={entry.id} active={entry.id === value} disabled={!entry.available} onSelect={() => onEngine(entry.id)}>
+              <Terminal size={13} className="shrink-0 text-muted" aria-hidden />
+              <span className="min-w-0 flex-1 truncate text-left">{entry.label}</span>
+              <span className="shrink-0 text-small text-muted">
+                {entry.id === agentEngine ? t("My agent’s default") : !entry.available ? t("Not set up") : entry.source === "api" ? t("API") : entry.id === "acp" ? t("Desktop runner · ACP") : t("Desktop runner")}
               </span>
             </MenuItem>
           ))}
+          <div className="-mx-1.5 my-1.5 h-px bg-border" />
+          <MenuLabel>{t("Model")}</MenuLabel>
+          {choices.loading && !list.length && <p role="status" className="px-2 py-1 text-small text-faint">{t("Loading…")}</p>}
+          {choices.stale && <p className="px-2 py-1 text-small text-muted">{t("Could not refresh models. Your selection has not changed.")}</p>}
+          <div className="max-h-[220px] overflow-y-auto">
+            {list.map((entry) => (
+              <MenuItem
+                key={entry.slug}
+                active={entry.slug === model}
+                onSelect={() => onModel(entry.slug, entry.efforts.some((level) => level.id === effort) ? effort : entry.defaultEffort)}
+              >
+                <span className="min-w-0 flex-1 truncate text-left">{modelName(entry)}</span>
+                {entry.slug === defaultModel && <span className="shrink-0 text-small text-muted">{t("Default")}</span>}
+              </MenuItem>
+            ))}
+          </div>
           {efforts.length > 1 && (
             <>
-              {/* Pinned so effort stays reachable while the model list scrolls. */}
-              <div className="sticky -bottom-1 -mx-1 -mb-1 border-t border-border bg-overlay px-1 pb-1">
-                <div className="px-2 pb-1 pt-2 text-caption text-faint">{t("Reasoning effort")}</div>
-                <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-2 mb-1 flex rounded-md bg-elevated p-0.5">
-                  {efforts.map((level) => (
-                    <button
-                      key={level.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={level.id === effort}
-                      onClick={() => onModel(model, level.id)}
-                      className={`min-w-0 flex-1 truncate rounded px-1.5 py-1 text-small transition-colors ${
-                        level.id === effort ? "bg-bg text-text shadow-sm" : "text-muted hover:text-text"
-                      }`}
-                    >
-                      {level.label}
-                    </button>
-                  ))}
-                </div>
-                <ComposerSubscription workspaceId={workspaceId} engine={engine} />
+              <div className="-mx-1.5 my-1.5 h-px bg-border" />
+              <MenuLabel>{t("Reasoning effort")}</MenuLabel>
+              <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-1 mb-1 flex rounded-[7px] bg-elevated p-0.5">
+                {efforts.map((level) => (
+                  <button
+                    key={level.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={level.id === effort}
+                    onClick={() => onModel(model, level.id)}
+                    className={`min-w-0 flex-1 truncate rounded-[6px] px-1.5 py-1 text-small transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-sm" : "text-muted hover:text-text"}`}
+                  >
+                    {level.label}
+                  </button>
+                ))}
               </div>
             </>
           )}
-          {efforts.length <= 1 && <ComposerSubscription workspaceId={workspaceId} engine={engine} />}
-        </>
+          <div className="-mx-1.5 my-1.5 h-px bg-border" />
+          <Link href={settingsHref(workspaceId, "general")} scroll={false} className="block rounded-[7px] px-2 py-1.5 text-small text-muted hover:bg-active hover:text-text">
+            {t("Change the default in My agent settings")}
+          </Link>
+        </div>
       )}
     </Menu>
   );
 }
 
-// Codex's own three postures. Only Work turns write, so only they show this chip.
-function ApprovalChip({
-  value,
-  onChange,
-  disabled,
-}: {
-  value: AgentApproval;
-  onChange: (value: AgentApproval) => void;
-  disabled?: boolean;
-}) {
+const clock = (iso: string) => {
+  const at = new Date(iso);
+  return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+};
+
+// design-final p04/02: how the task's latest run stands, next to the task chip.
+function RunState({ run }: { run: NonNullable<MyAgentThreadView["run"]> }) {
   const t = useT();
-  const current = AGENT_APPROVALS.find((entry) => entry.id === value) ?? AGENT_APPROVALS[0];
+  const [now] = useState(() => Date.now());
+  const minutes = Math.max(1, Math.round((now - new Date(run.startedAt).getTime()) / 60_000));
+  const body =
+    run.status === "running" ? <><LoaderCircle size={13} className="text-[#f2c94c]" aria-hidden />{t("Running")} · <span suppressHydrationWarning>{t("{count} min", { count: String(minutes) })}</span></>
+    : run.status === "queued" ? <>{t("Queued")}</>
+    : run.status === "failed" ? <span className="text-[#d93025]">{t("Failed")}</span>
+    : run.status === "cancelled" ? <>{t("Stopped")}</>
+    : run.review === "pending" ? <span className="text-[#f2994a]">{t("Waiting for your review")}</span>
+    : <>{t("Done")}</>;
+  return <span data-testid="run-state" className="ml-1.5 flex shrink-0 items-center gap-1 text-small text-muted">{body}</span>;
+}
+
+// design-final p04/03: a proactive check's suggestions. Nothing runs until the person says so.
+function SuggestionCards({ workspaceId, suggestions }: { workspaceId: string; suggestions: MyAgentThreadView["suggestions"] }) {
+  const t = useT();
+  const router = useRouter();
+  const { toast } = useUI();
+  const [busy, setBusy] = useState<string | null>(null);
+  const shown = suggestions.filter((one) => one.status !== "dismissed");
+  if (!shown.length) return null;
+  const act = async (id: string, action: typeof dismissSuggestionAction) => {
+    setBusy(id);
+    const result = await action(workspaceId, id);
+    setBusy(null);
+    if (!result.ok) toast(t(result.error));
+    else router.refresh();
+  };
   return (
-    <Menu
-      className="shrink-0"
-      width={300}
-      align="left"
-      triggerClassName={`flex items-center gap-1 rounded-full px-2 py-1 text-small transition-colors hover:bg-elevated ${
-        value === "full" ? "text-danger" : "text-text"
-      } ${disabled ? "pointer-events-none opacity-50" : ""}`}
-      trigger={
-        <>
-          <span className="max-w-[150px] truncate">{t(current.label)}</span>
-          <ChevronDown size={11} className="shrink-0 text-muted" />
-        </>
-      }
-    >
-      {(close) => (
-        <>
-          {AGENT_APPROVALS.map((entry) => (
-            <MenuItem
-              key={entry.id}
-              active={entry.id === value}
-              onSelect={() => {
-                close();
-                onChange(entry.id);
-              }}
-            >
-              <span className="min-w-0 flex-1 text-left">
-                <span className="block">{t(entry.label)}</span>
-                <span className="block whitespace-normal break-words text-caption text-faint">{t(entry.detail)}</span>
-              </span>
-            </MenuItem>
-          ))}
-        </>
-      )}
-    </Menu>
+    <div>
+      <div data-testid="suggestion-cards" className="overflow-hidden rounded-[10px] border border-border">
+        {shown.map((one) => (
+          <div key={one.id} data-testid="suggestion-card" className="flex items-center gap-3 border-b border-border px-4 py-3 last:border-b-0">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-body text-text">
+                {one.identifier && <span className="mr-1.5 text-small text-muted">{one.identifier}</span>}
+                {one.title}
+              </p>
+              {one.detail && <p className="mt-0.5 truncate text-small text-muted">{one.detail}</p>}
+            </div>
+            {one.status === "started" ? (
+              <span className="shrink-0 text-small text-muted">{t("Started")}</span>
+            ) : (
+              <>
+                <button type="button" disabled={busy !== null} onClick={() => void act(one.id, dismissSuggestionAction)} className="h-7 shrink-0 rounded-[7px] px-2 text-small text-muted hover:bg-elevated hover:text-text disabled:opacity-50">
+                  {t("Dismiss")}
+                </button>
+                <button type="button" data-testid="let-it-do-it" disabled={busy !== null} onClick={() => void act(one.id, letItDoItAction)} className="h-7 shrink-0 rounded-[7px] border border-border-strong bg-bg px-3 text-small font-medium text-text hover:bg-elevated disabled:opacity-50">
+                  {t("Let it do it")}
+                </button>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+      <p className="mt-4 text-small text-muted">{t("The same suggestions are in your Inbox.")}</p>
+    </div>
   );
 }
 
-function VisibilityChip({
-  value,
-  onChange,
-}: {
-  value: "private" | "shared";
-  onChange: (value: "private" | "shared") => void;
-}) {
+// design-final p04/04: what My agent remembered in this turn, with Undo. The step carries the
+// tool's arguments and its result ("Remembered (fact, id …)").
+function RememberCard({ step }: { step: AgentStepFrame }) {
   const t = useT();
-  const Icon = value === "shared" ? Users : Lock;
+  const context = useContext(StepContext);
+  const { toast } = useUI();
+  const [detail, setDetail] = useState<string | null>(step.detail ?? null);
+  const [undone, setUndone] = useState(false);
+  const settingsHref = useMyAgentSettingsHref();
+  useEffect(() => {
+    if (detail || !step.detailAvailable || !context) return;
+    let cancelled = false;
+    void loadAgentStepDetailAction(context.workspaceId, context.threadId, step.key).then((result) => {
+      if (!cancelled && result.ok) setDetail(result.data);
+    });
+    return () => { cancelled = true; };
+  }, [detail, step.detailAvailable, step.key, context]);
+  let body = "", id = "";
+  try {
+    const parsed = JSON.parse(detail ?? "{}") as { arguments?: { body?: string }; result?: unknown };
+    body = String(parsed.arguments?.body ?? "");
+    id = /id ([0-9a-f-]{8,})/i.exec(JSON.stringify(parsed.result ?? ""))?.[1] ?? "";
+  } catch { /* not a TaCos remember call */ }
+  if (!body || !context) return null;
+  return (
+    <div data-testid="remember-card" className="mt-4 flex items-center gap-2 rounded-[10px] border border-border px-3.5 py-2.5 text-small">
+      <Brain size={13} className="shrink-0 text-muted" aria-hidden />
+      <span className="min-w-0 flex-1 truncate text-muted">
+        {t(undone ? "Forgotten:" : "Remembered:")} <span className={`font-medium text-text ${undone ? "line-through" : ""}`}>{body}</span>
+      </span>
+      {id && !undone && (
+        <button type="button" onClick={() => void forgetMemoryAction(context.workspaceId, id).then((result) => { if (result.ok) setUndone(true); else toast(t(result.error)); })}
+          className="flex h-7 shrink-0 items-center gap-1 rounded-[7px] px-2 text-muted hover:bg-elevated hover:text-text">
+          <Undo2 size={13} aria-hidden /> {t("Undo")}
+        </button>
+      )}
+      <Link href={settingsHref(context.workspaceId, "memory")} scroll={false} className="flex h-7 shrink-0 items-center rounded-[7px] px-2 text-muted hover:bg-elevated hover:text-text">{t("See memory")}</Link>
+    </div>
+  );
+}
+
+// design-final p04/05: a temporary chat is still with My agent, without its memory.
+function TemporaryToggle({ value, onChange, disabled }: { value: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
+  const t = useT();
   return (
     <button
       type="button"
-      onClick={() => onChange(value === "shared" ? "private" : "shared")}
-      title={t(value === "shared" ? "Anyone in this workspace can open it" : "Only you can open it")}
-      className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-small text-text transition-colors hover:bg-elevated"
+      data-testid="composer-temporary"
+      aria-pressed={value}
+      disabled={disabled}
+      onClick={() => onChange(!value)}
+      title={t("Temporary chats use no memory and keep none")}
+      className={`flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors ${value ? "bg-elevated text-text" : "text-muted hover:bg-elevated hover:text-text"}`}
     >
-      <Icon size={12} /> {t(value === "shared" ? "Shared" : "Private")}
+      <EyeOff size={13} aria-hidden /> {t("Temporary")}
     </button>
   );
 }
@@ -748,180 +754,6 @@ function matchSkills(skills: AgentSkill[], query: string) {
 
 // The two skill mutations the composer's dialog can run; both are server actions that
 // report failures instead of throwing.
-type SkillDraft = { name: string; description: string; instructions: string };
-type SkillCreateResult = { ok: true; data: AgentSkill } | { ok: false; error: string };
-type SkillDeleteResult = { ok: true } | { ok: false; error: string };
-
-function SkillManager({
-  skills,
-  canManage,
-  onCreate,
-  onDelete,
-  onCreated,
-  onClose,
-}: {
-  skills: AgentSkill[];
-  canManage: boolean;
-  onCreate: (input: SkillDraft) => Promise<SkillCreateResult>;
-  onDelete: (skill: AgentSkill) => Promise<SkillDeleteResult>;
-  onCreated: (skill: AgentSkill) => void;
-  onClose: () => void;
-}) {
-  const t = useT();
-  const {confirm}=useUI();
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [instructions, setInstructions] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [removing, setRemoving] = useState<string | null>(null);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  async function submit() {
-    const slug = name.trim().toLowerCase();
-    if (!slug || !description.trim() || busy) return;
-    setBusy(true);
-    setError(null);
-    const result = await onCreate({ name: slug, description: description.trim(), instructions });
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    onCreated(result.data);
-  }
-
-  async function remove(skill: AgentSkill) {
-    if (
-      !await confirm(
-        t(
-          'Delete the skill "{name}"?',
-          { name: skillToken(skill) }
-        ),
-        { body: t("Its folder is removed from this machine, so every workspace using it loses it."), action: t("Delete") }
-      )
-    )
-      return;
-    setRemoving(skill.path);
-    setError(null);
-    const result = await onDelete(skill);
-    setRemoving(null);
-    if (!result.ok) setError(result.error);
-  }
-
-  return (
-    <>
-      <div className="fixed inset-0 z-50 bg-black/40" onClick={onClose} />
-      <div className="fixed inset-x-0 top-[12vh] z-[60] mx-auto flex max-h-[72vh] w-[520px] max-w-[94vw] flex-col overflow-hidden rounded-xl border border-border bg-overlay shadow-2xl shadow-black/15">
-        <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
-          <h2 className="text-body font-semibold text-text">{t("Manage skills")}</h2>
-          <button type="button" onClick={onClose} aria-label={t("Close")} className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-text">
-            <X size={14} />
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-        <div className="rounded-md border border-border p-1">
-          {skills.length === 0 ? (
-            <div className="px-2 py-3 text-small text-faint">{t("No skills found on this machine.")}</div>
-          ) : (
-            skills.map((skill) => (
-              <div
-                key={skill.path}
-                className="flex items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-elevated"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-body text-text">@{skillToken(skill)}</span>
-                  <span className="mt-0.5 block truncate text-small text-muted" title={skill.description}>
-                    {skill.description}
-                  </span>
-                </span>
-                <span className="mt-1 shrink-0 rounded-full border border-border px-1.5 text-caption leading-4 text-faint">
-                  {skill.name.includes(":") ? "plugin" : skill.scope}
-                </span>
-                {/* Only plain folders TaCos owns can be removed; plugins and .system stay. */}
-                {canManage && skill.managed && (
-                  <button
-                    type="button"
-                    onClick={() => void remove(skill)}
-                    disabled={removing !== null}
-                    title={t("Delete this skill from this machine")}
-                    aria-label={t("Delete {name}", { name: skillToken(skill) })}
-                    className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-danger disabled:opacity-40"
-                  >
-                    {removing === skill.path ? (
-                      <Loader2 size={12} className="animate-spin" />
-                    ) : (
-                      <Trash2 size={12} />
-                    )}
-                  </button>
-                )}
-              </div>
-            ))
-          )}
-        </div>
-
-          {canManage && (
-            <>
-              <label className="block text-small font-medium text-text">
-                {t("Name")}
-                <input
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder={t("e.g. release-notes")}
-                  className="h-[34px] rounded-lg px-2.5 mt-1 w-full border border-border-strong bg-surface text-body font-normal outline-none placeholder:text-faint focus:border-border-strong"
-                />
-              </label>
-              <label className="block text-small font-medium text-text">
-                {t("Purpose")}
-                <input
-                  value={description}
-                  onChange={(event) => setDescription(event.target.value)}
-                  placeholder={t("What it does, when to use it")}
-                  className="h-[34px] rounded-lg px-2.5 mt-1 w-full border border-border-strong bg-surface text-body font-normal outline-none placeholder:text-faint focus:border-border-strong"
-                />
-              </label>
-              <label className="block text-small font-medium text-text">
-                {t("Instructions")}
-                <textarea
-                  value={instructions}
-                  onChange={(event) => setInstructions(event.target.value)}
-                  rows={3}
-                  placeholder={t("Instructions the agent follows when this skill is attached (Markdown)")}
-                  className="mt-1 w-full resize-none rounded-lg border border-border-strong bg-surface px-2 py-1.5 text-body font-normal leading-relaxed outline-none placeholder:text-faint focus:border-border-strong"
-                />
-              </label>
-            </>
-          )}
-          <p className="text-small text-faint">{t("Skills are saved on this computer. Only workspace admins can add or delete them.")}</p>
-          {error && <p className="text-small text-danger">{t(error)}</p>}
-        </div>
-        <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
-          <button type="button" onClick={onClose} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border text-text transition-colors bg-bg hover:bg-active">
-            {t("Close")}
-          </button>
-          {canManage && (
-            <button
-              type="button"
-              onClick={() => void submit()}
-              disabled={!name.trim() || !description.trim() || busy}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
-            >
-              {t(busy ? "Adding…" : "Save skill")}
-            </button>
-          )}
-        </div>
-      </div>
-    </>
-  );
-}
-
 function UserMessageBody({ content, bubbleClass }: { content: string; bubbleClass: string }) {
   const { text, files } = splitAttachments(content);
   return (
@@ -969,10 +801,8 @@ function Composer({
   actions,
   onNew,
   skills,
-  canManageSkills,
-  onCreateSkill,
-  onDeleteSkill,
   queueWhileBusy,
+  temporary,
 }: {
   workspaceId: string;
   value: string;
@@ -989,12 +819,12 @@ function Composer({
   // Skills this machine's Codex can load; typing "@" lists them.
   skills?: AgentSkill[];
   // Workspace admins may add and delete the skill folders Codex reads on this machine.
-  canManageSkills?: boolean;
-  onCreateSkill?: (input: SkillDraft) => Promise<SkillCreateResult>;
-  onDeleteSkill?: (skill: AgentSkill) => Promise<SkillDeleteResult>;
   // While a turn runs, Send takes the message anyway and the caller queues it.
   queueWhileBusy?: boolean;
+  /** design-final p04/05: a temporary chat's card has a dashed border. */
+  temporary?: boolean;
 }) {
+  const router = useRouter();
   const t = useT();
   const {confirm}=useUI();
   const box = useRef<HTMLTextAreaElement | null>(null);
@@ -1006,7 +836,6 @@ function Composer({
   const caret = useRef(0);
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
-  const [manageSkills, setManageSkills] = useState(false);
   const [active, setActive] = useState(0);
   const matches = mention ? matchSkills(skills ?? [], mention.query) : [];
   // Plugin skills can shadow a plain skill of the same name; one row per token.
@@ -1144,7 +973,7 @@ function Composer({
 
   return (
     <div
-      className="relative rounded-[22px] border border-border bg-surface p-2 shadow-[0_1px_3px_rgba(0,0,0,0.05)] transition-colors focus-within:border-border-strong"
+      className={`relative rounded-[12px] border bg-bg p-2 transition-colors focus-within:border-border-strong ${temporary ? "border-dashed border-border-strong" : "border-border"}`}
       onDragOver={(event) => {
         if (busy) return;
         event.preventDefault();
@@ -1319,21 +1148,17 @@ function Composer({
                     <Paperclip size={13} /> {t("Attach files…")}
                   </MenuItem>
                   <div className="my-1 border-t border-border" />
-                  {/* Machine-level skill folders: keep the entry above the list, which is long
-                      enough to scroll on a short window. */}
-                  {onCreateSkill && onDeleteSkill && (
-                    <>
-                      <MenuItem
-                        onSelect={() => {
-                          close();
-                          setManageSkills(true);
-                        }}
-                      >
-                        <Wrench size={13} /> {t("Manage skills…")}
-                      </MenuItem>
-                      <div className="my-1 border-t border-border" />
-                    </>
-                  )}
+                  {/* Skills are made and changed under Team › Skills (design-final p23/04); this
+                      computer's skill folders are read only. Kept above the long list. */}
+                  <MenuItem
+                    onSelect={() => {
+                      close();
+                      router.push(`/${workspaceId}/team?tab=skills`);
+                    }}
+                  >
+                    <Wrench size={13} /> {t("Workspace skills…")}
+                  </MenuItem>
+                  <div className="my-1 border-t border-border" />
                   {/* The same skills "@" offers, without having to remember a name. */}
                   {visibleSkills.length > 0 ? (
                     <>
@@ -1384,7 +1209,7 @@ function Composer({
               type="button"
               onClick={() => (stopping && onStop ? onStop() : submitComposer())}
               disabled={!stopping && (!canSend || submitDisabled)}
-              className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0d0d0d] text-white transition-opacity hover:opacity-80 disabled:bg-elevated disabled:text-faint disabled:opacity-100"
+              className={`ml-auto flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] border transition-colors disabled:border-transparent disabled:bg-elevated disabled:text-faint ${stopping ? "border-transparent bg-text text-bg" : "border-border bg-bg text-text hover:bg-elevated"}`}
               aria-label={t(stopping ? "Stop" : busy ? "Send after this reply" : "Send")}
               title={t(stopping ? "Stop" : busy ? "Send after this reply" : "Send")}
             >
@@ -1393,19 +1218,6 @@ function Composer({
           </div>
         </div>
       </div>
-      {manageSkills && onCreateSkill && onDeleteSkill && (
-        <SkillManager
-          skills={visibleSkills}
-          canManage={Boolean(canManageSkills)}
-          onCreate={onCreateSkill}
-          onDelete={onDeleteSkill}
-          onCreated={(skill) => {
-            setManageSkills(false);
-            insertSkillFromMenu(skill);
-          }}
-          onClose={() => setManageSkills(false)}
-        />
-      )}
     </div>
   );
 }
@@ -1462,53 +1274,47 @@ function ThreadRenameInput({
   );
 }
 
+// design-final p04/01, p04/05, p04/06: a new chat with My agent. The harness chip changes this
+// chat only; Temporary starts a chat that uses no memory and keeps none.
 function StartComposer({
   projects,
-  options,
+  engines,
+  agentEngine,
   models,
+  defaultModel,
   skills,
-  canManageSkills,
-  onCreateSkill,
-  onDeleteSkill,
   projectId,
-  visibility,
   engine,
   model,
   effort,
-  approval,
+  temporary,
   busy,
   error,
-  codexReady,
   onProject,
-  onVisibility,
   onEngine,
   onModel,
-  onApproval,
+  onTemporary,
   onStart,
   workspaceId,
 }: {
   workspaceId: string;
   projects: ProjectOption[];
-  options: AgentHarnessOption[];
+  engines: AgentHarnessOption[];
+  agentEngine: string;
   models: CodexModel[];
+  defaultModel: string;
   skills: AgentSkill[];
-  canManageSkills: boolean;
-  onCreateSkill: (input: SkillDraft) => Promise<SkillCreateResult>;
-  onDeleteSkill: (skill: AgentSkill) => Promise<SkillDeleteResult>;
   projectId: string;
-  visibility: "private" | "shared";
   engine: AgentEngineId;
   model: string;
   effort: string;
-  approval: AgentApproval;
+  temporary: boolean;
   busy: boolean;
   error: string | null;
-  codexReady: boolean;
   onProject: (projectId: string) => void;
-  onVisibility: (visibility: "private" | "shared") => void;
   onEngine: (engine: AgentEngineId) => void;
   onModel: (model: string, effort: string) => void;
-  onApproval: (approval: AgentApproval) => void;
+  onTemporary: (value: boolean) => void;
   onStart: (text: string, attachments: AgentAttachment[]) => Promise<boolean>;
 }) {
   const t = useT();
@@ -1521,65 +1327,55 @@ function StartComposer({
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className={`flex flex-1 flex-col items-center justify-center pb-16 pt-6 ${PAGE_INSET}`}>
-        <div className="w-full max-w-[720px]">
-          <h1 className="text-center text-display font-normal leading-tight tracking-[-0.015em] text-text">
-            {t("What should we work on?")}
+      <div className={`flex flex-1 flex-col items-center justify-center pb-[126px] pt-6 ${PAGE_INSET}`}>
+        <div className="w-full max-w-[680px]" data-testid="agent-start">
+          <h1 className="text-center text-heading font-semibold leading-tight text-text">
+            {t(temporary ? "Temporary chat" : "What should we work on?")}
           </h1>
-          <div className="mt-7">
+          <p className="mt-3 text-center text-body leading-[22px] text-muted">
+            {temporary
+              ? <>{t("Still My agent, but it won’t use its memory here")}<br />{t("and won’t remember anything from this chat.")}</>
+              : <>{t("Every chat is with My agent and uses what it remembers about you.")}<br />{t("Switching the harness here changes this chat only, not the agent.")}</>}
+          </p>
+          <div className="mt-6">
             <Composer
               workspaceId={workspaceId}
               value={text}
               onChange={setText}
               busy={busy}
               onSubmit={submit}
-              placeholder={t("Message TaCos")}
+              placeholder={t("Message My agent")}
               onNew={() => setText("")}
               skills={skills}
-              canManageSkills={canManageSkills}
-              onCreateSkill={onCreateSkill}
-              onDeleteSkill={onDeleteSkill}
+              temporary={temporary}
+              // Annotations 2026-12-05 (p04): the project sits inside the box on the left, the
+              // harness and model under the box on the left.
               actions={
                 <>
                   <div data-agent-composer-project>
                     <ProjectChip projects={projects} value={projectId} onChange={onProject} />
                   </div>
-                  <ApprovalChip value={approval} onChange={onApproval} disabled={busy} />
-                  <HarnessChip options={options} value={engine} onChange={onEngine} disabled={busy} />
-                  <ModelChip
-                    workspaceId={workspaceId}
-                    engine={engine}
-                    models={models}
-                    model={model}
-                    effort={effort}
-                    onModel={onModel}
-                    disabled={busy}
-                  />
+                  <TemporaryToggle value={temporary} onChange={onTemporary} disabled={busy} />
                 </>
               }
             />
             <ComposerContext>
-              <VisibilityChip value={visibility} onChange={onVisibility} />
+              <ChatHarnessChip
+                workspaceId={workspaceId}
+                engines={engines}
+                agentEngine={agentEngine}
+                value={engine}
+                onEngine={onEngine}
+                models={models}
+                defaultModel={defaultModel}
+                model={model}
+                effort={effort}
+                onModel={onModel}
+                disabled={busy}
+              />
             </ComposerContext>
           </div>
           {error && <div className="mt-2 px-2 text-small text-danger">{t(error)}</div>}
-          <div className="mt-3 flex flex-wrap justify-center gap-2">
-            {WORK_SUGGESTIONS.map((suggestion) => (
-              <button
-                key={suggestion}
-                type="button"
-                onClick={() => setText(t(suggestion))}
-                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors bg-bg text-text hover:bg-active"
-              >
-                {t(suggestion)}
-              </button>
-            ))}
-          </div>
-          <p className="mt-5 text-center text-small text-faint">
-            {approval === "ask"
-              ? t("The agent can change this project's tasks, comments and docs. Every change waits for your Allow.")
-              : t(AGENT_APPROVALS.find((entry) => entry.id === approval)?.detail ?? "")}
-          </p>
         </div>
       </div>
     </div>
@@ -1608,21 +1404,31 @@ export function AgentWorkspace({
   modelsByEngine,
   skills: initialSkills,
   loadLocalSkills,
-  canManageSkills,
   codexDefault,
   projects,
   threads,
   active,
+  myAgent,
+  rowStates,
+  notSetUp = [],
+  activeView = null,
+  startTemporary = false,
 }: {
+  activeView?: MyAgentThreadView | null;
+  /** Opened from Temporary in an open chat: the new chat starts temporary. */
+  startTemporary?: boolean;
   workspaceId: string;
   viewerId: string;
+  /** Harnesses that are on but not ready: listed in the new chat's harness menu as "Not set up". */
+  notSetUp?: AgentHarnessOption[];
+  myAgent: MyAgentHeader;
+  rowStates: Record<string, MyAgentRowState>;
   ready: boolean;
   engines: AgentHarnessOption[];
   defaultEngine: AgentEngineId;
   modelsByEngine: ModelsByEngine;
   skills: AgentSkill[];
   loadLocalSkills: boolean;
-  canManageSkills: boolean;
   codexDefault: { model: string; effort: string };
   projects: ProjectOption[];
   threads: AgentThread[];
@@ -1653,10 +1459,15 @@ export function AgentWorkspace({
   const [drawer, setDrawer] = useState(false);
   const {scope}=useUI();
   const [sidebarClosed,setSidebarClosed]=useStoredJson(`tacos.agent.sidebar.closed.${scope}`,false);
-  const [draftProject, setDraftProject] = useState(projects[0]?.id ?? "");
+  // design-final p04/01: a new chat starts in no project, on My agent's own harness.
+  const [draftProject, setDraftProject] = useState("");
+  const [draftTemporary, setDraftTemporary] = useState(startTemporary);
+  const [temporaryFrom, setTemporaryFrom] = useState(startTemporary);
+  if (temporaryFrom !== startTemporary) { setTemporaryFrom(startTemporary); setDraftTemporary(startTemporary); }
   const [draftVisibility, setDraftVisibility] = useState<"private" | "shared">("private");
   const [draftEngine, setDraftEngine] = useState<AgentEngineId>(defaultEngine);
-  const modelPref = (engine: AgentEngineId, model = "", effort = "") =>
+  // design-final p16/01: on My agent's own harness a new chat starts with its model and effort.
+  const modelPref = (engine: AgentEngineId, model = engine === myAgent.engine ? myAgent.model : "", effort = engine === myAgent.engine ? myAgent.effort : "") =>
     modelPrefFor(
       modelsByEngine[engine] ?? [],
       engine === "codex" ? codexDefault : engine === "api" ? { model: modelsByEngine.api?.[0]?.slug ?? "", effort: "" } : { model: "", effort: "" },
@@ -1695,9 +1506,9 @@ export function AgentWorkspace({
     const project = projects.some((entry) => entry.id === saved.project)
       ? saved.project!
       : fallback.project;
-    const engine = saved.engine && (options.some((entry) => entry.id === saved.engine) || saved.engine === defaultEngine)
-      ? saved.engine : fallback.engine;
-    const { model, effort } = modelPref(engine, saved.model ?? "", saved.effort ?? "");
+    // design-final p04/01: switching the harness changes one chat only, so every new chat starts on My agent's default.
+    const engine = fallback.engine;
+    const { model, effort } = { model: fallback.model, effort: fallback.effort };
     const approval = AGENT_APPROVALS.some((entry) => entry.id === saved.approval)
       ? saved.approval!
       : fallback.approval;
@@ -1728,32 +1539,8 @@ export function AgentWorkspace({
     setDraftEngine(engine);
     setDraftModel(model);
     setDraftEffort(effort);
-    rememberHarness(engine);
-    rememberPrefs({ engine, model, effort });
   }
 
-
-  // Both actions revalidate the Agent page, so the list behind the dialog comes back from
-  // the server render that follows the call.
-  async function createSkill(input: SkillDraft): Promise<SkillCreateResult> {
-    try {
-      const result = await createAgentSkillAction(workspaceId, input);
-      if (result.ok) void refreshSkills();
-      return result;
-    } catch {
-      return { ok: false, error: "Could not reach the server. Reload the window and try again." };
-    }
-  }
-
-  async function deleteSkill(skill: AgentSkill): Promise<SkillDeleteResult> {
-    try {
-      const result = await deleteAgentSkillAction(workspaceId, skill.path);
-      if (result.ok) void refreshSkills();
-      return result.ok ? { ok: true } : result;
-    } catch {
-      return { ok: false, error: "Could not reach the server. Reload the window and try again." };
-    }
-  }
 
   async function start(text: string, attachments: AgentAttachment[] = []) {
     setStarting(true);
@@ -1762,11 +1549,11 @@ export function AgentWorkspace({
     try {
       result = await startAgentThreadAction(workspaceId, {
         projectId: draftProject,
-        visibility: draftVisibility,
+        visibility: "private",
         engine: draftEngine,
-        approval: draftApproval,
         model: draftModel,
         effort: draftEffort,
+        temporary: draftTemporary,
       });
     } catch {
       // A server action from a page opened before the server restarted rejects here; without
@@ -1836,6 +1623,8 @@ export function AgentWorkspace({
         threads={threads}
         projects={projects}
         activeId={active?.id}
+        myAgent={myAgent}
+        rowStates={rowStates}
         onNavigate={() => setDrawer(false)}
       />}
 
@@ -1855,6 +1644,8 @@ export function AgentWorkspace({
               threads={threads}
               projects={projects}
               activeId={active?.id}
+              myAgent={myAgent}
+              rowStates={rowStates}
               variant="drawer"
               onNavigate={() => setDrawer(false)}
             />
@@ -1877,12 +1668,12 @@ export function AgentWorkspace({
             options={options}
             modelsByEngine={modelsByEngine}
             skills={skills}
-            canManageSkills={canManageSkills}
-            onCreateSkill={createSkill}
-            onDeleteSkill={deleteSkill}
             codexDefault={codexDefault}
             defaultEngine={defaultEngine}
             codexReady={codexReady}
+            view={activeView}
+            engines={[...engines, ...notSetUp]}
+            agentEngine={myAgent.engine}
             onOpenSidebar={() => setDrawer(true)}
             onNew={() => router.push(`/${workspaceId}/agent`)}
           />
@@ -1903,38 +1694,27 @@ export function AgentWorkspace({
             </header>
             <StartComposer
               projects={projects}
-              options={options}
+              engines={[...engines, ...notSetUp]}
+              agentEngine={myAgent.engine}
               models={modelsByEngine[draftEngine] ?? []}
+              defaultModel={modelPref(draftEngine).model}
               skills={skills}
-              canManageSkills={canManageSkills}
-              onCreateSkill={createSkill}
-              onDeleteSkill={deleteSkill}
               projectId={draftProject}
-              visibility={draftVisibility}
               engine={draftEngine}
               model={draftModel}
               effort={draftEffort}
-              approval={draftApproval}
+              temporary={draftTemporary}
               busy={starting}
               error={startError}
-              codexReady={codexReady}
               onModel={(model, effort) => {
                 setDraftModel(model);
                 setDraftEffort(effort);
-                rememberPrefs({ model, effort });
-              }}
-              onApproval={(approval) => {
-                setDraftApproval(approval);
-                rememberPrefs({ approval });
               }}
               onProject={(projectId) => {
                 setDraftProject(projectId);
                 rememberPrefs({ project: projectId });
               }}
-              onVisibility={(visibility) => {
-                setDraftVisibility(visibility);
-                rememberPrefs({ visibility });
-              }}
+              onTemporary={setDraftTemporary}
               onEngine={chooseEngine}
               workspaceId={workspaceId}
               onStart={start}
@@ -1942,6 +1722,7 @@ export function AgentWorkspace({
           </>
         )}
       </main>
+      <MyAgentSettingsDialog workspaceId={workspaceId} engines={engines} />
     </div>
   );
 }
@@ -1952,28 +1733,28 @@ function Conversation({
   viewerId,
   active: initialActive,
   projects,
-  options,
   modelsByEngine,
   skills,
-  canManageSkills,
-  onCreateSkill,
-  onDeleteSkill,
   codexDefault,
   defaultEngine,
-  codexReady,
   onOpenSidebar,
   onNew,
+  view,
+  engines,
+  agentEngine,
 }: {
   workspaceId: string;
   viewerId: string;
   active: AgentThreadDetail;
+  /** design-final p04/02–04: what this conversation is (a task run, a proactive check, a chat). */
+  view: MyAgentThreadView | null;
+  /** Every harness for the chip's menu, ready or not. */
+  engines: AgentHarnessOption[];
+  agentEngine: string;
   projects: ProjectOption[];
   options: AgentHarnessOption[];
   modelsByEngine: ModelsByEngine;
   skills: AgentSkill[];
-  canManageSkills: boolean;
-  onCreateSkill: (input: SkillDraft) => Promise<SkillCreateResult>;
-  onDeleteSkill: (skill: AgentSkill) => Promise<SkillDeleteResult>;
   codexDefault: { model: string; effort: string };
   defaultEngine: AgentEngineId;
   codexReady: boolean;
@@ -2028,7 +1809,6 @@ function Conversation({
     );
   const [model, setModel] = useState(() => modelPref(engine, active.model, active.effort).model);
   const [effort, setEffort] = useState(() => modelPref(engine, active.model, active.effort).effort);
-  const [approvalMode, setApprovalMode] = useState<AgentApproval>(active.approval);
 
   const choiceGeneration = useRef(0);
 
@@ -2065,15 +1845,6 @@ function Conversation({
     }
   }
 
-  async function changeApproval(next: AgentApproval) {
-    const before = approvalMode;
-    setApprovalMode(next);
-    const result = await setAgentThreadApprovalAction(workspaceId, active.id, next);
-    if (!result.ok) {
-      setApprovalMode(before);
-      setError(result.error);
-    }
-  }
   const [approval, setApproval] = useState<AgentApprovalCard | null>(null);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2324,10 +2095,31 @@ function Conversation({
     }
   }
 
+  // design-final p04/02: a task run is stopped, or given an instruction for its current turn.
+  const [stopping, setStopping] = useState(false);
+  const steerable = view?.kind === "task" && !!view.run && (view.run.status === "running" || view.run.status === "queued");
+  async function stopRun() {
+    if (!view?.run) return;
+    if (!(await confirm(t("Stop this run?"), { body: t("My agent stops where it is. Its work so far stays in this conversation."), action: t("Stop"), tone: "danger" }))) return;
+    setStopping(true);
+    const result = await stopAgentRunAction(workspaceId, view.run.id);
+    setStopping(false);
+    if (!result.ok) setError(result.error);
+    else router.refresh();
+  }
+  async function steer(text: string) {
+    if (!view?.run || !text.trim()) return false;
+    const result = await addRunInstructionAction(workspaceId, view.run.id, text.trim());
+    if (!result.ok) { setError(result.error); return false; }
+    setError(null);
+    setInput("");
+    toast(t("Instruction added"));
+    return true;
+  }
   async function changeProject(projectId:string){const result=await setAgentThreadProjectAction(workspaceId,active.id,projectId);if(!result.ok)setError(result.error);else router.refresh();}
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className={`relative flex h-12 shrink-0 items-center justify-between gap-2 max-[600px]:h-auto max-[600px]:min-h-11 max-[600px]:flex-wrap max-[600px]:border-b max-[600px]:border-border max-[600px]:py-2 ${HEADER_INSET}`}>
+      <header className={`relative flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border max-[600px]:h-auto max-[600px]:min-h-11 max-[600px]:flex-wrap max-[600px]:py-2 ${HEADER_INSET}`}>
         <div className="flex min-w-0 items-center gap-1.5 text-small text-muted max-[600px]:flex-1">
           <button
             type="button"
@@ -2339,26 +2131,38 @@ function Conversation({
             <PanelLeft size={15} className="max-[600px]:hidden" />
             <List size={15} className="hidden max-[600px]:block" />
           </button>
-          <span className="flex shrink-0 max-[600px]:hidden">
-            <ProjectIcon color={active.projectColor || "var(--color-faint)"} icon={active.projectIcon} size={14} />
-          </span>
-          <h1 className="max-w-[240px] truncate text-body font-medium text-text max-[600px]:max-w-none max-[600px]:flex-1 max-[600px]:text-lead max-[600px]:font-semibold" title={active.title}>{active.title||t("Untitled conversation")}</h1>
-          {active.contextChars > 0 && (
-            <span
-              data-testid="context-meter"
-              title={t("About {tokens} tokens in this conversation. Long API-agent threads are summarized, not stopped.", { tokens: contextTokens.toLocaleString() })}
-              className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap shrink-0 text-caption max-[600px]:hidden font-variant-numeric tabular-nums ${
-                active.contextChars >= CONTEXT_COMPACT_CHARS ? "bg-accent/10 text-accent" : "bg-elevated text-faint"
-              }`}
-            >
-              {t("Context ~{tokens}k", { tokens: String(Math.max(1, Math.round(contextTokens / 1000))) })}
+          <h1 className="max-w-[320px] truncate text-body font-semibold text-text max-[600px]:max-w-none max-[600px]:flex-1 max-[600px]:text-lead" title={view?.taskTitle ?? active.title}>
+            {view?.kind === "task" && view.taskTitle ? view.taskTitle : active.title || t("Untitled conversation")}
+          </h1>
+          {view?.kind === "task" && view.identifier && (
+            <Link href={`/${workspaceId}/issue/${view.identifier}`} data-testid="run-task-chip" className="ml-1.5 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] border border-border px-2 text-small text-muted hover:bg-elevated max-[600px]:hidden">
+              {view.taskStatus && <StatusIcon status={view.taskStatus as Status} size={11} />}
+              {view.identifier}
+              {active.projectName && <span className="text-text">{active.projectName}</span>}
+            </Link>
+          )}
+          {view?.kind === "task" && view.run && <RunState run={view.run} />}
+          {view?.kind === "proactive" && (
+            <span className="ml-1.5 flex shrink-0 items-center gap-1 text-small text-muted" data-testid="proactive-state">
+              <Sparkles size={13} aria-hidden /> {t("Proactive")} · {t("read only")} · <span suppressHydrationWarning>{clock(view.run?.startedAt ?? active.createdAt)}</span>
             </span>
           )}
           {active.visibility === "shared" && <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap shrink-0 bg-elevated text-caption text-muted max-[600px]:hidden">{t("Shared conversations")}</span>}
           {!active.mine && <span className="shrink-0 text-faint max-[600px]:hidden">· {active.createdByName}</span>}
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <ThreadGeneratedTasks key={active.id} workspaceId={workspaceId} threadId={active.id} busy={busy} />
+          {view?.kind === "task" && view.run && (view.run.status === "running" || view.run.status === "queued") && (
+            <button
+              type="button"
+              data-testid="run-stop"
+              disabled={stopping}
+              onClick={() => void stopRun()}
+              className="flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-50"
+            >
+              <Square size={12} aria-hidden /> {t(stopping ? "Stopping…" : "Stop")}
+            </button>
+          )}
+          {view?.kind !== "task" && <ThreadGeneratedTasks key={active.id} workspaceId={workspaceId} threadId={active.id} busy={busy} />}
           <ThreadMenu
             workspaceId={workspaceId}
             thread={active}
@@ -2376,7 +2180,8 @@ function Conversation({
       </header>
 
       <div ref={chatScroll} onScroll={e=>{const element=e.currentTarget;setFollow(element.scrollHeight-element.scrollTop-element.clientHeight<80);}} className="min-h-0 flex-1 overflow-y-auto">
-        <div className={`mx-auto flex w-full max-w-3xl flex-col gap-6 pb-8 pt-4 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5 ${PAGE_INSET}`}>
+        <div className={PAGE_INSET}>
+        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-6 pb-8 pt-9 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
           {messages.length === 0 && (
             <div className="pt-16 text-center">
               <h1 className="text-display font-normal leading-tight tracking-[-0.015em]">
@@ -2403,9 +2208,13 @@ function Conversation({
           )}
 
           {historyCursor&&<button disabled={loadingHistory} onClick={()=>void loadHistory()} className="text-small text-muted">{t(loadingHistory?"Loading…":"Load earlier messages")}</button>}
-          <MessageList messages={messages} live={false} visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} onFork={forkAt} onEdit={editMessage} onCopy={toast}/>
+          <MessageList messages={messages} live={false} visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} onFork={forkAt} onEdit={editMessage} onCopy={toast}
+            system={view?.kind === "task" && view.identifier
+              ? <><User size={13} aria-hidden />{t("You assigned {task} to My agent", { task: view.identifier })} · <span suppressHydrationWarning>{clock(active.createdAt)}</span></>
+              : view?.kind === "proactive" ? <><Sparkles size={13} aria-hidden />{messages[0]?.content}</> : undefined}/>
           {liveMessage&&<MessageList messages={[liveMessage]} live visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} onFork={forkAt} onEdit={editMessage} onCopy={toast}/>}
 
+          {view?.kind === "proactive" && <SuggestionCards workspaceId={workspaceId} suggestions={view.suggestions} />}
           {approval && (
             <ApprovalPanel
               card={approval}
@@ -2415,10 +2224,11 @@ function Conversation({
           )}
           <div ref={bottom} />
         </div>
+        </div>
       </div>
 
       <div className={`shrink-0 pb-4 max-[600px]:border-t max-[600px]:border-border max-[600px]:py-2 ${PAGE_INSET}`}>
-        <div className="mx-auto w-full max-w-3xl">
+        <div className="mx-auto w-full max-w-[680px]">
           {!follow&&<button className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small mb-2 border border-border bg-bg text-text hover:bg-active" onClick={()=>{setFollow(true);bottom.current?.scrollIntoView({block:"end"});}}>{t("Jump to latest")}</button>}
           {turnTaken && active.turnUserName && (
             <p className="mb-2 rounded-md border border-border bg-surface px-3 py-2 text-small text-text" data-testid="shared-turn-lock">
@@ -2467,78 +2277,87 @@ function Conversation({
               ))}
             </div>
           )}
+          {/* design-final p04/02: while My agent works on a task, the box adds an instruction to that
+              run's current turn; otherwise it messages My agent (p04/03–04). */}
           <Composer
             workspaceId={workspaceId}
             value={input}
             onChange={setInput}
-            onSubmit={submit}
+            onSubmit={steerable ? (text) => steer(text) : submit}
             queueWhileBusy={!turnTaken}
-            busy={busy}
+            busy={steerable ? false : busy}
             submitDisabled={turnTaken || sharedUnavailable}
             onStop={() => abort.current?.abort()}
-            placeholder={t("Message TaCos")}
+            placeholder={steerable ? t("Add an instruction to this run, e.g. “Also test revoked keys”") : t("Message My agent")}
             inputRef={box}
             onNew={onNew}
             skills={skills}
-            canManageSkills={canManageSkills}
-            onCreateSkill={onCreateSkill}
-            onDeleteSkill={onDeleteSkill}
-            actions={
+            temporary={active.temporary}
+            actions={steerable ? undefined : (
               <>
-                <div data-agent-composer-project>
+                <div data-agent-composer-project className="min-w-0">
                   {active.mine ? (
-                    <ProjectChip
-                      projects={projects}
-                      value={active.projectId}
-                      onChange={(projectId) => void changeProject(projectId)}
-                    />
+                    <ProjectChip projects={projects} value={active.projectId} onChange={(projectId) => void changeProject(projectId)} />
                   ) : (
-                    <span className="flex min-w-0 items-center gap-1.5 px-2 text-small text-muted">
+                    <span className="flex min-w-0 items-center gap-1.5 px-1 text-small text-muted">
                       <Folder size={13} className="shrink-0" />
-                      <span className="max-w-[clamp(68px,18cqw,150px)] truncate" title={active.projectName ?? undefined}>{active.projectName || t("No project")}</span>
+                      <span className="max-w-[150px] truncate">{active.projectName || t("No project")}</span>
                     </span>
                   )}
                 </div>
-                <ApprovalChip
-                  value={approvalMode}
-                  onChange={(next) => void changeApproval(next)}
-                  disabled={!active.mine}
+                <TemporaryToggle
+                  value={active.temporary}
+                  // A chat is temporary from its start: switching opens a new chat of the other kind.
+                  onChange={(next) => router.push(`/${workspaceId}/agent${next ? "?temporary=1" : ""}`)}
                 />
-                <HarnessChip
-                  options={options}
-                  value={engine}
-                  onChange={(next) => void chooseEngine(next)}
-                  disabled={!active.mine}
-                />
-                <ModelChip
+              </>
+            )}
+          />
+          <div className="mt-1.5 flex min-w-0 items-center gap-2">
+            {/* Annotations 2026-12-05 (p04): the harness and model under the box on the left. */}
+            {!steerable && (
+              <div className="min-w-0">
+                <ChatHarnessChip
                   workspaceId={workspaceId}
-                  engine={engine}
+                  engines={engines}
+                  agentEngine={agentEngine}
+                  value={engine}
+                  onEngine={(next) => void chooseEngine(next)}
                   models={modelsByEngine[engine] ?? []}
+                  defaultModel={modelPref(engine).model}
                   model={model}
                   effort={effort}
                   onModel={(nextModel, nextEffort) => void changeModel(nextModel, nextEffort)}
                   disabled={!active.mine}
                 />
-              </>
-            }
-          />
-          <p className="mt-1.5 text-center text-caption text-faint">
-            {active.mine
-              ? approvalMode === "ask"
-                ? t("The agent can create and edit tasks, comments, docs and the overview. Every change waits for your Allow.")
-                : t(AGENT_APPROVALS.find((entry) => entry.id === approvalMode)?.detail ?? "")
-              : t("You are writing in {name}'s shared chat. Every change waits for your Allow.", {
-                  name: active.createdByName,
-                })}
-          </p>
+              </div>
+            )}
+            <span className="ml-auto flex shrink-0 items-center text-small text-muted" data-testid="composer-footer">
+              {steerable ? t("Added to the current turn") : (
+                <>
+                  {active.contextChars > 0 && (
+                    <span data-testid="context-meter" title={t("About {tokens} tokens in this conversation. Long API-agent threads are summarized, not stopped.", { tokens: contextTokens.toLocaleString() })}>
+                      {t("Context ~{tokens}k", { tokens: String(Math.max(1, Math.round(contextTokens / 1000))) })}
+                    </span>
+                  )}
+                  {active.contextChars > 0 && <span className="px-1">·</span>}
+                  <ComposerSubscription workspaceId={workspaceId} engine={engine} inline />
+                </>
+              )}
+            </span>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,workspaceId,threadId,busy,onFork,onEdit,onCopy}:{messages:UiMessage[];live:boolean;visibility:string;forkBusy:string|null;workspaceId:string;threadId:string;busy:boolean;onFork:(id:string)=>void;onEdit:(text:string)=>void;onCopy:(text:string)=>void}){
+const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,workspaceId,threadId,busy,onFork,onEdit,onCopy,system}:{messages:UiMessage[];live:boolean;visibility:string;forkBusy:string|null;workspaceId:string;threadId:string;busy:boolean;onFork:(id:string)=>void;onEdit:(text:string)=>void;onCopy:(text:string)=>void;
+ /** design-final p04/02–03: the first message of a task run or a proactive check, as one line. */
+ system?:ReactNode}){
  const t=useT();return <>{messages.map((message,index)=>{
+            if (index === 0 && system && message.role === "user")
+              return <p key={message.id} data-testid="thread-system-line" className="flex items-center justify-center gap-1.5 text-small text-muted">{system}</p>;
             const forkButton =
               visibility === "shared" ? (
                 <button
@@ -2553,7 +2372,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                 </button>
               ) : null;
             return message.role === "user" ? (
-              <div key={message.id} className="flex flex-col items-end gap-1">
+              <div key={message.id} className="group/message flex flex-col items-end gap-1">
                 {message.author && (
                   <span className="px-1 text-small text-faint" data-testid="message-author">
                     {message.author}
@@ -2561,7 +2380,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                 )}
                 <UserMessageBody content={message.content} bubbleClass={"max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2 text-body leading-relaxed"} />
                 {forkButton}
-<div className="flex gap-3 text-small text-faint"><button disabled={busy} onClick={()=>{onEdit(message.content);}}>{t("Edit and resend")}</button><button onClick={()=>void navigator.clipboard.writeText(message.content).then(()=>onCopy(t("Copied"))).catch(()=>onCopy(t("Could not copy the link")))}>{t("Copy")}</button></div>
+<div className="flex gap-3 text-small text-faint opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100"><button disabled={busy} onClick={()=>{onEdit(message.content);}}>{t("Edit and resend")}</button><button onClick={()=>void navigator.clipboard.writeText(message.content).then(()=>onCopy(t("Copied"))).catch(()=>onCopy(t("Could not copy the link")))}>{t("Copy")}</button></div>
               </div>
             ) : (
               <div key={message.id} style={{contentVisibility:"auto",containIntrinsicSize:"auto 150px"}} className="min-w-0 text-body leading-relaxed">
@@ -2571,6 +2390,11 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                 ) : live && index === messages.length - 1 ? (
                   <TurnStatus />
                 ) : null}
+                {message.steps.some((step) => /(^|\.)remember$/.test(step.title) && step.status === "done") && (
+                  <StepContext.Provider value={{ workspaceId, threadId }}>
+                    {message.steps.filter((step) => /(^|\.)remember$/.test(step.title) && step.status === "done").map((step) => <RememberCard key={step.key} step={step} />)}
+                  </StepContext.Provider>
+                )}
                 {forkButton}
               </div>
             );

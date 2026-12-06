@@ -77,6 +77,7 @@ async function main() {
   const my = await activity.listWorkspaceActivity(ws, alex.id, { scope: "mine", limit: 50 });
   assert(my.items.every((item) => item.actor?.id === alex.id), "My activity is only the viewer's actions");
   const byPerson = await activity.listWorkspaceActivity(ws, alex.id, { personId: sam.id, limit: 50 });
+  // With "Agents and people" a person brings their agents along; nothing here was written by one.
   assert(byPerson.items.length > 0 && byPerson.items.every((item) => item.actor?.id === sam.id), "person filter");
   const tasksOnly = await activity.listWorkspaceActivity(ws, alex.id, { objectType: "task", limit: 50 });
   assert(tasksOnly.items.every((item) => item.objectType === "task"), "object type filter");
@@ -159,6 +160,45 @@ async function main() {
     "paginated activity matches the single-page order without gaps or repeats"
   );
   assert(seen.length >= 8, "pagination returns the full recent feed");
+
+  // 7. Team › Activity (design-final p11): "Agents and people", a person's agents, edits, reviews.
+  const now = new Date().toISOString();
+  db.$client.prepare(`INSERT INTO workspace_agents (id, workspace_id, name, source, personal, created_by, manager_id, created_at, updated_at)
+    VALUES ('agent-scout', ?, 'Scout Check', 'harness', 0, ?, ?, ?, ?)`).run(ws, sam.id, sam.id, now, now);
+  const { recordActivity } = await import("../src/lib/activity");
+  const { personalAgentLabel } = await import("../src/lib/org/personal-agents");
+  const taskEvent = (label: string, type: string, data: Record<string, unknown> = {}) => recordActivity({
+    workspaceId: ws, objectType: "task", objectId: issueId, type, data,
+    actor: { kind: "key", label }, projectId: project.id, visibility: "project",
+  });
+  await taskEvent(personalAgentLabel(sam.id), "commented");
+  await taskEvent("Scout Check", "agent_review_requested", { agent: "Scout Check", reviewerId: alex.id, minutes: 7 });
+  await taskEvent(personalAgentLabel(alex.id), "commented");
+  const agentsOnly = await activity.listWorkspaceActivity(ws, alex.id, { kind: "agents", limit: 50 });
+  assert(agentsOnly.items.length >= 3 && agentsOnly.items.every((item) => !item.actor), "Agents lists only what agents did");
+  const peopleOnly = await activity.listWorkspaceActivity(ws, alex.id, { kind: "people", limit: 50 });
+  assert(peopleOnly.items.length > 0 && peopleOnly.items.every((item) => item.actor), "People leaves agents out");
+  const samsAgents = (await activity.listWorkspaceActivity(ws, alex.id, { kind: "agents", personId: sam.id, limit: 50 })).items as unknown as Array<{
+    type: string; agentActor: string | null; agentOwnerId: string | null; reviewer: { id: string } | null; data: Record<string, unknown>;
+  }>;
+  assert(samsAgents.length === 2, "a person's agents are their personal agent and the shared agents they manage");
+  assert(samsAgents.some((item) => item.agentOwnerId === sam.id), "the personal agent says whose it is");
+  const review = samsAgents.find((item) => item.type === "agent_review_requested");
+  assert(review?.reviewer?.id === alex.id && review.data.minutes === 7, "a finished run names its reviewer and how long it took");
+  const samAndAgents = await activity.listWorkspaceActivity(ws, alex.id, { personId: sam.id, limit: 50 });
+  assert(samAndAgents.items.some((item) => item.actor?.id === sam.id) && samAndAgents.items.some((item) => !item.actor), "Agents and people lists the person and their agents");
+  const samPeople = await activity.listWorkspaceActivity(ws, alex.id, { kind: "people", personId: sam.id, limit: 50 });
+  assert(samPeople.items.every((item) => item.actor?.id === sam.id), "People with a person is only that person");
+  const commented = (await activity.listWorkspaceActivity(ws, alex.id, { personId: alex.id, kind: "people", limit: 50 })).items as unknown as Array<{ type: string; quote: string | null }>;
+  assert(commented.some((item) => item.type === "commented" && item.quote === "Activity comment"), "a comment row carries what was said");
+
+  const editPage = (await pagesLib.createPage(ws, alex.id, { title: "Edited page" })) as { id: string };
+  await pagesLib.setPageShared(ws, editPage.id, alex.id, true);
+  for (const text of ["first", "second", "third"]) {
+    await pagesLib.updatePage(ws, editPage.id, alex.id, { doc: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] }) });
+  }
+  const edits = (await activity.listWorkspaceActivity(ws, sam.id, { objectType: "document", limit: 50 })).items.filter((item) => item.objectId === editPage.id && item.type === "page_edited");
+  assert(edits.length === 1, `three edits in an hour are one "edited" row (got ${edits.length})`);
 
   console.log("check-activity-feed: pass");
 }

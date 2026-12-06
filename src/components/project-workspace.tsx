@@ -1,17 +1,18 @@
 "use client";
 
 import type {TaskQuery,queryTaskView} from "@/lib/task-query";
-import { PROJECT_TOOLBAR_SEARCH, PROJECT_TOOLBAR_TITLE } from "@/lib/page-chrome";
+import { PROJECT_TOOLBAR_SEARCH } from "@/lib/page-chrome";
+import { ICON_BTN } from "@/components/ui/page-head";
 import { DebouncedInput } from "./ui/debounced-input";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Search, X } from "lucide-react";
 import { useUI } from "@/components/ui-context";
 import { StatusIcon } from "@/components/icons";
-import { IssueLayout, LayoutToggle, useTaskResultCount } from "@/components/issue-layout";
+import { IssueLayout, LayoutToggle } from "@/components/issue-layout";
 import { toggleProjectFavoriteAction, updateProjectAction } from "@/app/actions";
 import { ProjectHeader, type ProjectTab } from "@/components/project-header";
-import { ProjectMeta, MetaRowsMenu, useMetaRows } from "@/components/project-meta";
+import { ProjectMeta, MetaRowsItems, useMetaRows } from "@/components/project-meta";
 import { ProjectOverview, type ProjectOverviewControls } from "@/components/project-overview";
 import { ProjectDocuments } from "@/components/project-documents";
 import { ProjectTimeline } from "@/components/project-timeline";
@@ -20,10 +21,10 @@ import { STATUS_META, type Status } from "@/lib/constants";
 import { issueRef } from "@/lib/format";
 import type { ProjectLinkEntry } from "@/lib/ui/entity-actions";
 import type { PageContext } from "@/components/markdown";
-import type { PageSummary } from "@/lib/pages";
+import type { PageEditor, PageSummary } from "@/lib/pages";
 import type { ProjectProperties, ProjectUpdate } from "@/lib/project-overview-details";
 import { ProjectOverviewCover } from "@/components/project-overview-cover";
-import { ProjectLatestUpdate } from "@/components/project-latest-update";
+import { ProjectLatestUpdate, type ProjectUpdateControls } from "@/components/project-latest-update";
 import type { ProjectResource } from "@/lib/resources";
 import type {
   IssueWithLabels,
@@ -42,13 +43,6 @@ import type { TaskViewSummary } from "@/lib/task-views";
 type Counts = Record<Status, number> & { total: number };
 type ProjectDetail = Project & { doc: string; createdBy: string | null };
 
-function ProjectTaskResultCount({ fallback }: { fallback: number }) {
-  const matchingCount = useTaskResultCount(fallback);
-  return <span data-task-result-count className="inline-flex h-[18px] items-center whitespace-nowrap rounded-[5px] bg-elevated px-1.5 text-caption text-muted">
-    {matchingCount}
-  </span>;
-}
-
 export function ProjectWorkspace({
   workspaceId,
   project,
@@ -59,6 +53,7 @@ export function ProjectWorkspace({
   workspaceMembers,
   issues,
   documents,
+  documentOwners,
   pages,
   currentUserId,
   initialTab,
@@ -89,6 +84,7 @@ export function ProjectWorkspace({
   workspaceMembers: Member[];
   issues: IssueWithLabels[];
   documents: PageSummary[];
+  documentOwners: Record<string, PageEditor>;
   pages: PageContext;
   currentUserId: string;
   initialTab: ProjectTab;
@@ -110,6 +106,9 @@ export function ProjectWorkspace({
   const routeTab: ProjectTab = !access.canView?"issues":selectedTab === "documents" || selectedTab === "issues" || selectedTab === "overview" || selectedTab === "timeline" ? selectedTab : initialTab;
   const [tab, setTab] = useState<ProjectTab>(routeTab);
   const overviewControls = useRef<ProjectOverviewControls>(null);
+  const updateControls = useRef<ProjectUpdateControls>(null);
+  const [toolsSlot, setToolsSlot] = useState<HTMLDivElement | null>(null);
+  const [searching, setSearching] = useState(false);
   useEffect(() => {
     // Native history updates keep deep links and Back/Forward in sync without a server render.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- routeTab is external navigation state
@@ -178,9 +177,12 @@ export function ProjectWorkspace({
         onPickIcon={pickIcon}
         onTab={changeTab}
         onToggleFavorite={toggleFavorite}
+        toolsSlot={setToolsSlot}
         metaMenu={
-          access.canView && tab==="overview" ? (
-            <MetaRowsMenu
+          access.canView && tab==="overview" ? (close: () => void) => (
+            <MetaRowsItems
+              close={close}
+              onWriteUpdate={access.canEdit ? () => updateControls.current?.start() : undefined}
               hidden={metaRows.hidden}
               onToggle={metaRows.toggle}
               onComments={() => overviewControls.current?.openComments()}
@@ -209,8 +211,8 @@ export function ProjectWorkspace({
           latestUpdate={
             <div hidden={metaRows.hidden.includes("latest-update")}>
               <ProjectLatestUpdate workspaceId={workspaceId} projectId={project.id}
-                latest={overviewDetails.latest} canEdit={access.canEdit} canManage={access.manage}
-                viewerId={currentUserId} aiReady={aiReady}
+                latest={overviewDetails.latest} canEdit={access.canEdit} canManage={access.manage} canComment={access.canComment}
+                viewerId={currentUserId} aiReady={aiReady} controlsRef={updateControls}
                 onCommentPosted={(rows) => overviewControls.current?.showComments(rows)} />
             </div>
           }
@@ -227,6 +229,27 @@ export function ProjectWorkspace({
               access={access}
               grants={grants}
               rows={metaRows}
+              part="properties"
+              progress={{ done: counts.done, total: counts.total }}
+              currentUserId={currentUserId}
+            />
+          }
+          resources={
+            <ProjectMeta
+              workspaceId={workspaceId}
+              projectId={project.id}
+              createdBy={project.createdBy}
+              members={members}
+              workspaceMembers={workspaceMembers}
+              documents={documents}
+              resources={resources}
+              properties={overviewDetails.properties}
+              access={access}
+              grants={grants}
+              rows={metaRows}
+              part="resources"
+              progress={{ done: counts.done, total: counts.total }}
+              currentUserId={currentUserId}
             />
           }
         />
@@ -234,12 +257,9 @@ export function ProjectWorkspace({
         <ProjectTimeline
           workspaceId={workspaceId}
           projectId={project.id}
-          project={{ name: project.name, color: project.color, icon }}
           milestones={milestones}
           issues={issues}
-          latestUpdate={<ProjectLatestUpdate workspaceId={workspaceId} projectId={project.id}
-            latest={overviewDetails.latest} canEdit={false} canManage={false}
-            viewerId={currentUserId} aiReady={false} />}
+          headSlot={toolsSlot}
         />
       ) : tab === "documents" ? (
         <ProjectDocuments
@@ -247,6 +267,9 @@ export function ProjectWorkspace({
           projectId={project.id}
           projectName={project.name}
           pages={documents}
+          owners={documentOwners}
+          currentUserId={currentUserId}
+          headSlot={toolsSlot}
         />
       ) : (
           <IssueLayout
@@ -263,38 +286,35 @@ export function ProjectWorkspace({
             projectId={project.id}
             initialView={initialView ?? null}
             newTaskInMenu
-            toolbarStart={
-              <div className={PROJECT_TOOLBAR_TITLE} data-project-task-heading>
-                {status ? (
-                  <button type="button" onClick={() => setStatus(null)}
-                    className="flex items-center gap-1.5 rounded-lg bg-elevated px-2 py-0.5 text-small text-text transition-colors hover:bg-elevated/70">
-                    <StatusIcon status={status} size={12} />
-                    {t(STATUS_META[status].label)}
-                    <X size={11} className="text-faint" />
-                  </button>
-                ) : (
-                  <span className="whitespace-nowrap text-lead font-medium text-text">{t("All tasks")}</span>
-                )}
-                <ProjectTaskResultCount fallback={taskPage?.total ?? shown.length} />
-              </div>
-            }
+            headSlot={toolsSlot}
+            toolbarStart={status ? (
+              <button type="button" data-project-task-heading onClick={() => setStatus(null)}
+                className="flex h-7 items-center gap-1.5 rounded-[7px] bg-elevated px-2 text-small text-text transition-colors hover:bg-active">
+                <StatusIcon status={status} size={12} />
+                {t(STATUS_META[status].label)}
+                <X size={11} className="text-faint" />
+              </button>
+            ) : undefined}
             toolbarEnd={
-              <div className="flex min-w-0 max-w-full items-center gap-2">
-                <label data-task-search className={PROJECT_TOOLBAR_SEARCH}>
-                  <Search size={13} className="shrink-0 text-faint" aria-hidden />
-                  <DebouncedInput
-                    value={q}
-                    onCommit={setQ}
-                    placeholder={t("Search tasks…")}
-                    className="min-w-0 flex-1 bg-transparent text-small text-text placeholder:text-faint outline-none"
-                  />
-                  {q && (
-                    <button type="button" onClick={() => setQ("")} aria-label={t("Clear search")} className="shrink-0 text-faint hover:text-muted">
+              <div className="flex min-w-0 items-center gap-1">
+                <LayoutToggle />
+                {searching || q ? (
+                  <label data-task-search className={`${PROJECT_TOOLBAR_SEARCH} w-[190px]`}>
+                    <Search size={13} className="shrink-0 text-faint" aria-hidden />
+                    <DebouncedInput
+                      autoFocus={!q}
+                      value={q}
+                      onCommit={setQ}
+                      placeholder={t("Search tasks…")}
+                      className="min-w-0 flex-1 bg-transparent text-small text-text placeholder:text-faint outline-none"
+                    />
+                    <button type="button" onClick={() => { setQ(""); setSearching(false); }} aria-label={t("Clear search")} className="shrink-0 text-faint hover:text-muted">
                       <X size={12} />
                     </button>
-                  )}
-                </label>
-                <LayoutToggle />
+                  </label>
+                ) : (
+                  <button type="button" aria-label={t("Search tasks")} title={t("Search tasks")} onClick={() => setSearching(true)} className={ICON_BTN}><Search /></button>
+                )}
               </div>
             }
             sourceLabels={[project.name, t("Tasks")]}

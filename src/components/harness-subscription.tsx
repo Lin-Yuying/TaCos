@@ -17,7 +17,12 @@ function resetText(t: ReturnType<typeof useT>, iso: string | null): string {
 }
 
 // #79: plan usage only where the harness reports it. Codex does; the rest say so.
-export function HarnessSubscription({ workspaceId, harnessId }: { workspaceId: string; harnessId: string }) {
+/**
+ * Plan usage of a harness's own subscription. `compact` (Settings › Harness, design-final p15/04)
+ * is one inline piece of the version line: " · Plan usage: ▬ 64% left, resets Dec 8", or nothing
+ * when the harness reports none.
+ */
+export function HarnessSubscription({ workspaceId, harnessId, compact = false }: { workspaceId: string; harnessId: string; compact?: boolean }) {
   const t = useT();
   const [info, setInfo] = useState<SubscriptionInfo | null>(null);
   const [busy, setBusy] = useState(false);
@@ -34,6 +39,19 @@ export function HarnessSubscription({ workspaceId, harnessId }: { workspaceId: s
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId, harnessId]);
+
+  if (compact) {
+    const window = info?.windows[0];
+    if (!window) return <span hidden data-testid={`subscription-none-${harnessId}`} />;
+    const left = Math.round(window.remainingPercent);
+    return (
+      <span className="inline-flex items-center gap-1.5" data-testid={`subscription-${harnessId}`} title={window.label}>
+        <span aria-hidden>·</span>{t("Plan usage:")}
+        <span className="relative inline-block h-1 w-[120px] rounded-sm bg-elevated" aria-hidden><i className="absolute inset-y-0 left-0 rounded-sm bg-[#8a8f98]" style={{ width: `${100 - left}%` }} /></span>
+        <span className="tabular-nums">{t("{percent}% left", { percent: String(left) })}{window.resetsAt ? `, ${resetText(t, window.resetsAt)}` : ""}</span>
+      </span>
+    );
+  }
 
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-small" data-testid={`subscription-${harnessId}`}>

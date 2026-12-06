@@ -16,6 +16,8 @@ const NPM_PACKAGES: Record<HarnessId, string> = {
   opencode: "opencode-ai",
   dsh: "@deepseek-ai/dsh",
   codebuddy: "@tencent-ai/codebuddy-code",
+  // agy is not on npm: Antigravity installs and updates it itself.
+  agy: "",
   acp: "",
 };
 
@@ -24,6 +26,7 @@ const UPGRADE_CLI: Partial<Record<HarnessId, { bin: string; args: string[] }>> =
   pi: { bin: "pi", args: ["update", "--self"] },
   opencode: { bin: "opencode", args: ["upgrade"] },
   codebuddy: { bin: "codebuddy", args: ["update"] },
+  agy: { bin: "agy", args: ["update"] },
 };
 
 function truncate(text: string, max = 800): string {

@@ -55,7 +55,8 @@ async function main() {
   const json = async (name: string, args: unknown = {}) => JSON.parse(await run(name, args));
 
   // Every write tool requires a target in its schema, so the model knows before it calls.
-  for (const tool of AGENT_TOOLS.filter((candidate) => candidate.write)) {
+  // Personal memory is the exception: it always stays in the conversation's workspace.
+  for (const tool of AGENT_TOOLS.filter((candidate) => candidate.write && !candidate.memory)) {
     assert(tool.inputSchema.required?.includes("workspace"), `${tool.name} requires workspace`);
   }
 

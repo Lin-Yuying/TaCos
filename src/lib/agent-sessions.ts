@@ -23,6 +23,8 @@ export type ToolGrant = {
   neverAutoApproveTools: string[];
   /** How long a card waits for an answer; a person may be away from a handed-off task. */
   approvalWaitMs?: number;
+  /** Plan item 11: a proactive run; every write is refused except memory and suggestions. */
+  readOnly?: boolean;
 };
 
 export type ToolApprovalCard = {

@@ -176,7 +176,7 @@ Commit 2 — MCP Streamable HTTP endpoint with API-key auth.
 - Auth: `Authorization: Bearer tac_…` verified with the same
   `requireApiKey`; scope and project checks apply to tool calls. Missing or
   invalid key → 401 with the same hint as REST.
-- Actor: `{ kind: "agent", label: "api:<key name>", via: "mcp" }`, so timelines
+- Actor: `{ kind: "key", label: "api:<key name>", via: "mcp" }`, so timelines
   and events attribute remote MCP writes to the key, not a generic `mcp`.
 - Rate limits reuse the per-key buckets from commit 1.
 - Settings UI: MCP block shows two snippets — local stdio command and

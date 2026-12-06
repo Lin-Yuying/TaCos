@@ -29,9 +29,9 @@ const taskBar = read("src/components/task-view-bar.tsx");
 assert.match(taskBar, /PAGE_INSET/, "filter toolbar must share the page left edge");
 
 const docsIndex = read("src/components/docs-index.tsx");
-assert.match(docsIndex, /key: "private", title: "Private", pages: sorted\.filter\(\(page\) => !page\.shared/, "private documents are grouped under Private");
-assert.match(docsIndex, /key: "shared", title: "Shared", pages: sorted\.filter\(\(page\) => page\.shared/, "shared documents are grouped under Shared");
-assert.match(docsIndex, /data-doc-visibility=\{group\.key\}/, "document groups expose their visibility");
+// design-final p09/01: one list; a private document says so in the Where column instead of a Private group.
+assert.match(docsIndex, /if \(!page\.shared\) return <><Lock[^]*?t\("Private"\)/, "private documents are marked Private in Where");
+assert.match(docsIndex, /data-doc-where/, "the Where column is addressable");
 assert.doesNotMatch(docsIndex, /My pages/, "docs groups must match the sidebar, not author split");
 
 const inbox = read("src/components/notifications-view.tsx");
@@ -41,9 +41,10 @@ assert.doesNotMatch(inbox, /opacity-60/, "read inbox rows must stay legible");
 const shell = read("src/components/workspace-shell.tsx");
 assert.match(
   shell,
-  /href=\{`\/\$\{workspaceId\}\/docs`\}[\s\S]{0,120}Files size=\{14\}/,
+  /href=\{`\/\$\{workspaceId\}\/docs`\}[\s\S]{0,120}Files size=\{1[46]\}/,
   "Documents nav uses the line icon"
 );
-assert.doesNotMatch(shell, /BookOpen/, "Documents nav must not use BookOpen");
+// BookOpen marks a skill's tab (design-final p23/06); the Documents row keeps the line icon.
+assert.doesNotMatch(shell, /href=\{`\/\$\{workspaceId\}\/docs`\}[\s\S]{0,160}BookOpen/, "Documents nav must not use BookOpen");
 
 console.log("check-team-2.3-layout: pass");

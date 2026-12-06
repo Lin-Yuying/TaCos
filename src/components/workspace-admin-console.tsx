@@ -11,6 +11,7 @@ import { AssigneeAvatar } from "@/components/issue-table";
 import { WorkspaceMark } from "@/components/icons";
 import type { Member } from "@/lib/issues";
 import { interpolate, useT } from "@/components/i18n-context";
+import { ROLE_LABEL, workspaceRole } from "@/lib/org/roles";
 
 const NO_SUBSCRIBE = () => () => {};
 
@@ -158,7 +159,7 @@ export function WorkspaceAdminConsole({
                         <option value="admin">{t("Co-admin")}</option>
                         <option value="member">{t("Member")}</option>
                       </select>
-                      ) : <span className="text-caption text-muted">{member.id === workspace.createdBy ? t("Owner") : member.role === "admin" ? t("Co-admin") : t("Member")}</span>}
+                      ) : <span className="text-caption text-muted">{t(ROLE_LABEL[workspaceRole(member.id, member.role, workspace.createdBy)])}</span>}
                       {!isSelf && member.id !== workspace.createdBy && (isOwner || member.role !== "admin") && (
                       <button
                         type="button"

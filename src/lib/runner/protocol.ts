@@ -1,4 +1,5 @@
 import type { AgentSkill, CodexModel } from "@/lib/ai-constants";
+import type { RunSkill } from "@/lib/org/skills";
 import type { DetectResult, HarnessId, SubscriptionInfo, TurnEvent } from "@/lib/harness/types";
 
 // What travels between the server and a member's computer. Nothing here holds a model key.
@@ -12,6 +13,8 @@ export type RunnerCapabilities = {
   // The model that answers inline edits, when this computer has an API for them.
   editModel: string | null;
   codexDefaults?: { model: string; effort: string };
+  /** node's os.platform(), so the agent page can say "on Alex's Mac" (design-final p23/01). */
+  platform?: string;
   // #79: plan usage as this computer last read it. Only harnesses that report it appear.
   subscriptions?: Partial<Record<HarnessId, SubscriptionInfo>>;
 };
@@ -36,6 +39,20 @@ export type TurnPayload = {
   attachments?: { id: string; name: string }[];
   /** #79: the harness's own session for this thread, when one can be resumed. */
   nativeSessionId?: string | null;
+  /** Plan item 22: the agent's mounted, turned-on skills as they were when this run started. */
+  mountedSkills?: RunSkill[];
+  /** Plan item 11: a run nobody watches stops when it is stuck (start, idle, tool clocks), not after a total time. */
+  watchdog?: boolean;
+  /** Plan item 11: a proactive run; TaCos refuses every write except the person's memory and suggestions. */
+  readOnly?: boolean;
+};
+
+/** Plan item 11: a proactive run, queued by a wake-up. `beginProactive` swaps it for a TurnPayload. */
+export type ProactivePayload = {
+  kind: "proactive";
+  harness: HarnessId;
+  agentId: string;
+  message: string;
 };
 
 /**
@@ -71,7 +88,7 @@ export type EditPayload = {
   json?: boolean;
 };
 
-export type RunPayload = TurnPayload | EditPayload | DelegationPayload | ApiDelegationPayload;
+export type RunPayload = TurnPayload | EditPayload | DelegationPayload | ApiDelegationPayload | ProactivePayload;
 
 export type ClaimedRun = {
   id: string;

@@ -7,9 +7,10 @@ import { loadPageCommentBodiesAction } from "@/app/pages-actions";
 import { InlineCommentCard, InlineCommentLine } from "@/components/ui/inline-comment-card";
 import { SidePanel } from "@/components/ui/side-panel";
 import { editPageCommentAction, removePageCommentAction, restorePageCommentAction } from "@/app/pages-actions";
-import { Check, MessageSquare, RotateCcw, Trash2, X, RefreshCw } from "lucide-react";
+import { Check, MessageSquare, RotateCcw, Trash2, X } from "lucide-react";
 import { Markdown } from "@/components/markdown";
 import { AssigneeAvatar } from "@/components/issue-table";
+import { AgentFace } from "@/components/team-view";
 import { MentionBox } from "@/components/mention-box";
 import { useLocale, useT } from "@/components/i18n-context";
 import { timeAgo } from "@/lib/format";
@@ -101,65 +102,76 @@ export function DocCommentsPanel({
 
 
   async function submit() {
-    if (await onAdd(body, replyTo ?? (inline && !draftAnchor ? active ?? undefined : undefined))) {setBody("");setReplyTo(null);setInlineReply(false);onSent?.();}
+    if (await onAdd(body, replyTo ?? (inline && !draftAnchor ? active ?? undefined : undefined))) {setBody("");setReplyTo(null);setInlineReply(false);setWholeDocument(false);onSent?.();}
   }
 
-  function row(comment: PageComment) {
+  // design-final p09/02: one card per thread — the quoted passage, each message, a Reply field and
+  // Resolve — then "Comment on the whole document" under the cards.
+  const replies = useMemo(() => {
+    const map = new Map<string, PageComment[]>();
+    for (const comment of comments) if (comment.parentId) map.set(comment.parentId, [...(map.get(comment.parentId) ?? []), comment]);
+    return map;
+  }, [comments]);
+  const threads = useMemo(() => visible.filter((comment) => !comment.parentId || !comments.some((root) => root.id === comment.parentId)), [visible, comments]);
+  const [wholeDocument, setWholeDocument] = useState(false);
+
+  function message(comment: PageComment) {
     const canRemove = isOwner || comment.author?.id === userId;
     return (
-      <div
-        key={comment.id}
-        style={{marginLeft:comment.parentId?16:0}}
-        data-doc-comment
-        data-comment-id={comment.id}
-        onClick={() => comment.quote && onSelect(comment.id)}
-        className={`group mb-2 rounded-lg border border-border p-2.5 ${comment.quote ? "cursor-pointer" : ""} ${
-          active === comment.id ? "bg-elevated/60" : "hover:bg-elevated/40"
-        }`}
-      >
-        <div className="flex items-center gap-2">
-          {comment.author && (
-            <AssigneeAvatar displayName={comment.author.displayName} avatar={comment.author.avatar} size={16} />
-          )}
-          <span className="min-w-0 truncate text-small font-medium text-muted">{comment.author?.displayName}</span>
-          <span suppressHydrationWarning className="text-caption text-faint">
-            {timeAgo(comment.createdAt, locale)}
-          </span>
-          <span className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-            {canComment&&comment.author?.id===userId&&!comment.deletedAt&&<button disabled={pending||comment.bodyLoaded===false} onClick={e=>{e.stopPropagation();if(editId!==comment.id)setEditDraft({id:comment.id,body:comment.body});}} className="rounded p-1 text-small">{t("Edit")}</button>}
-            {comment.deletedAt&&canRemove&&canComment&&<button disabled={pending} onClick={e=>{e.stopPropagation();void change(()=>restorePageCommentAction(workspaceId,pageId,comment.id));}} className="rounded p-1 text-small">{t("Restore")}</button>}
-            {canRemove && !comment.deletedAt && (
-              <button
-                type="button"
-                title={t("Delete comment")}
-                aria-label={t("Delete comment")}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onRemove(comment.id);
-                }}
-                className="rounded p-1 text-faint hover:bg-elevated hover:text-danger"
-              >
-                <Trash2 size={12} />
-              </button>
-            )}
-          </span>
+      <div key={comment.id} data-doc-comment data-comment-id={comment.id} className="group/message grid grid-cols-[20px_minmax(0,1fr)] gap-2 text-body leading-[1.55] text-text">
+        {comment.author?.agent ? <AgentFace size={20} /> : comment.author ? <AssigneeAvatar displayName={comment.author.displayName} avatar={comment.author.avatar} size={20} /> : <span />}
+        <div className="min-w-0">
+          <div className="flex items-center gap-1 text-small text-faint">
+            <b className="truncate font-medium text-text">{comment.author?.displayName}</b>
+            <span aria-hidden>·</span>
+            <span suppressHydrationWarning className="shrink-0">{commentTime(comment.createdAt, locale)}</span>
+            {comment.editedAt && !comment.deletedAt && <span className="shrink-0">· {t("Edited")}</span>}
+            <span className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100">
+              {canComment && comment.author?.id === userId && !comment.deletedAt && <button type="button" disabled={pending || comment.bodyLoaded === false} onClick={(event) => { event.stopPropagation(); if (editId !== comment.id) setEditDraft({ id: comment.id, body: comment.body }); }} className="rounded px-1 hover:bg-elevated hover:text-text">{t("Edit")}</button>}
+              {comment.deletedAt && canRemove && canComment && <button type="button" disabled={pending} onClick={(event) => { event.stopPropagation(); void change(() => restorePageCommentAction(workspaceId, pageId, comment.id)); }} className="rounded px-1 hover:bg-elevated hover:text-text">{t("Restore")}</button>}
+              {canRemove && !comment.deletedAt && (
+                <button type="button" title={t("Delete comment")} aria-label={t("Delete comment")}
+                  onClick={(event) => { event.stopPropagation(); onRemove(comment.id); }}
+                  className="rounded p-0.5 hover:bg-elevated hover:text-danger"><Trash2 size={12} /></button>
+              )}
+            </span>
+          </div>
+          {comment.deletedAt ? <p className="text-muted">{t("Deleted comment")}</p>
+            : editId === comment.id ? <div onClick={(event) => event.stopPropagation()}>
+              <textarea disabled={pending} aria-label={t("Edit comment")} value={editBody} onChange={(event) => setEditBody(event.target.value)} className="w-full rounded-lg border border-border-strong bg-bg p-2" />
+              <div className="flex gap-3 text-small"><button type="button" disabled={pending} onClick={() => void change(() => editPageCommentAction(workspaceId, pageId, comment.id, editBody))}>{t("Save")}</button><button type="button" onClick={() => setEditId(null)}>{t("Cancel")}</button></div>
+            </div>
+            : comment.bodyLoaded ? <div className="[&_p]:m-0"><Markdown source={comment.body} /></div> : <span className="text-muted">{t("Loading…")}</span>}
         </div>
-        {comment.quote && (
-          <blockquote className="mt-1 line-clamp-2 border-l-2 border-border-strong pl-2 text-small text-muted">
-            {comment.quote}
-          </blockquote>
-        )}
-        {comment.quote && !comment.resolvedAt && !located.has(comment.id) && (
-          <p className="mt-1 text-small text-faint">{t("The quoted text has changed.")}</p>
-        )}
-        <div className="mt-1 text-body leading-relaxed text-text">
-          {comment.deletedAt?<p className="text-muted">{t("Deleted comment")}</p>:editId===comment.id?<div onClick={e=>e.stopPropagation()}><textarea disabled={pending} aria-label={t("Edit comment")} value={editBody} onChange={e=>setEditBody(e.target.value)} className="w-full rounded-lg border border-border-strong bg-bg p-2"/><div className="flex gap-3 text-small"><button disabled={pending} onClick={()=>void change(()=>editPageCommentAction(workspaceId,pageId,comment.id,editBody))}>{t("Save")}</button><button onClick={()=>setEditId(null)}>{t("Cancel")}</button></div></div>:comment.bodyLoaded?<Markdown source={comment.body} />:<span className="text-muted">{t("Loading…")}</span>}
-          {comment.editedAt&&!comment.deletedAt&&<span className="text-caption text-faint">{t("Edited")}</span>}
-        </div>
-        {canComment && !comment.deletedAt && (
-          <div className="mt-1 flex items-center gap-1">
-            <button type="button" disabled={pending} onClick={e=>{e.stopPropagation();setReplyTo(comment.id);}} className="rounded-md px-1.5 py-0.5 text-small text-muted hover:bg-elevated hover:text-text">{t("Reply")}</button>
-            <button type="button" onClick={(event) => {event.stopPropagation();onResolve(comment.id, !comment.resolvedAt);}} className="rounded-md px-1.5 py-0.5 text-small text-muted hover:bg-elevated hover:text-text">{comment.resolvedAt ? t("Reopen") : t("Resolve")}</button>
+      </div>
+    );
+  }
+
+  function thread(root: PageComment) {
+    const on = active === root.id || (replyTo === root.id);
+    return (
+      <div key={root.id} data-doc-thread={root.id} onClick={() => root.quote && onSelect(root.id)}
+        className={`mb-3 flex flex-col gap-2.5 rounded-xl border p-3 ${root.quote ? "cursor-pointer" : ""} ${on ? "border-border-strong shadow-[0_0_0_3px_var(--color-active)]" : "border-border"} ${root.resolvedAt ? "opacity-70" : ""}`}>
+        {root.quote && <div className="line-clamp-2 border-l-2 border-[#f2c94c] pl-2 text-small text-muted">{root.quote}</div>}
+        {root.quote && !root.resolvedAt && !located.has(root.id) && <p className="text-small text-faint">{t("The quoted text has changed.")}</p>}
+        {message(root)}
+        {(replies.get(root.id) ?? []).map(message)}
+        {canComment && !root.deletedAt && !root.resolvedAt && (replyTo === root.id ? (
+          <fieldset disabled={busy} onClick={(event) => event.stopPropagation()}>
+            <MentionBox value={body} members={members} busy={busy} onChange={setBody} onSubmit={() => void submit()}
+              focusOn={replyTo} page={page} isOwner={isOwner} onShare={onShare} placeholder={t("Reply…")} />
+            <button type="button" onClick={() => setReplyTo(null)} className="mt-1 text-small text-faint hover:text-text">{t("Cancel")}</button>
+          </fieldset>
+        ) : (
+          <button type="button" data-doc-reply={root.id} onClick={(event) => { event.stopPropagation(); setWholeDocument(false); setReplyTo(root.id); }}
+            className="flex h-8 items-center rounded-lg border border-border px-2.5 text-left text-small text-faint hover:border-border-strong">{t("Reply…")}</button>
+        ))}
+        {canComment && !root.deletedAt && (
+          <div className="flex justify-end">
+            <button type="button" data-doc-resolve={root.id} onClick={(event) => { event.stopPropagation(); onResolve(root.id, !root.resolvedAt); }}
+              className="inline-flex h-[30px] items-center gap-1.5 rounded-lg px-2.5 text-small text-muted hover:bg-active hover:text-text">
+              {root.resolvedAt ? <RotateCcw size={13} aria-hidden /> : <Check size={13} aria-hidden />}{root.resolvedAt ? t("Reopen") : t("Resolve")}
+            </button>
           </div>
         )}
       </div>
@@ -190,75 +202,44 @@ export function DocCommentsPanel({
     </div>;
   }
 
+  const composing = canComment && !replyTo && (Boolean(draftAnchor) || wholeDocument);
   const content = (
-    <aside
-      data-doc-comments
-      className={`flex min-h-0 flex-col border-l border-border bg-bg ${
-        compact ? "w-full border-l-0" : "w-full shrink-0"
-      }`}
-    >
-      <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border px-3 text-body font-medium text-text">
-        <MessageSquare size={13} />
-        {t("Comments")}
-        {loading&&<span className="text-caption font-normal text-faint">{t("Loading…")}</span>}
-        <button
-          type="button"
-          disabled={loading||busy||pending}
-          onClick={onReload}
-          aria-label={t("Refresh")}
-          title={t("Refresh")}
-          className="ml-auto rounded p-1 text-muted hover:bg-elevated hover:text-text"
-        >
-          <RefreshCw size={13} />
-        </button>
-        <button
-          type="button"
-          onClick={() => onClose()}
-          aria-label={t("Close comments")}
-          title={t("Close comments")}
-          className="rounded p-1 text-muted hover:bg-elevated hover:text-text"
-        >
-          <X size={14} />
-        </button>
+    <aside data-doc-comments className={`flex min-h-0 flex-col bg-bg ${compact ? "w-full" : "w-full shrink-0 border-l border-border"}`}>
+      <div className="flex h-[59px] shrink-0 items-center gap-1.5 px-4 pt-[5px] text-body font-semibold text-text">
+        {t("Comments")}<span className="text-small font-normal text-faint">{threads.filter((root) => !root.resolvedAt).length}</span>
+        {loading && <span className="text-caption font-normal text-faint">{t("Loading…")}</span>}
+        <button type="button" onClick={() => onClose()} aria-label={t("Close comments")} title={t("Close comments")}
+          className="ml-auto grid size-7 place-items-center rounded-md text-muted hover:bg-elevated hover:text-text"><X size={15} /></button>
       </div>
-      {(loadError||actionError)&&<p role="alert" className="px-3 text-small text-danger">{t(actionError??loadError??"")}</p>}
-      {!loading&&!loadError&&comments.length===0&&<p className="p-3 text-body text-faint">{t("No comments yet.")}</p>}
-      {resolved.length>0&&<button type="button" onClick={()=>setShowResolved(value=>!value)} className="px-3 py-1 text-left text-small text-faint">{t(showResolved?"Hide {count} resolved":"Show {count} resolved",{count:resolved.length})}</button>}
-      <VirtualStack items={visible} keyFor={comment=>comment.id} render={row} estimate={120} handle={virtual} scrollRef={list} onVisibleItems={loadBodies} keepIndex={visible.findIndex(row=>row.id===editId)} className="min-h-0 flex-1 overflow-y-auto p-2"/>
-      {canComment && <div className="shrink-0 border-t border-border p-2">
-        {draftAnchor && (
-          <div className="mb-1.5 flex items-start gap-1">
-            <blockquote className="line-clamp-2 min-w-0 flex-1 border-l-2 border-border-strong pl-2 text-small text-muted">
-              {draftAnchor.quote}
-            </blockquote>
-            <button
-              type="button"
-              onClick={onClearDraft}
-              aria-label={t("Comment on the whole document")}
-              title={t("Comment on the whole document")}
-              className="rounded p-0.5 text-faint hover:text-text"
-            >
-              <X size={12} />
-            </button>
+      {(loadError || actionError) && <p role="alert" className="px-4 pb-2 text-small text-danger">{t(actionError ?? loadError ?? "")} <button type="button" onClick={onReload} className="underline">{t("Retry")}</button></p>}
+      <VirtualStack items={threads} keyFor={(comment) => comment.id} render={thread} estimate={180} handle={virtual} scrollRef={list}
+        onVisibleItems={(rows) => loadBodies(rows.flatMap((root) => [root, ...(replies.get(root.id) ?? [])]))}
+        keepIndex={threads.findIndex((root) => root.id === editId || (replies.get(root.id) ?? []).some((reply) => reply.id === editId))}
+        className="min-h-0 shrink overflow-y-auto px-4 pt-0.5" />
+      <div className="shrink-0 px-4 pb-4 pt-1">
+        {!loading && !loadError && comments.length === 0 && !composing && <p className="pb-2 text-small text-faint">{t("No comments yet.")}</p>}
+        {resolved.length > 0 && <button type="button" onClick={() => setShowResolved((value) => !value)} className="block pb-2 text-left text-small text-faint hover:text-text">{t(showResolved ? "Hide {count} resolved" : "Show {count} resolved", { count: resolved.length })}</button>}
+        {composing ? (
+          <div data-doc-comment-composer className="flex flex-col gap-2 rounded-xl border border-border-strong p-3">
+            {draftAnchor && (
+              <div className="flex items-start gap-1">
+                <div className="line-clamp-2 min-w-0 flex-1 border-l-2 border-[#f2c94c] pl-2 text-small text-muted">{draftAnchor.quote}</div>
+                <button type="button" onClick={onClearDraft} aria-label={t("Comment on the whole document")} title={t("Comment on the whole document")} className="rounded p-0.5 text-faint hover:text-text"><X size={12} /></button>
+              </div>
+            )}
+            <fieldset disabled={busy}><MentionBox value={body} members={members} busy={busy} onChange={setBody} onSubmit={() => void submit()}
+              focusOn={draftAnchor ?? wholeDocument} page={page} isOwner={isOwner} onShare={onShare}
+              placeholder={draftAnchor ? undefined : t("Comment on the whole document. Type @ to mention a member")} /></fieldset>
+            {!draftAnchor && <button type="button" onClick={() => setWholeDocument(false)} className="self-start text-small text-faint hover:text-text">{t("Cancel")}</button>}
           </div>
+        ) : canComment && (
+          <button type="button" data-doc-comment-whole onClick={() => { setReplyTo(null); setWholeDocument(true); }}
+            className="flex items-center gap-1.5 px-0.5 text-small text-faint hover:text-text"><MessageSquare size={13} aria-hidden />{t("Comment on the whole document")}</button>
         )}
-        {replyTo&&<div className="flex gap-2 text-small text-muted">{t("Reply")}: {comments.find(comment=>comment.id===replyTo)?.body.slice(0,80)}<button onClick={()=>setReplyTo(null)}>{t("Cancel")}</button></div>}
-        <fieldset disabled={busy}><MentionBox
-          value={body}
-          members={members}
-          busy={busy}
-          onChange={setBody}
-          onSubmit={() => void submit()}
-          focusOn={draftAnchor}
-          page={page}
-          isOwner={isOwner}
-          onShare={onShare}
-          placeholder={draftAnchor||replyTo?undefined:t("Comment on the whole document. Type @ to mention a member")}
-        /></fieldset>
-      </div>}
+      </div>
     </aside>
   );
-  return <SidePanel name="document-discussion" compact={compact}>{content}</SidePanel>;
+  return <SidePanel name="document-discussion" compact={compact} defaultWidth={300}>{content}</SidePanel>;
 }
 
 function InlineThreadRows({ rows, onLoad, render }: {
@@ -268,4 +249,11 @@ function InlineThreadRows({ rows, onLoad, render }: {
 }) {
   useEffect(() => { onLoad(rows); }, [onLoad, rows]);
   return rows.map(render);
+}
+
+/** "09:12" today, "Yesterday", then "Nov 30" (design-final p09/02). */
+function commentTime(iso: string, locale: string) {
+  const at = new Date(iso), now = new Date();
+  if (at.toDateString() === now.toDateString()) return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+  return timeAgo(iso, locale === "zh" ? "zh" : "en");
 }

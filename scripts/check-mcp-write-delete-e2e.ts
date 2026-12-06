@@ -21,8 +21,16 @@ function assert(cond: unknown, msg: string): asserts cond {
 
 const root = process.cwd();
 const deleteTools = AGENT_TOOLS.filter((tool) => tool.delete);
-const writeTools = AGENT_TOOLS.filter((tool) => tool.write && !tool.delete);
-const readTools = AGENT_TOOLS.filter((tool) => !tool.write);
+// Memory writes (decision 16) run without a card; they are checked separately below.
+const writeTools = AGENT_TOOLS.filter((tool) => tool.write && !tool.delete && !tool.memory);
+const memoryWrites = AGENT_TOOLS.filter((tool) => tool.write && !tool.delete && tool.memory);
+if (memoryWrites.length === 0) throw new Error("memory write tools are expected");
+for (const spec of memoryWrites) {
+  const decision = decideToolApproval(spec, { approval: "ask", autoApproveTurn: false, autoApproveTools: [], neverAutoApproveTools: [] });
+  if (decision !== "run") throw new Error(`memory write ${spec.name} must run without a card`);
+}
+// `suggest` (plan item 11) is not a read: only a proactive run may call it (check-agent-rules-proactive).
+const readTools = AGENT_TOOLS.filter((tool) => !tool.write && !tool.suggest);
 assert(deleteTools.length > 0, "need at least one delete tool");
 
 // 1. Policy matrix: delete always asks, for every mode and every turn grant.

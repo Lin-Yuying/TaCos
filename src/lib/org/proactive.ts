@@ -1,0 +1,340 @@
+import crypto from "node:crypto";
+import { getDb } from "@/db/client";
+import { TacosError } from "@/lib/tacos-error";
+import type { TurnEvent } from "@/lib/harness/types";
+import type { ProactivePayload, TurnPayload } from "@/lib/runner/protocol";
+
+/**
+ * Plan item 11 (decision 18, design-final p16/05, p04/03, p01/01). With proactive mode on, the
+ * person's own agent wakes when a notice lands in their Inbox or a task assigned to them
+ * changes, at most N times an hour. The run only reads (the tool gate refuses every write but
+ * memory and suggestions); what it can do is sent to the Inbox as suggestions, each with
+ * "Let it do it", which starts one ordinary run on that task under the person's rules.
+ * Off by default: it spends the person's plan.
+ */
+import { PER_HOUR_CHOICES, PROACTIVE_DEFAULTS, type ProactiveSettings } from "@/lib/org/proactive-choices";
+export { PER_HOUR_CHOICES, PROACTIVE_DEFAULTS, type ProactiveSettings };
+export type WakeReason = "inbox" | "task";
+
+export type Suggestion = {
+  id: string;
+  agentId: string;
+  runId: string | null;
+  threadId: string | null;
+  issueId: string;
+  /** The task's identifier, e.g. "CORE-13" (design-final p04/03). */
+  identifier: string | null;
+  title: string;
+  detail: string;
+  because: string;
+  status: "open" | "dismissed" | "started";
+  startedRunId: string | null;
+  createdAt: string;
+};
+
+const sqlite = () => getDb().$client;
+const OPEN = ["queued", "running"];
+
+function parse(text: string | null | undefined): ProactiveSettings {
+  try {
+    const value = JSON.parse(text || "{}") as Partial<ProactiveSettings>;
+    return {
+      on: value.on === true,
+      onInbox: value.onInbox !== false,
+      onTasks: value.onTasks !== false,
+      perHour: (PER_HOUR_CHOICES as readonly number[]).includes(Number(value.perHour)) ? Number(value.perHour) : PROACTIVE_DEFAULTS.perHour,
+    };
+  } catch {
+    return { ...PROACTIVE_DEFAULTS };
+  }
+}
+
+type AgentRow = { id: string; engine: string; name: string; proactive: string; enabled: number };
+
+function personalAgent(workspaceId: string, userId: string): AgentRow | undefined {
+  return sqlite().prepare(`SELECT id, engine, name, proactive, enabled FROM workspace_agents
+    WHERE workspace_id = ? AND personal = 1 AND created_by = ?`).get(workspaceId, userId) as AgentRow | undefined;
+}
+
+export function proactiveSettings(workspaceId: string, userId: string): ProactiveSettings {
+  return parse(personalAgent(workspaceId, userId)?.proactive);
+}
+
+/** Only the person changes their own agent's proactive mode. */
+export async function setProactiveSettings(workspaceId: string, userId: string, patch: Partial<ProactiveSettings>): Promise<ProactiveSettings> {
+  const { ensurePersonalAgent } = await import("@/lib/workspace-agents");
+  const agent = await ensurePersonalAgent(workspaceId, userId);
+  const current = proactiveSettings(workspaceId, userId);
+  if (patch.perHour !== undefined && !(PER_HOUR_CHOICES as readonly number[]).includes(Number(patch.perHour))) {
+    throw new TacosError(`At most ${PER_HOUR_CHOICES.join(", ")} runs an hour`, 400);
+  }
+  const next: ProactiveSettings = {
+    on: patch.on ?? current.on,
+    onInbox: patch.onInbox ?? current.onInbox,
+    onTasks: patch.onTasks ?? current.onTasks,
+    perHour: patch.perHour ?? current.perHour,
+  };
+  sqlite().prepare("UPDATE workspace_agents SET proactive = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(next), new Date().toISOString(), agent.id);
+  return next;
+}
+
+const WAKE_TEXT: Record<WakeReason, string> = {
+  inbox: "Woke up on a new notification in your Inbox",
+  task: "Woke up on a change to a task assigned to you",
+};
+
+const PROACTIVE_BRIEF = [
+  "You are in proactive mode for this person. Nobody asked you to do anything.",
+  "Read their Inbox context, the tasks assigned to them and what you remember about them. Look for things you could do for them now.",
+  "You only read in this run: every TaCos write is refused except your notes about the person (remember, update_memory) and suggest.",
+  "For each thing worth doing, call suggest once with the task, a short title, what you would do and why. Suggest at most three things, and nothing they already did.",
+  "Then answer in one or two sentences, e.g. \"Two things I can do for you. Nothing has run yet.\" If there is nothing worth suggesting, say so and suggest nothing.",
+].join("\n");
+
+const AUTOMATION_BRIEF = [
+  "This person set up a personal automation, and its time came. The message is what it asks of you; do it for them.",
+  "You only read in this run: every TaCos write is refused except your notes about the person (remember, update_memory) and suggest.",
+  "Where a task should change, call suggest on that task instead of changing it; they can let you do it from their Inbox.",
+  "Answer with what the automation asks for, short and conclusion first.",
+].join("\n");
+
+/**
+ * A notice landed in the person's Inbox, or a task assigned to them changed. Queues one read-only
+ * run of their agent unless proactive mode is off, this kind of wake-up is off, a proactive run is
+ * still open, or the hour's runs are used up. Returns the run id, or null.
+ */
+// Agents being woken right now: the check above and the insert below are apart by awaits, so two
+// notices at once would both pass the "one open run" check without this.
+const waking = new Set<string>();
+
+export async function wakeProactive(input: { workspaceId: string; userId: string; reason: WakeReason }): Promise<string | null> {
+  const agent = personalAgent(input.workspaceId, input.userId);
+  if (!agent || !agent.enabled) return null;
+  const settings = parse(agent.proactive);
+  if (!settings.on || (input.reason === "inbox" ? !settings.onInbox : !settings.onTasks)) return null;
+  const since = new Date(Date.now() - 3_600_000).toISOString();
+  const recent = sqlite().prepare(`SELECT status FROM agent_runs WHERE agent_id = ? AND created_at > ?
+    AND proactive = 'check'`).all(agent.id, since) as { status: string }[];
+  const open = sqlite().prepare(`SELECT 1 FROM agent_runs WHERE agent_id = ? AND status IN ('queued','running')
+    AND proactive = 'check' LIMIT 1`).get(agent.id);
+  if (open || recent.length >= settings.perHour || waking.has(agent.id)) return null;
+  waking.add(agent.id);
+  try {
+    return await queueProactive(input, agent);
+  } finally {
+    waking.delete(agent.id);
+  }
+}
+
+async function queueProactive(input: { workspaceId: string; userId: string; reason: WakeReason }, agent: NonNullable<ReturnType<typeof personalAgent>>): Promise<string> {
+  return queueReadOnlyRun(input, agent, { title: "Checked your Inbox", message: WAKE_TEXT[input.reason], extra: { reason: input.reason } });
+}
+
+/**
+ * Plan item 13 (design-final p16/05): a personal automation's time came. Its run goes the
+ * proactive way: it only reads, keeps notes and suggests, so it acts on nobody's tasks; what
+ * should change reaches the person as suggestions. It does not count toward proactive mode's
+ * hourly limit and runs whether proactive mode is on or off. Returns the run id, or null when
+ * the person has no agent or the same automation still has a run open.
+ */
+export async function queueAutomationRun(input: { workspaceId: string; userId: string; automationId: string; title: string; message: string }): Promise<string | null> {
+  const agent = personalAgent(input.workspaceId, input.userId);
+  if (!agent || !agent.enabled) return null;
+  const open = sqlite().prepare(`SELECT 1 FROM agent_runs WHERE agent_id = ? AND status IN ('queued','running')
+    AND json_extract(CASE WHEN json_valid(payload) THEN payload ELSE '{}' END, '$.automation') = ? LIMIT 1`).get(agent.id, input.automationId);
+  if (open) return null;
+  return queueReadOnlyRun(input, agent, { title: input.title, message: input.message, extra: { automation: input.automationId } });
+}
+
+async function queueReadOnlyRun(input: { workspaceId: string; userId: string }, agent: NonNullable<ReturnType<typeof personalAgent>>,
+  what: { title: string; message: string; extra: Record<string, string> }): Promise<string> {
+  const { startAgentThread, appendAgentMessage } = await import("@/lib/agent-threads");
+  const engine = agent.engine || "codex";
+  const thread = await startAgentThread({ workspaceId: input.workspaceId, projectId: "", visibility: "private", engine, approval: "ask", userId: input.userId });
+  sqlite().prepare("UPDATE agent_threads SET agent_id = ?, title = ? WHERE id = ?").run(agent.id, what.title, thread.id);
+  const message = what.message;
+  await appendAgentMessage({ threadId: thread.id, role: "user", content: message });
+  const id = crypto.randomUUID();
+  // `proactive: 1` in the payload makes the run read-only (beginProactive keeps it); the hour's count skips automations.
+  const payload: ProactivePayload & { proactive: 1 } & Record<string, unknown> = { kind: "proactive", harness: engine as ProactivePayload["harness"], agentId: agent.id, message, proactive: 1, ...what.extra };
+  sqlite().prepare(`INSERT INTO agent_runs(id, user_id, workspace_id, thread_id, issue_id, payload, status, agent_id, source, model, proactive, created_at)
+    VALUES(?, ?, ?, ?, NULL, ?, 'queued', ?, 'runner', '', ?, ?)`).run(id, input.userId, input.workspaceId, thread.id, JSON.stringify(payload), agent.id,
+    what.extra.automation ? "automation" : "check", new Date().toISOString());
+  const { wakeRunner } = await import("@/lib/runner/hub");
+  wakeRunner(input.userId);
+  return id;
+}
+
+/** A change on a task: each person assigned to it wakes, except the one who made the change (or whose agent did). */
+export async function wakeOnTaskChange(issueId: string, actorPersonId: string | null): Promise<void> {
+  const rows = sqlite().prepare(`SELECT i.workspace_id, a.user_id FROM issue_assignees a JOIN issues i ON i.id = a.issue_id
+    JOIN users u ON u.id = a.user_id WHERE a.issue_id = ? AND coalesce(u.kind, 'person') = 'person'`).all(issueId) as { workspace_id: string; user_id: string }[];
+  for (const row of rows) {
+    if (row.user_id === actorPersonId) continue;
+    await wakeProactive({ workspaceId: row.workspace_id, userId: row.user_id, reason: "task" });
+  }
+}
+
+// --- the run, on the person's computer ------------------------------------
+
+type RunRow = { id: string; userId: string; workspaceId: string; threadId: string | null; agentId: string | null; model: string };
+
+/** Called as the computer takes a proactive run: the read-only TurnPayload, and the thread that records it. */
+export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
+  const { finishRun, followRun } = await import("@/lib/runner/hub");
+  try {
+    const queued = JSON.parse(sqlite().prepare("SELECT payload FROM agent_runs WHERE id = ?").pluck().get(row.id) as string) as ProactivePayload & { reason?: WakeReason; automation?: string };
+    const { loadThreadForTurn, appendAgentMessage, getHarnessSession } = await import("@/lib/agent-threads");
+    const { agentContext, agentMessages, agentRuntime } = await import("@/lib/ai");
+    const { AGENT_TOOLS } = await import("@/lib/agent-tools");
+    const db = getDb().$client;
+    const workspace = db.prepare("SELECT name, key FROM workspaces WHERE id = ?").get(row.workspaceId) as { name: string; key: string };
+    const user = db.prepare("SELECT display_name FROM users WHERE id = ?").get(row.userId) as { display_name: string };
+    const thread = await loadThreadForTurn(row.workspaceId, row.userId, row.threadId!);
+    const assistantId = await appendAgentMessage({ threadId: thread.id, role: "assistant", content: "" });
+    const messages = agentMessages({
+      message: queued.message,
+      history: [],
+      context: await agentContext({
+        workspaceId: row.workspaceId,
+        userId: row.userId,
+        workspaceName: workspace.name,
+        workspaceKey: workspace.key,
+        userName: user.display_name,
+        focusIssueId: null,
+        threadId: thread.id,
+        message: queued.message,
+      }),
+    });
+    const system = messages.find((message) => message.role === "system")?.content ?? "";
+    const runtime = await agentRuntime(row.workspaceId);
+    const payload: TurnPayload & { proactive: 1 } = {
+      kind: "turn",
+      harness: queued.harness,
+      threadId: thread.id,
+      projectId: "",
+      prompt: { system: `${system}\n\n${queued.automation ? AUTOMATION_BRIEF : PROACTIVE_BRIEF}`, body: `New message from the user:\n${queued.message}` },
+      message: queued.message,
+      model: thread.model,
+      effort: thread.effort,
+      approval: "ask",
+      autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
+      neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
+      proxy: runtime.proxy,
+      watchdog: true,
+      readOnly: true,
+      proactive: 1,
+      ...(queued.automation ? { automation: queued.automation } : {}),
+      nativeSessionId: await getHarnessSession(thread.id, queued.harness),
+    };
+    db.prepare("UPDATE agent_runs SET payload = ? WHERE id = ?").run(JSON.stringify(payload), row.id);
+    const events = followRun(row.id, { threadId: thread.id });
+    void recordProactive(row, queued.harness, assistantId, events);
+    return payload;
+  } catch (error) {
+    await finishRun(row.id, "failed", error instanceof Error ? error.message : "The proactive run could not start");
+    return null;
+  }
+}
+
+async function recordProactive(row: RunRow, harness: string, messageId: string, events: AsyncGenerator<TurnEvent>): Promise<void> {
+  const { recordTurn } = await import("@/lib/agent-turn-record");
+  const { turnEventsToSse } = await import("@/lib/harness");
+  const { recordAgentUsage } = await import("@/lib/agent-usage");
+  const { saveHarnessSession } = await import("@/lib/agent-threads");
+  const started = Date.now();
+  const reader = recordTurn(turnEventsToSse(events), {
+    threadId: row.threadId!,
+    messageId,
+    onUsage: (usage) => {
+      void recordAgentUsage({ workspaceId: row.workspaceId, userId: row.userId, engine: harness, model: row.model, source: "runner", usage, runId: row.id,
+        threadId: row.threadId, messageId, issueId: null, agentId: row.agentId, durationMs: Date.now() - started });
+    },
+    onSession: (sessionId) => { void saveHarnessSession(row.threadId!, harness, sessionId); },
+  }).getReader();
+  while (!(await reader.read()).done) { /* recorded as it passes */ }
+}
+
+// --- suggestions -----------------------------------------------------------
+
+function toSuggestion(row: Record<string, unknown>): Suggestion {
+  return {
+    id: String(row.id), agentId: String(row.agent_id), runId: (row.run_id as string) ?? null, threadId: (row.thread_id as string) ?? null,
+    issueId: String(row.issue_id), identifier: (row.identifier as string) ?? null, title: String(row.title), detail: String(row.detail), because: String(row.because ?? ""),
+    status: row.status as Suggestion["status"], startedRunId: (row.started_run_id as string) ?? null, createdAt: String(row.created_at),
+  };
+}
+
+/**
+ * The `suggest` tool, from a proactive run in this thread: one suggestion on a task the person
+ * can see, in their Inbox as "My agent suggests …".
+ */
+export async function addSuggestion(ctx: { workspaceId: string; userId: string; threadId?: string }, input: { task: string; title: string; detail: string; because?: string }): Promise<Suggestion> {
+  const run = ctx.threadId
+    ? sqlite().prepare(`SELECT r.id, r.agent_id FROM agent_runs r JOIN workspace_agents a ON a.id = r.agent_id
+        WHERE r.thread_id = ? AND r.status = 'running' AND a.personal = 1 AND a.created_by = ?
+        AND r.proactive IS NOT NULL`).get(ctx.threadId, ctx.userId) as { id: string; agent_id: string } | undefined
+    : undefined;
+  if (!run) throw new TacosError("Only your own agent suggests, in a proactive run", 403);
+  const title = input.title.trim().slice(0, 140);
+  const detail = input.detail.trim().slice(0, 1000);
+  if (!title || !detail) throw new TacosError("A suggestion needs a title and what you would do", 400);
+  const { getIssueDetail, notify } = await import("@/lib/issues");
+  const task = await getIssueDetail(ctx.workspaceId, input.task.trim(), ctx.userId);
+  if (!task) throw new TacosError(`Task "${input.task}" not found`, 404);
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  sqlite().prepare(`INSERT INTO agent_suggestions(id, workspace_id, user_id, agent_id, run_id, thread_id, issue_id, title, detail, because, status, created_at)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`).run(id, ctx.workspaceId, ctx.userId, run.agent_id, run.id, ctx.threadId ?? null, task.issue.id, title, detail, (input.because ?? "").trim().slice(0, 300), now);
+  await notify({ workspaceId: ctx.workspaceId, userId: ctx.userId, issueId: task.issue.id, type: "agent_suggestion", body: title,
+    data: { suggestionId: id, actorName: "My agent", title, detail } as never });
+  return toSuggestion(sqlite().prepare("SELECT * FROM agent_suggestions WHERE id = ?").get(id) as Record<string, unknown>);
+}
+
+export function listSuggestions(workspaceId: string, userId: string, filter: { threadId?: string; issueId?: string } = {}): Suggestion[] {
+  const where = ["s.workspace_id = ?", "s.user_id = ?"];
+  const args: string[] = [workspaceId, userId];
+  if (filter.threadId) { where.push("s.thread_id = ?"); args.push(filter.threadId); }
+  if (filter.issueId) { where.push("s.issue_id = ?"); args.push(filter.issueId); }
+  return (sqlite().prepare(`SELECT s.*, i.identifier FROM agent_suggestions s LEFT JOIN issues i ON i.id = s.issue_id
+    WHERE ${where.join(" AND ")} ORDER BY s.created_at, s.rowid`).all(...args) as Record<string, unknown>[]).map(toSuggestion);
+}
+
+function ownSuggestion(workspaceId: string, userId: string, id: string): Suggestion {
+  const row = sqlite().prepare("SELECT * FROM agent_suggestions WHERE id = ? AND workspace_id = ? AND user_id = ?").get(id, workspaceId, userId) as Record<string, unknown> | undefined;
+  if (!row) throw new TacosError("Suggestion not found", 404);
+  return toSuggestion(row);
+}
+
+function readNotices(userId: string, suggestionId: string) {
+  sqlite().prepare(`UPDATE notifications SET state = 'read' WHERE user_id = ? AND type = 'agent_suggestion'
+    AND json_extract(data, '$.suggestionId') = ?`).run(userId, suggestionId);
+}
+
+export function dismissSuggestion(workspaceId: string, userId: string, id: string): Suggestion {
+  const suggestion = ownSuggestion(workspaceId, userId, id);
+  if (suggestion.status === "open") sqlite().prepare("UPDATE agent_suggestions SET status = 'dismissed' WHERE id = ?").run(id);
+  readNotices(userId, id);
+  return ownSuggestion(workspaceId, userId, id);
+}
+
+/**
+ * "Let it do it": one ordinary run of the person's agent on the suggestion's task, with the
+ * suggestion as its note. That run is not read-only; the person's rules and approval mode apply.
+ * A second press does nothing new.
+ */
+export async function letItDoIt(workspaceId: string, userId: string, id: string, change?: string): Promise<Suggestion> {
+  const suggestion = ownSuggestion(workspaceId, userId, id);
+  if (suggestion.status === "started") return suggestion;
+  if (suggestion.status === "dismissed") throw new TacosError("This suggestion was dismissed", 409);
+  const { startAssignedRun } = await import("@/lib/agent-delegation");
+  const before = sqlite().prepare("SELECT max(rowid) FROM agent_runs").pluck().get() as number | null;
+  const note = [`You suggested this and the person said to go ahead: ${suggestion.title}.`, suggestion.detail, change?.trim() ? `They asked you to change this first: ${change.trim()}` : ""].filter(Boolean).join("\n\n");
+  await startAssignedRun({ workspaceId, issueId: suggestion.issueId, userId, agentId: suggestion.agentId, note, assign: false });
+  const run = sqlite().prepare(`SELECT id FROM agent_runs WHERE rowid > ? AND issue_id = ? AND agent_id = ? AND status IN (${OPEN.map(() => "?").join(",")}) ORDER BY rowid DESC LIMIT 1`)
+    .get(before ?? 0, suggestion.issueId, suggestion.agentId, ...OPEN) as { id: string } | undefined;
+  if (!run) throw new TacosError("My agent could not start. Check that your computer is connected.", 409);
+  sqlite().prepare("UPDATE agent_suggestions SET status = 'started', started_run_id = ? WHERE id = ?").run(run.id, id);
+  readNotices(userId, id);
+  return ownSuggestion(workspaceId, userId, id);
+}

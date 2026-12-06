@@ -10,13 +10,17 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BOX, BTN_GHOST, LINE, LINE_SUB, NARROW_PAGE, PAGE_INSET, SEC, SEC_TITLE } from "@/lib/page-chrome";
-import { FileText, History, Search, User, Users, X } from "lucide-react";
+import { BOX, BTN_GHOST, LINE, LINE_SUB, NARROW_PAGE, SEC, SEC_TITLE } from "@/lib/page-chrome";
+import { Bot, FileText, History, ListFilter, Search, User, Users, X } from "lucide-react";
 import { useT, useLocale } from "@/components/i18n-context";
-import { EmptyState } from "@/components/ui/empty-state";
 import { useUI } from "@/components/ui-context";
 import { useDetailSource } from "@/components/detail-navigation";
-import { SearchHitLabel, SearchKindIcon } from "@/components/search-result";
+import { Highlight, SearchKindIcon } from "@/components/search-result";
+import { PageHead } from "@/components/ui/page-head";
+import { Menu } from "@/components/menu";
+import { StatusIcon } from "@/components/icons";
+import { editedWords } from "@/components/docs-index";
+import { persistDraft } from "@/lib/ui/draft-store";
 import { useSearchRecents, type RecentItem, type RecentSearch } from "@/lib/search-recents";
 import {
   GROUP_LABELS,
@@ -36,6 +40,7 @@ export type SearchProjectOption = { id: string; name: string; key: string };
 export type SearchMemberOption = { id: string; displayName: string; username: string };
 
 const PAGE_SIZE = 20;
+const MAIN_TABS: SearchGroup[] = ["all", "task", "doc", "comment", "project"];
 const DATE_PRESETS = ["1d", "7d", "30d", "90d"] as const;
 
 function presetDate(preset: string): string | undefined {
@@ -232,248 +237,144 @@ export function SearchPageView({
   const taskSourceIds = grouped.find((entry) => entry.group === "task")?.hits.map((hit) => hit.openId) ?? [];
   useDetailSource("task", taskSourceIds, [t("Search")]);
 
-  const onSearchKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const rows = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>("[data-search-row]")
-    );
-    if (!rows.length) return;
-    const active = document.activeElement as HTMLElement | null;
-    const index = active ? rows.indexOf(active) : -1;
-    if (event.key === "ArrowDown" && (index < 0 || active === inputRef.current)) {
-      event.preventDefault();
-      rows[0].focus();
+  const [cursor, setCursor] = useState(0);
+  const flat = grouped.flatMap((entry) => entry.hits);
+  const active = flat.length ? Math.min(cursor, flat.length - 1) : -1;
+  const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") { event.currentTarget.blur(); return; }
+    if (event.key === "Enter") {
+      commit();
+      if (active >= 0) openHit(flat[active]);
       return;
     }
-    if (index < 0) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (event.metaKey || event.ctrlKey || event.altKey || !flat.length) return;
     event.preventDefault();
-    rows[Math.max(0, Math.min(rows.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)))].focus();
+    setCursor(Math.max(0, Math.min(flat.length - 1, active + (event.key === "ArrowDown" ? 1 : -1))));
   };
 
-  const hasFilters = Boolean(project || assignee || status || created || updated);
+  const hasFilters = Boolean(project || assignee || status || created || updated || sort !== "relevance");
   const clearFilters = () => {
     setProject("");
     setAssignee("");
     setStatus("");
     setCreated("");
     setUpdated("");
+    setSort("relevance");
     setPage(1);
+  };
+  // design-final p10/01: All, Tasks, Documents, Comments, Projects; 3.0's other kinds join when they have hits.
+  const tabs = SEARCH_GROUPS.filter((group) => MAIN_TABS.includes(group) || (result ? groupCount(group) > 0 : false));
+  const counted = Boolean(result && total > 0);
+  const askAgent = () => {
+    persistDraft(scope, "agent-new", "new", t("Look across files for “{query}” and tell me where it comes up.", { query: query.trim() }));
+    router.push(`/${workspaceId}/agent`);
   };
 
   return (
-    <div
-      data-testid="search-page"
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
-      onKeyDown={onSearchKeyDown}
-    >
-      <div className={`w-full pb-2 pt-3.5 ${PAGE_INSET}`}>
-        <h1 className="sr-only">{t("Search")}</h1>
-        <div className="relative">
-          <Search
-            size={16}
-            aria-hidden
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint"
-          />
+    <div data-testid="search-page" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <PageHead title={t("Search")} />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-[808px] px-6 pb-10 pt-6">
+        <div className="group/search relative">
+          <Search size={16} aria-hidden className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
           <input
             ref={inputRef}
             data-testid="search-input"
             type="search"
             autoFocus
             value={query}
-            onChange={(event) => changeQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") commit();
-              if (event.key === "Escape") {
-                event.currentTarget.blur();
-              }
-            }}
+            onChange={(event) => { changeQuery(event.target.value); setCursor(0); }}
+            onKeyDown={onSearchKeyDown}
             onBlur={() => {
               if (query.trim()) commit();
             }}
             aria-label={t("Search everything")}
-            placeholder={t("Search tasks, documents, people, labels, files and rules…")}
-            className="h-10 w-full rounded-lg border border-border bg-bg pl-9 pr-9 text-body outline-none transition-colors placeholder:text-muted focus:border-border-strong focus-visible:outline-none [&::-webkit-search-cancel-button]:appearance-none"
+            placeholder={t("Search tasks, documents, comments and projects…")}
+            className="h-[45px] w-full rounded-[10px] border border-border-strong bg-bg pl-[42px] pr-28 text-lead text-text outline-none transition-colors placeholder:text-faint focus:border-border-strong focus-visible:outline-none [&::-webkit-search-cancel-button]:appearance-none"
           />
-          {query && (
-            <button
-              type="button"
-              data-testid="search-clear"
-              aria-label={t("Clear search")}
-              onClick={() => {
-                changeQuery("");
-                inputRef.current?.focus();
-              }}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-faint hover:bg-elevated hover:text-text"
-            >
-              <X size={14} />
-            </button>
-          )}
+          <span className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1">
+            {counted && (
+              <span data-testid="search-total" className="text-caption tabular-nums text-faint">
+                {t(total === 1 ? "{count} result" : "{count} results", { count: total })}
+              </span>
+            )}
+            {query && !counted && (
+              <button type="button" data-testid="search-clear" aria-label={t("Clear search")}
+                onClick={() => { changeQuery(""); inputRef.current?.focus(); }}
+                className="rounded p-1 text-faint opacity-0 hover:bg-active hover:text-text focus-visible:opacity-100 group-hover/search:opacity-100">
+                <X size={14} />
+              </button>
+            )}
+          </span>
           {loading && result && (
-            <div
-              data-testid="search-progress"
-              role="status"
-              aria-label={t("Searching…")}
-              className="absolute inset-x-3 -bottom-px h-0.5 overflow-hidden rounded bg-elevated"
-            >
+            <div data-testid="search-progress" role="status" aria-label={t("Searching…")}
+              className="absolute inset-x-3 -bottom-px h-0.5 overflow-hidden rounded bg-elevated">
               <div className="h-full w-1/3 animate-pulse rounded bg-accent/40" />
             </div>
           )}
         </div>
 
-        {hasSearch && (<>
-        <div
-          data-testid="search-tabs"
-          role="tablist"
-          aria-label={t("Result kinds")}
-          className="mt-3 flex flex-wrap gap-x-1 border-b border-border pb-0"
-        >
-          {SEARCH_GROUPS.map((group) => {
-            const count = result ? groupCount(group) : null;
-            return (
-              <button
-                key={group}
-                type="button"
-                role="tab"
-                aria-selected={kind === group}
-                data-testid={`search-tab-${group}`}
-                onClick={() => change(() => setKind(group))}
-                className={`shrink-0 border-b-2 px-2.5 pb-2 pt-1 text-small transition-colors ${
-                  kind === group
-                    ? "border-accent font-medium text-text"
-                    : "border-transparent text-muted hover:text-text"
-                }`}
-              >
-                {t(GROUP_LABELS[group])}
-                {count !== null && (
-                  <span className="ml-1 tabular-nums text-caption text-faint">{count}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        {hasSearch && (
+          <div className="mt-[15px] flex items-center gap-1">
+            <div data-testid="search-tabs" role="tablist" aria-label={t("Result kinds")} className="flex min-w-0 flex-wrap items-center gap-0.5">
+              {tabs.map((group) => (
+                <button
+                  key={group}
+                  type="button"
+                  role="tab"
+                  aria-selected={kind === group}
+                  data-testid={`search-tab-${group}`}
+                  onClick={() => change(() => setKind(group))}
+                  className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-small transition-colors ${
+                    kind === group ? "bg-active font-medium text-text" : "text-muted hover:text-text"
+                  }`}
+                >
+                  {t(GROUP_LABELS[group])}
+                  {counted && <span className="font-normal tabular-nums text-muted">{groupCount(group)}</span>}
+                </button>
+              ))}
+            </div>
+            <span className="flex-1" />
+            <Menu ariaLabel={t("Filter")} align="right" width={260}
+              triggerClassName={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-small transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5 ${hasFilters ? "text-text" : "text-muted"}`}
+              trigger={<><ListFilter aria-hidden />{t("Filter")}{hasFilters && <span className="size-1.5 rounded-full bg-accent" aria-hidden />}</>}>
+              {() => (
+                <div data-testid="search-filters" className="flex flex-col gap-2 p-2">
+                  {([
+                    ["search-filter-project", t("Project"), project, (value: string) => setProject(value), [["", t("All projects")], ...projects.map((entry) => [entry.id, entry.name])]],
+                    ["search-filter-assignee", t("Assignee"), assignee, (value: string) => setAssignee(value), [["", t("Anyone")], ["me", t("Assigned to me")], ["none", t("Unassigned")], ...members.map((member) => [member.id, member.displayName])]],
+                    ["search-filter-status", t("Status"), status, (value: string) => setStatus(value ? (value as Status) : ""), [["", t("Any status")], ...STATUS_ORDER.map((entry) => [entry, t(STATUS_META[entry].label)])]],
+                    ["search-filter-created", t("Created"), created, (value: string) => setCreated(value), [["", t("Created anytime")], ...DATE_PRESETS.map((preset) => [preset, presetLabel(t, preset)])]],
+                    ["search-filter-updated", t("Updated"), updated, (value: string) => setUpdated(value), [["", t("Updated anytime")], ...DATE_PRESETS.map((preset) => [preset, presetLabel(t, preset)])]],
+                    ["search-sort", t("Sort"), sort, (value: string) => setSort(value as SearchSort), [["relevance", t("Best match")], ["updated", t("Recently updated")], ["created", t("Recently created")]]],
+                  ] as [string, string, string, (value: string) => void, string[][]][]).map(([id, label, value, set, options]) => (
+                    <label key={id} className="flex items-center gap-2 text-small text-muted">
+                      <span className="w-[68px] shrink-0">{label}</span>
+                      <select data-testid={id} aria-label={label} value={value} onChange={(event) => change(() => set(event.target.value))}
+                        className="h-[26px] min-w-0 flex-1 rounded-[7px] border border-border bg-bg px-2 text-small text-text">
+                        {options.map(([optionValue, optionLabel]) => <option key={optionValue} value={optionValue}>{optionLabel}</option>)}
+                      </select>
+                    </label>
+                  ))}
+                  {(assignee || status) && <p className="text-caption text-faint">{t("Assignee and status apply to tasks.")}</p>}
+                  {hasFilters && (
+                    <button type="button" data-testid="search-filters-clear" onClick={clearFilters}
+                      className="self-end rounded-md px-2 py-1 text-small text-muted hover:bg-active hover:text-text">{t("Clear filters")}</button>
+                  )}
+                </div>
+              )}
+            </Menu>
+          </div>
+        )}
 
-        <div
-          data-testid="search-filters"
-          className="flex flex-wrap items-center gap-1.5 border-b border-border py-2"
-        >
-          <select
-            data-testid="search-filter-project"
-            aria-label={t("Project")}
-            value={project}
-            onChange={(event) => change(() => setProject(event.target.value))}
-            className="h-[26px] rounded-[7px] px-2 max-w-[180px] border border-border bg-bg text-small text-muted"
-          >
-            <option value="">{t("All projects")}</option>
-            {projects.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name}
-              </option>
-            ))}
-          </select>
-          <select
-            data-testid="search-filter-assignee"
-            aria-label={t("Assignee")}
-            value={assignee}
-            onChange={(event) => change(() => setAssignee(event.target.value))}
-            className="h-[26px] rounded-[7px] px-2 max-w-[180px] border border-border bg-bg text-small text-muted"
-          >
-            <option value="">{t("Anyone")}</option>
-            <option value="me">{t("Assigned to me")}</option>
-            <option value="none">{t("Unassigned")}</option>
-            {members.map((member) => (
-              <option key={member.id} value={member.id}>
-                {member.displayName}
-              </option>
-            ))}
-          </select>
-          <select
-            data-testid="search-filter-status"
-            aria-label={t("Status")}
-            value={status}
-            onChange={(event) =>
-              change(() => setStatus(event.target.value ? (event.target.value as Status) : ""))
-            }
-            className="h-[26px] rounded-[7px] px-2 border border-border bg-bg text-small text-muted"
-          >
-            <option value="">{t("Any status")}</option>
-            {STATUS_ORDER.map((entry) => (
-              <option key={entry} value={entry}>
-                {t(STATUS_META[entry].label)}
-              </option>
-            ))}
-          </select>
-          <select
-            data-testid="search-filter-created"
-            aria-label={t("Created")}
-            value={created}
-            onChange={(event) => change(() => setCreated(event.target.value))}
-            className="h-[26px] rounded-[7px] px-2 border border-border bg-bg text-small text-muted"
-          >
-            <option value="">{t("Created anytime")}</option>
-            {DATE_PRESETS.map((preset) => (
-              <option key={preset} value={preset}>
-                {presetLabel(t, preset)}
-              </option>
-            ))}
-          </select>
-          <select
-            data-testid="search-filter-updated"
-            aria-label={t("Updated")}
-            value={updated}
-            onChange={(event) => change(() => setUpdated(event.target.value))}
-            className="h-[26px] rounded-[7px] px-2 border border-border bg-bg text-small text-muted"
-          >
-            <option value="">{t("Updated anytime")}</option>
-            {DATE_PRESETS.map((preset) => (
-              <option key={preset} value={preset}>
-                {presetLabel(t, preset)}
-              </option>
-            ))}
-          </select>
-          <select
-            data-testid="search-sort"
-            aria-label={t("Sort")}
-            value={sort}
-            onChange={(event) =>
-              change(() => setSort(event.target.value as SearchSort))
-            }
-            className="h-[26px] rounded-[7px] px-2 border border-border bg-bg text-small text-muted"
-          >
-            <option value="relevance">{t("Best match")}</option>
-            <option value="updated">{t("Recently updated")}</option>
-            <option value="created">{t("Recently created")}</option>
-          </select>
-          {hasFilters && (
-            <button
-              type="button"
-              data-testid="search-filters-clear"
-              onClick={clearFilters}
-              className="rounded px-1.5 py-1 text-small text-muted underline-offset-2 hover:text-text hover:underline"
-            >
-              {t("Clear filters")}
-            </button>
-          )}
-          {(assignee || status) && (
-            <span className="text-caption text-faint">{t("Assignee and status apply to tasks.")}</span>
-          )}
-        </div>
-        </>)}
-
-        <div className="mt-3">
+        <div className="mt-5">
           {error && hasSearch && (
-            <div
-              data-testid="search-error"
-              role="alert"
-              className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3 py-2 text-body text-text"
-            >
+            <div data-testid="search-error" role="alert"
+              className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3 py-2 text-body text-text">
               <span>{t(error)}</span>
-              <button
-                type="button"
-                data-testid="search-retry"
-                onClick={() => setAttempt((value) => value + 1)}
-                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 border border-border bg-bg text-text hover:bg-active"
-              >
+              <button type="button" data-testid="search-retry" onClick={() => setAttempt((value) => value + 1)}
+                className="inline-flex h-[30px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-2.5 text-small text-text hover:bg-active">
                 {t("Retry")}
               </button>
             </div>
@@ -495,107 +396,114 @@ export function SearchPageView({
           ) : !result && loading ? (
             <SearchSkeleton />
           ) : result && result.hits.length === 0 && !loading ? (
-            <div data-testid="search-empty">
-              <EmptyState
-                icon={<Search size={16} />}
-                title={query.trim() ? t("No results for “{query}”", { query: query.trim() }) : t("No tasks match this filter")}
-                hint={hasFilters
-                  ? t("Clear filters or try a different term.")
-                  : t("Try a shorter term, or check the spelling.")}
-              />
-              {hasFilters && (
-                <button
-                  type="button"
-                  onClick={clearFilters}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small mt-3 border border-border bg-bg text-text hover:bg-active"
-                >
-                  {t("Clear filters")}
-                </button>
-              )}
+            <div data-testid="search-empty" className="mx-auto mt-[109px] flex max-w-[380px] flex-col items-center text-center">
+              <h2 className="text-lead font-semibold text-text">{t("No matches")}</h2>
+              <p className="mt-2 text-body leading-[1.6] text-muted">
+                {query.trim()
+                  ? t("Nothing in tasks, documents or comments matches “{query}”. Try fewer words, or ask My agent to look across files.", { query: query.trim() })
+                  : t("No tasks match this filter")}
+              </p>
+              <span className="mt-3 flex items-center gap-1">
+                {query.trim() && (
+                  <button type="button" data-testid="search-ask-agent" onClick={askAgent}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-small text-muted transition-colors hover:bg-active hover:text-text">
+                    <Bot size={14} aria-hidden />{t("Ask My agent")}
+                  </button>
+                )}
+                {hasFilters && (
+                  <button type="button" onClick={clearFilters}
+                    className="inline-flex h-7 items-center rounded-md px-2 text-small text-muted transition-colors hover:bg-active hover:text-text">
+                    {t("Clear filters")}
+                  </button>
+                )}
+              </span>
             </div>
           ) : result && result.hits.length > 0 ? (
             <div data-testid="search-results" aria-busy={loading} className={loading ? "opacity-70" : ""}>
-              <div className="mb-2 flex items-center justify-between gap-2 text-small text-faint">
-                <span data-testid="search-total" className="tabular-nums">
-                  {t(total === 1 ? "{count} result" : "{count} results", { count: total })}
-                </span>
-                <span className="tabular-nums">{t("Page {page} of {pages}", { page, pages })}</span>
-              </div>
-              {grouped.map(({ group, hits }) => {
+              {grouped.map(({ group, hits }, groupIndex) => {
                 const count = groupCount(group);
+                const first = grouped.slice(0, groupIndex).reduce((sum, entry) => sum + entry.hits.length, 0);
                 return (
-                  <section key={group} data-testid={`search-group-${group}`} className="mb-3">
-                    <h2 className="mb-1 flex items-baseline gap-2 px-1 text-small font-medium text-muted">
+                  <section key={group} data-testid={`search-group-${group}`} className="mb-[18px]">
+                    <h2 className="mb-1.5 flex items-baseline gap-2 text-small font-normal text-muted">
                       {t(GROUP_LABELS[group])}
-                      {count > hits.length && (
-                        <span className="tabular-nums text-caption text-faint">
-                          {t("{count} total", { count })}
-                        </span>
-                      )}
+                      {count > hits.length && <span className="tabular-nums text-faint">{t("{count} total", { count })}</span>}
                     </h2>
-                    <div className="space-y-0.5">
-                      {hits.map((hit) => (
-                        <button
-                          key={`${hit.kind}:${hit.id}`}
-                          type="button"
-                          data-testid={`search-result-${hit.kind}-${hit.id}`}
-                          data-search-row
-                          data-search-kind={hit.kind}
-                          onClick={() => openHit(hit)}
-                          className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-elevated/60 focus-visible:bg-elevated/60"
-                        >
-                          <SearchHitLabel
-                            hit={hit}
-                            query={query}
-                            showKind={false}
-                            // Task bylines come from created_by, not the assignee filter.
-                            showByline={hit.kind !== "task"}
-                            trailing={
-                              <span
-                                suppressHydrationWarning
-                                className="shrink-0 text-caption text-faint"
-                              >
-                                {timeAgo(hit.updatedAt, locale)}
-                              </span>
-                            }
-                          />
-                        </button>
-                      ))}
+                    <div>
+                      {hits.map((hit, hitIndex) => {
+                        const index = first + hitIndex;
+                        return (
+                          <button
+                            key={`${hit.kind}:${hit.id}`}
+                            type="button"
+                            data-testid={`search-result-${hit.kind}-${hit.id}`}
+                            data-search-row
+                            data-search-kind={hit.kind}
+                            data-active={index === active || undefined}
+                            onClick={() => openHit(hit)}
+                            onMouseEnter={() => setCursor(index)}
+                            className={`-mx-3 flex w-[calc(100%+24px)] items-start gap-2.5 rounded-lg px-3 text-left text-body leading-5 transition-colors ${hit.snippet && hit.kind !== "task" ? "py-2.5" : "py-[10.5px]"} ${index === active ? "bg-active" : ""}`}
+                          >
+                            <SearchRow hit={hit} query={query} locale={locale} />
+                          </button>
+                        );
+                      })}
                     </div>
                   </section>
                 );
               })}
-              <div
-                data-testid="search-pagination"
-                className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-small"
-              >
-                <span className="tabular-nums text-faint">{t("Page {page} of {pages}", { page, pages })}</span>
-                <span className="flex gap-2">
-                  <button
-                    type="button"
-                    data-testid="search-prev"
-                    disabled={page <= 1 || loading}
-                    onClick={() => setPage((value) => Math.max(1, value - 1))}
-                    className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border disabled:opacity-40 bg-bg text-text hover:bg-active"
-                  >
-                    {t("Previous page")}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="search-next"
-                    disabled={page >= pages || loading}
-                    onClick={() => setPage((value) => Math.min(pages, value + 1))}
-                    className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border disabled:opacity-40 bg-bg text-text hover:bg-active"
-                  >
-                    {t("Next page")}
-                  </button>
-                </span>
-              </div>
+              {pages > 1 && (
+                <div data-testid="search-pagination" className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-small">
+                  <span className="tabular-nums text-faint">{t("Page {page} of {pages}", { page, pages })}</span>
+                  <span className="flex gap-2">
+                    <button type="button" data-testid="search-prev" disabled={page <= 1 || loading}
+                      onClick={() => setPage((value) => Math.max(1, value - 1))}
+                      className="inline-flex h-[30px] items-center justify-center rounded-lg border border-border bg-bg px-2.5 text-small text-text hover:bg-active disabled:opacity-40">
+                      {t("Previous page")}
+                    </button>
+                    <button type="button" data-testid="search-next" disabled={page >= pages || loading}
+                      onClick={() => setPage((value) => Math.min(pages, value + 1))}
+                      className="inline-flex h-[30px] items-center justify-center rounded-lg border border-border bg-bg px-2.5 text-small text-text hover:bg-active disabled:opacity-40">
+                      {t("Next page")}
+                    </button>
+                  </span>
+                </div>
+              )}
             </div>
           ) : null}
         </div>
       </div>
+      </div>
     </div>
+  );
+}
+
+/** design-final p10/01: status or kind icon, title with the match in bold, then where and when on the right. */
+function SearchRow({ hit, query, locale }: { hit: SearchHit; query: string; locale: string }) {
+  const t = useT();
+  const comment = hit.kind === "task_comment" || hit.kind === "doc_comment";
+  const where = comment ? null : hit.kind === "doc" ? hit.context ?? t("Workspace") : hit.context;
+  const meta = [where, editedWords(hit.updatedAt, locale, t)].filter(Boolean).join(" · ");
+  const status = hit.kind === "task" && hit.status && hit.status in STATUS_META ? (hit.status as Status) : null;
+  const title = comment
+    ? t("{name} on {target}", { name: hit.byline ?? t("Someone"), target: hit.ref ?? hit.title })
+    : hit.title || t("Untitled");
+  return (
+    <>
+      <span className="grid h-5 w-3.5 shrink-0 place-items-center">
+        {status ? <StatusIcon status={status} size={14} /> : <SearchKindIcon kind={hit.kind} size={15} />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="min-w-0 truncate text-text">{comment ? title : <Highlight text={title} query={query} />}</span>
+          {hit.kind === "task" && hit.ref && <span className="shrink-0 text-small text-faint">{hit.ref}</span>}
+        </span>
+        {hit.snippet && hit.kind !== "task" && (
+          <span className="mt-0.5 block truncate text-muted"><Highlight text={hit.snippet} query={query} /></span>
+        )}
+      </span>
+      <span suppressHydrationWarning className="shrink-0 pt-px text-small text-faint">{meta}</span>
+    </>
   );
 }
 

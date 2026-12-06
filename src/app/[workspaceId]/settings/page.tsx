@@ -23,6 +23,9 @@ import { agentUsageSummary } from "@/lib/agent-usage";
 import { getAutomationSettingsView } from "@/lib/automations/store";
 import { getCycleSettings, listCycles, syncCycleLifecycle } from "@/lib/planning/cycles";
 import { SettingsView } from "@/components/settings-view";
+import { teamOverview } from "@/lib/org/team";
+import { listSkills } from "@/lib/org/skills";
+import { pluginSettingsView } from "@/lib/plugins";
 
 export default async function SettingsPage({
   params,
@@ -84,10 +87,15 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
       serverMode={isServerMode()}
       harness={harness}
       isOwner={ws.workspace.createdBy === ws.user.id}
+      canTransfer={ws.role === "admin" || ws.workspace.createdBy === ws.user.id}
+      isInstanceAdmin={user.siteRole === "admin"}
+      plugins={pluginSettingsView(workspaceId, ws.user.id)}
       nextWorkspaceHref={next ? `/${next.id}` : "/onboarding"}
       pageTemplates={pageTemplates}
       canManagePageTemplates={canManagePageTemplates(workspaceId, ws.user.id)}
       agents={agents}
+      teamAgents={teamOverview(workspaceId).agents}
+      skills={listSkills(workspaceId).map((skill) => ({ id: skill.id, name: skill.name, agentIds: skill.mounts.filter((mount) => mount.enabled).map((mount) => mount.agentId) }))}
       agentUsage={usage}
       automations={automations}
       cycleSettings={cycleSettings}

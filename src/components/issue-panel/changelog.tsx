@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { History, X } from "lucide-react";
 import { timeAgo } from "@/lib/format";
 import type { ActivityEvent } from "@/lib/issues";
@@ -11,11 +11,22 @@ import { useUI } from "@/components/ui-context";
 import { useHistoryUnread } from "@/lib/ui/use-history-unread";
 import { HistoryUpdatesBadge } from "@/components/ui/history-updates-badge";
 
-export function ChangelogButton({ events, issueId, viewerId }: { events: ActivityEvent[]; issueId: string; viewerId: string }) {
+/**
+ * The task's change history. In the task panel the trigger is the "…" menu's History item
+ * (design-final p02 draws no history button), so the panel opens it with `open`.
+ */
+export function ChangelogButton({ events, issueId, viewerId, open: openProp, onOpenChange }: {
+  events: ActivityEvent[]; issueId: string; viewerId: string;
+  /** Controlled from outside; the button is then not drawn. */
+  open?: boolean; onOpenChange?: (open: boolean) => void;
+}) {
   const { scope } = useUI();
   const t = useT();
   const locale = useLocale();
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const controlled = openProp !== undefined;
+  const open = controlled ? openProp : ownOpen;
+  const setOpen = (next: boolean) => { if (controlled) onOpenChange?.(next); else setOwnOpen(next); };
   const trigger = useRef<HTMLButtonElement>(null);
   const close = () => {
     setOpen(false);
@@ -27,10 +38,13 @@ export function ChangelogButton({ events, issueId, viewerId }: { events: Activit
   });
   const updates = entries.map(({ event }) => ({ actorId: event.actor?.id, at: event.createdAt }));
   const { count, markRead } = useHistoryUnread(scope, "task", issueId, viewerId, updates);
+  const opened = controlled && openProp;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (opened) markRead(updates); }, [opened]);
 
   return (
     <>
-      <button
+      {!controlled && <button
         ref={trigger}
         type="button"
         aria-label={t("Changelog")}
@@ -44,7 +58,7 @@ export function ChangelogButton({ events, issueId, viewerId }: { events: Activit
       >
         <History size={15} aria-hidden />
         <HistoryUpdatesBadge count={open ? 0 : count} />
-      </button>
+      </button>}
       <Modal open={open} onClose={close} title={t("Changelog")} bare className="max-w-[480px]">
         <div className={MODAL_HEAD}>
           <h2 className={MODAL_TITLE}>{t("Changelog")}</h2>

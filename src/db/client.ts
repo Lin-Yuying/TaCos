@@ -23,6 +23,28 @@ CREATE TABLE IF NOT EXISTS daily_papers (
   PRIMARY KEY(workspace_id,user_id,date),
   UNIQUE(workspace_id,user_id,doi)
 );
+-- Who has a TaCos window open right now (design-final p25 sidebar footer, "3 online").
+-- The sidebar's unread poll writes it every 10 s while the window is visible.
+CREATE TABLE IF NOT EXISTS member_presence (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  seen_at TEXT NOT NULL,
+  PRIMARY KEY(workspace_id,user_id)
+);
+-- Plugins (design-final p24). A workspace plugin is on or off for everyone (no row = on);
+-- a personal plugin is installed per member (a row = installed). Turning off or removing
+-- never deletes the plugin's data on its own.
+CREATE TABLE IF NOT EXISTS workspace_plugins (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  plugin TEXT NOT NULL, enabled INTEGER NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL,
+  PRIMARY KEY(workspace_id,plugin)
+);
+CREATE TABLE IF NOT EXISTS user_plugins (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  plugin TEXT NOT NULL, installed_at TEXT NOT NULL,
+  PRIMARY KEY(workspace_id,user_id,plugin)
+);
 CREATE TABLE IF NOT EXISTS daily_paper_events (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -247,6 +269,8 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   avatar TEXT,
   role TEXT NOT NULL DEFAULT 'member',
+  kind TEXT NOT NULL DEFAULT 'person',
+  email TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -789,11 +813,145 @@ CREATE TABLE IF NOT EXISTS workspace_agents (
   project_ids TEXT NOT NULL DEFAULT '[]',
   enabled INTEGER NOT NULL DEFAULT 1,
   personal INTEGER NOT NULL DEFAULT 0,
+  user_id TEXT,
   created_by TEXT NOT NULL,
+  manager_id TEXT,
+  former_manager_id TEXT,
+  former_manager_name TEXT,
+  manager_left_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS workspace_agents_workspace_idx ON workspace_agents (workspace_id);
+
+-- Agent org decision 9 (plan items 21-22): skills are workspace resources. A skill is its
+-- SKILL.md and any other files; it mounts on many agents and each mount can be turned off.
+-- slug is the folder name a run writes it under and the name in its SKILL.md.
+CREATE TABLE IF NOT EXISTS skills (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS skills_workspace_slug ON skills (workspace_id, slug);
+CREATE TABLE IF NOT EXISTS skill_files (
+  skill_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  body TEXT NOT NULL,
+  PRIMARY KEY (skill_id, path)
+);
+CREATE TABLE IF NOT EXISTS agent_skills (
+  agent_id TEXT NOT NULL,
+  skill_id TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, skill_id)
+);
+CREATE INDEX IF NOT EXISTS agent_skills_skill ON agent_skills (skill_id);
+-- The skill page's History (design-final p23/06): who created or changed it, and when.
+CREATE TABLE IF NOT EXISTS skill_history (
+  id TEXT PRIMARY KEY,
+  skill_id TEXT NOT NULL,
+  actor_id TEXT,
+  kind TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS skill_history_skill ON skill_history (skill_id, created_at);
+-- A shared agent's Activity (design-final p23/10): changes to its setup, newest first.
+CREATE TABLE IF NOT EXISTS agent_history (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  actor_id TEXT,
+  kind TEXT NOT NULL,
+  data TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_history_agent ON agent_history (agent_id, created_at);
+-- Agent org decision 6 (plan items 23-25; design-final p22): a squad is led by a shared agent that
+-- routes work with @mentions. Members are people and shared agents (never personal agents).
+-- A task assigned to a squad carries issues.squad_id; the squad is not an assignee.
+CREATE TABLE IF NOT EXISTS squads (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  leader_agent_id TEXT NOT NULL,
+  instructions TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS squads_workspace ON squads (workspace_id);
+CREATE TABLE IF NOT EXISTS squad_members (
+  squad_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  role_note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (squad_id, user_id)
+);
+-- One row per hand-off the leader made on a task: from the member whose run woke it (or the
+-- leader itself) to the member it @mentioned. The limits count these rows.
+-- Plan item 11 (p01/01, p04/03): what a proactive run suggests; "Let it do it" starts one run.
+CREATE TABLE IF NOT EXISTS agent_suggestions (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  run_id TEXT,
+  thread_id TEXT,
+  issue_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  because TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open',
+  started_run_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_suggestions_user ON agent_suggestions (workspace_id, user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS squad_handoffs (
+  id TEXT PRIMARY KEY,
+  squad_id TEXT NOT NULL,
+  issue_id TEXT NOT NULL,
+  from_agent_id TEXT NOT NULL,
+  to_agent_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS squad_handoffs_squad ON squad_handoffs (squad_id, created_at);
+CREATE INDEX IF NOT EXISTS squad_handoffs_issue ON squad_handoffs (issue_id, created_at);
+-- Changes to a squad's setup, for the squad page's Activity (design-final p22/06).
+CREATE TABLE IF NOT EXISTS squad_history (
+  id TEXT PRIMARY KEY,
+  squad_id TEXT NOT NULL,
+  actor_id TEXT,
+  kind TEXT NOT NULL,
+  data TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS squad_history_squad ON squad_history (squad_id, created_at);
+
+-- Agent org decision 15: what a personal agent keeps about its person, per workspace.
+-- Only that person reads it; no admin view, no diagnostics bundle.
+CREATE TABLE IF NOT EXISTS personal_memories (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT,
+  due_at TEXT,
+  source_type TEXT,
+  source_id TEXT,
+  written_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS personal_memories_owner_idx ON personal_memories (workspace_id, user_id, kind);
 CREATE UNIQUE INDEX IF NOT EXISTS workspace_agents_personal_unique ON workspace_agents (workspace_id, created_by) WHERE personal = 1;
 
 -- #79: observe-only token ledger. Nothing reads it to stop a run.
@@ -1240,6 +1398,69 @@ function ensureSuperAdmin(sqlite: Database.Database) {
     );
 }
 
+/**
+ * An agent is a workspace member: one users row (kind = 'agent', no password) plus a
+ * workspace_members row. Returns the agent's user id. Idempotent; safe inside a transaction.
+ */
+export function ensureAgentMember(
+  sqlite: Database.Database,
+  agent: { id: string; workspaceId: string; name: string; createdAt: string }
+): string {
+  const linked = sqlite
+    .prepare(
+      `SELECT u.id FROM workspace_agents a JOIN users u ON u.id = a.user_id AND u.kind = 'agent' WHERE a.id = ?`
+    )
+    .get(agent.id) as { id: string } | undefined;
+  const userId = linked?.id ?? crypto.randomUUID();
+  if (!linked) {
+    sqlite
+      .prepare(
+        `INSERT INTO users (id, username, display_name, password_hash, role, kind, created_at)
+         VALUES (?, ?, ?, '', 'member', 'agent', ?)`
+      )
+      .run(userId, `agent.${agent.id}`, agent.name, agent.createdAt);
+    sqlite.prepare("UPDATE workspace_agents SET user_id = ? WHERE id = ?").run(userId, agent.id);
+  }
+  sqlite
+    .prepare(
+      `INSERT OR IGNORE INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'member', ?)`
+    )
+    .run(agent.workspaceId, userId, agent.createdAt);
+  return userId;
+}
+
+// Agents created before agents were members get their users and member rows here.
+function ensureAgentMembers(sqlite: Database.Database) {
+  const rows = sqlite
+    .prepare(
+      `SELECT a.id, a.workspace_id AS workspaceId, a.name, a.created_at AS createdAt
+       FROM workspace_agents a
+       LEFT JOIN users u ON u.id = a.user_id AND u.kind = 'agent'
+       LEFT JOIN workspace_members m ON m.workspace_id = a.workspace_id AND m.user_id = u.id
+       WHERE u.id IS NULL OR m.user_id IS NULL`
+    )
+    .all() as Array<{ id: string; workspaceId: string; name: string; createdAt: string }>;
+  if (rows.length === 0) return;
+  sqlite.transaction(() => {
+    for (const row of rows) ensureAgentMember(sqlite, row);
+  })();
+}
+
+// Assigning is delegating (agent-org item 18): the agent a task was delegated to becomes one of
+// its assignees, and the run state is read from agent_runs. The old issue columns go.
+function migrateDelegationToAssignees(sqlite: Database.Database) {
+  if (!hasColumn(sqlite, "issues", "delegated_agent_id")) return;
+  sqlite.transaction(() => {
+    sqlite.exec(`INSERT OR IGNORE INTO issue_assignees (issue_id, user_id, created_at)
+      SELECT i.id, a.user_id, COALESCE(i.delegated_at, i.updated_at) FROM issues i JOIN workspace_agents a ON a.id = i.delegated_agent_id
+      WHERE a.user_id IS NOT NULL AND COALESCE(i.delegation_status, '') <> 'cancelled'`);
+    sqlite.exec("DROP INDEX IF EXISTS issues_delegated_agent_idx");
+    for (const column of ["delegated_agent_id", "delegated_by", "delegated_at", "delegation_status", "delegation_run_id"]) {
+      if (hasColumn(sqlite, "issues", column)) sqlite.exec(`ALTER TABLE issues DROP COLUMN ${column}`);
+    }
+  })();
+}
+
 // Every account starts with a taco ingredient so a new server never shows a wall of
 // initials. Uploads are kept; blank avatars — and avatars still pointing at the
 // retired animal set — are replaced, and no two users on the same server share one
@@ -1671,6 +1892,54 @@ function migratePersonalTaskViews(sqlite: Database.Database) {
   })();
 }
 
+// Insights and Daily Papers became personal plugins. Members who were already in a workspace
+// when the plugin tables arrived keep both, so their sidebar does not change on upgrade day;
+// members who join later start without them and install what they want.
+// Pin and star became one action for projects and docs (design-final p25): a project or doc
+// pinned in 3.0 becomes a favorite, so it stays in the member's sidebar.
+function migrateSidebarPins(sqlite: Database.Database) {
+  const marker = "sidebar_pins_as_favorites_v1";
+  if (sqlite.prepare("SELECT 1 FROM schema_migrations WHERE name = ?").get(marker)) return;
+  const now = new Date().toISOString();
+  sqlite.transaction(() => {
+    sqlite.prepare(`INSERT OR IGNORE INTO favorites(user_id,project_id,created_at,position)
+      SELECT user_id,entity_id,?,0 FROM personal_entity_state WHERE entity_type='project' AND pinned_at IS NOT NULL`).run(now);
+    sqlite.prepare(`INSERT OR IGNORE INTO page_favorites(user_id,page_id,created_at,position)
+      SELECT user_id,entity_id,?,0 FROM personal_entity_state WHERE entity_type='document' AND pinned_at IS NOT NULL`).run(now);
+    sqlite.prepare("UPDATE personal_entity_state SET pinned_at=NULL WHERE entity_type IN ('project','document')").run();
+    sqlite.prepare("INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)").run(marker, now);
+  })();
+}
+
+// The creator manages each existing agent. A shared agent whose creator already left the
+// workspace starts paused, waiting for a workspace admin to pick a manager.
+function migrateAgentManagers(sqlite: Database.Database) {
+  const marker = "agent_managers_v1";
+  if (sqlite.prepare("SELECT 1 FROM schema_migrations WHERE name = ?").get(marker)) return;
+  const now = new Date().toISOString();
+  sqlite.transaction(() => {
+    sqlite.prepare(`UPDATE workspace_agents SET manager_id = created_by WHERE manager_id IS NULL AND (personal = 1 OR EXISTS (
+      SELECT 1 FROM workspace_members m WHERE m.workspace_id = workspace_agents.workspace_id AND m.user_id = workspace_agents.created_by))`).run();
+    sqlite.prepare(`UPDATE workspace_agents SET former_manager_id = created_by, manager_left_at = ?,
+      former_manager_name = (SELECT display_name FROM users WHERE users.id = workspace_agents.created_by)
+      WHERE manager_id IS NULL AND personal = 0 AND former_manager_id IS NULL`).run(now);
+    sqlite.prepare("INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)").run(marker, now);
+  })();
+}
+
+function migratePersonalPlugins(sqlite: Database.Database) {
+  const marker = "user_plugins_v1";
+  if (sqlite.prepare("SELECT 1 FROM schema_migrations WHERE name = ?").get(marker)) return;
+  const now = new Date().toISOString();
+  sqlite.transaction(() => {
+    sqlite.prepare(`INSERT OR IGNORE INTO user_plugins(workspace_id,user_id,plugin,installed_at)
+      SELECT m.workspace_id,m.user_id,p.plugin,? FROM workspace_members m
+      JOIN users u ON u.id = m.user_id AND u.kind = 'person',
+      (SELECT 'insights' AS plugin UNION ALL SELECT 'daily-papers') p`).run(now);
+    sqlite.prepare("INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)").run(marker, now);
+  })();
+}
+
 function bootstrap(sqlite: Database.Database) {
   const hadIssueAssignees = tableExists(sqlite, "issue_assignees");
   sqlite.exec(DDL);
@@ -1683,6 +1952,31 @@ function bootstrap(sqlite: Database.Database) {
   addColumnIfMissing(sqlite, "users", "role", "TEXT NOT NULL DEFAULT 'member'");
   addColumnIfMissing(sqlite, "users", "last_workspace_id", "TEXT");
   addColumnIfMissing(sqlite, "users", "locale", "TEXT");
+  addColumnIfMissing(sqlite, "users", "kind", "TEXT NOT NULL DEFAULT 'person'");
+  // design-final p14/01, p15/01: a contact email, set in Your profile and shown on Team.
+  addColumnIfMissing(sqlite, "users", "email", "TEXT");
+  // design-final p14/03: a join code expires 7 days after it was made. Older codes have none.
+  addColumnIfMissing(sqlite, "join_codes", "expires_at", "TEXT");
+  addColumnIfMissing(sqlite, "workspace_agents", "user_id", "TEXT");
+  // Agent managers (design-final p23): who manages a shared agent, and who left when it paused.
+  addColumnIfMissing(sqlite, "workspace_agents", "manager_id", "TEXT");
+  addColumnIfMissing(sqlite, "workspace_agents", "former_manager_id", "TEXT");
+  addColumnIfMissing(sqlite, "workspace_agents", "former_manager_name", "TEXT");
+  addColumnIfMissing(sqlite, "workspace_agents", "manager_left_at", "TEXT");
+  // design-final p23/02, p23/08: an agent's standing instructions, written into each run's brief.
+  addColumnIfMissing(sqlite, "workspace_agents", "instructions", "TEXT NOT NULL DEFAULT ''");
+  // Plan item 10 (p16/04): a personal agent's Allow / Ask / Deny per group of tools, JSON by group.
+  addColumnIfMissing(sqlite, "workspace_agents", "tool_rules", "TEXT NOT NULL DEFAULT '{}'");
+  // Plan item 11 (p16/05): proactive mode, JSON {on, onInbox, onTasks, perHour}. Off by default.
+  addColumnIfMissing(sqlite, "workspace_agents", "proactive", "TEXT NOT NULL DEFAULT '{}'");
+  // design-final p16/01: the reasoning effort new chats and handed-off tasks start with.
+  addColumnIfMissing(sqlite, "workspace_agents", "effort", "TEXT NOT NULL DEFAULT ''");
+  // Plan item 13 (design-final p16/05): personal automations belong to one person.
+  addColumnIfMissing(sqlite, "automation_rules", "owner_user_id", "TEXT");
+  // design-final p04/05: a temporary chat uses no memory and keeps none.
+  addColumnIfMissing(sqlite, "agent_threads", "temporary", "INTEGER NOT NULL DEFAULT 0");
+  // design-final p23/02: "Approved by you" on the agent's runs.
+  addColumnIfMissing(sqlite, "agent_runs", "reviewed_by", "TEXT");
   // Legacy links have no credential provenance; require one fresh sign-in for auto-resume.
   addColumnIfMissing(sqlite, "device_accounts", "verified_at", "TEXT");
   // Scoped API keys. A database from before scopes keeps working: every new column is
@@ -1746,14 +2040,9 @@ function bootstrap(sqlite: Database.Database) {
   addColumnIfMissing(sqlite, "issues", "review_status", "TEXT NOT NULL DEFAULT 'approved'");
   addColumnIfMissing(sqlite, "issues", "reviewed_by", "TEXT");
   addColumnIfMissing(sqlite, "issues", "reviewed_at", "TEXT");
+  addColumnIfMissing(sqlite, "issues", "squad_id", "TEXT");
+  sqlite.exec("CREATE INDEX IF NOT EXISTS issues_squad_idx ON issues (squad_id)");
   sqlite.exec("CREATE INDEX IF NOT EXISTS issues_claimed_idx ON issues (claimed_by)");
-  // #79: delegation keeps the human assignees and records the agent that is working.
-  addColumnIfMissing(sqlite, "issues", "delegated_agent_id", "TEXT");
-  addColumnIfMissing(sqlite, "issues", "delegated_by", "TEXT");
-  addColumnIfMissing(sqlite, "issues", "delegated_at", "TEXT");
-  addColumnIfMissing(sqlite, "issues", "delegation_status", "TEXT");
-  addColumnIfMissing(sqlite, "issues", "delegation_run_id", "TEXT");
-  sqlite.exec("CREATE INDEX IF NOT EXISTS issues_delegated_agent_idx ON issues (delegated_agent_id)");
   addColumnIfMissing(sqlite, "agent_threads", "agent_id", "TEXT");
   addColumnIfMissing(sqlite, "agent_threads", "context_summary", "TEXT");
   addColumnIfMissing(sqlite, "agent_threads", "context_summary_through", "TEXT");
@@ -1762,6 +2051,11 @@ function bootstrap(sqlite: Database.Database) {
   addColumnIfMissing(sqlite, "agent_runs", "review_status", "TEXT");
   addColumnIfMissing(sqlite, "agent_runs", "model", "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(sqlite, "agent_runs", "subscription", "TEXT");
+  addColumnIfMissing(sqlite, "agent_runs", "runner_user_id", "TEXT");
+  if (addColumnIfMissing(sqlite, "agent_runs", "proactive", "TEXT")) {
+    sqlite.exec(`UPDATE agent_runs SET proactive = CASE WHEN json_extract(payload, '$.automation') IS NULL THEN 'check' ELSE 'automation' END
+      WHERE json_valid(payload) AND json_extract(payload, '$.proactive') = 1`);
+  }
   sqlite.exec("CREATE INDEX IF NOT EXISTS agent_runs_agent_idx ON agent_runs (agent_id)");
   // Inline comments quote the passage they belong to instead of storing offsets, which
   // would drift as soon as the overview is edited.
@@ -1974,10 +2268,15 @@ function bootstrap(sqlite: Database.Database) {
     })();
   }
   ensureSuperAdmin(sqlite);
+  ensureAgentMembers(sqlite);
+  migrateDelegationToAssignees(sqlite);
   ensureInitialAvatars(sqlite);
   ensureSearchIndex(sqlite);
   ensureRevisions(sqlite);
   migratePersonalTaskViews(sqlite);
+  migratePersonalPlugins(sqlite);
+  migrateSidebarPins(sqlite);
+  migrateAgentManagers(sqlite);
   sqlite.exec("CREATE INDEX IF NOT EXISTS pages_sibling_title_idx ON pages(workspace_id,parent_id,lower(title))");
   sqlite.exec(`CREATE INDEX IF NOT EXISTS issues_identifier_idx ON issues(workspace_id,identifier COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS issues_project_number_idx ON issues(project_id,number);

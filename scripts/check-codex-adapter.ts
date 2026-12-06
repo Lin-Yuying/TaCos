@@ -186,6 +186,15 @@ async function main() {
   assert(reasoning.filter((event) => event.type === "delta").map((event) => event.text).join("") === "Done", "agent delta");
   assert(!reasoning.some((event) => event.type === "error"), "reasoning fixture must succeed");
 
+  const twoMessages = await collect({
+    events: [
+      { method: "item/agentMessage/delta", params: { itemId: "m4", delta: "I will ask Sam." } },
+      { method: "item/agentMessage/delta", params: { itemId: "m5", delta: "@sam what is it?" } },
+    ],
+    finish: completed(),
+  });
+  assert(twoMessages.filter((event) => event.type === "delta").map((event) => event.text).join("") === "I will ask Sam.\n\n@sam what is it?", "two agent messages in one turn are kept apart");
+
   const summaryFallback = await collect({
     events: [
       { method: "item/completed", params: { item: { id: "r2", type: "reasoning", summary_text: [{ type: "summary_text", text: "Summary fallback" }], raw_content: [{ type: "reasoning_text", text: "Raw fallback" }] } } },

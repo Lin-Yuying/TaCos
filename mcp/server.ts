@@ -32,7 +32,7 @@ async function main() {
   const workspaceId = await getWorkspaceId();
   const server = createMcpServer({
     workspaceId,
-    actor: { kind: "agent", label: "mcp", via: "mcp" },
+    actor: { kind: "key", label: "mcp", via: "mcp" },
     readOnly: READ_ONLY,
     allowedProjectIds: null,
     toolFilter: TOOL_FILTER,
