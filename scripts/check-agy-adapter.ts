@@ -38,6 +38,11 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   const message = JSON.parse(line);
   if (message.method === "initialize") return out({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1 } });
   if (message.method === "session/new") return out({ jsonrpc: "2.0", id: message.id, result: { sessionId } });
+  if (message.method === "session/load") {
+    // ACP replays the loaded conversation, then answers without naming the session.
+    update(message.params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "OLD REPLY" } });
+    return out({ jsonrpc: "2.0", id: message.id, result: null });
+  }
   if (message.method === "session/set_mode") return out({ jsonrpc: "2.0", id: message.id, result: {} });
   if (message.method === "session/set_model") {
     if (message.params.modelId !== "gemini-4-neon-high") return out({ jsonrpc: "2.0", id: message.id, error: { code: -32602, message: "Unknown model ID" } });
@@ -69,14 +74,15 @@ process.env.TACOS_AGY_BIN = fake;
 
 type Seen = { type: string; text?: string; id?: string; kind?: string; title?: string; detail?: string; message?: string; decision?: string };
 
-async function turn(cwd: string, model: string | null, brief: string) {
+async function turn(cwd: string, model: string | null, brief: string, resume?: { id: string; body: string }) {
   const { getHarnessAdapter } = await import("../src/lib/harness");
   const events: Seen[] = [];
   const cards: string[] = [];
   for await (const event of getHarnessAdapter("agy")!.openTurn({
     sessionId: "t-agy",
     cwd,
-    prompt: { system: brief, body: "What is the word?" },
+    prompt: { system: brief, body: "What is the word?", ...(resume ? { resumeBody: resume.body } : {}) },
+    nativeSessionId: resume?.id ?? null,
     model,
     approval: "ask",
     isTurnApproved: () => false,
@@ -136,6 +142,14 @@ async function main() {
   assert(thinking.length === 1 && thinking[0].detail === "**Checking** the projects first.", "thinking chunks become one row");
   assert(events.some((event) => event.type === "session" && event.id === "agy-session-1"), "the agy session id is kept for resume");
   assert(events.some((event) => event.type === "delta" && event.text === "Done.") && events.at(-1)?.type === "done", "the reply streams and the turn ends");
+
+  fs.writeFileSync(log, "");
+  const loaded = await turn(fs.mkdtempSync(path.join(temp, "run-")), "gemini-4-neon-high", "x", { id: "agy-session-1", body: "MISSED ONLY" });
+  const loadSent = fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method?: string; params?: Record<string, unknown> });
+  assert(loadSent.some((line) => line.method === "session/load") && !loadSent.some((line) => line.method === "session/new"), "a saved session is loaded");
+  assert(JSON.stringify(loadSent.find((line) => line.method === "session/prompt")?.params?.prompt).includes("MISSED ONLY"), "a loaded session gets only what it missed");
+  assert(!loaded.events.some((event) => event.type === "delta" && event.text?.includes("OLD REPLY")), "the replayed conversation is not part of the reply");
+  assert(loaded.events.some((event) => event.type === "session" && event.id === "agy-session-1") && !loaded.events.some((event) => event.type === "error"), "the loaded session keeps its id");
 
   const bad = await turn(fs.mkdtempSync(path.join(temp, "run-")), "no-such-model", "x");
   assert(bad.events.some((event) => event.type === "error" && /does not offer the model no-such-model/.test(event.message ?? "")), "an unknown model fails with a clear error");

@@ -12,6 +12,7 @@ import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
 import { writeBriefFile } from "../brief-file";
+import { usageTotal } from "../usage";
 
 const TURN_TIMEOUT_MS = 300_000;
 const PROXY_KEYS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
@@ -145,6 +146,7 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
   let stderr = "";
   let turnError: string | null = null;
   let thinkingCount = 0;
+  const usage = usageTotal();
 
   const finish = (error?: string) => {
     if (finished) return;
@@ -250,6 +252,9 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
       return;
     }
     if (message.type === "message_end" && message.message?.role === "assistant") {
+      // pi-ai's Usage: input excludes cache reads and writes; one per model call.
+      const used = (message.message as { usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; reasoning?: number } }).usage;
+      if (used) push({ type: "usage", usage: usage.add(used) });
       const blocks = Array.isArray(message.message.content) ? message.message.content : [];
       for (const block of blocks as { type?: string; thinking?: unknown }[]) {
         if (block.type !== "thinking" || typeof block.thinking !== "string") continue;

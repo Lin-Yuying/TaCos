@@ -10,7 +10,7 @@ import { readJson } from "@/lib/ui/request";
 import { useAgentModelChoices } from "@/lib/ui/agent-model-choices";
 import { LIVE_EVENT } from "@/components/live-refresh";
 
-import { createContext,useContext,useCallback,memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext,useContext,useCallback,memo, Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -78,6 +78,7 @@ import {
   setAgentThreadVisibilityAction,
   startAgentThreadAction,
   getHarnessSubscriptionAction,
+  previewHarnessSwitchAction,
 } from "@/app/agent-actions";
 import {
   AGENT_APPROVALS,
@@ -87,7 +88,8 @@ import {
   type AgentSkill,
   type CodexModel,
 } from "@/lib/ai-constants";
-import type { AgentApproval, AgentThread, AgentThreadDetail } from "@/lib/agent-threads";
+import type { AgentApproval, AgentThread, AgentThreadDetail, HarnessNote } from "@/lib/agent-threads";
+import { HARNESS_LABEL, harnessAccount } from "@/lib/org/harness-labels";
 import type { MyAgentHeader, MyAgentRowState, MyAgentThreadView } from "@/lib/org/my-agent";
 import type { Status } from "@/lib/issues";
 import { addRunInstructionAction, dismissSuggestionAction, forgetMemoryAction, letItDoItAction, stopAgentRunAction } from "@/app/my-agent-actions";
@@ -103,7 +105,47 @@ type UiMessage = {
   steps: AgentStepFrame[];
   // H-COLLAB-09: set when another member wrote this message in a shared chat.
   author?: string | null;
+  /** The harness that wrote an assistant reply (H11). */
+  engine?: string | null;
+  /** On a user message: the turn it started ran on another harness than the reply before. */
+  harnessNote?: HarnessNote | null;
 };
+
+// H11: a turn on another harness than the last reply starts with a divider that says who
+// answers, which account it spends and how much of the conversation it was given.
+function accountText(t: ReturnType<typeof useT>, account: HarnessNote["account"], label: string) {
+  return account === "api" ? t("your API") : account === "sign-in" ? t("{harness} sign-in", { harness: label }) : t("{harness}'s own setup", { harness: label });
+}
+
+function HarnessDivider({ testId, parts }: { testId: string; parts: (string | null)[] }) {
+  return (
+    <div data-testid={testId} className="flex items-center gap-3 text-small text-muted">
+      <span aria-hidden className="h-px flex-1 bg-border" />
+      <span className="text-center">{parts.filter(Boolean).join(" · ")}</span>
+      <span aria-hidden className="h-px flex-1 bg-border" />
+    </div>
+  );
+}
+
+function SavedHarnessDivider({ note }: { note: HarnessNote }) {
+  const t = useT();
+  const count = String(note.sent);
+  const sent = note.resumed
+    ? note.sent ? t("continued its own session and got the {count} messages it missed", { count }) : t("continued its own session")
+    : note.summary ? t("sent a summary and {count} earlier messages", { count }) : t("sent {count} earlier messages", { count });
+  return <HarnessDivider testId="harness-divider" parts={[t("{harness} answered from here", { harness: note.label }), accountText(t, note.account, note.label), sent]} />;
+}
+
+function PendingHarnessDivider({ engine, model, preview }: { engine: string; model: string; preview: { resumed: boolean; missed: number } | null }) {
+  const t = useT();
+  const label = HARNESS_LABEL[engine] ?? engine;
+  const next = !preview
+    ? null
+    : preview.resumed
+      ? preview.missed ? t("continues its own session and gets the {count} messages it missed", { count: String(preview.missed) }) : t("continues its own session")
+      : t("starts a new session with this chat's history");
+  return <HarnessDivider testId="harness-divider-pending" parts={[t("{harness} answers next", { harness: label }), accountText(t, harnessAccount(engine, model), label), next]} />;
+}
 
 const availableEngines = (engines: AgentHarnessOption[]) => engines.filter((option) => option.available);
 
@@ -121,6 +163,8 @@ function toUi(thread: AgentThreadDetail | null): UiMessage[] {
     role: message.role,
     content: message.content,
     author: message.role === "user" && !message.fromViewer ? (message.authorName ?? null) : null,
+    engine: message.engine,
+    harnessNote: message.harnessNote,
     steps: message.steps.map((step) => ({
       key: step.id,
       kind: step.kind,
@@ -1595,7 +1639,7 @@ export function AgentWorkspace({
             <Bot size={16} /> {t("Agent needs a ready harness")}
           </div>
           <p className="mt-2 text-body leading-relaxed text-muted">
-            {t("Enable at least one local harness that is installed and ready. Open Settings to turn a harness on, install it, or sign in.")}
+            {t("Install at least one harness on this computer and sign in to it or add your API. Open Settings → Harness to install it.")}
           </p>
           <ul className="mt-3 space-y-2">
             {engines.map((option) => (
@@ -1811,6 +1855,24 @@ function Conversation({
   const [effort, setEffort] = useState(() => modelPref(engine, active.model, active.effort).effort);
 
   const choiceGeneration = useRef(0);
+
+  // H11: the next reply comes from another harness than the last one until a turn runs on it.
+  const lastReplyEngine = [...messages].reverse().find((row) => row.role === "assistant" && row.engine)?.engine ?? null;
+  const switchPending = Boolean(lastReplyEngine && lastReplyEngine !== engine);
+  const [switchPreview, setSwitchPreview] = useState<{ engine: string; answering: string; resumed: boolean; missed: number } | null>(null);
+  const preview = switchPreview?.engine === engine ? switchPreview : null;
+  // With the runner away the built-in API agent answers; no divider when it answered last too.
+  const answering = preview?.answering ?? engine;
+  useEffect(() => {
+    if (!switchPending) return;
+    let live = true;
+    void previewHarnessSwitchAction(workspaceId, active.id, engine).then((result) => {
+      if (live && result.ok) setSwitchPreview({ engine, ...result.data });
+    });
+    return () => {
+      live = false;
+    };
+  }, [switchPending, workspaceId, active.id, engine, messages.length]);
 
   // Harness is a turn pref on this session. Persist last-used. Do not open a new thread.
   async function chooseEngine(next: AgentHarnessId) {
@@ -2212,6 +2274,7 @@ function Conversation({
             system={view?.kind === "task" && view.identifier
               ? <><User size={13} aria-hidden />{t("You assigned {task} to My agent", { task: view.identifier })} · <span suppressHydrationWarning>{clock(active.createdAt)}</span></>
               : view?.kind === "proactive" ? <><Sparkles size={13} aria-hidden />{messages[0]?.content}</> : undefined}/>
+          {switchPending && answering !== lastReplyEngine && !liveMessage && <PendingHarnessDivider engine={answering} model={model} preview={preview} />}
           {liveMessage&&<MessageList messages={[liveMessage]} live visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} onFork={forkAt} onEdit={editMessage} onCopy={toast}/>}
 
           {view?.kind === "proactive" && <SuggestionCards workspaceId={workspaceId} suggestions={view.suggestions} />}
@@ -2372,7 +2435,9 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                 </button>
               ) : null;
             return message.role === "user" ? (
-              <div key={message.id} className="group/message flex flex-col items-end gap-1">
+              <Fragment key={message.id}>
+              {message.harnessNote && <SavedHarnessDivider note={message.harnessNote} />}
+              <div className="group/message flex flex-col items-end gap-1">
                 {message.author && (
                   <span className="px-1 text-small text-faint" data-testid="message-author">
                     {message.author}
@@ -2382,6 +2447,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                 {forkButton}
 <div className="flex gap-3 text-small text-faint opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100"><button disabled={busy} onClick={()=>{onEdit(message.content);}}>{t("Edit and resend")}</button><button onClick={()=>void navigator.clipboard.writeText(message.content).then(()=>onCopy(t("Copied"))).catch(()=>onCopy(t("Could not copy the link")))}>{t("Copy")}</button></div>
               </div>
+              </Fragment>
             ) : (
               <div key={message.id} style={{contentVisibility:"auto",containIntrinsicSize:"auto 150px"}} className="min-w-0 text-body leading-relaxed">
                 {message.steps.length > 0 && <StepContext.Provider value={{workspaceId,threadId:threadId}}><StepList steps={message.steps} live={live && index === messages.length - 1} /></StepContext.Provider>}

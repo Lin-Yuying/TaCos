@@ -7,7 +7,6 @@ export type TurnFile = { name: string; path: string };
 
 // Longer text would crowd out the conversation; the model is told where the file is instead.
 const TEXT_LIMIT = 200 * 1024;
-const NO_IMAGE_INPUT = ["dsh"];
 
 export function fileName(name: string, id: string): string {
   const safe = path.basename(name).replace(/[^\p{L}\p{N}._-]+/gu, "_").replace(/^[._]+/, "");
@@ -33,11 +32,7 @@ export function attachTurnFiles(
     const label = JSON.stringify(file.name);
     const mime = sniffImage(bytes.subarray(0, 12));
     if (mime) {
-      if (NO_IMAGE_INPUT.includes(harness)) {
-        parts.push(`The user attached the image ${label}, but this Agent cannot see images. Tell the user so.`);
-      } else {
-        images.push({ name: file.name, path: file.path, mime });
-      }
+      images.push({ name: file.name, path: file.path, mime });
       continue;
     }
     const text = readableText(bytes);

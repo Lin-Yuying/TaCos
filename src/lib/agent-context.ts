@@ -187,3 +187,63 @@ export async function prepareApiHistory(input: {
     contextChars: promptChars,
   };
 }
+
+export type HarnessHistory<T extends { id: string }> = {
+  history: T[];
+  /** The stored summary of what came before `history`, or "" when there is none. */
+  summary: string;
+  /** Earlier messages neither in `history` nor in the summary. */
+  omitted: number;
+};
+
+/**
+ * History for a harness turn (H8). A harness that starts a new session gets the thread's
+ * stored summary and the messages after it, like the built-in API agent. The summary is
+ * written only when more than COMPACT_AFTER_MESSAGES messages follow it, folding all but the
+ * last KEEP_RECENT, so its text stays the same for many turns. Without the person's model API,
+ * or when the turn resumes a session (`summarize: false`), nothing is written: the turn keeps
+ * the last messages and says how many earlier ones it left out.
+ */
+export async function prepareHarnessHistory<T extends { id: string }>(input: {
+  threadId: string;
+  /** The thread's recent messages before the new one (loadThreadForTurn's window). */
+  history: T[];
+  userId: string;
+  summarize: boolean;
+  signal?: AbortSignal;
+}): Promise<HarnessHistory<T>> {
+  const last = input.history.at(-1);
+  if (!last) return { history: [], summary: "", omitted: 0 };
+  const raw = await rawHistory(input.threadId);
+  const upTo = raw.findIndex((row) => row.id === last.id);
+  const before = upTo >= 0 ? raw.slice(0, upTo + 1) : raw;
+  const state = await getContextState(input.threadId);
+  const throughAt = state.through ? before.findIndex((row) => row.id === state.through) : -1;
+  const summary = throughAt >= 0 ? state.summary : "";
+  const tail = before.slice(throughAt + 1);
+  const keep = (rows: RawMessage[]) => {
+    const ids = new Set(rows.map((row) => row.id));
+    return input.history.filter((message) => ids.has(message.id));
+  };
+  if (tail.length <= COMPACT_AFTER_MESSAGES) {
+    const history = keep(tail);
+    return { history, summary, omitted: tail.length - history.length };
+  }
+  if (input.summarize) {
+    const { resolveAgentApiEndpoints } = await import("@/lib/agent-api-config");
+    const fold = tail.slice(0, tail.length - KEEP_RECENT);
+    const folded = await summarize({
+      endpoints: await resolveAgentApiEndpoints(input.userId),
+      model: "",
+      previous: summary,
+      messages: fold,
+      signal: input.signal,
+    });
+    if (folded) {
+      await saveContextSummary(input.threadId, folded.summary, folded.through);
+      return { history: keep(tail.slice(fold.length)), summary: folded.summary, omitted: 0 };
+    }
+  }
+  const history = keep(tail);
+  return { history, summary, omitted: tail.length - history.length };
+}

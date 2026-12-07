@@ -86,14 +86,14 @@ const WAKE_TEXT: Record<WakeReason, string> = {
 const PROACTIVE_BRIEF = [
   "You are in proactive mode for this person. Nobody asked you to do anything.",
   "Read their Inbox context, the tasks assigned to them and what you remember about them. Look for things you could do for them now.",
-  "You only read in this run: every TaCos write is refused except your notes about the person (remember, update_memory) and suggest.",
+  "You only read in this run: every TaCos write is refused except your notes about the person (remember) and suggest.",
   "For each thing worth doing, call suggest once with the task, a short title, what you would do and why. Suggest at most three things, and nothing they already did.",
   "Then answer in one or two sentences, e.g. \"Two things I can do for you. Nothing has run yet.\" If there is nothing worth suggesting, say so and suggest nothing.",
 ].join("\n");
 
 const AUTOMATION_BRIEF = [
   "This person set up a personal automation, and its time came. The message is what it asks of you; do it for them.",
-  "You only read in this run: every TaCos write is refused except your notes about the person (remember, update_memory) and suggest.",
+  "You only read in this run: every TaCos write is refused except your notes about the person (remember) and suggest.",
   "Where a task should change, call suggest on that task instead of changing it; they can let you do it from their Inbox.",
   "Answer with what the automation asks for, short and conclusion first.",
 ].join("\n");
@@ -184,14 +184,14 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
   const { finishRun, followRun } = await import("@/lib/runner/hub");
   try {
     const queued = JSON.parse(sqlite().prepare("SELECT payload FROM agent_runs WHERE id = ?").pluck().get(row.id) as string) as ProactivePayload & { reason?: WakeReason; automation?: string };
-    const { loadThreadForTurn, appendAgentMessage, getHarnessSession } = await import("@/lib/agent-threads");
-    const { agentContext, agentMessages, agentRuntime } = await import("@/lib/ai");
+    const { loadThreadForTurn, appendAgentMessage } = await import("@/lib/agent-threads");
+    const { agentContext, agentMessages, agentRuntime, flattenMessages } = await import("@/lib/ai");
     const { AGENT_TOOLS } = await import("@/lib/agent-tools");
     const db = getDb().$client;
     const workspace = db.prepare("SELECT name, key FROM workspaces WHERE id = ?").get(row.workspaceId) as { name: string; key: string };
     const user = db.prepare("SELECT display_name FROM users WHERE id = ?").get(row.userId) as { display_name: string };
     const thread = await loadThreadForTurn(row.workspaceId, row.userId, row.threadId!);
-    const assistantId = await appendAgentMessage({ threadId: thread.id, role: "assistant", content: "" });
+    const assistantId = await appendAgentMessage({ threadId: thread.id, role: "assistant", content: "", engine: queued.harness });
     const messages = agentMessages({
       message: queued.message,
       history: [],
@@ -206,14 +206,14 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
         message: queued.message,
       }),
     });
-    const system = messages.find((message) => message.role === "system")?.content ?? "";
+    const { system, body } = flattenMessages(messages);
     const runtime = await agentRuntime(row.workspaceId);
     const payload: TurnPayload & { proactive: 1 } = {
       kind: "turn",
       harness: queued.harness,
       threadId: thread.id,
       projectId: "",
-      prompt: { system: `${system}\n\n${queued.automation ? AUTOMATION_BRIEF : PROACTIVE_BRIEF}`, body: `New message from the user:\n${queued.message}` },
+      prompt: { system: `${system}\n\n${queued.automation ? AUTOMATION_BRIEF : PROACTIVE_BRIEF}`, body },
       message: queued.message,
       model: thread.model,
       effort: thread.effort,
@@ -225,7 +225,8 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
       readOnly: true,
       proactive: 1,
       ...(queued.automation ? { automation: queued.automation } : {}),
-      nativeSessionId: await getHarnessSession(thread.id, queued.harness),
+      // Each proactive run has a thread of its own, so there is no session to resume.
+      nativeSessionId: null,
     };
     db.prepare("UPDATE agent_runs SET payload = ? WHERE id = ?").run(JSON.stringify(payload), row.id);
     const events = followRun(row.id, { threadId: thread.id });

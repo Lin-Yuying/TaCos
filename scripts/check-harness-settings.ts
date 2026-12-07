@@ -25,6 +25,8 @@ assert(settings.includes("setHarnessEnabled"), "missing setHarnessEnabled");
 const view = read("src/components/settings-view.tsx");
 assert(view.includes('data-testid="harness-settings"'), "missing Harness panel");
 assert(view.includes("toggleHarness"), "missing toggle");
+assert(view.includes('title={t("This computer")}') && view.includes('title={t("Workspace rules")}'), "Harness settings split into This computer and Workspace rules");
+assert(view.includes("harnessRules.map") && view.includes("HARNESS_ACCOUNT"), "rules come from the workspace list; each harness names its account");
 assert(view.includes("Version {version}"), "missing version display");
 
 const actions = read("src/app/ai-actions.ts");

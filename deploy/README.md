@@ -8,7 +8,7 @@ The server stores data only. It starts no agent CLI and holds no model key: each
 2. Unpack it: `tar -xzf TaCos-Server-<version>-linux-x64.tar.gz`.
 3. Run the installer: `sudo ./deploy/install.sh ./payload`.
 
-The installer adds the `tacos` account, `/opt/tacos`, `/var/lib/tacos`, `/etc/tacos/env` and three systemd units. It changes nothing else on the machine. The first run creates the admin password in `/etc/tacos/env` and does not print it.
+The installer adds the `tacos` account, `/opt/tacos`, `/var/lib/tacos`, `/etc/tacos/env` and five systemd units. It changes nothing else on the machine. The first run creates the admin password in `/etc/tacos/env` and does not print it.
 
 An update does these steps and stops if one fails:
 
@@ -18,6 +18,16 @@ An update does these steps and stops if one fails:
 4. Checks `/api/health` reports the new version. If it does not, it tells you the rollback command.
 
 Open **Settings → System** to see the version, disk, backup and rollback state before and after an upgrade.
+
+## Automatic updates
+
+After the first install, `tacos-auto-update.timer` checks the latest GitHub release every 15 minutes. When it is newer than the running version, `/opt/tacos/deploy/auto-update.sh` downloads the server package, checks it against the sha256 that GitHub lists for the file, and runs the release's `install.sh`. If the new version does not come up, it runs `rollback.sh` and does not try that version again.
+
+- To turn it off, add `TACOS_AUTO_UPDATE=0` to `/etc/tacos/env`.
+- To see what it would do without installing, run `sudo /opt/tacos/deploy/auto-update.sh --dry-run`.
+- To read past runs, run `journalctl -u tacos-auto-update`.
+
+The service restarts during an update, so members are disconnected for about a minute.
 
 ## Add a member
 

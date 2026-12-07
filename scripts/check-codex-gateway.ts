@@ -146,7 +146,7 @@ async function checkServer() {
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const root = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
   const own = (path: string) => ({
-    endpoint: { id: "endpoint-x", label: "x", baseUrl: `${root}${path}`, envVar: "X", models: ["m"] },
+    endpoint: { id: "endpoint-x", label: "x", baseUrl: `${root}${path}`, envVar: "X", models: ["m"], anthropic: false },
     model: "m",
     key: "real-key",
   });

@@ -146,6 +146,19 @@ export async function setAgentThreadEngineAction(
   });
 }
 
+/** H11: what the next turn on another harness will continue or start with. */
+export async function previewHarnessSwitchAction(
+  workspaceId: string,
+  threadId: string,
+  engine: string
+): Promise<ActionResult<{ answering: string; resumed: boolean; missed: number; messages: number }>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const { previewHarnessSwitch } = await import("@/lib/agent-threads");
+    return previewHarnessSwitch(workspaceId, user.id, threadId, engine);
+  });
+}
+
 export async function setAgentThreadModelAction(
   workspaceId: string,
   threadId: string,

@@ -9,8 +9,8 @@ Write product text in ASD-STE100. This document is the design authority for H-P1
 ## 1. Product rules (locked)
 
 1. Clean cutover. Delete Chat/Work mode, Work≡Codex gates, Pi `--no-tools` / `--no-mcp` hard gates, and unused engine APIs. Do not keep compatibility shims.
-2. First-class harnesses: `codex`, `pi`, `opencode`, `dsh`, `codebuddy` (WorkBuddy). `qoder` stays optional / skipped.
-3. DeepSeek API (LLM provider) is not the DeepSeek harness (`dsh`).
+2. First-class harnesses: `codex`, `claude` (Claude Code), `pi`, `opencode`, `codebuddy` (WorkBuddy), `agy`. `qoder` stays optional / skipped.
+3. A subscription is used only in its own vendor's harness. Claude Code and Pi run only on the member's own API key; TaCos never drives a Claude subscription.
 4. Settings → Harness: list, on/off, version, ready, errors; live update check; one-click install/update with hot refresh.
 5. Agent page is disabled when no harness is enabled and ready.
 6. Composer shows harness + model + approval.
@@ -26,7 +26,7 @@ Write product text in ASD-STE100. This document is the design authority for H-P1
 | pi | `pi` | `npm i -g @earendil-works/pi-coding-agent` | `pi --version` | Auth `~/.pi/agent/auth.json` |
 | opencode | `opencode` | curl `https://opencode.ai/install` → `~/.opencode/bin` | `opencode --version` | Also npm `opencode-ai` |
 | codebuddy | `codebuddy` (aliases `cbc`) | `npm i -g @tencent-ai/codebuddy-code` | `codebuddy --version` | Product name WorkBuddy |
-| dsh | `dsh` | `npm i -g @deepseek-ai/dsh` | `dsh -V` | Node `^22.19 \|\| >=24` |
+| claude | `claude` | `npm i -g @anthropic-ai/claude-code` | `claude --version` | `--bare`: reads only `ANTHROPIC_API_KEY`, never OAuth or the keychain |
 
 Detect must search env overrides, known paths (including nvm global bin via login shell `command -v`), then mark missing.
 
@@ -74,7 +74,7 @@ Adapters own CLI process lifecycle. They never write the TaCos database. Tool wr
 - **pi**: use `--mode rpc` (or equivalent host protocol). Do not rely on Pi for per-tool Allow/Deny. Gate writes in TaCos (MCP grant / tool API) and surface cards from that gate. Show no-sandbox risk label.
 - **opencode**: prefer `run --format json` or ACP/serve permission events. Map `--auto` only to TaCos `auto`/`full` with care.
 - **codebuddy**: `--print --output-format stream-json` + `--permission-mode` / MCP config. Never default to `-y`.
-- **dsh**: use `acp` or `headless` profiles after install. Prove Allow/Deny before `ready`.
+- **claude**: `-p --bare --output-format stream-json --tools ""` with the TaCos MCP config (`--strict-mcp-config --allowedTools mcp__tacos`). Only an API in Anthropic's format reaches it: `api.anthropic.com`, or a gateway that answers an empty `POST /messages` (no model, so nothing is billed) with Anthropic's `invalid_request_error`; checked when the API is added and stored as `anthropic`. A model list cannot tell: some gateways list models in both shapes and refuse `/messages`. The key goes in `ANTHROPIC_API_KEY` and, off `api.anthropic.com`, the API's own address (without `/v1`) in `ANTHROPIC_BASE_URL`; base-URL, auth-token and cloud-provider overrides from the environment are removed first.
 
 ## 4. Approval events
 
@@ -159,7 +159,7 @@ This section extends the frozen contract; it does not replace it.
 |---|---|---|
 | codex | app-server thread id | `thread/start` (persistent) first; `thread/resume` on the next turn. A stale id falls back to a new thread. |
 | opencode | OpenCode session id | `run --session <id>`. |
-| dsh | dsh session id | `--session-id <id>`. |
+| claude | Claude Code session id | `--resume <id>`. An unknown id falls back once to a new session. |
 | pi | none | Replays the TaCos thread history (`--no-session`) by design. |
 | codebuddy | none | Replays the TaCos thread history. |
 

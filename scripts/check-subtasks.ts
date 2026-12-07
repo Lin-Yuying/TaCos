@@ -85,10 +85,9 @@ async function main() {
   assert(refused.status === 400 && refusedBody.error === "A task cannot sit inside its own subtask", "REST refuses a loop");
 
   const ctx = { workspaceId: ws, projectId: project.id, projectKey: project.key, userId: user.id };
-  const agent = await executeAgentTool(ctx, "create_task", {
+  const agent = await executeAgentTool(ctx, "create_tasks", {
     workspace: ws,
-    title: "From the agent",
-    parent: parent.issue.identifier,
+    tasks: [{ title: "From the agent", parent: parent.issue.identifier }],
   });
   const identifier = /Created (\S+)/.exec(agent.text)?.[1];
   assert(identifier, `agent create failed: ${agent.text}`);
@@ -96,10 +95,9 @@ async function main() {
   assert(agentRow?.issue.parentId === parent.issue.id, "the agent tool records the parent");
   let agentLoop = false;
   try {
-    await executeAgentTool(ctx, "update_task", {
+    await executeAgentTool(ctx, "update_tasks", {
       workspace: ws,
-      id: parent.issue.identifier,
-      parent: child.issue.identifier,
+      updates: [{ id: parent.issue.identifier, parent: child.issue.identifier }],
     });
   } catch (err) {
     agentLoop = err instanceof Error && err.message === "A task cannot sit inside its own subtask";

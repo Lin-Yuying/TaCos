@@ -13,6 +13,7 @@ import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
 import { writeBriefFile } from "../brief-file";
+import { usageTotal } from "../usage";
 
 const TURN_TIMEOUT_MS = 300_000;
 const PROXY_KEYS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
@@ -81,8 +82,10 @@ function buildEnv(input: TurnInput): NodeJS.ProcessEnv {
 }
 
 // Decision 8: the brief reaches the harness through its instruction file, not the message.
+// A resumed OpenCode session already holds what it saw; it gets only what it missed.
 function messageText(input: TurnInput): string {
-  return input.prompt.body?.trim() || "Hello";
+  const text = input.nativeSessionId && input.prompt.resumeBody !== undefined ? input.prompt.resumeBody : input.prompt.body;
+  return text?.trim() || "Hello";
 }
 
 /** OpenCode keeps its own keys, so the fix is on its side, not in TaCos. The raw text stays in the turn log. */
@@ -145,6 +148,15 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
   let stderr = "";
   let sawText = false;
   let thinkingCount = 0;
+  const usage = usageTotal();
+  // One count per model call. The same step-finish part can arrive more than once.
+  const countedSteps = new Set<string>();
+  type StepTokens = { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } };
+  const addStep = (id: string, tokens: StepTokens | undefined) => {
+    if (!tokens || countedSteps.has(id)) return;
+    countedSteps.add(id);
+    push({ type: "usage", usage: usage.add({ input: tokens.input, output: tokens.output, reasoning: tokens.reasoning, cacheRead: tokens.cache?.read, cacheWrite: tokens.cache?.write }) });
+  };
   // #79: OpenCode names its session in the event payload; save it for the next turn.
   let announcedSession = input.nativeSessionId ?? "";
 
@@ -241,6 +253,17 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
     }
 
     // `opencode run --format json` writes whole parts: each text, tool or error line stands alone.
+    // OpenCode's tokens.input excludes cache reads and writes.
+    if (type === "step_finish") {
+      const part = message.part as { id?: string; tokens?: StepTokens } | undefined;
+      addStep(String(part?.id ?? `step-${countedSteps.size}`), part?.tokens);
+      return;
+    }
+    if (type === "session.next.step.ended") {
+      addStep(`next-${countedSteps.size}`, props.tokens as StepTokens | undefined);
+      return;
+    }
+
     if (type === "text") {
       const text = message.part?.text;
       if (typeof text === "string" && text.trim()) {
@@ -285,8 +308,12 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
     }
 
     if (type === "message.part.updated") {
-      const part = props.part as { type?: string; text?: string; callID?: string; tool?: string; state?: { status?: string } } | undefined;
+      const part = props.part as { id?: string; type?: string; text?: string; callID?: string; tool?: string; state?: { status?: string }; tokens?: StepTokens } | undefined;
       if (!part) return;
+      if (part.type === "step-finish") {
+        addStep(String(part.id ?? `step-${countedSteps.size}`), part.tokens);
+        return;
+      }
       if (part.type === "text" && typeof part.text === "string" && part.text) {
         // Full text snapshots can duplicate deltas; skip to avoid double stream.
         return;

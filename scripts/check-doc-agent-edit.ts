@@ -117,7 +117,7 @@ async function main() {
 
   // A document that started empty goes back to empty.
   const blank = await pagesLib.createPage(ws, "ann", { projectId: "p1", title: "Blank" });
-  await run("ann", "update_doc", { id: blank.id, markdown: "written by the Agent" });
+  await run("ann", "edit_doc", { id: blank.id, markdown: "written by the Agent" });
   await run("ann", "undo_doc_edit", { id: blank.id });
   assert((await pagesLib.getPage(ws, blank.id, "ann"))!.doc === "", "undo of the first text empties the page");
 

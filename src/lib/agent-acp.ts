@@ -53,7 +53,9 @@ export type AcpLaunch = {
   autoAllow?: (toolCall: Record<string, unknown>) => boolean;
 };
 
-function promptText(input: TurnInput, launch: AcpLaunch | null): string {
+function promptText(input: TurnInput, launch: AcpLaunch | null, resumed: boolean): string {
+  // A loaded session already holds the brief and what it saw; it gets only what it missed.
+  if (resumed && input.prompt.resumeBody !== undefined) return input.prompt.resumeBody.trim() || "Hello";
   if (launch?.briefInFile) return input.prompt.body?.trim() || "Hello";
   const system = input.prompt.system?.trim() ?? "";
   const body = input.prompt.body?.trim() ?? "";
@@ -92,6 +94,10 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
   let child: ChildProcess | null = null;
   let stderr = "";
   let sessionId = "";
+  let resumed = false;
+  let triedNew = false;
+  // session/load replays the old conversation as updates; only the prompt's own updates are this reply.
+  let prompting = false;
 
   const push = (event: TurnEvent) => {
     queue.push(event);
@@ -213,7 +219,10 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
     });
   };
 
-  const sendPrompt = () => request(3, "session/prompt", { sessionId, prompt: [{ type: "text", text: promptText(input, launch) }] });
+  const sendPrompt = () => {
+    prompting = true;
+    request(3, "session/prompt", { sessionId, prompt: [{ type: "text", text: promptText(input, launch, resumed) }] });
+  };
   // The generic entry has no model list, so only a built-in harness picks one.
   const afterMode = () => {
     if (launch && input.model) request(5, "session/set_model", { sessionId, modelId: input.model });
@@ -233,6 +242,7 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
       return;
     }
     if (message.method === "session/update") {
+      if (!prompting) return;
       const params = message.params ?? {};
       const update = (params.update ?? {}) as {
         sessionUpdate?: string;
@@ -297,13 +307,16 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
       return;
     }
     if (message.id === 2) {
-      if (message.error && input.nativeSessionId) {
+      if (message.error && input.nativeSessionId && !triedNew) {
         // A stale ACP session starts a new one instead of failing the turn.
+        triedNew = true;
         request(2, "session/new", { cwd: input.cwd, mcpServers: acpMcpServers(input) });
         return;
       }
       if (message.error) return finish(message.error.message ?? "ACP agent could not open a session.");
-      const id = message.result?.sessionId ?? message.result?.session;
+      // session/load answers without an id: the session is the one asked for.
+      resumed = Boolean(input.nativeSessionId) && !triedNew;
+      const id = message.result?.sessionId ?? message.result?.session ?? (resumed ? input.nativeSessionId : undefined);
       if (typeof id !== "string" || !id) return finish("ACP agent did not name a session.");
       sessionId = id;
       push({ type: "session", id });

@@ -125,23 +125,48 @@ async function main() {
     ],
     finish: completed(),
   });
-  const { takeCodexCheckpoint, rememberCodexTurn } = await import("../src/lib/codex-chat-continuity");
+  // Usage on a resumed thread (numbers from the 12-07 live run): `total` runs for the whole thread,
+  // `last` is one request. The turn reports only its own requests, once each, cache included.
+  const breakdown = (input: number, cached: number, output: number) => ({ totalTokens: input + output, inputTokens: input, cachedInputTokens: cached, cacheWriteInputTokens: 0, outputTokens: output, reasoningOutputTokens: 0 });
+  const tokenUsage = (total: ReturnType<typeof breakdown>, last: ReturnType<typeof breakdown>) => ({ method: "thread/tokenUsage/updated", params: { threadId: "t", turnId: "u", tokenUsage: { total, last, modelContextWindow: null } } });
+  const metered = await collect({
+    events: [
+      // On resume the thread repeats its saved usage before the turn starts.
+      tokenUsage(breakdown(31154, 27264, 42), breakdown(31154, 27264, 42)),
+      { method: "turn/started", params: { turn: { id: "u" } } },
+      tokenUsage(breakdown(46799, 42624, 47), breakdown(15645, 15360, 5)),
+      tokenUsage(breakdown(46799, 42624, 47), breakdown(15645, 15360, 5)),
+      tokenUsage(breakdown(62799, 57624, 54), breakdown(16000, 15000, 7)),
+      { method: "item/agentMessage/delta", params: { itemId: "m1", delta: "Done" } },
+    ],
+    finish: completed(),
+  });
+  const turnUsage = metered.filter((event) => event.type === "usage").at(-1);
+  assert(turnUsage?.type === "usage" && turnUsage.usage.inputTokens === 15645 + 16000 && turnUsage.usage.cachedTokens === 15360 + 15000 && turnUsage.usage.outputTokens === 12,
+    `a resumed turn reports its own requests, not the thread total, with the cache (${JSON.stringify(turnUsage)})`);
+
+  const { planResume, snapshotDigest } = await import("../src/lib/harness/continuity");
   const { attachTurnFiles } = await import("../src/lib/harness/turn-files");
-  const scope = "[workspace,project,focus,visibility,actor]";
-  const checkpoint = { nativeId: "saved-id", scope, through: "last-reply", contextDigest: "digest" };
-  assert(takeCodexCheckpoint("chat", "saved-id", scope, "last-reply") === null, "legacy id alone is not proof");
-  for (const [id, currentScope, through] of [
-    ["other-native", scope, "last-reply"],
-    ["saved-id", "[other-project]", "last-reply"],
-    ["saved-id", "[other-actor]", "last-reply"],
-    ["saved-id", scope, "newer-turn"],
-  ]) {
-    rememberCodexTurn("chat", checkpoint);
-    assert(takeCodexCheckpoint("chat", id, currentScope, through) === null, "changed session, scope or history must rebuild");
-  }
-  rememberCodexTurn("chat", checkpoint);
-  assert(takeCodexCheckpoint("chat", "saved-id", scope, "last-reply")?.nativeId === "saved-id", "verified state can resume");
-  assert(takeCodexCheckpoint("chat", "saved-id", scope, "last-reply") === null, "interrupted turn cannot reuse old proof");
+  // What a resumed session gets: only what it missed, the snapshot only when it changed.
+  const history = [
+    { id: "m1", role: "user" as const, content: "first question" },
+    { id: "m2", role: "assistant" as const, content: "first answer" },
+    { id: "m3", role: "user" as const, content: "asked Pi" },
+    { id: "m4", role: "assistant" as const, content: "Pi answered" },
+  ];
+  const state = (throughId: string | null, digest = snapshotDigest("snap"), scope = "u1") => ({ sessionId: "saved-id", throughId, contextDigest: digest, scope });
+  const plan = (s: ReturnType<typeof state> | null, context = "snap") => planResume({ state: s, scope: "u1", history, context, message: "new question" });
+  assert(plan(null).nativeSessionId === null, "no saved session starts a new one");
+  assert(plan(state(null)).nativeSessionId === null, "a session whose position is unknown is not resumed");
+  assert(plan(state("gone")).nativeSessionId === null, "a position outside the history starts fresh");
+  assert(plan(state("m4", undefined, "u2")).nativeSessionId === null, "another person's session is not resumed");
+  const caught = plan(state("m4"));
+  assert(caught.nativeSessionId === "saved-id" && caught.missed === 0, "an up-to-date session resumes");
+  assert(caught.resumeBody === "New message from the user:\nnew question", `nothing but the message when nothing changed (${caught.resumeBody})`);
+  const behind = plan(state("m2"), "snap2");
+  assert(behind.missed === 2 && behind.resumeBody!.includes("asked Pi") && behind.resumeBody!.includes("Pi answered"), "missed messages are sent");
+  assert(!behind.resumeBody!.includes("first answer"), "what the session saw is not sent again");
+  assert(behind.resumeBody!.includes("snap2") && behind.contextDigest === snapshotDigest("snap2"), "a changed snapshot is sent");
 
   const attachment = path.join(root, "fixture.txt");
   fs.writeFileSync(attachment, "FILE CONTENT");

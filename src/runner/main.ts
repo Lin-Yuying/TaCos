@@ -13,7 +13,7 @@ import { clearHarnessDetectCache, warmHarnessDetectCache } from "@/lib/harness/d
 import { readyWithKeys, signedInHarnesses } from "@/lib/harness/gate";
 import { listComposerModels, resolveTurnModel, type ModelAccess } from "@/lib/harness/models";
 import { codexSubscription } from "@/lib/harness/adapters/codex-subscription";
-import { FIRST_CLASS_HARNESS_IDS, getHarnessAdapter, listHarnessDetect } from "@/lib/harness/registry";
+import { FIRST_CLASS_HARNESS_IDS, getHarnessAdapter, listHarnessDetect, runHarnessInstall, runHarnessUpgrade } from "@/lib/harness/registry";
 import { acpAdapter } from "@/lib/harness/adapters/acp";
 import { attachTurnFiles, fileName, type TurnFile } from "@/lib/harness/turn-files";
 import { writeRunSkills } from "@/lib/harness/run-skills";
@@ -21,7 +21,7 @@ import { turnTimer, writeTurnTiming, type TurnTimer } from "@/lib/harness/turn-t
 import type { TurnEvent } from "@/lib/harness/types";
 import { BACKGROUND_LIMITS, guardTurn, NO_TOTAL_LIMIT_MS } from "@/lib/harness/watchdog";
 import { keysForHarness } from "@/lib/model-endpoint";
-import type { ClaimedRun, EditPayload, RunnerCapabilities, TurnPayload } from "@/lib/runner/protocol";
+import type { ClaimedRun, EditPayload, HarnessRecipePayload, RunnerCapabilities, TurnPayload } from "@/lib/runner/protocol";
 import { readConfig } from "./keys";
 
 const SERVER = (process.env.TACOS_RUNNER_URL ?? "").replace(/\/+$/, "");
@@ -317,6 +317,19 @@ async function* editEvents(payload: EditPayload, abort: AbortController): AsyncG
   yield* sseDeltas(response.body);
 }
 
+// Install or Upgrade from Settings on a server: the recipe runs here, where the harness lives.
+async function* recipeEvents(payload: HarnessRecipePayload): AsyncGenerator<TurnEvent> {
+  const result = payload.mode === "upgrade" ? await runHarnessUpgrade(payload.harness) : await runHarnessInstall(payload.harness);
+  // The next poll reports the new version, so Settings shows it as soon as the run ends.
+  refresh();
+  if (!result.ok) {
+    yield { type: "error", message: result.message };
+    return;
+  }
+  yield { type: "delta", text: result.message };
+  yield { type: "done" };
+}
+
 async function execute(run: ClaimedRun): Promise<void> {
   const abort = new AbortController();
   const timer = turnTimer();
@@ -333,7 +346,9 @@ async function execute(run: ClaimedRun): Promise<void> {
           : turnEvents(run, run.payload, abort, timingFile, steering)
         : run.payload.kind === "edit"
           ? editEvents(run.payload, abort)
-          : (async function* () {
+          : run.payload.kind === "harness-recipe"
+            ? recipeEvents(run.payload)
+            : (async function* () {
               // A delegation payload is replaced by beginDelegation before it reaches a runner.
               yield { type: "error" as const, message: "This delegated run was not prepared on the server." };
             })();

@@ -10,7 +10,7 @@ import {
   listHarnessDetect,
 } from "../src/lib/harness";
 
-const expected = ["codex", "pi", "opencode", "dsh", "codebuddy", "agy"] as const;
+const expected = ["codex", "claude", "pi", "opencode", "codebuddy", "agy"] as const;
 const adapters = listHarnessAdapters();
 const ids = adapters.map((a) => a.id);
 

@@ -4,7 +4,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
-import type { ApprovalDecision, TurnEvent, TurnInput } from "../types";
+import type { ApprovalDecision, TurnEvent, TurnInput, TurnUsage } from "../types";
 import type { TurnLog } from "../turn-log";
 import { findHarnessBinary } from "../detect-bin";
 import { startCodexGateway, type CodexGateway } from "../codex-gateway";
@@ -14,6 +14,29 @@ import { writeBriefFile } from "../brief-file";
 import { isolateCodexMcpArgs } from "./codex-ambient-mcp";
 
 const TURN_TIMEOUT_MS = 300_000;
+
+const ZERO_USAGE: TurnUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0 };
+
+/** One app-server TokenUsageBreakdown (camelCase; snake_case kept for older builds). Input includes the cache. */
+function codexBreakdown(raw: Record<string, unknown> | undefined): TurnUsage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const num = (value: unknown) => (Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0);
+  return {
+    inputTokens: num(raw.inputTokens ?? raw.input_tokens ?? raw.prompt_tokens),
+    outputTokens: num(raw.outputTokens ?? raw.output_tokens ?? raw.completion_tokens),
+    cachedTokens: num(raw.cachedInputTokens ?? raw.cached_input_tokens ?? raw.cached_tokens ?? raw.cachedTokens),
+    reasoningTokens: num(raw.reasoningOutputTokens ?? raw.reasoning_output_tokens ?? raw.reasoning_tokens ?? raw.reasoningTokens),
+  };
+}
+
+function minusUsage(a: TurnUsage, b: TurnUsage): TurnUsage {
+  return {
+    inputTokens: Math.max(0, a.inputTokens - b.inputTokens),
+    outputTokens: Math.max(0, a.outputTokens - b.outputTokens),
+    cachedTokens: Math.max(0, a.cachedTokens - b.cachedTokens),
+    reasoningTokens: Math.max(0, a.reasoningTokens - b.reasoningTokens),
+  };
+}
 
 type CodexItem = {
   id?: string;
@@ -224,6 +247,9 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
   let finished = false;
   let failed: string | null = null;
   let text = "";
+  /** The thread's usage before this turn's first request (see thread/tokenUsage/updated). */
+  let usageBase: TurnUsage | null = null;
+  let turnStarted = false;
   let messageItemId: string | undefined;
   let stderr = "";
   let lastError = "";
@@ -445,6 +471,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
         return;
       }
       if (method === "turn/started") {
+        turnStarted = true;
         if (submitted) input.markCodexPhase?.("turn_started");
         // Plan item 12: from here Codex takes an instruction into this turn (turn/steer).
         const turnId = (params.turn as { id?: string } | undefined)?.id;
@@ -489,23 +516,21 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
         return;
       }
       if (method === "thread/tokenUsage/updated") {
-        const usage = (params.tokenUsage ?? params.usage) as
-          | { total?: Record<string, unknown> }
-          | Record<string, unknown>
-          | undefined;
-        const raw = (usage && "total" in usage ? usage.total : usage) as Record<string, unknown> | undefined;
-        if (raw) {
-          const num = (value: unknown) => (Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0);
-          push({
-            type: "usage",
-            usage: {
-              inputTokens: num(raw.input_tokens ?? raw.inputTokens ?? raw.prompt_tokens),
-              outputTokens: num(raw.output_tokens ?? raw.outputTokens ?? raw.completion_tokens),
-              cachedTokens: num(raw.cached_input_tokens ?? raw.cached_tokens ?? raw.cachedTokens),
-              reasoningTokens: num(raw.reasoning_output_tokens ?? raw.reasoning_tokens ?? raw.reasoningTokens),
-            },
-          });
+        // app-server: tokenUsage = { total, last } (TokenUsageBreakdown, camelCase). `total` runs for
+        // the whole thread, so a resumed thread's total includes earlier turns; `last` is one request.
+        // This turn's usage is total minus the thread's total before this turn's first request.
+        // A resumed thread repeats its saved usage before the turn starts (12-07 live run): that
+        // one is the starting point, not this turn's usage.
+        const usage = (params.tokenUsage ?? params.usage) as Record<string, unknown> | undefined;
+        const total = codexBreakdown((usage && "total" in usage ? usage.total : usage) as Record<string, unknown> | undefined);
+        if (!total) return;
+        if (!turnStarted) {
+          usageBase = total;
+          return;
         }
+        const last = codexBreakdown((usage && "last" in usage ? usage.last : undefined) as Record<string, unknown> | undefined);
+        usageBase ??= last ? minusUsage(total, last) : ZERO_USAGE;
+        push({ type: "usage", usage: minusUsage(total, usageBase) });
         return;
       }
       if (method === "mcpServer/startupStatus/updated") {

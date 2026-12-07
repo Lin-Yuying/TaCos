@@ -6,7 +6,7 @@ import {
   deleteIssue,
   getIssueDetail,
   getProject,
-  listIssues,
+  listIssuesPage,
   listProjects,
   normalizePriority,
   normalizeStatus,
@@ -78,6 +78,15 @@ const READ_WORKSPACE = {
 };
 const READ_PROJECT = { type: "string", description: "Key or name of a project in that workspace" };
 
+/** Every tool result goes back into the model's context, so each one is capped. */
+export const MAX_TOOL_RESULT = 24_000;
+/** Long text (documents, Overviews) is read in pages of this many characters. */
+export const TEXT_PAGE = 16_000;
+const TEXT_OFFSET = { type: "number", description: "Character offset to start from (nextOffset of the previous call)" };
+const TASK_COMMENT_LIMIT = 30;
+const MEMORY_LIST_LIMIT = 100;
+const LIST_DESCRIPTION_CHARS = 300;
+
 const TOOLS: AgentToolSpec[] = [
   {
     name: "list_workspaces",
@@ -121,6 +130,7 @@ const TOOLS: AgentToolSpec[] = [
         },
         q: { type: "string", description: "Free-text search across title, description and identifier" },
         limit: { type: "number", description: "Max results (default 30, max 100)" },
+        cursor: { type: "string", description: "nextCursor from the previous call, to read the next page" },
         workspace: READ_WORKSPACE,
         project: READ_PROJECT,
       },
@@ -128,7 +138,7 @@ const TOOLS: AgentToolSpec[] = [
   },
   {
     name: "get_task",
-    description: "Read one task by identifier (e.g. TEST-12) or id, including its comments and custom fields.",
+    description: `Read one task by identifier (e.g. TEST-12) or id, including its custom fields and its latest ${TASK_COMMENT_LIMIT} comments.`,
     write: false,
     inputSchema: {
       type: "object",
@@ -138,48 +148,20 @@ const TOOLS: AgentToolSpec[] = [
   },
   {
     name: "get_overview",
-    description: "Read a project's Overview document (markdown) and its description. Defaults to this project.",
+    description: `Read a project's Overview document (markdown) and its description. Defaults to this project. Up to ${TEXT_PAGE.toLocaleString("en-US")} characters per call; when nextOffset is set, call again with that offset.`,
     write: false,
-    inputSchema: { type: "object", properties: { workspace: READ_WORKSPACE, project: READ_PROJECT } },
-  },
-  {
-    name: "create_task",
-    description: "Create a task in this project.",
-    write: true,
-    inputSchema: {
-      type: "object",
-      properties: {
-        title: { type: "string", description: "Short, imperative title" },
-        description: { type: "string", description: "Markdown body; context, acceptance criteria or steps" },
-        status: { type: "string", description: STATUS_HELP },
-        priority: { type: "string", description: PRIORITY_LIST },
-        dueDate: { type: "string", description: "YYYY-MM-DD" },
-        estimate: { type: "number", description: "Numeric planning estimate; omit for unsized" },
-        assignees: {
-          type: "array",
-          items: { type: "string" },
-          description: "Usernames of workspace members to assign",
-        },
-        labels: { type: "array", items: { type: "string" }, description: "Label names; new ones are created" },
-        parent: {
-          type: "string",
-          description: "Identifier of the parent task. The subtask stays in that task's project.",
-        },
-      },
-      required: ["title"],
-    },
+    inputSchema: { type: "object", properties: { offset: TEXT_OFFSET, workspace: READ_WORKSPACE, project: READ_PROJECT } },
   },
   {
     name: "create_tasks",
-    description:
-      "Create several tasks in one call. Prefer this over repeating create_task when the person lists multiple items.",
+    description: "Create one or more tasks in this project: one call for all of them.",
     write: true,
     inputSchema: {
       type: "object",
       properties: {
         tasks: {
           type: "array",
-          description: "Tasks to create, in order (max 20)",
+          description: "Tasks to create, in order (1 to 20)",
           items: {
             type: "object",
             properties: {
@@ -212,38 +194,15 @@ const TOOLS: AgentToolSpec[] = [
     },
   },
   {
-    name: "update_task",
-    description: "Change a task in this project: title, description, status, priority, due date.",
-    write: true,
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "string", description: "Task identifier or id" },
-        title: { type: "string" },
-        description: { type: "string", description: "Full replacement markdown" },
-        status: { type: "string", description: STATUS_HELP },
-        priority: { type: "string", description: PRIORITY_LIST },
-        dueDate: { type: "string", description: "YYYY-MM-DD, empty string clears it" },
-        estimate: { type: "number", description: "Numeric planning estimate; null clears it" },
-        parent: {
-          type: "string",
-          description: "Identifier of the parent task. Empty string detaches this task.",
-        },
-      },
-      required: ["id"],
-    },
-  },
-  {
     name: "update_tasks",
-    description:
-      "Change several tasks in one call. Prefer this over repeating update_task when several tasks need edits.",
+    description: "Change one or more tasks in this project (title, description, status, priority, due date, estimate, parent): one call for all of them.",
     write: true,
     inputSchema: {
       type: "object",
       properties: {
         updates: {
           type: "array",
-          description: "Patches to apply, in order (max 20)",
+          description: "Patches to apply, in order (1 to 20)",
           items: {
             type: "object",
             properties: {
@@ -304,13 +263,14 @@ const TOOLS: AgentToolSpec[] = [
   {
     name: "get_doc",
     description:
-      "Read a document from the workspace's Documents library, in full. Pass the id, or an exact title to look it up. Long documents come back whole because the Agent, not the inline editor, is the way to rewrite them.",
+      `Read a document from the workspace's Documents library. Pass the id, or an exact title to look it up. Up to ${TEXT_PAGE.toLocaleString("en-US")} characters per call; when nextOffset is set, call again with that offset to read on. edit_doc always works on the whole document.`,
     write: false,
     inputSchema: {
       type: "object",
       properties: {
         id: { type: "string", description: "Document id from an earlier result" },
         title: { type: "string", description: "Exact document title, when the id is unknown" },
+        offset: TEXT_OFFSET,
         workspace: READ_WORKSPACE,
       },
     },
@@ -346,7 +306,7 @@ const TOOLS: AgentToolSpec[] = [
   {
     name: "edit_doc",
     description:
-      "Change passages of a document and leave the rest exactly as it is. Prefer this to update_doc. Read it with get_doc first. Each find must match exactly one place in the current markdown; if any edit fails, nothing changes. An empty replace deletes the passage.",
+      "Change a document. Read it with get_doc first. Pass edits to change passages and leave the rest exactly as it is: each find must match exactly one place in the current markdown; if any edit fails, nothing changes; an empty replace deletes the passage. Pass markdown instead only to rewrite most of it: it replaces the whole body.",
     write: true,
     inputSchema: {
       type: "object",
@@ -364,8 +324,9 @@ const TOOLS: AgentToolSpec[] = [
             required: ["find", "replace"],
           },
         },
+        markdown: { type: "string", description: "The complete new document, in place of edits" },
       },
-      required: ["id", "edits"],
+      required: ["id"],
     },
   },
   {
@@ -379,20 +340,6 @@ const TOOLS: AgentToolSpec[] = [
         id: { type: "string", description: "Document id" },
       },
       required: ["id"],
-    },
-  },
-  {
-    name: "update_doc",
-    description:
-      "Replace a document's complete markdown, for rewriting most of it; use edit_doc for smaller changes. Read it with get_doc first and send the whole new body; this overwrites what is there.",
-    write: true,
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "string", description: "Document id from get_doc" },
-        markdown: { type: "string", description: "The complete new document" },
-      },
-      required: ["id", "markdown"],
     },
   },
   {
@@ -412,7 +359,7 @@ const TOOLS: AgentToolSpec[] = [
   {
     name: "list_memories",
     description:
-      "List what you remember about this person in this workspace: preferences, facts and commitments. Only the person's own agent can call it.",
+      `List what you remember about this person in this workspace: preferences, facts and commitments, the latest ${MEMORY_LIST_LIMIT}. Only the person's own agent can call it.`,
     write: false,
     memory: true,
     inputSchema: {
@@ -426,35 +373,20 @@ const TOOLS: AgentToolSpec[] = [
   {
     name: "remember",
     description:
-      "Keep something about this person for later. Use it when they state a preference, a fact about their work, or make a commitment. Say where you learned it.",
+      "Keep something about this person for later: a preference, a fact about their work, or a commitment; say where you learned it. With the id of a memory from list_memories, correct it or mark a commitment done or dropped instead.",
     write: true,
     memory: true,
     inputSchema: {
       type: "object",
       properties: {
-        kind: { type: "string", description: MEMORY_KIND_HELP },
+        id: { type: "string", description: "To change a memory: its id from list_memories" },
+        kind: { type: "string", description: `New memories: ${MEMORY_KIND_HELP}` },
         body: { type: "string", description: "One sentence, in the person's language" },
-        due_at: { type: "string", description: "Commitments only: due date, e.g. 2026-12-05" },
-        source_type: { type: "string", description: "task, comment or message" },
-        source_id: { type: "string", description: "Id of that task, comment or message" },
+        status: { type: "string", description: "Commitments only, when changing one: open, done or dropped" },
+        due_at: { type: "string", description: "Commitments only: due date, e.g. 2026-12-05; empty clears it when changing one" },
+        source_type: { type: "string", description: "New memories: task, comment or message" },
+        source_id: { type: "string", description: "New memories: id of that task, comment or message" },
       },
-      required: ["kind", "body"],
-    },
-  },
-  {
-    name: "update_memory",
-    description: "Correct a memory, or mark a commitment done or dropped.",
-    write: true,
-    memory: true,
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "string", description: "Memory id from list_memories" },
-        body: { type: "string" },
-        status: { type: "string", description: "Commitments only: open, done or dropped" },
-        due_at: { type: "string", description: "Commitments only: new due date, or empty to clear it" },
-      },
-      required: ["id"],
     },
   },
   {
@@ -490,7 +422,7 @@ const TOOLS: AgentToolSpec[] = [
 
 // Documents are found by id, so editing one needs no project.
 // A new project names only its workspace.
-const WORKSPACE_ONLY_WRITES = new Set(["edit_doc", "undo_doc_edit", "update_doc", "create_project"]);
+const WORKSPACE_ONLY_WRITES = new Set(["edit_doc", "undo_doc_edit", "create_project"]);
 
 // A write always says where it goes, so nothing lands in a workspace by assumption, and the
 // approval card shows the target.
@@ -572,14 +504,32 @@ function taskSummary(issue: {
   status: string;
   priority: number;
   description?: string;
-}) {
+}, clip?: number) {
+  const description = issue.description && clip && issue.description.length > clip ? `${issue.description.slice(0, clip)}… (get_task for the rest)` : issue.description;
   return {
     identifier: issue.identifier,
     title: issue.title,
     status: STATUS_META[issue.status as Status]?.label ?? issue.status,
     priority: PRIORITY_NAMES[issue.priority as Priority] ?? "none",
-    ...(issue.description ? { description: issue.description } : {}),
+    ...(description ? { description } : {}),
   };
+}
+
+/** One page of a long text, with where to read on. */
+function textPage(text: string, rawOffset: unknown) {
+  const start = Math.min(text.length, Math.max(0, Math.trunc(Number(rawOffset) || 0)));
+  const part = text.slice(start, start + TEXT_PAGE);
+  const end = start + part.length;
+  return {
+    part,
+    more: end < text.length ? { offset: start, nextOffset: end, note: `Characters ${start}–${end} of ${text.length}. Call again with offset ${end} for the rest.` } : start > 0 ? { offset: start } : {},
+  };
+}
+
+/** The last guard: a result longer than MAX_TOOL_RESULT is cut, with a note on how to narrow it. */
+export function capToolResult(text: string): string {
+  if (text.length <= MAX_TOOL_RESULT) return text;
+  return `${text.slice(0, MAX_TOOL_RESULT)}\n\n[Result cut at ${MAX_TOOL_RESULT.toLocaleString("en-US")} of ${text.length.toLocaleString("en-US")} characters. Narrow the request (limit, q, status, project) or read on with offset or cursor where the tool takes one.]`;
 }
 
 const SEARCH_RESULT_LIMIT = 40;
@@ -611,6 +561,8 @@ function batch(value: unknown, field: string): ToolArgs[] {
 
 // A batch reports per item: one bad title must not discard the rest of the work.
 function batchReport(done: string[], failed: string[], verb: string): string {
+  // Nothing done is a failed call, so the harness shows it as an error.
+  if (!done.length && failed.length) throw new TacosError(failed.join("\n"));
   const lines: string[] = [done.length ? `${done.length} ${verb}:\n${done.join("\n")}` : `Nothing ${verb}.`];
   if (failed.length) lines.push(`${failed.length} failed:\n${failed.join("\n")}`);
   return lines.join("\n\n");
@@ -777,6 +729,15 @@ export async function executeAgentTool(
   name: string,
   rawArgs: unknown
 ): Promise<{ text: string; isError?: boolean }> {
+  const result = await runAgentTool(bound, name, rawArgs);
+  return { ...result, text: capToolResult(result.text) };
+}
+
+async function runAgentTool(
+  bound: AgentToolContext,
+  name: string,
+  rawArgs: unknown
+): Promise<{ text: string; isError?: boolean }> {
   const args = asRecord(rawArgs);
   const spec = AGENT_TOOLS.find((tool) => tool.name === name);
   if (!spec) throw new TacosError(`Unknown tool "${name}"`, 400);
@@ -820,19 +781,22 @@ export async function executeAgentTool(
     case "list_tasks": {
       const status = str(args.status);
       const scope = await readScope(ctx, args);
-      const issues = await listIssues(scope.workspaceId, {
+      const page = await listIssuesPage(scope.workspaceId, {
         projectId: scope.projectId || undefined,
         viewerId: ctx.userId,
         status: status === "active" || status === "open" || status === "all" ? status : asStatus(status) ?? "all",
         q: str(args.q) || undefined,
         limit: Math.min(100, Math.max(1, Number(args.limit) || 30)),
+        cursor: str(args.cursor) || undefined,
       });
       return {
         text: JSON.stringify(
           {
             project: scope.projectKey || "all",
-            count: issues.length,
-            tasks: issues.map((issue) => taskSummary(issue)),
+            total: page.total,
+            count: page.items.length,
+            tasks: page.items.map((issue) => taskSummary(issue, LIST_DESCRIPTION_CHARS)),
+            ...(page.nextCursor ? { nextCursor: page.nextCursor, note: "More tasks match: pass nextCursor as cursor, or narrow with q, status or project." } : {}),
           },
           null,
           2
@@ -861,7 +825,8 @@ export async function executeAgentTool(
             labels: issue.labels.map((label) => label.name),
             dueDate: issue.dueDate,
             customFields,
-            comments: comments.map((comment) => ({
+            ...(comments.length > TASK_COMMENT_LIMIT ? { earlierComments: comments.length - TASK_COMMENT_LIMIT } : {}),
+            comments: comments.slice(-TASK_COMMENT_LIMIT).map((comment) => ({
               author: comment.author?.displayName ?? comment.agentAuthor ?? "agent",
               body: comment.body,
               createdAt: comment.createdAt,
@@ -883,9 +848,10 @@ export async function executeAgentTool(
       if (!scope.projectId) throw new TacosError("Name the project too, with project.");
       const project = await getProject(scope.workspaceId, scope.projectId, ctx.userId);
       if (!project) throw new TacosError("Project not found", 404);
+      const overview = textPage(project.doc, args.offset);
       return {
         text: JSON.stringify(
-          { project: project.name, key: project.key, description: project.description, overview: project.doc },
+          { project: project.name, key: project.key, description: project.description, characters: project.doc.length, ...overview.more, overview: overview.part },
           null,
           2
         ),
@@ -923,6 +889,7 @@ export async function executeAgentTool(
         };
       }
       const page = matches[0];
+      const body = textPage(page.doc, args.offset);
       return {
         text: JSON.stringify(
           {
@@ -930,17 +897,18 @@ export async function executeAgentTool(
             title: page.title,
             projectId: page.projectId,
             characters: page.doc.length,
-            markdown: page.doc,
+            ...body.more,
+            markdown: body.part,
           },
           null,
           2
         ),
       };
     }
-    case "create_task":
-      return { text: await createOne(ctx, args) };
     case "create_tasks": {
       const items = batch(args.tasks, "tasks");
+      // One task fails the way a single call does: same error, same status.
+      if (items.length === 1) return { text: await createOne(ctx, items[0]) };
       const done: string[] = [];
       const failed: string[] = [];
       for (const item of items) {
@@ -952,10 +920,9 @@ export async function executeAgentTool(
       }
       return { text: batchReport(done, failed, "created") };
     }
-    case "update_task":
-      return { text: await updateOne(ctx, args) };
     case "update_tasks": {
       const items = batch(args.updates, "updates");
+      if (items.length === 1) return { text: await updateOne(ctx, items[0]) };
       const done: string[] = [];
       const failed: string[] = [];
       for (const item of items) {
@@ -1011,6 +978,13 @@ export async function executeAgentTool(
     case "edit_doc": {
       const id = str(args.id);
       if (!id) throw new TacosError("Document id is required — call get_doc first");
+      if (!Array.isArray(args.edits) && typeof args.markdown === "string") {
+        const markdown = args.markdown;
+        if (!markdown.trim()) throw new TacosError("The new document is empty");
+        // updatePage applies the person's own page permissions to the agent's write.
+        const replaced = await updatePage(ctx.workspaceId, id, ctx.userId, { doc: markdown }, { via: "mcp" });
+        return { text: `Replaced document "${replaced.title}" (${markdown.length} characters)` };
+      }
       const page = await getPage(ctx.workspaceId, id, ctx.userId);
       if (!page) throw new TacosError(`Document "${id}" not found`, 404);
       const edits = (Array.isArray(args.edits) ? args.edits : []).map((raw) => {
@@ -1031,15 +1005,6 @@ export async function executeAgentTool(
       const page = await undoAgentEdit(ctx.workspaceId, id, ctx.userId, { via: "mcp" });
       return { text: `Took back the latest edit to "${page.title}"` };
     }
-    case "update_doc": {
-      const id = str(args.id);
-      if (!id) throw new TacosError("Document id is required — call get_doc first");
-      const markdown = typeof args.markdown === "string" ? args.markdown : "";
-      if (!markdown.trim()) throw new TacosError("The new document is empty");
-      // updatePage applies the person's own page permissions to the agent's write.
-      const page = await updatePage(ctx.workspaceId, id, ctx.userId, { doc: markdown }, { via: "mcp" });
-      return { text: `Replaced document "${page.title}" (${markdown.length} characters)` };
-    }
     case "list_memories": {
       const kind = str(args.kind);
       const status = str(args.status);
@@ -1047,9 +1012,20 @@ export async function executeAgentTool(
         ...(kind ? { kind: kind as MemoryKind } : {}),
         ...(status ? { status: status as CommitmentStatus } : {}),
       });
-      return { text: JSON.stringify(rows, null, 2) };
+      const shown = rows.slice(-MEMORY_LIST_LIMIT);
+      return { text: JSON.stringify(rows.length > shown.length ? { earlier: rows.length - shown.length, memories: shown } : shown, null, 2) };
     }
     case "remember": {
+      if (str(args.id)) {
+        const changed = await updateMemory({
+          workspaceId: ctx.workspaceId,
+          userId: ctx.userId,
+          id: str(args.id),
+          writtenBy: "agent",
+          patch: { body: args.body, status: args.status, dueAt: args.due_at },
+        });
+        return { text: `Updated memory ${changed.id}` };
+      }
       const memory = await addMemory({
         workspaceId: ctx.workspaceId,
         userId: ctx.userId,
@@ -1061,16 +1037,6 @@ export async function executeAgentTool(
         sourceId: args.source_id,
       });
       return { text: `Remembered (${memory.kind}, id ${memory.id})` };
-    }
-    case "update_memory": {
-      const memory = await updateMemory({
-        workspaceId: ctx.workspaceId,
-        userId: ctx.userId,
-        id: str(args.id),
-        writtenBy: "agent",
-        patch: { body: args.body, status: args.status, dueAt: args.due_at },
-      });
-      return { text: `Updated memory ${memory.id}` };
     }
     case "suggest": {
       const { addSuggestion } = await import("@/lib/org/proactive");

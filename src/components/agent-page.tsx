@@ -29,7 +29,7 @@ type T = ReturnType<typeof useT>;
 
 export const APPROVAL_LABEL: Record<string, string> = { ask: "Every write asks", auto: "Writes go through", full: "Full access" };
 const APPROVALS = ["ask", "auto", "full"] as const;
-const HARNESS_CHOICES = ["codex", "pi", "opencode", "dsh", "codebuddy", "agy"] as const;
+const HARNESS_CHOICES = ["codex", "claude", "pi", "opencode", "codebuddy", "agy"] as const;
 
 const GHOST_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5";
 const FIELD = "flex h-9 min-w-0 items-center gap-2 rounded-[9px] border border-border bg-bg px-3 text-body text-text outline-none focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)] [&>svg]:size-3.5 [&>svg]:text-faint";

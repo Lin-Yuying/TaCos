@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { aiSettings } from "@/db/schema";
 import { clearHarnessDetectCache,warmHarnessDetectCache } from "./detect-bin";
+import { HARNESS_LABEL } from "@/lib/org/harness-labels";
 import { FIRST_CLASS_HARNESS_IDS, listHarnessDetect } from "./registry";
 import type { DetectResult, HarnessGate, HarnessId, HarnessSettingsView, HarnessStatus } from "./types";
 export type { HarnessSettingsView } from "./types";
@@ -41,11 +42,18 @@ export async function getHarnessSettingsView(
   detects: DetectResult[] = listHarnessDetect()
 ): Promise<HarnessSettingsView> {
   const enabledById = await loadHarnessEnabledMap(workspaceId);
-  const rows: HarnessStatus[] = detects.map((detect) => ({
+  const label = (id: HarnessId) => HARNESS_LABEL[id] ?? id;
+  // A computer that did not report a harness (an older runner, say) shows it as not installed.
+  const reported = new Map(detects.map((detect) => [detect.id, detect]));
+  const known: DetectResult[] = FIRST_CLASS_HARNESS_IDS.map((id) => reported.get(id) ?? {
+    id, label: label(id), installed: false, binary: null, version: null, ready: false, error: "missing_binary", hint: null,
+  });
+  const rows: HarnessStatus[] = known.map((detect) => ({
     ...readyWithKeys(detect, keyed),
     enabled: enabledById[detect.id] ?? true,
   }));
-  return { rows, gate: harnessGate(enabledById, keyed, detects) };
+  const rules = FIRST_CLASS_HARNESS_IDS.map((id) => ({ id, label: label(id), enabled: enabledById[id] ?? true }));
+  return { rows, rules, gate: getPersonalHarnessGate(keyed, known) };
 }
 
 export async function setHarnessEnabled(
@@ -101,13 +109,20 @@ export async function refreshHarnessSettingsView(
   return getHarnessSettingsView(workspaceId, keyed, detects);
 }
 
-/** Load persisted toggles and return the workspace harness gate. */
-export async function getWorkspaceHarnessGate(
-  workspaceId: string,
-  keyed: HarnessId[] = [],
-  detects?: DetectResult[]
-): Promise<HarnessGate> {
-  const enabledById = await loadHarnessEnabledMap(workspaceId);
-  return harnessGate(enabledById, keyed, detects);
+/**
+ * The gate for a member's own Agent (My agent and their chats). Workspace switches do not apply:
+ * they decide what shared agents and automations may run, and a member spends their own
+ * subscription or API on their own computer.
+ */
+export function getPersonalHarnessGate(keyed: HarnessId[] = [], detects?: DetectResult[]): HarnessGate {
+  return harnessGate({}, keyed, detects);
 }
+
+/** True when a workspace admin turned this harness off for shared agents and automations. */
+export async function harnessOffInWorkspace(workspaceId: string, engine: string): Promise<boolean> {
+  const enabledById = await loadHarnessEnabledMap(workspaceId);
+  return enabledById[engine as HarnessId] === false;
+}
+
+export const HARNESS_OFF_HINT = "A workspace admin turned this harness off for shared agents and automations in Settings → Harness.";
 

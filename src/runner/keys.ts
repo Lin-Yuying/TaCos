@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ModelKeysView } from "@/lib/ai-constants";
-import { checkEndpointInput, MAX_ENDPOINTS } from "@/lib/model-endpoint";
+import { checkEndpointInput, MAX_ENDPOINTS, speaksAnthropic } from "@/lib/model-endpoint";
 import type { RunnerConfig } from "@/lib/runner/protocol";
 import { TacosError } from "@/lib/tacos-error";
 
@@ -46,6 +46,7 @@ export function listKeys(): ModelKeysView {
       label: endpoint.label,
       baseUrl: endpoint.baseUrl,
       models: endpoint.models,
+      anthropic: speaksAnthropic(endpoint),
       keyHint: `••••${endpoint.apiKey.slice(-4)}`,
     })),
     editProvider: config.editProvider,
@@ -64,14 +65,14 @@ export async function saveKey(input: {
   const existing = input.id ? config.endpoints.find((endpoint) => endpoint.id === input.id) : undefined;
   if (input.id && !existing) throw new TacosError("This API no longer exists", 400);
   if (!existing && config.endpoints.length >= MAX_ENDPOINTS) throw new TacosError("Too many APIs");
-  const { label, baseUrl, key, models, verified } = await checkEndpointInput(input, existing);
+  const { label, baseUrl, key, models, verified, anthropic } = await checkEndpointInput(input, existing);
   if (existing) {
-    Object.assign(existing, { label, baseUrl, models, apiKey: key || existing.apiKey });
+    Object.assign(existing, { label, baseUrl, models, anthropic, apiKey: key || existing.apiKey });
     // A model taken off the list must not stay behind as the inline-edit choice.
     if (config.editProvider === existing.id && !models.includes(config.editModel)) config.editModel = models[0];
   } else {
     const id = `endpoint-${crypto.randomBytes(6).toString("hex")}`;
-    config.endpoints.push({ id, label, baseUrl, apiKey: key, models });
+    config.endpoints.push({ id, label, baseUrl, apiKey: key, models, anthropic });
     // The first API starts doing inline edits; a later one waits to be picked.
     if (!config.editProvider) {
       config.editProvider = id;

@@ -798,6 +798,10 @@ export const agentMessages = sqliteTable(
     // H-COLLAB-09: who wrote a user message. Null for assistant replies and old rows.
     authorId: text("author_id"),
     content: text("content").notNull().default(""),
+    // The harness that wrote an assistant reply (H11). Null for user messages and older rows.
+    engine: text("engine"),
+    // On the user message of a turn that moved to another harness: JSON HarnessNote.
+    harnessNote: text("harness_note"),
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("agent_messages_thread_idx").on(t.threadId)]
@@ -839,6 +843,8 @@ export const userModelKeys = sqliteTable(
     label: text("label").notNull().default(""),
     baseUrl: text("base_url").notNull().default(""),
     models: text("models").notNull().default(""),
+    // 1 when the API speaks Anthropic's Messages format, so Claude Code can run on it.
+    anthropic: integer("anthropic").notNull().default(0),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.provider] })]
@@ -981,6 +987,11 @@ export const agentHarnessSessions = sqliteTable(
     threadId: text("thread_id").notNull(),
     engine: text("engine").notNull(),
     sessionId: text("session_id").notNull(),
+    // The last message this native session has seen, the digest of the workspace snapshot it
+    // got, and whose computer holds it. Null/empty means TaCos does not know.
+    throughId: text("through_id"),
+    contextDigest: text("context_digest").notNull().default(""),
+    scope: text("scope").notNull().default(""),
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [primaryKey({ columns: [t.threadId, t.engine] })]

@@ -114,21 +114,21 @@ async function main() {
 
   // A write without a target is refused and does nothing.
   const before = (await db.select().from(issues)).length;
-  const bare = await error(() => run("create_task", { title: "Nowhere" }));
+  const bare = await error(() => run("create_tasks", { tasks: [{ title: "Nowhere" }] }));
   assert(bare.includes("Name the workspace"), `bare write refused: ${bare}`);
   assert((await db.select().from(issues)).length === before, "the refused write made nothing");
   // A named write lands there, and only there.
-  assert((await run("create_task", { title: "Here", workspace: "HOME" })).includes("HOMEP-"), "named write to this workspace");
-  assert((await run("create_task", { title: "There", workspace: "AWAY", project: "AWAYP" })).includes("AWAYP-"), "named write elsewhere");
-  assert((await error(() => run("create_task", { title: "x", workspace: "AWAY" }))).includes("project too"), "elsewhere needs a project");
-  assert((await error(() => run("create_task", { title: "x", workspace: "SHUT", project: "SHUTP" }))).includes("have not joined"), "no write to unjoined");
-  assert((await error(() => run("create_task", { title: "x", workspace: "HIDE", project: "HIDEP" }))).includes("No project"), "no write to a hidden project");
+  assert((await run("create_tasks", { tasks: [{ title: "Here" }], workspace: "HOME" })).includes("HOMEP-"), "named write to this workspace");
+  assert((await run("create_tasks", { tasks: [{ title: "There" }], workspace: "AWAY", project: "AWAYP" })).includes("AWAYP-"), "named write elsewhere");
+  assert((await error(() => run("create_tasks", { tasks: [{ title: "x" }], workspace: "AWAY" }))).includes("project too"), "elsewhere needs a project");
+  assert((await error(() => run("create_tasks", { tasks: [{ title: "x" }], workspace: "SHUT", project: "SHUTP" }))).includes("have not joined"), "no write to unjoined");
+  assert((await error(() => run("create_tasks", { tasks: [{ title: "x" }], workspace: "HIDE", project: "HIDEP" }))).includes("No project"), "no write to a hidden project");
   await run("edit_doc", { id: doc.id, workspace: "AWAY", edits: [{ find: "needle", replace: "pin" }] });
   assert((await pagesLib.getPage("away", doc.id, "ann"))!.doc === "pin body", "a document edit elsewhere needs no project");
 
   // Writing elsewhere always asks, whatever the approval level; other cases follow that level.
-  assert(await writesElsewhere(ctx, "create_task", { workspace: "AWAY" }), "elsewhere is flagged");
-  assert(!(await writesElsewhere(ctx, "create_task", { workspace: "HOME" })), "here is not");
+  assert(await writesElsewhere(ctx, "create_tasks", { workspace: "AWAY" }), "elsewhere is flagged");
+  assert(!(await writesElsewhere(ctx, "create_tasks", { workspace: "HOME" })), "here is not");
   assert(!(await writesElsewhere(ctx, "list_tasks", { workspace: "AWAY" })), "a read is not");
 
   console.log("check-agent-workspace-reach: ok");

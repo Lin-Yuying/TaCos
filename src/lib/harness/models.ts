@@ -4,8 +4,6 @@
  * Model ids belong to one harness; they mean nothing to another.
  */
 import { execFile } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
 import { promisify } from "node:util";
 import type { CodexModel } from "@/lib/ai-constants";
 import { EFFORT_LABELS, listCodexModels } from "@/lib/cli-agents";
@@ -21,12 +19,7 @@ const READ_TIMEOUT_MS = 15_000;
 // OpenCode names its variants freely; known levels sort low to high, the rest follow.
 const EFFORT_ORDER = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const PI_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
-const DSH_EFFORTS = ["off", "low", "high", "max"];
-// Used when the installed dsh package cannot be read. dsh passes the id through as is.
-const DSH_FALLBACK_MODELS: ModelOption[] = [
-  { id: "deepseek-flash", label: "DeepSeek-V4.1-Flash", efforts: effortLevels(DSH_EFFORTS) },
-  { id: "deepseek-v4-pro", label: "DeepSeek-V4-Pro", efforts: effortLevels(DSH_EFFORTS) },
-];
+const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 /** "" leaves the level to the harness, so a pick can always be taken back. */
 function effortLevels(ids: string[]): { id: string; label: string }[] {
@@ -111,38 +104,6 @@ export function parseAgyModels(output: string): ModelOption[] {
   });
 }
 
-/** dsh has no list command either; its catalog ships in the installed provider package. */
-export function parseDshModels(source: string): ModelOption[] {
-  const block = /const DEFAULT_MODELS = \[([\s\S]*?)\];/.exec(source)?.[1] ?? "";
-  return [...block.matchAll(/id: "([^"]+)",\s*name: "([^"]+)"/g)].map((match) => ({
-    id: match[1],
-    label: match[2],
-    description: match[1],
-    efforts: effortLevels(DSH_EFFORTS),
-  }));
-}
-
-function readDshModels(binary: string): ModelOption[] {
-  const relative = path.join("node_modules", "@deepseek-ai", "dsh-llm-deepseek", "lib", "index.js");
-  try {
-    let dir = path.dirname(fs.realpathSync(binary));
-    for (;;) {
-      const file = path.join(dir, relative);
-      if (fs.existsSync(file)) {
-        const models = parseDshModels(fs.readFileSync(file, "utf8"));
-        if (models.length > 0) return models;
-        break;
-      }
-      const up = path.dirname(dir);
-      if (up === dir) break;
-      dir = up;
-    }
-  } catch {
-    // Unusual install layout: the two official models still work.
-  }
-  return DSH_FALLBACK_MODELS;
-}
-
 async function readModels(id: Exclude<HarnessId, "codex">, binary: string): Promise<ModelOption[]> {
   switch (id) {
     case "opencode":
@@ -151,8 +112,9 @@ async function readModels(id: Exclude<HarnessId, "codex">, binary: string): Prom
       return parsePiModels(await runCli(binary, ["--offline", "--list-models"]));
     case "codebuddy":
       return parseCodebuddyModels(await runCli(binary, ["--help"]));
-    case "dsh":
-      return readDshModels(binary);
+    // Claude Code runs only on the person's Anthropic-format APIs, so its models come from them.
+    case "claude":
+      return [];
     case "agy":
       return parseAgyModels(await runCli(binary, ["models"]));
     case "acp":
@@ -220,13 +182,18 @@ function toComposerModel(model: ModelOption): CodexModel {
 export type ModelAccess = { endpoints: HarnessKeys["endpoints"]; signedIn: HarnessId[] };
 
 async function composerModels(id: HarnessId, access: ModelAccess): Promise<CodexModel[]> {
-  // dsh passes its catalog ids to DeepSeek and cannot talk to anything else.
-  if (id === "dsh") return (await listHarnessModels("dsh")).map(toComposerModel);
   // agy runs only on its own Google sign-in; a person's own APIs cannot reach it.
   if (id === "agy") return access.signedIn.includes(id) ? (await listHarnessModels("agy")).map(toComposerModel) : [];
-  const own = access.endpoints.flatMap((endpoint) =>
+  // Claude Code runs only on APIs in Anthropic's format (see keysForHarness).
+  const endpoints = id === "claude" ? access.endpoints.filter((endpoint) => endpoint.anthropic) : access.endpoints;
+  const own = endpoints.flatMap((endpoint) =>
     endpoint.models.map((model) =>
-      toComposerModel({ id: `${endpoint.id}/${model}`, label: model, description: endpoint.label, efforts: [] })
+      toComposerModel({
+        id: `${endpoint.id}/${model}`,
+        label: model,
+        description: endpoint.label,
+        efforts: id === "claude" ? effortLevels(CLAUDE_EFFORTS) : [],
+      })
     )
   );
   if (!access.signedIn.includes(id)) return own;
@@ -259,6 +226,6 @@ export async function resolveTurnModel(
   const entry = model ? list.find((candidate) => candidate.slug === model) : undefined;
   if (entry) return { model, effort: entry.efforts.some((level) => level.id === effort) ? effort || null : null };
   // Without a subscription there is no harness default: the first of the person's own APIs runs it.
-  if (id !== "dsh" && !access.signedIn.includes(id) && list[0]?.slug) return { model: list[0].slug, effort: null };
+  if (!access.signedIn.includes(id) && list[0]?.slug) return { model: list[0].slug, effort: null };
   return { model: null, effort: !model && id === "codex" ? effort || null : null };
 }

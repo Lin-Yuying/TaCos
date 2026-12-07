@@ -7,7 +7,7 @@ const harnessStart = settings.indexOf('data-testid="harness-settings"');
 const keysStart = settings.indexOf("<ModelKeysSection");
 if (harnessStart < 0 || keysStart < harnessStart) fail("settings sections not found");
 if (/api\.deepseek\.com|deepseek-chat|apiKey/i.test(settings.slice(harnessStart, keysStart))) fail("Harness section shows API key fields");
-for (const f of ["dsh", "dsh-turn", "pi", "pi-turn"].map((name) => `src/lib/harness/adapters/${name}.ts`)) {
+for (const f of ["claude", "claude-turn", "pi", "pi-turn"].map((name) => `src/lib/harness/adapters/${name}.ts`)) {
   const s = read(f);
   if (/@\/lib\/(ai|model-keys)["']|aiSettings|userModelKeys|decryptKey/.test(s)) fail(`${f} reads stored keys itself`);
   // Process arguments are visible to every user on the machine.

@@ -76,7 +76,7 @@ async function main() {
   // 5. In that run (read-only) changing a task is refused, whoever's it is; notes and suggestions run.
   const grant = { approval: "full" as const, autoApproveTurn: false, autoApproveTools: [], neverAutoApproveTools: [], readOnly: true };
   const tool = (name: string) => AGENT_TOOLS.find((one) => one.name === name)!;
-  for (const name of ["update_task", "create_task", "add_comment", "delete_task", "edit_doc"]) {
+  for (const name of ["update_tasks", "create_tasks", "add_comment", "delete_task", "edit_doc"]) {
     assert.equal(decideToolApproval(tool(name), grant), "deny", `${name} is refused`);
   }
   assert.equal(decideToolApproval(tool("suggest"), grant), "run");

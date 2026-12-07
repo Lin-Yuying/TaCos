@@ -144,6 +144,17 @@ function shellQuote(value: string): string {
 
 const subscribeNever = () => () => {};
 
+// Which account each harness may spend. A subscription is used only in its own vendor's harness;
+// any other harness takes the member's API from Settings → Model API.
+const HARNESS_ACCOUNT: Record<string, string> = {
+  codex: "Account: your ChatGPT sign-in in Codex, or your API.",
+  claude: "Account: your API in Anthropic's format only (Anthropic's own or a gateway). TaCos does not use a Claude subscription.",
+  pi: "Account: your API only.",
+  opencode: "Account: OpenCode's own plans and free models, or your API.",
+  codebuddy: "Account: your WorkBuddy sign-in, or your API.",
+  agy: "Account: your Google sign-in in Antigravity only. It cannot use an API.",
+};
+
 export function SettingsView({
   workspace,
   role,
@@ -249,6 +260,7 @@ export function SettingsView({
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [harnessRows, setHarnessRows] = useState(harness.rows);
+  const [harnessRules, setHarnessRules] = useState(harness.rules);
   const [harnessGateView, setHarnessGateView] = useState(harness.gate);
   const [harnessBusy, setHarnessBusy] = useState<string | null>(null);
   const harnessUpdateSeq = useRef(0);
@@ -261,29 +273,21 @@ export function SettingsView({
     if (!isAdmin) return;
     setHarnessBusy(id);
     setHarnessError(null);
-    const before = harnessRows;
-    setHarnessRows((rows) => rows.map((row) => (row.id === id ? { ...row, enabled } : row)));
+    const before = harnessRules;
+    // The switches govern shared agents and automations; the viewer's own Agent is unchanged.
+    setHarnessRules(before.map((rule) => (rule.id === id ? { ...rule, enabled } : rule)));
     const result = await safeAction(async()=>setHarnessEnabledAction(workspace.id, id, enabled));
     setHarnessBusy(null);
     if (!result.ok) {
-      setHarnessRows(before);
+      setHarnessRules(before);
       setHarnessError(result.error);
-      return;
     }
-    const nextRows = before.map((row) => (row.id === id ? { ...row, enabled } : row));
-    setHarnessRows(nextRows);
-    const enabledReady = nextRows.filter((row) => row.enabled && row.ready);
-    const anyEnabled = nextRows.some((row) => row.enabled);
-    setHarnessGateView({
-      enabledReady,
-      anyReady: enabledReady.length > 0,
-      agentAllowed: anyEnabled && enabledReady.length > 0,
-    });
   }
 
 
   async function runHarnessRecipe(id: string, mode: "install" | "upgrade") {
-    if (!isAdmin) return;
+    // On a server the recipe runs on this member's own computer, so it is not admin-only.
+    if (!isAdmin && !serverMode) return;
     setHarnessBusy(`${id}:${mode}`);
     setHarnessError(null);
     setHarnessNotice(null);
@@ -294,13 +298,7 @@ export function SettingsView({
       return;
     }
     setHarnessRows(result.data.rows);
-    const enabledReady = result.data.rows.filter((row) => row.enabled && row.ready);
-    const anyEnabled = result.data.rows.some((row) => row.enabled);
-    setHarnessGateView({
-      enabledReady,
-      anyReady: enabledReady.length > 0,
-      agentAllowed: anyEnabled && enabledReady.length > 0,
-    });
+    setHarnessGateView(result.data.gate);
     setHarnessNotice(result.data.message);
     // The new version may already be behind, and these rows carry no update info.
     void readHarnessUpdates(false);
@@ -332,12 +330,11 @@ export function SettingsView({
 
   // Upgrade only shows when an update exists, so the page has to find out by itself.
   useEffect(() => {
-    if (isAdmin) void readHarnessUpdates(false);
+    void readHarnessUpdates(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function checkHarnessUpdates() {
-    if (!isAdmin) return;
     setHarnessBusy("check-updates");
     setHarnessError(null);
     setHarnessNotice(null);
@@ -1085,11 +1082,11 @@ export function SettingsView({
         </SettingsPanel>
 
         <SettingsPanel id="agent" title={t("Harness and model API")} description={t("Local harnesses run on this computer through the desktop runner. The model API is used for inline edits and task drafts.")}>
-        <div data-testid="harness-settings">
+        <div className="space-y-7" data-testid="harness-settings">
         <SettingsGroup
           id="settings-harness"
-          title={t("Local harness")}
-          action={isAdmin && harnessRows.some((row) => row.installed) && (
+          title={t("This computer")}
+          action={harnessRows.some((row) => row.installed) && (
             <button type="button" disabled={Boolean(harnessBusy)} onClick={() => void checkHarnessUpdates()} className="inline-flex h-[26px] items-center gap-1.5 rounded-lg px-2 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40">
               <RefreshCw size={13} aria-hidden />{harnessBusy === "check-updates" ? t("Checking…") : t("Check for updates")}
             </button>
@@ -1101,12 +1098,39 @@ export function SettingsView({
               <div className="min-w-0">
                 <div className="text-body font-medium text-text">{row.label}</div>
                 <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-small text-faint" title={[row.binary, row.error ? t(row.error) : null].filter(Boolean).join("\n") || undefined}>
-                  <span>{t("Version {version}", { version: row.version?.match(/\d+\.\d+[\w.+-]*/)?.[0] ?? row.version ?? "—" })}</span>
+                  {row.installed && <span>{t("Version {version}", { version: row.version?.match(/\d+\.\d+[\w.+-]*/)?.[0] ?? row.version ?? "—" })}</span>}
                   {row.updateAvailable ? <span>· {t("Update available")}{row.latestVersion ? ` ${row.latestVersion}` : ""}</span> : null}
                   {row.updateCheckFailed ? <span>· {t("Could not check for updates")}</span> : null}
                   {row.hint ? <span className="min-w-0 truncate">· {t(row.hint)}</span> : null}
                   <HarnessSubscription workspaceId={workspace.id} harnessId={row.id} compact />
                 </div>
+                {HARNESS_ACCOUNT[row.id] && <p className="mt-1 text-small text-faint" data-testid="harness-account-note">{t(HARNESS_ACCOUNT[row.id])}</p>}
+              </div>
+              <span className="flex items-center gap-2.5">
+                {(isAdmin || serverMode) && !row.installed && (
+                  <button type="button" disabled={Boolean(harnessBusy)} onClick={() => void runHarnessRecipe(row.id, "install")} className={SETTINGS_GHOST_BTN}>
+                    {harnessBusy === `${row.id}:install` ? t("Installing…") : t("Install")}
+                  </button>
+                )}
+                {(isAdmin || serverMode) && row.installed && row.updateAvailable && (
+                  <button type="button" disabled={Boolean(harnessBusy)} onClick={() => void runHarnessRecipe(row.id, "upgrade")} className={SETTINGS_GHOST_BTN}>
+                    {harnessBusy === `${row.id}:upgrade` ? t("Upgrading…") : t("Upgrade")}
+                  </button>
+                )}
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-small text-muted">
+                  <i className={`inline-block size-[7px] rounded-full ${row.ready ? "bg-[#4cb782]" : "bg-[#8a8f98]"}`} aria-hidden />
+                  {row.ready ? t("Ready") : row.installed ? t("Not set up") : t("Not installed")}
+                </span>
+              </span>
+            </div>
+          ))}
+        </SettingsGroup>
+        <SettingsGroup id="settings-harness-rules" title={t("Workspace rules")}>
+          {harnessRules.map((row) => (
+            <div key={row.id} className="grid grid-cols-[1fr_auto] items-center gap-3 border-b border-border py-3" data-testid="harness-rule-row">
+              <div className="min-w-0">
+                <div className="text-body text-text">{row.label}</div>
+                <div className="text-small text-faint">{row.enabled ? t("Shared agents and automations may use it") : t("Off for shared agents and automations")}</div>
                 {/* Antigravity's terms (section 6) forbid sharing one person's plan across users. */}
                 {row.id === "agy" && (
                   <p className="mt-1 text-small text-faint" data-testid="agy-terms-note">
@@ -1114,40 +1138,24 @@ export function SettingsView({
                   </p>
                 )}
               </div>
-              <span className="flex items-center gap-2.5">
-                {isAdmin && !serverMode && !row.installed && (
-                  <button type="button" disabled={Boolean(harnessBusy)} onClick={() => void runHarnessRecipe(row.id, "install")} className={SETTINGS_GHOST_BTN}>
-                    {harnessBusy === `${row.id}:install` ? t("Installing…") : t("Install")}
-                  </button>
-                )}
-                {isAdmin && !serverMode && row.installed && row.updateAvailable && (
-                  <button type="button" disabled={Boolean(harnessBusy)} onClick={() => void runHarnessRecipe(row.id, "upgrade")} className={SETTINGS_GHOST_BTN}>
-                    {harnessBusy === `${row.id}:upgrade` ? t("Upgrading…") : t("Upgrade")}
-                  </button>
-                )}
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-small text-muted">
-                  <i className={`inline-block size-[7px] rounded-full ${row.ready && row.enabled ? "bg-[#4cb782]" : "bg-[#8a8f98]"}`} aria-hidden />
-                  {!row.enabled ? t("Off") : row.ready ? t("Ready") : row.installed ? t("Not set up") : t("Not installed")}
-                </span>
-                <Switch
-                  checked={row.enabled}
-                  disabled={!isAdmin || Boolean(harnessBusy)}
-                  onChange={(enabled) => void toggleHarness(row.id, enabled)}
-                  label={t("Turn on {name}", { name: row.label })}
-                />
-              </span>
+              <Switch
+                checked={row.enabled}
+                disabled={!isAdmin || Boolean(harnessBusy)}
+                onChange={(enabled) => void toggleHarness(row.id, enabled)}
+                label={t("Turn on {name}", { name: row.label })}
+              />
             </div>
           ))}
         </SettingsGroup>
         </div>
         {!harnessGateView.agentAllowed && (
           <div className="rounded-md border border-border bg-elevated px-3 py-2 text-small text-muted" data-testid="harness-agent-disabled">
-            {t("The Agent tab is disabled. Enable at least one ready harness to use Agent.")}
+            {t("The Agent tab is disabled. Install or set up at least one harness on this computer to use Agent.")}
           </div>
         )}
         {harnessError && <div className="text-small text-danger">{t(harnessError)}</div>}
         {harnessNotice && <div className="text-small text-muted">{t(harnessNotice)}</div>}
-        {!isAdmin && <p className="text-small text-faint">{t("Only a workspace admin can change harness toggles.")}</p>}
+        <p className="text-small text-faint">{t("These switches decide which harnesses shared agents and automations in this workspace may use. Your own Agent can use every harness that is ready on your computer. Only a workspace admin can change them.")}</p>
         <ModelKeysSection workspaceId={workspace.id} view={modelKeys} serverMode={serverMode} />
         </SettingsPanel>
 

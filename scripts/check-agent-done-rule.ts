@@ -46,11 +46,11 @@ async function main() {
 
   // 1. The person's agent (chat tools): in progress yes, done and canceled no.
   const { issue } = await lib.createIssue(ws, { title: "Agent status", project: project.key, assigneeIds: [admin.id] }, human);
-  assert((await statusOf(() => executeAgentTool(ctx, "update_task", { ...target, id: issue.identifier, status: "in_progress" }))) === 200, "agent may start a task");
+  assert((await statusOf(() => executeAgentTool(ctx, "update_tasks", { ...target, updates: [{ id: issue.identifier, status: "in_progress" }] }))) === 200, "agent may start a task");
   for (const to of ["done", "canceled"]) {
     const code = await statusOf(() => lib.updateIssue(ws, issue.id, { status: to as "done" }, { kind: "key", label: "codex", via: "mcp", byAgent: true }));
     assert(code === 403, `agent setting ${to} must return 403, got ${code}`);
-    const tool = await statusOf(() => executeAgentTool(ctx, "update_task", { ...target, id: issue.identifier, status: to }));
+    const tool = await statusOf(() => executeAgentTool(ctx, "update_tasks", { ...target, updates: [{ id: issue.identifier, status: to }] }));
     assert(tool !== 200, `agent tool setting ${to} must fail`);
   }
   const [still] = await db.select({ status: issues.status }).from(issues).where(eq(issues.id, issue.id));

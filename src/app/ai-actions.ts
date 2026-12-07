@@ -145,10 +145,14 @@ export async function runHarnessInstallAction(
     message: string;
     version: string | null;
     rows: import("@/lib/harness/types").HarnessStatus[];
+    gate: import("@/lib/harness/types").HarnessGate;
   }>
 > {
   return run(async () => {
-    const { user } = await requireAdmin(workspaceId);
+    const { isServerMode } = await import("@/lib/server-mode");
+    // On a server each member's harnesses are on their own computer, so any member may
+    // install or upgrade their own; on this computer's own server it stays an admin action.
+    const { user } = isServerMode() ? await requireWorkspace(workspaceId) : await requireAdmin(workspaceId);
     const {
       FIRST_CLASS_HARNESS_IDS,
       runHarnessInstall,
@@ -159,7 +163,9 @@ export async function runHarnessInstallAction(
       throw new Error("Unknown harness");
     }
     const harnessId = id as import("@/lib/harness").HarnessId;
-    const result = mode === "upgrade" ? await runHarnessUpgrade(harnessId) : await runHarnessInstall(harnessId);
+    const result = isServerMode()
+      ? await (await import("@/lib/runner/hub")).runHarnessRecipeOnRunner(workspaceId, user.id, harnessId, mode)
+      : mode === "upgrade" ? await runHarnessUpgrade(harnessId) : await runHarnessInstall(harnessId);
     const view = await refreshHarnessSettingsView(workspaceId, ...(await harnessViewFor(user.id)));
     revalidatePath(`/${workspaceId}/settings`, "page");
     revalidatePath(`/${workspaceId}/agent`, "page");
@@ -168,6 +174,7 @@ export async function runHarnessInstallAction(
       message: result.message,
       version: result.version ?? null,
       rows: view.rows,
+      gate: view.gate,
     };
   });
 }
@@ -181,7 +188,7 @@ export async function checkHarnessUpdatesAction(
   }>
 > {
   return run(async () => {
-    const { user } = await requireAdmin(workspaceId);
+    const { user } = await requireWorkspace(workspaceId);
     const {
       getHarnessSettingsView,
       checkAllHarnessUpdates,

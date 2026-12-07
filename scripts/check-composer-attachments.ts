@@ -43,9 +43,8 @@ async function main() {
   assert.ok(!codex.prompt.body.includes("xxxx"), "too long a text is not inlined");
   assert.ok(codex.prompt.body.includes(long.path), "too long a text is named with its path");
 
-  const dsh = attachTurnFiles("dsh", prompt, [image]);
-  assert.equal(dsh.images.length, 0, "dsh has no image input");
-  assert.ok(dsh.prompt.body.includes("cannot see images"), "the model can say so");
+  const claude = attachTurnFiles("claude", prompt, [image]);
+  assert.equal(claude.images.length, 1, "Claude Code takes image input");
   assert.equal(attachTurnFiles("pi", prompt, []).prompt, prompt, "no files leave the prompt alone");
 
   assert.equal(fileName("../../etc/a b.png", "id"), "a_b.png");

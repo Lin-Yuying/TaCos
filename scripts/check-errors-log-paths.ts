@@ -22,10 +22,10 @@ async function main() {
 
   const input = { sessionId: "e2e-h-p5-27", cwd: dir } as unknown as TurnInput;
   const events: TurnEvent[] = [];
-  for await (const event of loggedTurn("dsh", input, async function* (log) {
+  for await (const event of loggedTurn("claude", input, async function* (log) {
     log.write("fake stderr: boom\n");
     yield { type: "delta", text: "hi" } as TurnEvent;
-    yield { type: "error", message: "DeepSeek Harness exited with code 1." } as TurnEvent;
+    yield { type: "error", message: "Claude Code exited with code 1." } as TurnEvent;
     yield { type: "done" } as TurnEvent;
   })) {
     events.push(event);
@@ -41,7 +41,7 @@ async function main() {
   assert(text.includes('"type":"error"'), "log holds the event trail");
 
   // Every adapter tees stderr and goes through loggedTurn.
-  for (const id of ["codex", "pi", "opencode", "codebuddy", "dsh"]) {
+  for (const id of ["codex", "claude", "pi", "opencode", "codebuddy"]) {
     const adapter = fs.readFileSync(path.join(root, `src/lib/harness/adapters/${id}.ts`), "utf8");
     assert(adapter.includes("loggedTurn("), `${id} adapter must use loggedTurn`);
     const turn = fs.readFileSync(path.join(root, `src/lib/harness/adapters/${id}-turn.ts`), "utf8");

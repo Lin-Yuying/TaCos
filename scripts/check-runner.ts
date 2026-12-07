@@ -55,7 +55,9 @@ fs.writeFileSync(
   `#!${process.execPath}
 const fs = require("node:fs");
 const args = process.argv.slice(2);
-if (args.includes("--version")) { console.log("9.9.9"); process.exit(0); }
+const versionFile = ${JSON.stringify(path.join(temp, "pi-version"))};
+if (args.includes("--version")) { console.log(fs.existsSync(versionFile) ? fs.readFileSync(versionFile, "utf8") : "9.9.9"); process.exit(0); }
+if (args[0] === "update" && args[1] === "--self") { fs.writeFileSync(versionFile, "10.0.0"); process.exit(0); }
 const say = (m) => console.log(JSON.stringify(m));
 const text = args.join(" ");
 const keys = Object.keys(process.env).filter((k) => k.startsWith("TACOS_MODEL_KEY_") && process.env[k] === ${JSON.stringify(SECRET)});
@@ -184,6 +186,13 @@ async function main() {
   const gate = (await import("../src/lib/harness/gate")).harnessGate({}, ...(await modelKeys.harnessViewFor("u1")));
   assert(gate.agentAllowed && gate.enabledReady.some((row) => row.id === "pi"), "Agent opens on what the computer reported");
   console.log("ok   the computer reports what it can run");
+
+  // On a server, Upgrade in Settings runs the recipe on the member's own computer.
+  const upgraded = await hub.runHarnessRecipeOnRunner("w1", "u1", "pi", "upgrade");
+  assert(upgraded.ok && upgraded.version === "10.0.0", `upgrade on the computer: ${JSON.stringify(upgraded)}`);
+  const afterUpgrade = (await hub.runnerViewFor("u1")).capabilities?.harnesses.find((h) => h.id === "pi")?.version;
+  assert(afterUpgrade === "10.0.0", `the computer reports the upgraded version (${afterUpgrade})`);
+  console.log("ok   Upgrade runs on the computer and the new version comes back");
 
   const refused = await routes["/api/runner/events"].POST!(
     new Request("http://x/", { method: "POST", headers: { authorization: "Bearer nope" }, body: "{}" })

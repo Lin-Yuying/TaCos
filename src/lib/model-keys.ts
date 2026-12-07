@@ -10,7 +10,7 @@ import { userModelKeys } from "@/db/schema";
 import type { ModelKeysView } from "./ai-constants";
 import { decryptKey, encryptKey } from "./ai-secret";
 import { signedInHarnesses } from "./harness/gate";
-import { checkEndpointInput, keysForHarness, MAX_ENDPOINTS, type OwnApi } from "./model-endpoint";
+import { checkEndpointInput, keysForHarness, MAX_ENDPOINTS, speaksAnthropic, type OwnApi } from "./model-endpoint";
 import type { ModelAccess } from "./harness/models";
 import { FIRST_CLASS_HARNESS_IDS } from "./harness/registry";
 import type { DetectResult, HarnessId, HarnessKeys } from "./harness/types";
@@ -38,6 +38,7 @@ export async function getModelKeysView(userId: string): Promise<ModelKeysView> {
       label: row.label,
       baseUrl: row.baseUrl,
       models: modelList(row),
+      anthropic: speaksAnthropic({ baseUrl: row.baseUrl, anthropic: row.anthropic === 1 }),
       keyHint: `••••${key.slice(-4)}`,
     });
     if (row.forEdits === 1) {
@@ -67,9 +68,9 @@ export async function saveModelEndpoint(
   const existing = input.id ? rows.find((row) => row.provider === input.id) : undefined;
   if (input.id && !existing) throw new TacosError("This API no longer exists", 400);
   if (!existing && rows.length >= MAX_ENDPOINTS) throw new TacosError("Too many APIs");
-  const { label, baseUrl, key, models, verified } = await checkEndpointInput(
+  const { label, baseUrl, key, models, verified, anthropic } = await checkEndpointInput(
     input,
-    existing && { baseUrl: existing.baseUrl, apiKey: decryptKey(existing.apiKey) ?? "" }
+    existing && { baseUrl: existing.baseUrl, apiKey: decryptKey(existing.apiKey) ?? "", anthropic: existing.anthropic === 1 }
   );
 
   const updatedAt = new Date().toISOString();
@@ -81,6 +82,7 @@ export async function saveModelEndpoint(
         label,
         baseUrl,
         models: joined,
+        anthropic: anthropic ? 1 : 0,
         updatedAt,
         // A model taken off the list must not stay behind as the inline-edit choice.
         editModel: models.includes(existing.editModel) ? existing.editModel : models[0],
@@ -100,6 +102,7 @@ export async function saveModelEndpoint(
         label,
         baseUrl,
         models: joined,
+        anthropic: anthropic ? 1 : 0,
         updatedAt,
       });
   }
@@ -145,7 +148,7 @@ async function readApis(userId: string): Promise<OwnApi[]> {
   const apis: OwnApi[] = [];
   for (const row of await readRows(userId)) {
     const apiKey = decryptKey(row.apiKey);
-    if (apiKey) apis.push({ id: row.provider, label: row.label, baseUrl: row.baseUrl, apiKey, models: modelList(row) });
+    if (apiKey) apis.push({ id: row.provider, label: row.label, baseUrl: row.baseUrl, apiKey, models: modelList(row), anthropic: row.anthropic === 1 });
   }
   return apis;
 }
@@ -169,7 +172,9 @@ export async function harnessesWithKeys(userId: string): Promise<HarnessId[]> {
 export async function harnessViewFor(userId: string): Promise<[HarnessId[], DetectResult[] | undefined]> {
   if (!isServerMode()) return [await harnessesWithKeys(userId), undefined];
   const { capabilities } = await runnerViewFor(userId);
-  return [capabilities?.keyed ?? [], capabilities?.harnesses];
+  // A runner older or newer than this server may report harnesses this server does not know.
+  const known = (id: string) => (FIRST_CLASS_HARNESS_IDS as readonly string[]).includes(id);
+  return [(capabilities?.keyed ?? []).filter(known), capabilities?.harnesses.filter((detect) => known(detect.id))];
 }
 
 export async function modelAccessFor(userId: string): Promise<ModelAccess> {

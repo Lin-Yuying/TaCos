@@ -13,13 +13,13 @@ function assert(cond: unknown, msg: string): asserts cond {
 }
 
 const page = read("src/app/[workspaceId]/agent/page.tsx");
-assert(page.includes("getWorkspaceHarnessGate"), "agent page must load harness gate");
+assert(page.includes("getPersonalHarnessGate") && !page.includes("getWorkspaceHarnessGate"), "agent page uses the personal gate (workspace switches do not apply)");
 assert(page.includes("gate.agentAllowed"), "ready must use agentAllowed");
 assert(!page.includes("const ready = engines.some"), "ready must not use engines.some alone");
 
 const chat = read("src/components/agent-chat.tsx");
 assert(chat.includes('data-testid="agent-harness-gate"'), "missing gate empty state");
 assert(chat.includes("Agent needs a ready harness"), "missing gate title");
-assert(chat.includes("Enable at least one local harness"), "missing gate copy");
+assert(chat.includes("Install at least one harness on this computer"), "missing gate copy");
 
 console.log("check-agent-harness-gate: pass");

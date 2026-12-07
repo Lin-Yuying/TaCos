@@ -3,7 +3,8 @@ import { personalAgentOwner } from "@/lib/org/personal-agents";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { agentRuns, agentThreads, issueAssignees, issues, users, workspaceAgents, workspaceMembers, workspaces } from "@/db/schema";
-import { agentContext, agentMessages, agentRuntime } from "@/lib/ai";
+import { agentContext, agentMessages, agentRuntime, withSnapshot } from "@/lib/ai";
+import { openTurnSession, type TurnSession } from "@/lib/harness/continuity";
 import {
   answerAgentApproval,
   issueAgentToolGrant,
@@ -15,9 +16,7 @@ import { runApiAgentTurn } from "@/lib/agent-api-loop";
 import { prepareApiHistory } from "@/lib/agent-context";
 import {
   appendAgentMessage,
-  getHarnessSession,
   loadThreadForTurn,
-  saveHarnessSession,
   setAgentThreadApproval,
   setThreadEngine,
   startAgentThread,
@@ -712,28 +711,28 @@ export async function beginDelegation(row: RunRow): Promise<TurnPayload | null> 
     const [workspace] = await db.select().from(workspaces).where(eq(workspaces.id, row.workspaceId)).limit(1);
     const [user] = await db.select().from(users).where(eq(users.id, row.userId)).limit(1);
     const thread = await loadThreadForTurn(row.workspaceId, row.userId, row.threadId!);
-    const assistantId = await appendAgentMessage({ threadId: thread.id, role: "assistant", content: "" });
-    const messages = agentMessages({
+    const assistantId = await appendAgentMessage({ threadId: thread.id, role: "assistant", content: "", engine: queued.harness });
+    const context = await agentContext({
+      workspaceId: row.workspaceId,
+      userId: row.userId,
+      workspaceName: workspace.name,
+      workspaceKey: workspace.key,
+      userName: user.displayName,
+      focusIssueId: thread.focusIssueId,
+      threadId: thread.id,
       message: queued.message,
-      history: thread.messages.slice(0, -1),
-      context: await agentContext({
-        workspaceId: row.workspaceId,
-        userId: row.userId,
-        workspaceName: workspace.name,
-        workspaceKey: workspace.key,
-        userName: user.displayName,
-        focusIssueId: thread.focusIssueId,
-        threadId: thread.id,
-        message: queued.message,
-        ...(thread.projectId
-          ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
-          : {}),
-      }),
+      ...(thread.projectId
+        ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
+        : {}),
     });
+    // The task message is the newest one in the thread, and it is passed on its own.
+    const history = thread.messages.slice(0, -1);
+    const messages = agentMessages({ message: queued.message, history, context });
+    const session = await openTurnSession({ threadId: thread.id, engine: queued.harness, scope: row.userId, history, context, message: queued.message });
     const runtime = await agentRuntime(row.workspaceId);
     // The skills this run starts with; edits after this point apply to the next run.
     const mountedSkills = skillsForRun(queued.agentId);
-    const prompt = flatten(messages);
+    const prompt = session.prompt(flatten(messages));
     const skillsText = [squadBrief(row.issueId, queued.agentId), agentInstructions(queued.agentId), skillsBrief(mountedSkills)].filter(Boolean).join("\n\n");
     const payload: TurnPayload = {
       kind: "turn",
@@ -753,11 +752,11 @@ export async function beginDelegation(row: RunRow): Promise<TurnPayload | null> 
       // Plan item 11: nobody watches a handed-off run, so it stops when stuck, not after TURN_MS.
       watchdog: true,
       approvalWaitMs: APPROVAL_WAIT_MS,
-      nativeSessionId: await getHarnessSession(thread.id, queued.harness),
+      nativeSessionId: session.plan.nativeSessionId,
     };
     await db.update(agentRuns).set({ payload: JSON.stringify(payload) }).where(eq(agentRuns.id, row.id));
     const events = followRun(row.id, { threadId: thread.id, approvalWaitMs: APPROVAL_WAIT_MS });
-    void writeBackRunner(row, detail.issue.identifier, queued, assistantId, events);
+    void writeBackRunner(row, detail.issue.identifier, queued, assistantId, events, session);
     return payload;
   } catch (err) {
     await failDelegation(row.id, err instanceof Error ? err.message : "This task could not start");
@@ -785,7 +784,8 @@ async function writeBackRunner(
   identifier: string,
   queued: DelegationPayload,
   messageId: string,
-  events: AsyncGenerator<TurnEvent>
+  events: AsyncGenerator<TurnEvent>,
+  session: TurnSession
 ): Promise<void> {
   let text = "";
   let failure: string | null = null;
@@ -822,9 +822,8 @@ async function writeBackRunner(
           durationMs: Date.now() - started,
         });
       },
-      onSession: (sessionId) => {
-        void saveHarnessSession(row.threadId!, queued.harness, sessionId);
-      },
+      onSession: (sessionId) => session.onSession(sessionId),
+      onComplete: () => session.onComplete(messageId),
     }).getReader();
     while (!(await reader.read()).done) {
       /* the tap records the turn as it passes */
@@ -865,7 +864,7 @@ async function runApiDelegation(runId: string): Promise<void> {
   const thread = await loadThreadForTurn(row.workspaceId, row.userId, row.threadId!);
   const [workspace] = await getDb().select().from(workspaces).where(eq(workspaces.id, row.workspaceId)).limit(1);
   const [user] = await getDb().select().from(users).where(eq(users.id, row.userId)).limit(1);
-  const assistantId = await appendAgentMessage({ threadId: thread.id, role: "assistant", content: "" });
+  const assistantId = await appendAgentMessage({ threadId: thread.id, role: "assistant", content: "", engine: "api" });
   const context = await agentContext({
     workspaceId: row.workspaceId,
     userId: row.userId,
@@ -904,6 +903,7 @@ async function runApiDelegation(runId: string): Promise<void> {
   if (messages.at(-1)?.role !== "user") {
     messages.push({ role: "user", content: payload.message });
   }
+  messages.splice(0, messages.length, ...withSnapshot(messages, context));
   const grant = issueAgentToolGrant({
     threadId: thread.id,
     workspaceId: row.workspaceId,

@@ -82,11 +82,15 @@ rm -rf /opt/tacos/app.old
 mv /opt/tacos/app.new /opt/tacos/app
 
 install -m 755 "$HERE/add-member-key.sh" /opt/tacos/deploy/add-member-key.sh
-install -m 644 "$HERE/tacos.service" "$HERE/tacos-backup.service" "$HERE/tacos-backup.timer" /etc/systemd/system/
+install -m 755 "$HERE/auto-update.sh" /opt/tacos/deploy/auto-update.sh
+install -m 644 "$HERE/tacos.service" "$HERE/tacos-backup.service" "$HERE/tacos-backup.timer" \
+  "$HERE/tacos-auto-update.service" "$HERE/tacos-auto-update.timer" /etc/systemd/system/
 sed -i "s/^PORT=.*/PORT=$PORT/" /etc/tacos/env
 grep -q '^TACOS_APP_ROOT=' /etc/tacos/env || echo 'TACOS_APP_ROOT=/opt/tacos/app' >> /etc/tacos/env
 systemctl daemon-reload
 systemctl enable --now tacos-backup.timer
+# Newer releases install themselves; TACOS_AUTO_UPDATE=0 in /etc/tacos/env turns this off.
+systemctl enable --now tacos-auto-update.timer
 systemctl enable tacos.service
 systemctl restart tacos.service
 # U-12: verify the version that actually came up, not just that a port answers.

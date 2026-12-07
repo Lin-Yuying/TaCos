@@ -2,7 +2,7 @@ import { acpAdapter } from "./adapters/acp";
 import { agyAdapter } from "./adapters/agy";
 import { codebuddyAdapter } from "./adapters/codebuddy";
 import { codexAdapter } from "./adapters/codex";
-import { dshAdapter } from "./adapters/dsh";
+import { claudeAdapter } from "./adapters/claude";
 import { opencodeAdapter } from "./adapters/opencode";
 import { piAdapter } from "./adapters/pi";
 import type { DetectResult, HarnessAdapter, HarnessId, InstallResult } from "./types";
@@ -10,9 +10,9 @@ import { isServerMode } from "../server-mode";
 
 const ADAPTERS: HarnessAdapter[] = [
   codexAdapter,
+  claudeAdapter,
   piAdapter,
   opencodeAdapter,
-  dshAdapter,
   codebuddyAdapter,
   agyAdapter,
 ];
@@ -57,9 +57,9 @@ export function listHarnessDetect(): DetectResult[] {
 
 export const FIRST_CLASS_HARNESS_IDS: HarnessId[] = [
   "codex",
+  "claude",
   "pi",
   "opencode",
-  "dsh",
   "codebuddy",
   "agy",
 ];

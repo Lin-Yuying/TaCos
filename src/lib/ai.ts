@@ -113,12 +113,13 @@ export async function agentCliEngineOptions(workspaceId: string, userId: string)
 }
 
 /**
- * Enabled+ready harness options for the Agent composer (H-P3-17), plus the built-in API
+ * Ready harness options for the Agent composer (H-P3-17), plus the built-in API
  * agent when this viewer has a model API (#79). The API agent needs no desktop runner.
  */
 export async function listAgentHarnessOptions(workspaceId: string, userId: string): Promise<AgentHarnessOption[]> {
-  const { getWorkspaceHarnessGate } = await import("@/lib/harness");
-  const gate = await getWorkspaceHarnessGate(workspaceId, ...(await harnessViewFor(userId)));
+  // The member's own Agent: workspace switches apply only to shared agents and automations.
+  const { getPersonalHarnessGate } = await import("@/lib/harness");
+  const gate = getPersonalHarnessGate(...(await harnessViewFor(userId)));
   const options: AgentHarnessOption[] = gate.enabledReady.map((row) => ({
     id: row.id,
     label: row.label,
@@ -486,8 +487,8 @@ const AGENT_SYSTEM = `You are the Agent inside TaCos, a team task tracker.
 - If the request is unclear, ask one short clarifying question instead of guessing.`;
 
 
-const WORK_RULES = `- You can use TaCos tools for the project this conversation is bound to: list_tasks, get_task, get_overview, create_task, update_task, add_comment, claim_task, update_overview, create_doc, get_doc, edit_doc, undo_doc_edit, update_doc.
-- To change part of a document, read it with get_doc and use edit_doc, which leaves the rest as it is. Documents that are too long for the inline editor are yours to rewrite: read the whole page with get_doc, then send the complete new markdown with update_doc. Documents belong to the workspace library rather than one project, so a page whose projectId is null or names another project is still fair game when the user points you at it.
+const WORK_RULES = `- You can use TaCos tools for the project this conversation is bound to: list_tasks, get_task, get_overview, create_tasks, update_tasks, add_comment, claim_task, update_overview, create_doc, get_doc, edit_doc, undo_doc_edit. create_tasks and update_tasks take one item or up to 20 in a single call.
+- To change part of a document, read it with get_doc and use edit_doc, which leaves the rest as it is. Documents that are too long for the inline editor are yours to rewrite: read the whole page with get_doc (long pages come in parts: follow nextOffset until it is gone), then send the complete new markdown to edit_doc as markdown. Documents belong to the workspace library rather than one project, so a page whose projectId is null or names another project is still fair game when the user points you at it.
 - create_project starts a new project in a workspace (anyone in it can). Use it when the person asks for a project; call list_projects first so you do not make a duplicate.
 - Read before you write, then make the change the user asked for. Each write pauses for the user's Allow/Deny card in the Agent tab, so do not ask them to confirm twice in chat.
 - You can read everything this person can see: search_workspace finds documents, tasks and comments, and list_workspaces, list_projects, list_tasks, get_task, get_overview and get_doc take workspace and project to read elsewhere.
@@ -495,23 +496,26 @@ const WORK_RULES = `- You can use TaCos tools for the project this conversation 
 - Unless they ask for another project, only touch the bound project's tasks and comments. Report what you created or changed with task identifiers.
 - Shell and file edits in the project folder are allowed inside the sandbox; do not try to reach the TaCos database or anything outside it.`;
 
-const MAX_AGENT_HISTORY = 20;
+// Matches loadThreadForTurn's window; a longer thread is summarized (prepareHarnessHistory).
+const MAX_AGENT_HISTORY = 30;
 const MAX_AGENT_TURN = 6_000;
 
 export function agentMessages(input: {
   history?: ChatMessage[];
   message: string;
   context?: string;
+  /** What came before the history (agent-context.ts prepareHarnessHistory). */
+  summary?: string;
+  omitted?: number;
 }): ChatMessage[] {
   const message = input.message.trim();
   if (!message) throw new TacosError("Write something for the agent first");
   if (message.length > MAX_PROMPT) {
     throw new TacosError("That message is too long for the agent", 400, "Split it into shorter turns.");
   }
+  // The system part stays the same on every turn, so a provider's prompt cache keeps it and the
+  // history after it. The snapshot changes as the agent works, so it goes last, beside the message.
   const parts = [AGENT_SYSTEM, WORK_RULES];
-  if (input.context?.trim()) {
-    parts.push(`Workspace context:\n"""\n${input.context.slice(0, 8_000)}\n"""`);
-  }
   const history = (input.history ?? [])
     .filter(
       (turn) =>
@@ -521,23 +525,52 @@ export function agentMessages(input: {
     )
     .slice(-MAX_AGENT_HISTORY)
     .map((turn) => ({ role: turn.role, content: turn.content.slice(-MAX_AGENT_TURN) }));
+  const earlier: ChatMessage[] = [];
+  if (input.summary?.trim()) earlier.push({ role: "system", content: `${SUMMARY_HEADING}\n${input.summary.trim()}` });
+  if (input.omitted) earlier.push({ role: "system", content: `(${input.omitted} earlier messages of this conversation are not included.)` });
   return [
     { role: "system", content: parts.join("\n\n") },
+    ...earlier,
     ...history,
-    { role: "user", content: message },
+    { role: "user", content: turnText(input.context, message) },
   ];
 }
 
-const MAX_AGENT_TASKS = 40;
+export const SUMMARY_HEADING = "Earlier conversation summary (already completed; use it for context):";
+
+export const SNAPSHOT_HEADING = "Current TaCos workspace snapshot (it replaces any earlier snapshot):";
+export const NEW_MESSAGE_HEADING = "New message from the user:";
+export const MAX_SNAPSHOT = 8_000;
+
+export function snapshotBlock(context: string): string {
+  return `${SNAPSHOT_HEADING}\n"""\n${context.slice(0, MAX_SNAPSHOT)}\n"""`;
+}
+
+/** Puts the snapshot on the last user message of an API conversation, the one being answered. */
+export function withSnapshot<T extends { role: string; content: string | null }>(messages: T[], context: string | undefined): T[] {
+  const last = messages.at(-1);
+  if (!last || last.role !== "user") return messages;
+  return [...messages.slice(0, -1), { ...last, content: turnText(context, last.content ?? "") }];
+}
+
+/** The last user turn: the workspace snapshot when there is one, then the message. */
+export function turnText(context: string | undefined, message: string): string {
+  return context?.trim() ? `${snapshotBlock(context)}\n\n${NEW_MESSAGE_HEADING}\n${message}` : message;
+}
+
+// The agent lists more with tacos.list_tasks; a long list here is resent whenever a task changes.
+const MAX_AGENT_TASKS = 15;
 
 // The local CLIs take a single prompt rather than a message array, so the system
 // text and the conversation are folded into one turn.
 export function flattenMessages(messages: ChatMessage[]): { system: string; body: string } {
   const system = messages.find((message) => message.role === "system")?.content ?? "";
+  // A summary or a note about left-out messages opens the body; the brief stays the rules alone.
+  const earlier = messages.filter((message) => message.role === "system").slice(1);
   const turns = messages.filter((message) => message.role !== "system");
   const last = turns[turns.length - 1];
   const history = turns.slice(0, -1);
-  const blocks: string[] = [];
+  const blocks: string[] = earlier.map((message) => `${message.content}\n`);
   if (history.length > 0) {
     blocks.push("Conversation so far:");
     for (const turn of history) {
@@ -545,7 +578,8 @@ export function flattenMessages(messages: ChatMessage[]): { system: string; body
     }
     blocks.push("");
   }
-  blocks.push("New message from the user:", last?.content ?? "");
+  const content = last?.content ?? "";
+  blocks.push(content.startsWith(SNAPSHOT_HEADING) ? content : `${NEW_MESSAGE_HEADING}\n${content}`);
   return { system, body: blocks.join("\n") };
 }
 
@@ -605,7 +639,7 @@ export async function agentContext(input: {
     );
   }
   if (open.length > MAX_AGENT_TASKS) {
-    lines.push(`- …and ${open.length - MAX_AGENT_TASKS} more open tasks`);
+    lines.push(`- …and ${open.length - MAX_AGENT_TASKS} more open tasks (use tacos.list_tasks to see them)`);
   }
   const focus = input.focusIssueId ? allIssues.find((issue) => issue.id === input.focusIssueId) : undefined;
   if (focus) {

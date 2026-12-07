@@ -12,7 +12,7 @@ import {
   waitForAgentApproval,
   type ToolApprovalCard,
 } from "@/lib/agent-sessions";
-import type { TurnEvent } from "@/lib/harness/types";
+import type { HarnessId, InstallResult, TurnEvent } from "@/lib/harness/types";
 import { TacosError } from "@/lib/tacos-error";
 import type { ClaimedRun, RunPayload, RunnerCapabilities } from "./protocol";
 
@@ -106,6 +106,38 @@ export async function requireRunnerOnline(userId: string): Promise<RunnerCapabil
     throw new TacosError("Your computer is not connected", 409, "Open TaCos on your computer, then try again.");
   }
   return capabilities;
+}
+
+const RECIPE_VERSION_WAIT_MS = 10_000;
+
+/** Install or Upgrade from Settings on a server: the member's own computer runs the recipe. */
+export async function runHarnessRecipeOnRunner(
+  workspaceId: string,
+  userId: string,
+  harness: HarnessId,
+  mode: "install" | "upgrade"
+): Promise<InstallResult> {
+  const versionOf = (capabilities: RunnerCapabilities | null) =>
+    capabilities?.harnesses.find((row) => row.id === harness)?.version ?? null;
+  const before = versionOf(await requireRunnerOnline(userId));
+  let message = "";
+  let failure: string | null = null;
+  for await (const event of await startRun({ userId, workspaceId, payload: { kind: "harness-recipe", harness, mode } })) {
+    if (event.type === "delta") message += event.text;
+    if (event.type === "error") failure = event.message;
+    if (event.type === "done" || event.type === "error") break;
+  }
+  if (failure) return { ok: false, message: failure };
+  // The computer reports its harnesses again right after the recipe; wait for that report
+  // so the row shows the new version instead of the old one.
+  const until = Date.now() + RECIPE_VERSION_WAIT_MS;
+  let version = before;
+  while (Date.now() < until) {
+    version = versionOf((await runnerViewFor(userId)).capabilities);
+    if (version !== before) break;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return { ok: true, message, version };
 }
 
 function wake(userId: string): void {

@@ -14,7 +14,7 @@ const NPM_PACKAGES: Record<HarnessId, string> = {
   codex: "@openai/codex",
   pi: "@earendil-works/pi-coding-agent",
   opencode: "opencode-ai",
-  dsh: "@deepseek-ai/dsh",
+  claude: "@anthropic-ai/claude-code",
   codebuddy: "@tencent-ai/codebuddy-code",
   // agy is not on npm: Antigravity installs and updates it itself.
   agy: "",
@@ -25,6 +25,7 @@ const UPGRADE_CLI: Partial<Record<HarnessId, { bin: string; args: string[] }>> =
   codex: { bin: "codex", args: ["update"] },
   pi: { bin: "pi", args: ["update", "--self"] },
   opencode: { bin: "opencode", args: ["upgrade"] },
+  claude: { bin: "claude", args: ["update"] },
   codebuddy: { bin: "codebuddy", args: ["update"] },
   agy: { bin: "agy", args: ["update"] },
 };
@@ -56,7 +57,7 @@ function diagnose(err: unknown, context: string): string {
     return `${context} failed: network error. Check proxy and connectivity.`;
   }
   if (/engine|unsupported engine|EBADENGINE/i.test(combined)) {
-    return `${context} failed: Node engine mismatch. dsh needs Node ^22.19 or >=24. Detail: ${combined}`;
+    return `${context} failed: Node engine mismatch. Update Node, then try again. Detail: ${combined}`;
   }
   if (/not signed in|login|auth/i.test(combined)) {
     return `${context} finished with an auth warning. Sign in from Terminal if detect still says not ready. Detail: ${combined}`;
@@ -148,8 +149,8 @@ export async function installHarnessRecipe(id: HarnessId): Promise<InstallResult
 
   let message = `${id} installed at ${binary}.`;
   if (id === "codex") message += " Run codex login in Terminal if detect says not signed in.";
-  if (id === "pi") message += " Run pi and /login if detect says not signed in.";
-  if (id === "dsh") message += " Adapter turn path is still incomplete.";
+  if (id === "pi") message += " Add your own API in Settings → Model API.";
+  if (id === "claude") message += " Add an API in Anthropic's format in Settings → Model API. TaCos does not use a Claude subscription.";
 
   return { ok: true, message, version };
 }

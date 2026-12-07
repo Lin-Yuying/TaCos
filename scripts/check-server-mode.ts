@@ -152,6 +152,10 @@ net.createServer((socket) => socket.end("ok")).listen(port, "127.0.0.1");
   assert(!/morula|caddy/i.test(env), "install.sh must not touch other services");
   execFileSync("bash", ["-n", "deploy/install.sh"]);
   execFileSync("bash", ["-n", "deploy/add-member-key.sh"]);
+  execFileSync("bash", ["-n", "deploy/auto-update.sh"]);
+  assert(env.includes("systemctl enable --now tacos-auto-update.timer"), "install.sh must turn on automatic updates");
+  const update = fs.readFileSync("deploy/auto-update.sh", "utf8");
+  assert(update.includes("sha256sum -c") && update.includes("rollback.sh"), "auto-update must check the digest and roll back a failed install");
   console.log("ok deployment files");
   process.exit(0);
 }

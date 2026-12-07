@@ -53,12 +53,12 @@ async function main() {
   const thread = db.prepare("INSERT INTO agent_threads(id,workspace_id,project_id,title,engine,model,effort,approval,visibility,agent_id,created_by,created_at,updated_at) VALUES('t-chat','ws',?,'','codex','','','full','private',?,'owner',?,?)");
   thread.run(project.id, mine.id, now, now);
   assert.deepEqual(rules.toolRulesForThread("t-chat").add_comment, "ask", "a comment asks by default: it reaches other people");
-  assert.equal(rules.toolRulesForThread("t-chat").create_task, undefined, "a group with no rule follows the approval mode");
+  assert.equal(rules.toolRulesForThread("t-chat").create_tasks, undefined, "a group with no rule follows the approval mode");
   rules.setToolRule("ws", "owner", mine.id, "tasks", "deny");
   rules.setToolRule("ws", "owner", mine.id, "docs", "ask");
   assert.throws(() => rules.setToolRule("ws", "sam", mine.id, "tasks", "allow"), /Only you set the rules/, "Sam cannot set my agent's rules");
   const ruleMap = rules.toolRulesForThread("t-chat");
-  assert.equal(decideToolApproval(tool("create_task"), grant("full"), ruleMap), "deny", "Deny refuses, even in Full");
+  assert.equal(decideToolApproval(tool("create_tasks"), grant("full"), ruleMap), "deny", "Deny refuses, even in Full");
   assert.equal(decideToolApproval(tool("edit_doc"), grant("full"), ruleMap), "confirm", "Ask asks, even in Full");
   assert.equal(decideToolApproval(tool("add_comment"), grant("full"), ruleMap), "confirm", "comment asks by default in Full");
   assert.equal(decideToolApproval(tool("delete_task"), grant("full"), { ...ruleMap, delete_task: "allow" }), "confirm", "deleting asks even when allowed");
@@ -68,7 +68,7 @@ async function main() {
   // Through the route: Deny comes back as an error the agent reads, and nothing is created.
   const chatGrant = issueAgentToolGrant({ threadId: "t-chat", workspaceId: "ws", projectId: project.id, projectKey: project.key, userId: "owner", approval: "full", autoApproveTools: [], neverAutoApproveTools: ["delete_task", "forget_memory"] });
   const call = (token: string, name: string, args: Record<string, unknown>) => POST(new Request("http://x/api/agent/tools", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ name, arguments: args }) }));
-  const refused = await (await call(chatGrant.token, "create_task", { workspace: "ORG", project: project.key, title: "Should not exist" })).json() as { isError?: boolean; content: { text: string }[] };
+  const refused = await (await call(chatGrant.token, "create_tasks", { workspace: "ORG", project: project.key, tasks: [{ title: "Should not exist" }] })).json() as { isError?: boolean; content: { text: string }[] };
   assert.ok(refused.isError && /rules do not allow/.test(refused.content[0].text), JSON.stringify(refused));
   assert.equal(db.prepare("SELECT count(*) FROM issues WHERE title='Should not exist'").pluck().get(), 0);
   // A shared agent's thread has no rules.
@@ -99,7 +99,7 @@ async function main() {
   const claimed = await hub.claimRun("owner", new AbortController().signal);
   assert.ok(claimed && claimed.payload.kind === "turn" && claimed.payload.readOnly && claimed.payload.watchdog, "a read-only turn under the watchdog");
   const token = claimed.toolToken!;
-  const write = await (await call(token, "update_task", { workspace: "ORG", project: project.key, id: task.identifier, title: "Renamed" })).json() as { isError?: boolean; content: { text: string }[] };
+  const write = await (await call(token, "update_tasks", { workspace: "ORG", project: project.key, updates: [{ id: task.identifier, title: "Renamed" }] })).json() as { isError?: boolean; content: { text: string }[] };
   assert.ok(write.isError && /only reads/.test(write.content[0].text), "a write is refused in a proactive run");
   const remembered = await (await call(token, "remember", { kind: "commitment", body: "Reply to Rain, due today" })).json() as { isError?: boolean };
   assert.ok(!remembered.isError, "its notes about you are allowed");

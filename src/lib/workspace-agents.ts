@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { ensureAgentMember, getDb } from "@/db/client";
 import { projects, users, workspaceAgents, workspaceMembers } from "@/db/schema";
-import { getWorkspaceHarnessGate } from "@/lib/harness";
+import { getPersonalHarnessGate, HARNESS_OFF_HINT, harnessOffInWorkspace } from "@/lib/harness";
 import { harnessViewFor } from "@/lib/model-keys";
 import { resolveAgentApiEndpoints } from "@/lib/agent-api-config";
 import { runnerViewFor } from "@/lib/runner/hub";
@@ -85,7 +85,7 @@ function projectIdsOf(raw: string): string[] {
   }
 }
 
-async function availability(workspaceId: string, userId: string, source: AgentSource, engine: string): Promise<{ available: boolean; hint: string | null }> {
+async function availability(workspaceId: string, userId: string, source: AgentSource, engine: string, personal: boolean): Promise<{ available: boolean; hint: string | null }> {
   if (source === "api") {
     const endpoints = await resolveAgentApiEndpoints(userId);
     return endpoints.length
@@ -97,6 +97,8 @@ async function availability(workspaceId: string, userId: string, source: AgentSo
             : "Add your API key in Settings → Model API.",
         };
   }
+  // Workspace switches govern shared agents; a member's own agent is theirs to run.
+  if (!personal && (await harnessOffInWorkspace(workspaceId, engine))) return { available: false, hint: HARNESS_OFF_HINT };
   if (isServerMode()) {
     const { online, capabilities } = await runnerViewFor(userId);
     const found = capabilities?.harnesses.find((item) => item.id === engine);
@@ -108,11 +110,11 @@ async function availability(workspaceId: string, userId: string, source: AgentSo
     }
     return { available: true, hint: null };
   }
-  const gate = await getWorkspaceHarnessGate(workspaceId, ...(await harnessViewFor(userId)));
+  const gate = getPersonalHarnessGate(...(await harnessViewFor(userId)));
   const found = gate.enabledReady.find((row) => row.id === engine);
   return found
     ? { available: true, hint: null }
-    : { available: false, hint: "Install or enable this harness in Settings → Harness." };
+    : { available: false, hint: "Install or set up this harness in Settings → Harness." };
 }
 
 async function creatorNames(ids: string[]): Promise<Map<string, string>> {
@@ -138,11 +140,11 @@ async function toViews(
   // An API agent runs here with the asker's endpoints.
   const runsOn = (row: (typeof rows)[number]) => (row.source !== "api" && !row.personal && row.managerId ? row.managerId : userId);
   for (const row of rows) {
-    const key = `${row.source}:${row.engine}:${runsOn(row)}`;
-    if (!checks.has(key)) checks.set(key, await availability(workspaceId, runsOn(row), asAgentSource(row.source), row.engine));
+    const key = `${row.source}:${row.engine}:${runsOn(row)}:${row.personal}`;
+    if (!checks.has(key)) checks.set(key, await availability(workspaceId, runsOn(row), asAgentSource(row.source), row.engine, Boolean(row.personal)));
   }
   return rows.map((row) => {
-    const check = checks.get(`${row.source}:${row.engine}:${runsOn(row)}`) ?? { available: true, hint: null };
+    const check = checks.get(`${row.source}:${row.engine}:${runsOn(row)}:${row.personal}`) ?? { available: true, hint: null };
     return {
       id: row.id,
       name: row.name,

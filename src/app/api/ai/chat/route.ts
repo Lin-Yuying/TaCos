@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +10,7 @@ import {
   editMessages,
   flattenMessages,
   openChatStream,
+  withSnapshot,
 } from "@/lib/ai";
 import { AGENT_HARNESS_IDS, AI_EDIT_ACTIONS, type AgentHarnessId, type AiChatAction, type AiEngine } from "@/lib/ai-constants";
 import { AGENT_TOOLS } from "@/lib/agent-tools";
@@ -22,16 +22,17 @@ import {
 import {
   appendAgentMessage,
   claimChatTurn,
-  getHarnessSession,
+  lastReplyEngine,
   loadThreadForTurn,
   releaseChatTurn,
-  saveHarnessSession,
+  setHarnessNote,
   setThreadEngine,
 } from "@/lib/agent-threads";
+import { HARNESS_LABEL, harnessAccount } from "@/lib/org/harness-labels";
 import { openHandoffOnThread } from "@/lib/agent-handoff";
 import { recordTurn } from "@/lib/agent-turn-record";
 import { runApiAgentTurn } from "@/lib/agent-api-loop";
-import { prepareApiHistory } from "@/lib/agent-context";
+import { prepareApiHistory, prepareHarnessHistory } from "@/lib/agent-context";
 import { recordAgentUsage } from "@/lib/agent-usage";
 import type { ApiChatMessage } from "@/lib/agent-api-client";
 import {
@@ -52,7 +53,7 @@ import { messageWithAttachments } from "@/lib/agent-attachments.shared";
 import { attachTurnFiles } from "@/lib/harness/turn-files";
 import { requireRunnerOnline, startRun } from "@/lib/runner/hub";
 import { isServerMode } from "@/lib/server-mode";
-import { rememberCodexTurn, takeCodexCheckpoint } from "@/lib/codex-chat-continuity";
+import { openTurnSession } from "@/lib/harness/continuity";
 import { codexChatTiming } from "@/lib/codex-chat-timing";
 
 const EDIT_ACTIONS = new Set<string>([
@@ -188,8 +189,29 @@ export async function POST(request: Request) {
       if (thread.engine !== engine) await setThreadEngine(threadId, engine);
       const turnFiles = await bindTurnAttachments(workspaceId, actorId, threadId, attachmentIds);
       const storedMessage = messageWithAttachments(message, turnFiles);
-      await appendAgentMessage({ threadId, role: "user", content: storedMessage, authorId: actorId });
-      const assistantId = await appendAgentMessage({ threadId, role: "assistant", content: "" });
+      // A harness chosen while the runner is away is answered by the built-in API agent.
+      const answering = engine === "api" || runnerOffline ? "api" : engine;
+      const previousEngine = await lastReplyEngine(threadId);
+      const userMessageId = await appendAgentMessage({ threadId, role: "user", content: storedMessage, authorId: actorId });
+      const assistantId = await appendAgentMessage({ threadId, role: "assistant", content: "", engine: answering });
+      // H11: a turn on another harness than the last reply opens with a divider in the chat.
+      const noteSwitch = (model: string | null | undefined, sent: number, opts: { resumed?: boolean; summary?: boolean } = {}) =>
+        previousEngine && previousEngine !== answering
+          ? setHarnessNote(userMessageId, {
+              engine: answering,
+              label: HARNESS_LABEL[answering] ?? answering,
+              account: harnessAccount(answering, model),
+              sent,
+              resumed: Boolean(opts.resumed),
+              summary: Boolean(opts.summary),
+            })
+          : Promise.resolve();
+      /** Earlier messages a harness turn sends: what a resumed session missed, else the history it starts with. */
+      const harnessSent = () => ({
+        sent: session?.plan.nativeSessionId ? session.plan.missed : (earlier?.history.length ?? thread.messages.length),
+        resumed: Boolean(session?.plan.nativeSessionId),
+        summary: !session?.plan.nativeSessionId && Boolean(earlier?.summary),
+      });
 
       const workspaceContext = await agentContext({
           workspaceId,
@@ -206,7 +228,29 @@ export async function POST(request: Request) {
             ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
             : {}),
       });
-      const messages = agentMessages({ message: storedMessage, history: thread.messages, context: workspaceContext });
+      // What the harness's own session already holds decides what this turn sends: a resumed
+      // session gets only what it missed (harness/continuity.ts). Server mode runs the same plan.
+      const session = engine === "api" ? null : await openTurnSession({
+        threadId,
+        engine,
+        scope: actorId,
+        history: thread.messages,
+        context: workspaceContext,
+        message: storedMessage,
+      });
+      // A new session gets the stored summary and the messages after it; only then may a
+      // summary be written (agent-context.ts prepareHarnessHistory).
+      // A harness turn that falls back to the API agent (runner away) uses prepareApiHistory instead.
+      const earlier = session && !runnerOffline
+        ? await prepareHarnessHistory({ threadId, history: thread.messages, userId: actorId, summarize: !session.plan.nativeSessionId, signal: request.signal })
+        : null;
+      const messages = agentMessages({
+        message: storedMessage,
+        history: earlier?.history ?? thread.messages,
+        summary: earlier?.summary,
+        omitted: earlier?.omitted,
+        context: workspaceContext,
+      });
 
       const turn = { threadId, messageId: assistantId };
       const flatPrompt = flattenMessages(messages);
@@ -244,16 +288,9 @@ export async function POST(request: Request) {
           issueId: thread.focusIssueId,
           durationMs: Date.now() - startedAt,
         });
-      const saveSession = (engineId: string) => (sessionId: string) =>
-        void saveHarnessSession(threadId, engineId, sessionId);
-      const nativeSession = engine === "api" ? null : await getHarnessSession(threadId, engine);
-      const codexScope = JSON.stringify([workspaceId, thread.projectId, thread.focusIssueId, thread.visibility, actorId]);
-      const codexCheckpoint = localCodex
-        ? takeCodexCheckpoint(threadId, thread.engine === engine ? nativeSession : null, codexScope, thread.historyThrough)
-        : null;
-      const currentSnapshot = workspaceContext.slice(0, 8_000);
-      const contextDigest = localCodex ? createHash("sha256").update(currentSnapshot).digest("hex") : "";
-      let turnCodexId = codexCheckpoint?.nativeId ?? null;
+      const turnPrompt = session ? session.prompt(flatPrompt) : flatPrompt;
+      const trackSession = (id: string) => session?.onSession(id);
+      const markSession = () => session?.onComplete(assistantId);
 
       // #79: the built-in API agent owns the loop in this process. It still runs through
       // the same per-turn grant and approval cards as a harness. A harness selected while
@@ -285,13 +322,18 @@ export async function POST(request: Request) {
             content: `Earlier conversation summary (already completed; use it for context):\n${prepared.summary}`,
           });
         }
-        apiMessages.push(
-          ...prepared.history.filter(
-            (entry): entry is { role: "user" | "assistant"; content: string } =>
-              entry.role === "user" || entry.role === "assistant"
-          )
+        const apiHistory = prepared.history.filter(
+          (entry): entry is { role: "user" | "assistant"; content: string } =>
+            entry.role === "user" || entry.role === "assistant"
         );
+        apiMessages.push(...apiHistory);
         if (apiMessages.at(-1)?.role !== "user") apiMessages.push({ role: "user", content: storedMessage });
+        // The history ends with the message being answered; the rest is what was sent before it.
+        await noteSwitch(thread.model || endpoints[0].editModel, Math.max(0, apiHistory.length - (apiHistory.at(-1)?.role === "user" ? 1 : 0)), {
+          summary: Boolean(prepared.summary),
+        });
+        // The snapshot rides on the message being answered, after the cached history.
+        apiMessages.splice(0, apiMessages.length, ...withSnapshot(apiMessages, workspaceContext));
         const apiGrant = issueAgentToolGrant({
           threadId,
           workspaceId,
@@ -358,6 +400,8 @@ export async function POST(request: Request) {
 
       // On a server the turn runs on this person's own computer, with their keys and logins.
       if (isServerMode()) {
+        const sent = harnessSent();
+        await noteSwitch(thread.model, sent.sent, sent);
         const events = await startRun({
           userId: access.user.id,
           workspaceId,
@@ -367,7 +411,7 @@ export async function POST(request: Request) {
             harness: engine,
             threadId,
             projectId: thread.projectId,
-            prompt: flatPrompt,
+            prompt: turnPrompt,
             message: storedMessage,
             model: thread.model,
             effort: thread.effort,
@@ -375,7 +419,7 @@ export async function POST(request: Request) {
             autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
             neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
             proxy: runtime.proxy,
-            nativeSessionId: nativeSession,
+            nativeSessionId: session?.plan.nativeSessionId ?? null,
             ...(turnFiles.length ? { attachments: turnFiles.map(({ id, name }) => ({ id, name })) } : {}),
           },
           signal: request.signal,
@@ -384,6 +428,8 @@ export async function POST(request: Request) {
           recordTurn(turnEventsToSse(events), {
             ...turn,
             onUsage: usageFor("runner", engine, thread.model),
+            onSession: trackSession,
+            onComplete: markSession,
             onEnd: endTurn(),
           }),
           { headers: STREAM_HEADERS }
@@ -412,17 +458,7 @@ export async function POST(request: Request) {
       fs.mkdirSync(cwd, { recursive: true });
       const { prompt, images } = attachTurnFiles(
         engine,
-        {
-          ...flatPrompt,
-          ...(codexCheckpoint ? {
-            resumeBody: [
-              ...(codexCheckpoint.contextDigest === contextDigest ? [] : [
-                `Current TaCos workspace snapshot (use this in place of the earlier snapshot):\n${currentSnapshot}`,
-              ]),
-              `New message from the user:\n${storedMessage}`,
-            ].join("\n\n"),
-          } : {}),
-        },
+        turnPrompt,
         copyTurnFiles(turnFiles, fileDir)
       );
       const isTurnApproved = () =>
@@ -432,6 +468,8 @@ export async function POST(request: Request) {
       const keys = await harnessKeysFor(access.user.id, engine);
       const turnModel = await resolveTurnModel(engine, thread.model, thread.effort, await modelAccessFor(access.user.id));
       timing?.mark("harness_ready");
+      const sent = harnessSent();
+      await noteSwitch(turnModel.model || thread.model, sent.sent, sent);
 
       // Every local harness uses one adapter body. The explicit engine branches are what
       // makes a missing adapter name its own engine, and each passes the delete-tool guard.
@@ -462,7 +500,7 @@ export async function POST(request: Request) {
           signal: request.signal,
           proxy: runtime.proxy,
           keys,
-          nativeSessionId: localCodex ? codexCheckpoint?.nativeId ?? null : nativeSession,
+          nativeSessionId: session?.plan.nativeSessionId ?? null,
           markCodexPhase: timing?.mark,
           isolateAmbientMcp: localCodex,
           ...(grant
@@ -485,19 +523,8 @@ export async function POST(request: Request) {
           recordTurn(turnEventsToSse(events), {
             ...turn,
             onUsage: usageFor("runner", engine, thread.model),
-            onSession: localCodex ? async (id) => {
-              turnCodexId = null;
-              await saveHarnessSession(threadId, engine, id);
-              turnCodexId = id;
-            } : saveSession(engine),
-            onComplete: localCodex ? () => {
-              if (turnCodexId) rememberCodexTurn(threadId, {
-                nativeId: turnCodexId,
-                scope: codexScope,
-                through: assistantId,
-                contextDigest,
-              });
-            } : undefined,
+            onSession: trackSession,
+            onComplete: markSession,
             onEnd: endTurn(grant ? () => revokeAgentToolGrant(grant.token) : undefined),
           }),
           { headers: STREAM_HEADERS }
@@ -530,9 +557,9 @@ export async function POST(request: Request) {
           })
         );
       }
-      if (engine === "dsh") {
+      if (engine === "claude") {
         return respondHarness(
-          runHarness(getHarnessAdapter("dsh"), {
+          runHarness(getHarnessAdapter("claude"), {
             neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
           })
         );

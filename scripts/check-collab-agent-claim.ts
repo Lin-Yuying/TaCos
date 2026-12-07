@@ -26,7 +26,7 @@ async function main() {
   const row = await findIssueRow(project.workspaceId, human.issue.identifier);
   assert(row?.claimedBy === user.id, `claim_task must claim for the user: ${out}`);
 
-  const agentOut = (await executeAgentTool(ctx, "create_task", { workspace: ctx.workspaceId, title: "Pending one" })).text;
+  const agentOut = (await executeAgentTool(ctx, "create_tasks", { workspace: ctx.workspaceId, tasks: [{ title: "Pending one" }] })).text;
   const pendingId = /Created (\S+)/.exec(agentOut)?.[1];
   let refused = false;
   try { await executeAgentTool(ctx, "claim_task", { workspace: ctx.workspaceId, id: pendingId }); } catch { refused = true; }

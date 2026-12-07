@@ -56,6 +56,23 @@ export type AgentStepRecord = {
   createdAt: string;
 };
 
+/**
+ * The divider a conversation shows when a turn runs on another harness than the last reply:
+ * who answers, which account it spends, and how much of the conversation it was sent.
+ */
+export type HarnessNote = {
+  engine: string;
+  label: string;
+  /** api: the member's own API; sign-in: the harness's own login; own: the harness's own setup. */
+  account: "api" | "sign-in" | "own";
+  /** Earlier messages sent with this turn. */
+  sent: number;
+  /** The harness continued its own earlier session; sent counts what it missed. */
+  resumed: boolean;
+  /** A summary of older messages went along too. */
+  summary: boolean;
+};
+
 export type AgentMessageRecord = {
   id: string;
   role: "user" | "assistant";
@@ -66,6 +83,9 @@ export type AgentMessageRecord = {
   authorName: string | null;
   // True when the viewer wrote this user message.
   fromViewer: boolean;
+  /** The harness that wrote an assistant reply; null for user messages and older replies. */
+  engine: string | null;
+  harnessNote: HarnessNote | null;
   steps: AgentStepRecord[];
 };
 
@@ -413,6 +433,8 @@ async function requireThreadRow(
       authorId: message.authorId ?? null,
       authorName: message.authorId ? (authors.get(message.authorId) ?? null) : null,
       fromViewer: (message.authorId ?? row.thread.createdBy) === userId,
+      engine: message.engine ?? null,
+      harnessNote: parseHarnessNote(message.harnessNote),
       steps: stepsByMessage.get(message.id) ?? [],
     })),
   };
@@ -625,7 +647,7 @@ export type TurnThread = {
   createdBy: string;
   focusIssueId: string | null;
   historyThrough: string | null;
-  messages: { role: "user" | "assistant"; content: string }[];
+  messages: { id: string; role: "user" | "assistant"; content: string }[];
 };
 
 // What /api/ai/chat needs to run a turn: the binding and the history as it was stored.
@@ -643,6 +665,7 @@ export async function loadThreadForTurn(
     .filter((message) => message.content.trim())
     .slice(-historyLimit)
     .map((message) => ({
+      id: message.id,
       role: message.role,
       content:
         multi && message.role === "user" && message.authorName
@@ -781,11 +804,67 @@ export async function forkAgentThreadFromMessage(
   return threadOnly(opened);
 }
 
+function parseHarnessNote(raw: string | null | undefined): HarnessNote | null {
+  if (!raw) return null;
+  try {
+    const note = JSON.parse(raw) as HarnessNote;
+    return typeof note.engine === "string" && typeof note.sent === "number" ? note : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The harness that wrote the latest reply in a conversation, if any reply recorded one. */
+export async function lastReplyEngine(threadId: string): Promise<string | null> {
+  const [row] = await getDb()
+    .select({ engine: agentMessages.engine })
+    .from(agentMessages)
+    .where(and(eq(agentMessages.threadId, threadId), eq(agentMessages.role, "assistant"), sql`${agentMessages.engine} IS NOT NULL`))
+    .orderBy(desc(agentMessages.createdAt))
+    .limit(1);
+  return row?.engine ?? null;
+}
+
+/**
+ * Before the next turn on `engine`: whether it will continue the harness's own session in this
+ * conversation and how many messages that session missed, or start a new one (continuity.ts).
+ */
+export async function previewHarnessSwitch(workspaceId: string, userId: string, threadId: string, engine: string) {
+  const { planResume } = await import("@/lib/harness/continuity");
+  const thread = await loadThreadForTurn(workspaceId, userId, threadId);
+  // On a server whose runner is away, the chat route answers with the built-in API agent.
+  const answering = engine !== "api" && (await runnerAwayWithApi(userId)) ? "api" : engine;
+  if (answering === "api") return { answering, resumed: false, missed: 0, messages: thread.messages.length };
+  const plan = planResume({ state: await getHarnessSession(threadId, engine), scope: userId, history: thread.messages, context: "", message: "" });
+  return { answering, resumed: Boolean(plan.nativeSessionId), missed: plan.missed, messages: thread.messages.length };
+}
+
+/** The same test the chat route makes: server mode, runner offline, and an API to fall back on. */
+async function runnerAwayWithApi(userId: string): Promise<boolean> {
+  const { isServerMode } = await import("@/lib/server-mode");
+  if (!isServerMode()) return false;
+  const { requireRunnerOnline } = await import("@/lib/runner/hub");
+  try {
+    await requireRunnerOnline(userId);
+    return false;
+  } catch {
+    const { resolveAgentApiEndpoints } = await import("@/lib/agent-api-config");
+    return (await resolveAgentApiEndpoints(userId)).length > 0;
+  }
+}
+
+/** Puts the divider on the user message that starts a turn on another harness. */
+export async function setHarnessNote(messageId: string, note: HarnessNote): Promise<void> {
+  await getDb().update(agentMessages).set({ harnessNote: JSON.stringify(note) }).where(eq(agentMessages.id, messageId));
+}
+
 export async function appendAgentMessage(input: {
   threadId: string;
   role: "user" | "assistant";
   content: string;
   authorId?: string;
+  /** The harness answering, on an assistant reply. */
+  engine?: string;
 }): Promise<string> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -806,6 +885,7 @@ export async function appendAgentMessage(input: {
     role: input.role,
     content: input.content,
     authorId: input.role === "user" ? (input.authorId ?? null) : null,
+    engine: input.role === "assistant" ? (input.engine ?? null) : null,
     createdAt,
   });
   // The first question names the thread; later turns only bump ordering.
@@ -1021,25 +1101,51 @@ export async function startTaskChat(
 
 // #79: a harness's own session id for this thread. Each harness only resumes its own, and a
 // missing row means "replay the history" (Pi always does that).
-export async function getHarnessSession(threadId: string, engine: string): Promise<string | null> {
+export type HarnessSessionState = { sessionId: string; throughId: string | null; contextDigest: string; scope: string };
+
+export async function getHarnessSession(threadId: string, engine: string): Promise<HarnessSessionState | null> {
   const [row] = await getDb()
-    .select({ sessionId: agentHarnessSessions.sessionId })
+    .select({
+      sessionId: agentHarnessSessions.sessionId,
+      throughId: agentHarnessSessions.throughId,
+      contextDigest: agentHarnessSessions.contextDigest,
+      scope: agentHarnessSessions.scope,
+    })
     .from(agentHarnessSessions)
     .where(and(eq(agentHarnessSessions.threadId, threadId), eq(agentHarnessSessions.engine, engine)))
     .limit(1);
-  return row?.sessionId ?? null;
+  return row ?? null;
 }
 
+/** A new native session id: what it has seen is unknown until its turn completes. */
 export async function saveHarnessSession(threadId: string, engine: string, sessionId: string): Promise<void> {
   const id = sessionId.trim();
   if (!id || id.length > 500) return;
+  const now = new Date().toISOString();
   await getDb()
     .insert(agentHarnessSessions)
-    .values({ threadId, engine, sessionId: id, updatedAt: new Date().toISOString() })
+    .values({ threadId, engine, sessionId: id, updatedAt: now })
     .onConflictDoUpdate({
       target: [agentHarnessSessions.threadId, agentHarnessSessions.engine],
-      set: { sessionId: id, updatedAt: new Date().toISOString() },
+      set: {
+        sessionId: id,
+        throughId: sql`CASE WHEN ${agentHarnessSessions.sessionId} = ${id} THEN ${agentHarnessSessions.throughId} ELSE NULL END`,
+        contextDigest: sql`CASE WHEN ${agentHarnessSessions.sessionId} = ${id} THEN ${agentHarnessSessions.contextDigest} ELSE '' END`,
+        updatedAt: now,
+      },
     });
+}
+
+/** After a completed turn: this session has seen everything through `throughId`. */
+export async function markHarnessSessionThrough(
+  threadId: string,
+  engine: string,
+  mark: { sessionId: string; throughId: string; contextDigest: string; scope: string }
+): Promise<void> {
+  await getDb()
+    .update(agentHarnessSessions)
+    .set({ throughId: mark.throughId, contextDigest: mark.contextDigest, scope: mark.scope, updatedAt: new Date().toISOString() })
+    .where(and(eq(agentHarnessSessions.threadId, threadId), eq(agentHarnessSessions.engine, engine), eq(agentHarnessSessions.sessionId, mark.sessionId)));
 }
 
 export async function getContextState(

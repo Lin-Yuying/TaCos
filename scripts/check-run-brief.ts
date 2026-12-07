@@ -88,7 +88,7 @@ async function main() {
   assert(!fs.existsSync(path.join(dir, "AGENTS.md")), "CodeBuddy gets no AGENTS.md");
 
   // 2. File names, per Multica's runtimeConfigPath.
-  const expected = { codex: "AGENTS.md", pi: "AGENTS.md", opencode: "AGENTS.md", dsh: "AGENTS.md", codebuddy: "CODEBUDDY.md" } as const;
+  const expected = { codex: "AGENTS.md", pi: "AGENTS.md", opencode: "AGENTS.md", codebuddy: "CODEBUDDY.md" } as const;
   for (const [id, name] of Object.entries(expected)) {
     assert(briefFileName(id as keyof typeof expected) === name, `${id} reads ${name}`);
   }
@@ -99,7 +99,6 @@ async function main() {
     codex: "TACOS_CODEX_BIN",
     pi: "TACOS_PI_BIN",
     opencode: "TACOS_OPENCODE_BIN",
-    dsh: "TACOS_DSH_BIN",
     codebuddy: "TACOS_CODEBUDDY_BIN",
   };
   for (const [id, variable] of Object.entries(env)) process.env[variable] = fakeBinary(id);

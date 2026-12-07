@@ -68,7 +68,7 @@ async function main() {
   const commitment = listed.find((m) => m.kind === "commitment")!;
   assert(commitment.status === "open" && commitment.dueAt?.startsWith("2026-12-05") && commitment.writtenBy === "agent", "commitment shape");
   assert(listed.find((m) => m.kind === "preference")!.status === null, "a preference has no status");
-  await executeAgentTool(mine, "update_memory", { id: commitment.id, status: "done" });
+  await executeAgentTool(mine, "remember", { id: commitment.id, status: "done" });
   const open = JSON.parse((await executeAgentTool(mine, "list_memories", { kind: "commitment", status: "open" })).text) as unknown[];
   assert(open.length === 0, "status filter and update work");
   assert((await statusOf(() => executeAgentTool(mine, "remember", { kind: "mood", body: "x" }))) === 400, "kind is checked");
@@ -77,7 +77,6 @@ async function main() {
   const grant = { approval: "ask" as const, autoApproveTurn: false, autoApproveTools: [], neverAutoApproveTools: [] };
   const spec = (name: string) => AGENT_TOOLS.find((tool) => tool.name === name)!;
   assert(decideToolApproval(spec("remember"), grant) === "run", "remember needs no card");
-  assert(decideToolApproval(spec("update_memory"), grant) === "run", "update_memory needs no card");
   assert(decideToolApproval(spec("forget_memory"), { ...grant, approval: "full" }) === "confirm", "forget always asks");
   assert(!("workspace" in (spec("remember").inputSchema.properties ?? {})), "memory tools name no write target");
 
@@ -87,7 +86,7 @@ async function main() {
     id: crypto.randomUUID(), userId: me, workspaceId: ws, threadId: "t-shared", payload: "{}",
     status: "running", agentId: shared.id, source: "runner", createdAt: now,
   });
-  for (const name of ["list_memories", "remember", "update_memory", "forget_memory"]) {
+  for (const name of ["list_memories", "remember", "forget_memory"]) {
     const code = await statusOf(() =>
       executeAgentTool({ ...mine, threadId: "t-shared" }, name, { id: commitment.id, kind: "fact", body: "x" })
     );
@@ -113,7 +112,7 @@ async function main() {
   // 6. Sam's own agent sees none of mine and cannot touch them by id.
   const sams = { ...base, userId: otherId, threadId: "t-sam-chat" };
   assert(JSON.parse((await executeAgentTool(sams, "list_memories", {})).text).length === 0, "Sam sees no memories of mine");
-  assert((await statusOf(() => executeAgentTool(sams, "update_memory", { id: commitment.id, body: "changed" }))) === 403, "Sam cannot edit mine");
+  assert((await statusOf(() => executeAgentTool(sams, "remember", { id: commitment.id, body: "changed" }))) === 403, "Sam cannot edit mine");
   assert((await statusOf(() => memories.deleteMemory(ws, otherId, commitment.id))) === 403, "Sam cannot delete mine");
 
   // 7. A non-member gets 403 from the store.

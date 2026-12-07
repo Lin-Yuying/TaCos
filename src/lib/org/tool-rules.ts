@@ -12,15 +12,15 @@ export type ToolRule = "allow" | "ask" | "deny";
 export type RuleGroupId = "tasks" | "docs" | "comments";
 
 export const RULE_GROUPS: { id: RuleGroupId; tools: string[]; fallback: ToolRule | null }[] = [
-  { id: "tasks", tools: ["create_task", "create_tasks", "update_task", "update_tasks", "claim_task"], fallback: null },
-  { id: "docs", tools: ["create_doc", "edit_doc", "undo_doc_edit", "update_doc", "update_overview"], fallback: null },
+  { id: "tasks", tools: ["create_tasks", "update_tasks", "claim_task"], fallback: null },
+  { id: "docs", tools: ["create_doc", "edit_doc", "undo_doc_edit", "update_overview"], fallback: null },
   { id: "comments", tools: ["add_comment"], fallback: "ask" },
 ];
 
 /** The groups the person cannot change: shown as "Always allowed", "Never asks", "Always asks". */
 export const FIXED_GROUPS = {
   read: ["get_task", "search_workspace", "list_tasks", "list_projects", "list_workspaces", "get_overview", "get_doc", "list_memories"],
-  memory: ["remember", "update_memory"],
+  memory: ["remember"],
   delete: ["delete_task", "forget_memory"],
 } as const;
 

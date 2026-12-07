@@ -48,8 +48,8 @@ async function main() {
 
   // 2. A chat with My agent follows its rules.
   setToolRule("ws", "owner", mine.id, "tasks", "deny");
-  assert.equal(toolRulesForThread(chat.id).create_task, "deny", "the chat runs under My agent's rules");
-  assert.equal(toolRulesForThread(temporary.id).create_task, "deny", "a temporary chat too");
+  assert.equal(toolRulesForThread(chat.id).create_tasks, "deny", "the chat runs under My agent's rules");
+  assert.equal(toolRulesForThread(temporary.id).create_tasks, "deny", "a temporary chat too");
 
   // 3. Memory: none in a temporary chat, in or out.
   await memories.addMemory({ workspaceId: "ws", userId: "owner", writtenBy: "person", kind: "preference", body: "Reply in short sentences." });

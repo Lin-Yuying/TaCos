@@ -39,6 +39,11 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify({ data: [{ id: "fake-model" }] }));
     return;
   }
+  // An OpenAI-style service: adding the API asks /messages for Anthropic's format and gets nothing.
+  if (req.url?.endsWith("/messages")) {
+    res.writeHead(404).end();
+    return;
+  }
   const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { messages: { role: string; content: string }[] };
   const system = body.messages.filter((message) => message.role === "system").map((message) => message.content).join("\n");
   const who = system.includes("I am Triage") ? "Triage" : system.includes("I am Builder") ? "Builder" : "Scout";
@@ -193,7 +198,13 @@ async function main() {
   const first = await claim(coder.id);
   assert.equal(first.nativeSessionId, null);
   await threads.saveHarnessSession(first.threadId, "codex", "codex-session-1");
-  assert.equal((await claim(coder.id)).nativeSessionId, "codex-session-1", "Coder resumes its session");
+  // Only a completed turn marks what the session saw; an unmarked session is not resumed.
+  const seen = (db.prepare("SELECT id FROM agent_messages WHERE thread_id=? AND content<>'' ORDER BY created_at, rowid LIMIT 1").get(first.threadId) as { id: string }).id;
+  await threads.markHarnessSessionThrough(first.threadId, "codex", { sessionId: "codex-session-1", throughId: seen, contextDigest: "", scope: "owner" });
+  const again = await claim(coder.id);
+  assert.equal(again.nativeSessionId, "codex-session-1", "Coder resumes its session");
+  assert.ok(again.prompt.resumeBody && !again.prompt.resumeBody.includes("Conversation so far:") && again.prompt.body.includes("Conversation so far:"),
+    "the resumed run sends only what the session missed; the full history stays as the fallback body");
   assert.equal((await claim(helper.id)).nativeSessionId, null, "Helper starts its own");
 
   // 9. A leader can't be deleted while it leads; a person who leaves drops out; deleting keeps the tasks.

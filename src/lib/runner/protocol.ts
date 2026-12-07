@@ -1,6 +1,6 @@
 import type { AgentSkill, CodexModel } from "@/lib/ai-constants";
 import type { RunSkill } from "@/lib/org/skills";
-import type { DetectResult, HarnessId, SubscriptionInfo, TurnEvent } from "@/lib/harness/types";
+import type { DetectResult, HarnessId, SubscriptionInfo, TurnEvent, TurnPrompt } from "@/lib/harness/types";
 
 // What travels between the server and a member's computer. Nothing here holds a model key.
 
@@ -24,7 +24,7 @@ export type TurnPayload = {
   harness: HarnessId;
   threadId: string;
   projectId: string;
-  prompt: { system: string; body: string };
+  prompt: TurnPrompt;
   message: string;
   model: string;
   effort: string;
@@ -88,7 +88,14 @@ export type EditPayload = {
   json?: boolean;
 };
 
-export type RunPayload = TurnPayload | EditPayload | DelegationPayload | ApiDelegationPayload | ProactivePayload;
+/** On a server, Install or Upgrade in Settings runs the harness's recipe on the member's own computer. */
+export type HarnessRecipePayload = {
+  kind: "harness-recipe";
+  harness: HarnessId;
+  mode: "install" | "upgrade";
+};
+
+export type RunPayload = TurnPayload | EditPayload | DelegationPayload | ApiDelegationPayload | ProactivePayload | HarnessRecipePayload;
 
 export type ClaimedRun = {
   id: string;
@@ -102,7 +109,7 @@ export type RunEvents = { runId: string; sequence?: number; events: TurnEvent[] 
 
 /** `~/.tacos/runner/config.json` on a member's computer. The only place that holds their keys. */
 export type RunnerConfig = {
-  endpoints: { id: string; label: string; baseUrl: string; apiKey: string; models: string[] }[];
+  endpoints: { id: string; label: string; baseUrl: string; apiKey: string; models: string[]; anthropic?: boolean }[];
   editProvider: string | null;
   editModel: string;
   proxy: string;

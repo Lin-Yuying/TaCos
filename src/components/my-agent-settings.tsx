@@ -467,8 +467,8 @@ function Memory({ workspaceId, memories, onChange }: { workspaceId: string; memo
 
 // p16/04. The tool names are the ones a person would recognise; every tool in a group follows its rule.
 const RULE_ROWS: Record<RuleGroupView["id"], { title: string; note: string; tools: string }> = {
-  tasks: { title: "Create and edit tasks", note: "Can’t set Done or Canceled", tools: "create_task, update_task" },
-  docs: { title: "Edit documents", note: "Edits can be undone", tools: "edit_doc, update_doc" },
+  tasks: { title: "Create and edit tasks", note: "Can’t set Done or Canceled", tools: "create_tasks, update_tasks" },
+  docs: { title: "Edit documents", note: "Edits can be undone", tools: "edit_doc" },
   comments: { title: "Comment and mention", note: "Teammates get a notification", tools: "add_comment" },
 };
 
@@ -512,7 +512,7 @@ function Rules({ workspaceId, rules, onChange }: { workspaceId: string; rules: R
       <div className={LIST}>
         {rule("tasks")}
         {rule("docs")}
-        <RuleRow title={t("Remember things about you")} note={t("Every entry shows in Memory")} tools="remember, update_memory">{fixed("Never asks")}</RuleRow>
+        <RuleRow title={t("Remember things about you")} note={t("Every entry shows in Memory")} tools="remember">{fixed("Never asks")}</RuleRow>
       </div>
       <p className={GROUP_HEAD}>{t("Reaches other people")}</p>
       <div className={LIST}>{rule("comments")}</div>

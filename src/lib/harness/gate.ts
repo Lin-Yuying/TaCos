@@ -2,7 +2,9 @@ import { listHarnessDetect } from "./registry";
 import type { DetectResult, HarnessGate, HarnessId, HarnessStatus } from "./types";
 
 // No subscription of their own: a person's API is the only thing these can spend.
-const API_ONLY: HarnessId[] = ["pi", "dsh"];
+// Claude Code is API-only by choice: TaCos never runs it on a Claude subscription, whose terms
+// do not cover other tools driving it.
+const API_ONLY: HarnessId[] = ["pi", "claude"];
 
 /**
  * Whether a harness is ready is per viewer. It needs something to spend: its own subscription, or
@@ -13,8 +15,8 @@ export function readyWithKeys<T extends DetectResult>(detect: T, keyed: HarnessI
   if (keyed.includes(detect.id)) return { ...detect, ready: true, error: null, hint: null };
   if (!API_ONLY.includes(detect.id)) return detect;
   const hint =
-    detect.id === "dsh"
-      ? "Add a DeepSeek API in Settings → Model API."
+    detect.id === "claude"
+      ? "Add an API in Anthropic's format in Settings → Model API."
       : "Add your own API in Settings → Model API.";
   return { ...detect, ready: false, error: "no_api", hint };
 }

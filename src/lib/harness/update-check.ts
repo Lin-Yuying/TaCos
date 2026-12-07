@@ -13,7 +13,7 @@ const NPM_PACKAGES: Record<HarnessId, string> = {
   codex: "@openai/codex",
   pi: "@earendil-works/pi-coding-agent",
   opencode: "opencode-ai",
-  dsh: "@deepseek-ai/dsh",
+  claude: "@anthropic-ai/claude-code",
   codebuddy: "@tencent-ai/codebuddy-code",
   agy: "",
   acp: "",

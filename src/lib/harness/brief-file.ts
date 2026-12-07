@@ -15,7 +15,6 @@ const FILES: Partial<Record<HarnessId, string>> = {
   codex: "AGENTS.md",
   pi: "AGENTS.md",
   opencode: "AGENTS.md",
-  dsh: "AGENTS.md",
   codebuddy: "CODEBUDDY.md",
 };
 
@@ -48,6 +47,19 @@ export function writeBriefFile(cwd: string, harness: HarnessId, brief: string): 
   const existing = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   const next = spliceBrief(existing, brief);
   if (next !== existing) fs.writeFileSync(file, next);
+  return file;
+}
+
+// Claude Code runs with --bare, which reads no CLAUDE.md, so the brief goes into a file TaCos
+// owns and reaches it through --append-system-prompt-file. The same file every turn keeps the
+// front of the prompt unchanged, which is what its prompt cache matches on.
+export function writeClaudeBrief(cwd: string, brief: string): string {
+  const dir = path.join(cwd, ".tacos-claude");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "brief.md");
+  const text = `${brief.trim()}\n`;
+  const existing = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  if (existing !== text) fs.writeFileSync(file, text);
   return file;
 }
 

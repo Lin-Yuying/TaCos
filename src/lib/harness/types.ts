@@ -2,7 +2,7 @@
 import type { CodexPhase } from "../codex-chat-timing";
 
 
-export type HarnessId = "codex" | "pi" | "opencode" | "dsh" | "codebuddy" | "agy" | "acp";
+export type HarnessId = "codex" | "claude" | "pi" | "opencode" | "codebuddy" | "agy" | "acp";
 
 export type ApprovalMode = "ask" | "auto" | "full";
 
@@ -44,7 +44,8 @@ export type ApprovalRequest = {
 /** One person's model APIs for one turn: env vars to set, and the endpoints Pi should know about. */
 export type HarnessKeys = {
   env: Record<string, string>;
-  endpoints: { id: string; label: string; baseUrl: string; envVar: string; models: string[] }[];
+  /** anthropic: the API speaks Anthropic's Messages format (model-endpoint.ts speaksAnthropic). */
+  endpoints: { id: string; label: string; baseUrl: string; envVar: string; models: string[]; anthropic: boolean }[];
 };
 
 export type TurnImage = { name: string; path: string; mime: string };
@@ -52,7 +53,7 @@ export type TurnImage = { name: string; path: string; mime: string };
 export type TurnPrompt = {
   system: string;
   body: string;
-  /** Latest message and refreshed context only. Use after a verified Codex resume. */
+  /** What a resumed native session missed, then the new message (harness/continuity.ts). Used only when resuming. */
   resumeBody?: string;
 };
 
@@ -177,7 +178,10 @@ export type HarnessGate = {
 };
 
 export type HarnessSettingsView = {
+  /** The viewer's computer: every built-in harness, as that computer reports it. */
   rows: HarnessStatus[];
+  /** The workspace switches, for every built-in harness whatever the viewer has installed. */
+  rules: { id: HarnessId; label: string; enabled: boolean }[];
   gate: HarnessGate;
 };
 

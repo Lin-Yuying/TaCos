@@ -419,7 +419,7 @@ function SidebarNav({
         active={pathname.endsWith("/agent")}
         icon={<Bot size={16} />}
         disabled={!agentAllowed}
-        title={agentAllowed ? undefined : "Agent is disabled. Enable a ready harness in Settings."}
+        title={agentAllowed ? undefined : "Agent is disabled. Install or set up a harness in Settings."}
         tag={agentState.needsYou
           ? <span className="text-small font-medium text-[#f2994a]">{t("{count} needs you", { count: agentState.needsYou })}</span>
           : agentState.running

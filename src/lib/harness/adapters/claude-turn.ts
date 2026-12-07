@@ -1,0 +1,311 @@
+/**
+ * Claude Code turn. TaCos runs Claude Code only on the person's own API key in Anthropic's format
+ * (Anthropic's API, or a gateway that speaks it), never on a Claude subscription: Anthropic's terms
+ * do not cover another tool driving a subscription login.
+ * `--bare` makes that hold on the CLI's side too: it reads only ANTHROPIC_API_KEY, never OAuth or
+ * the keychain, and skips hooks, plugins and CLAUDE.md discovery.
+ *
+ * Built-in tools are off (`--tools ""`); the TaCos MCP server is the only tool source, and the
+ * tool route asks for approval, so its tools are allowed here and anything else is refused.
+ */
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessions";
+import { ANTHROPIC_HOST, anthropicBaseUrl } from "@/lib/model-endpoint";
+import { writeClaudeBrief } from "../brief-file";
+import { findHarnessBinary } from "../detect-bin";
+import { ownEndpoint } from "../own-endpoint";
+import { thinkingStep } from "../thinking";
+import type { TurnEvent, TurnInput } from "../types";
+import type { TurnLog } from "../turn-log";
+
+const TURN_TIMEOUT_MS = 300_000;
+const PROXY_KEYS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+// Anything that could move the key to another address, or swap it for a subscription login.
+// The address is set again from the member's own API below.
+const AUTH_OVERRIDES = [
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+];
+const MISSING_SESSION = /No conversation found|session.*not found/i;
+export const CLAUDE_NO_KEY = "Claude Code runs only on your own API in Anthropic's format. Add one in Settings → Model API.";
+
+export function claudeEnv(base: NodeJS.ProcessEnv, key: string, baseUrl: string, mcpEnv: Record<string, string>, proxy?: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base, ...mcpEnv };
+  for (const name of AUTH_OVERRIDES) delete env[name];
+  env.ANTHROPIC_API_KEY = key;
+  // The key goes only to the address it was added with; Anthropic's own needs no override.
+  if (new URL(baseUrl).hostname !== ANTHROPIC_HOST) env.ANTHROPIC_BASE_URL = anthropicBaseUrl(baseUrl);
+  if (proxy) for (const name of PROXY_KEYS) env[name] = proxy;
+  return env;
+}
+
+function writeMcpConfig(cwd: string, mcp: NonNullable<TurnInput["mcp"]>): string {
+  const dir = path.join(cwd, ".tacos-claude");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "mcp.json");
+  const config = { mcpServers: { tacos: { type: "stdio", command: mcp.command, args: mcp.args, env: mcp.env ?? {} } } };
+  fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  return file;
+}
+
+/** What this turn sends: only what the resumed session has not seen, when TaCos knows that. */
+function messageText(input: TurnInput, resuming: boolean): string {
+  const text = resuming ? (input.prompt.resumeBody ?? input.prompt.body) : input.prompt.body;
+  return text?.trim() || "Hello";
+}
+
+function userLine(text: string, images: NonNullable<TurnInput["images"]>): string {
+  const content = [
+    { type: "text", text },
+    ...images.map((image) => ({
+      type: "image",
+      source: { type: "base64", media_type: image.mime, data: fs.readFileSync(image.path).toString("base64") },
+    })),
+  ];
+  return JSON.stringify({ type: "user", message: { role: "user", content } });
+}
+
+export function claudeArgs(input: TurnInput, opts: { mcpFile: string | null; briefFile: string; model: string; resume: string | null }): string[] {
+  const args = [
+    "-p",
+    "--bare",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--tools",
+    "",
+    "--permission-prompts",
+    "none",
+    "--append-system-prompt-file",
+    opts.briefFile,
+    // Per-machine details (cwd, env) move out of the system prompt, so its cache can be reused.
+    "--exclude-dynamic-system-prompt-sections",
+    "--model",
+    opts.model,
+    "--input-format",
+    "stream-json",
+  ];
+  if (opts.mcpFile) args.push("--mcp-config", opts.mcpFile, "--strict-mcp-config", "--allowedTools", "mcp__tacos");
+  if (input.effort) args.push("--effort", input.effort);
+  if (opts.resume) args.push("--resume", opts.resume);
+  return args;
+}
+
+export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGenerator<TurnEvent> {
+  const binary = findHarnessBinary("claude");
+  if (!binary) {
+    yield { type: "error", message: "Claude Code is not installed on this machine." };
+    return;
+  }
+  const own = ownEndpoint(input);
+  // keysForHarness already drops other addresses; this keeps the rule if a caller skips it.
+  if (!own || !own.endpoint.anthropic) {
+    yield { type: "error", message: CLAUDE_NO_KEY };
+    return;
+  }
+  const mcpFile = input.mcp ? writeMcpConfig(input.cwd, input.mcp) : null;
+  const briefFile = writeClaudeBrief(input.cwd, input.prompt.system ?? "");
+
+  const queue: TurnEvent[] = [];
+  let wake: (() => void) | null = null;
+  const push = (event: TurnEvent) => {
+    queue.push(event);
+    wake?.();
+  };
+  const unsubscribe = subscribeToolApprovals(input.sessionId, (card) => {
+    push({ type: "approval", requestId: card.requestId, tool: card.tool, message: card.message, description: card.description, params: card.params });
+    void waitForAgentApproval(card.requestId, { signal: input.signal }).then((raw) => {
+      push({ type: "approval_done", requestId: card.requestId, decision: raw === "accept" ? "allow" : "deny" });
+    });
+  });
+
+  let child: ChildProcess | null = null;
+  let finished = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const finish = (error?: string) => {
+    if (finished) return;
+    finished = true;
+    if (timer) clearTimeout(timer);
+    unsubscribe();
+    if (error) push({ type: "error", message: error });
+    push({ type: "done" });
+    child?.kill();
+  };
+
+  // One attempt. A resume the CLI no longer knows falls back once to a fresh session.
+  const start = (resume: string | null) => {
+    let stderr = "";
+    let streamedText = false;
+    let sawOutput = false;
+    let thinkingText = "";
+    let thinkingCount = 0;
+    const images = input.images ?? [];
+    try {
+      child = spawn(binary, claudeArgs(input, { mcpFile, briefFile, model: own.model, resume }), {
+        cwd: input.cwd,
+        env: claudeEnv(process.env, own.key, own.endpoint.baseUrl, input.mcp?.env ?? {}, input.proxy),
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    } catch (err) {
+      finish(err instanceof Error ? err.message : "Could not start Claude Code.");
+      return;
+    }
+    const proc = child;
+    proc.stdin?.on("error", () => {});
+    proc.stdin?.end(`${userLine(messageText(input, Boolean(resume)), images)}\n`);
+
+    const handle = (line: string) => {
+      let message: Record<string, unknown>;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        return;
+      }
+      const type = String(message.type ?? "");
+      if (type === "system" && message.subtype === "init" && typeof message.session_id === "string") {
+        // A resumed session keeps its id; a new one is saved so the next turn can continue it.
+        if (message.session_id !== resume) push({ type: "session", id: message.session_id });
+        return;
+      }
+      if (type === "stream_event") {
+        const event = (message.event ?? {}) as Record<string, unknown>;
+        const delta = event.delta as Record<string, unknown> | undefined;
+        if (delta?.type === "thinking_delta" && typeof delta.thinking === "string") {
+          thinkingText += delta.thinking;
+          return;
+        }
+        if (event.type === "content_block_stop" && thinkingText) {
+          const step = thinkingStep(`thinking-${++thinkingCount}`, thinkingText);
+          thinkingText = "";
+          if (step) push(step);
+          return;
+        }
+        if (delta?.type === "text_delta" && typeof delta.text === "string" && delta.text) {
+          streamedText = true;
+          sawOutput = true;
+          push({ type: "delta", text: delta.text });
+        }
+        return;
+      }
+      if (type === "assistant") {
+        const content = (message.message as { content?: unknown } | undefined)?.content;
+        if (!Array.isArray(content)) return;
+        for (const part of content) {
+          const block = (part ?? {}) as { type?: string; text?: string; name?: string; id?: string };
+          if (!streamedText && block.type === "text" && block.text) {
+            sawOutput = true;
+            push({ type: "delta", text: block.text });
+          }
+          if (block.type === "tool_use") {
+            sawOutput = true;
+            push({ type: "step", id: String(block.id ?? block.name ?? "tool"), kind: "tool", title: String(block.name ?? "tool"), status: "running" });
+          }
+        }
+        return;
+      }
+      if (type === "user") {
+        const content = (message.message as { content?: unknown } | undefined)?.content;
+        if (!Array.isArray(content)) return;
+        for (const part of content) {
+          const block = (part ?? {}) as { type?: string; tool_use_id?: string; is_error?: boolean };
+          if (block.type === "tool_result") {
+            push({ type: "step", id: String(block.tool_use_id ?? "tool"), kind: "tool", title: "tool", status: block.is_error ? "error" : "done" });
+          }
+        }
+        return;
+      }
+      if (type === "result") {
+        const usage = message.usage as Record<string, unknown> | undefined;
+        if (usage) {
+          const num = (value: unknown) => (Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0);
+          const read = num(usage.cache_read_input_tokens);
+          // Anthropic counts cache reads and writes apart from input_tokens; TaCos counts all input.
+          push({
+            type: "usage",
+            usage: {
+              inputTokens: num(usage.input_tokens) + read + num(usage.cache_creation_input_tokens),
+              outputTokens: num(usage.output_tokens),
+              cachedTokens: read,
+              reasoningTokens: 0,
+            },
+          });
+        }
+        const failed = Boolean(message.is_error) || (typeof message.subtype === "string" && message.subtype !== "success");
+        const detail = (typeof message.result === "string" && message.result) || (Array.isArray(message.errors) ? message.errors.join(" ") : "");
+        if (failed && resume && !sawOutput && MISSING_SESSION.test(detail)) {
+          retry = true;
+          proc.kill();
+          return;
+        }
+        finish(failed ? detail || "Claude Code reported an error." : undefined);
+      }
+    };
+
+    let retry = false;
+    let buffer = "";
+    proc.stdout?.setEncoding("utf8");
+    proc.stdout?.on("data", (chunk: string) => {
+      buffer += chunk;
+      let index = buffer.indexOf("\n");
+      while (index >= 0) {
+        const line = buffer.slice(0, index).trim();
+        buffer = buffer.slice(index + 1);
+        if (line) handle(line);
+        if (finished || retry) return;
+        index = buffer.indexOf("\n");
+      }
+    });
+    proc.stderr?.setEncoding("utf8");
+    proc.stderr?.on("data", (chunk: string) => {
+      stderr = `${stderr}${chunk}`.slice(-4_000);
+      void log?.write(chunk);
+    });
+    proc.on("error", (err) => finish(`Could not start Claude Code: ${err.message}`));
+    proc.on("close", (code) => {
+      if (retry && !finished) {
+        start(null);
+        return;
+      }
+      if (finished) return;
+      if (resume && !sawOutput && MISSING_SESSION.test(stderr)) {
+        start(null);
+        return;
+      }
+      const detail = stderr.trim() ? stderr.trim().split("\n").slice(-3).join(" ") : `Claude Code exited with code ${code ?? "unknown"}.`;
+      finish(code === 0 ? undefined : detail);
+    });
+  };
+
+  timer = setTimeout(() => finish("Claude Code took longer than its time limit."), input.timeoutMs ?? TURN_TIMEOUT_MS);
+  const onAbort = () => finish("The turn was cancelled.");
+  input.signal?.addEventListener("abort", onAbort, { once: true });
+  if (input.signal?.aborted) finish("The turn was cancelled.");
+  else start(input.nativeSessionId ?? null);
+
+  try {
+    while (true) {
+      while (queue.length > 0) {
+        const event = queue.shift()!;
+        yield event;
+        if (event.type === "done") return;
+      }
+      if (finished && queue.length === 0) return;
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+      wake = null;
+    }
+  } finally {
+    if (timer) clearTimeout(timer);
+    unsubscribe();
+    input.signal?.removeEventListener("abort", onAbort);
+    (child as ChildProcess | null)?.kill();
+  }
+}

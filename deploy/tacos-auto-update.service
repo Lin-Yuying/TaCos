@@ -1,0 +1,8 @@
+[Unit]
+Description=Install a newer TaCos server release
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/tacos/deploy/auto-update.sh

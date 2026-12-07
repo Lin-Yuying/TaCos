@@ -983,6 +983,9 @@ CREATE TABLE IF NOT EXISTS agent_harness_sessions (
   thread_id TEXT NOT NULL,
   engine TEXT NOT NULL,
   session_id TEXT NOT NULL,
+  through_id TEXT,
+  context_digest TEXT NOT NULL DEFAULT '',
+  scope TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL,
   PRIMARY KEY (thread_id, engine)
 );
@@ -1940,6 +1943,23 @@ function migratePersonalPlugins(sqlite: Database.Database) {
   })();
 }
 
+// DeepSeek Harness (dsh) was removed. Its threads and agents move to Pi, which also runs on the
+// member's own API; the model is cleared so the next run picks one Pi can use. Usage rows keep
+// "dsh", because they record what ran.
+function migrateDshRemoved(sqlite: Database.Database) {
+  const marker = "harness_dsh_removed_v1";
+  if (sqlite.prepare("SELECT 1 FROM schema_migrations WHERE name = ?").get(marker)) return;
+  const now = new Date().toISOString();
+  sqlite.transaction(() => {
+    sqlite.prepare("UPDATE agent_threads SET engine = 'pi', model = '' WHERE engine = 'dsh'").run();
+    sqlite.prepare("UPDATE workspace_agents SET engine = 'pi', model = '' WHERE engine = 'dsh'").run();
+    sqlite.prepare("UPDATE ai_settings SET engine = 'pi' WHERE engine = 'dsh'").run();
+    sqlite.prepare("UPDATE ai_settings SET harness_enabled = json_remove(harness_enabled, '$.dsh') WHERE json_valid(harness_enabled)").run();
+    sqlite.prepare("DELETE FROM agent_harness_sessions WHERE engine = 'dsh'").run();
+    sqlite.prepare("INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)").run(marker, now);
+  })();
+}
+
 function bootstrap(sqlite: Database.Database) {
   const hadIssueAssignees = tableExists(sqlite, "issue_assignees");
   sqlite.exec(DDL);
@@ -2036,6 +2056,10 @@ function bootstrap(sqlite: Database.Database) {
   addColumnIfMissing(sqlite, "issues", "source_thread_id", "TEXT");
   addColumnIfMissing(sqlite, "agent_threads", "focus_issue_id", "TEXT");
   addColumnIfMissing(sqlite, "agent_messages", "author_id", "TEXT");
+  // H11: which harness wrote a reply, and the divider a turn on another harness starts with.
+  addColumnIfMissing(sqlite, "agent_messages", "engine", "TEXT");
+  addColumnIfMissing(sqlite, "user_model_keys", "anthropic", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(sqlite, "agent_messages", "harness_note", "TEXT");
   addColumnIfMissing(sqlite, "issues", "published_by", "TEXT");
   addColumnIfMissing(sqlite, "issues", "review_status", "TEXT NOT NULL DEFAULT 'approved'");
   addColumnIfMissing(sqlite, "issues", "reviewed_by", "TEXT");
@@ -2066,6 +2090,9 @@ function bootstrap(sqlite: Database.Database) {
   addColumnIfMissing(sqlite, "overview_comments", "occurrence", "INTEGER NOT NULL DEFAULT 1");
   // A conversation remembers which Codex model, reasoning effort and approval mode it runs on.
   addColumnIfMissing(sqlite, "agent_threads", "model", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(sqlite, "agent_harness_sessions", "through_id", "TEXT");
+  addColumnIfMissing(sqlite, "agent_harness_sessions", "context_digest", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(sqlite, "agent_harness_sessions", "scope", "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(sqlite, "agent_threads", "effort", "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(sqlite, "agent_threads", "approval", "TEXT NOT NULL DEFAULT 'ask'");
   addColumnIfMissing(sqlite, "agent_threads", "turn_user_id", "TEXT");
@@ -2277,6 +2304,7 @@ function bootstrap(sqlite: Database.Database) {
   migratePersonalPlugins(sqlite);
   migrateSidebarPins(sqlite);
   migrateAgentManagers(sqlite);
+  migrateDshRemoved(sqlite);
   sqlite.exec("CREATE INDEX IF NOT EXISTS pages_sibling_title_idx ON pages(workspace_id,parent_id,lower(title))");
   sqlite.exec(`CREATE INDEX IF NOT EXISTS issues_identifier_idx ON issues(workspace_id,identifier COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS issues_project_number_idx ON issues(project_id,number);

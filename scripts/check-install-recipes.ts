@@ -19,7 +19,7 @@ assert(recipes.includes("upgradeHarnessRecipe"), "missing upgradeHarnessRecipe")
 assert(recipes.includes("@openai/codex"), "codex package missing");
 assert(recipes.includes("@earendil-works/pi-coding-agent"), "pi package missing");
 assert(recipes.includes("opencode-ai"), "opencode package missing");
-assert(recipes.includes("@deepseek-ai/dsh"), "dsh package missing");
+assert(recipes.includes("@anthropic-ai/claude-code"), "claude package missing");
 assert(recipes.includes("@tencent-ai/codebuddy-code"), "codebuddy package missing");
 assert(recipes.includes("permission denied") || recipes.includes("EACCES"), "missing permission diagnose");
 assert(recipes.includes("engine"), "missing engine diagnose");

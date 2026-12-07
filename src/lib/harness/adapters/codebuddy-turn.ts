@@ -14,6 +14,7 @@ import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
 import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
+import { count, usageTotal } from "../usage";
 import { writeBriefFile } from "../brief-file";
 
 const TURN_TIMEOUT_MS = 300_000;
@@ -331,6 +332,15 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
 
     if (type === "result") {
       clearTimeout(timer);
+      const used = message.usage as { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | undefined;
+      if (used) {
+        const read = count(used.cache_read_input_tokens);
+        const write = count(used.cache_creation_input_tokens);
+        // WorkBuddy does not say whether input_tokens includes the cache. Read as Anthropic's
+        // split (input excludes it) only when the cache count could not fit inside it.
+        const split = read + write > count(used.input_tokens);
+        push({ type: "usage", usage: usageTotal().add({ input: split ? used.input_tokens : count(used.input_tokens) - read - write, output: used.output_tokens, cacheRead: read, cacheWrite: write }) });
+      }
       if (message.is_error || message.subtype === "error") {
         const err =
           (typeof message.error === "string" && message.error) ||

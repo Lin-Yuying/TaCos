@@ -144,8 +144,8 @@ export function ModelKeysSection({
   }
 
   const intro = serverMode
-    ? t("Your own APIs, for you only. Each member fills in their own. They are saved on this computer, in a file only your account can read, not encrypted, and they never reach the server. Pi and DeepSeek Harness have no subscription, so they need an API, and DeepSeek Harness only runs on a DeepSeek address.")
-    : t("Your own APIs, for you only. Each member fills in their own. Any service that speaks the OpenAI API works, and its models appear in every harness's model menu. A harness needs something to spend: its own subscription or your API. Pi and DeepSeek Harness have no subscription, so they need an API, and DeepSeek Harness only runs on a DeepSeek address. Other members cannot see or use your API. Keys are stored encrypted and never reach the browser.");
+    ? t("Your own APIs, for you only. Each member fills in their own. They are saved on this computer, in a file only your account can read, not encrypted, and they never reach the server. Pi and Claude Code take only an API, never a subscription, and Claude Code runs only on an Anthropic address.")
+    : t("Your own APIs, for you only. Each member fills in their own. Any service that speaks the OpenAI API works, and its models appear in every harness's model menu. A harness needs something to spend: its own subscription or your API. Pi and Claude Code take only an API, never a subscription, and Claude Code runs only on an Anthropic address. Other members cannot see or use your API. Keys are stored encrypted and never reach the browser.");
 
   if (onThisComputer !== true) {
     return (
@@ -173,7 +173,7 @@ export function ModelKeysSection({
               <div className="min-w-0 flex-1">
                 <div className="text-body font-medium">{endpoint.label}</div>
                 <div className="truncate text-small text-faint">
-                  {t("{count} models", { count: endpoint.models.length })} · <span className="font-mono">{endpoint.keyHint}</span>
+                  {t("{count} models", { count: endpoint.models.length })} · <span className="font-mono">{endpoint.keyHint}</span>{endpoint.anthropic && <span data-testid="model-key-anthropic"> · {t("Anthropic format, Claude Code can use it")}</span>}
                 </div>
               </div>
               <button type="button" onClick={() => openForm(endpoint)} disabled={busy} className={SETTINGS_GHOST_BTN}>{t("Edit")}</button>

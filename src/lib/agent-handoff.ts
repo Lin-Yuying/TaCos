@@ -2,10 +2,10 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { agentRuns, users, workspaceMembers, workspaces } from "@/db/schema";
 import { agentContext, agentMessages, agentRuntime, flattenMessages } from "@/lib/ai";
+import { openTurnSession, type TurnSession } from "@/lib/harness/continuity";
 import { answerAgentApproval, type ToolApprovalCard } from "@/lib/agent-sessions";
 import {
   appendAgentMessage,
-  getHarnessSession,
   loadThreadForTurn,
   setAgentThreadApproval,
   setThreadEngine,
@@ -168,37 +168,36 @@ export async function beginHandoff(row: RunRow): Promise<TurnPayload | null> {
     const [workspace] = await db.select().from(workspaces).where(eq(workspaces.id, row.workspaceId)).limit(1);
     const [user] = await db.select().from(users).where(eq(users.id, row.userId)).limit(1);
     const thread = await loadThreadForTurn(row.workspaceId, row.userId, row.threadId!);
-    const assistantId = await appendAgentMessage({ threadId: thread.id, role: "assistant", content: "" });
-    const messages = agentMessages({
+    const assistantId = await appendAgentMessage({ threadId: thread.id, role: "assistant", content: "", engine: queued.harness });
+    const context = await agentContext({
+      workspaceId: row.workspaceId,
+      userId: row.userId,
+      workspaceName: workspace.name,
+      workspaceKey: workspace.key,
+      userName: user.displayName,
+      focusIssueId: thread.focusIssueId,
+      threadId: thread.id,
       message: queued.message,
-      // The handoff message is the newest one, and it is passed on its own.
-      history: thread.messages.slice(0, -1),
-      context: await agentContext({
-        workspaceId: row.workspaceId,
-        userId: row.userId,
-        workspaceName: workspace.name,
-        workspaceKey: workspace.key,
-        userName: user.displayName,
-        focusIssueId: thread.focusIssueId,
-        threadId: thread.id,
-        message: queued.message,
-        ...(thread.projectId
-          ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
-          : {}),
-      }),
+      ...(thread.projectId
+        ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
+        : {}),
     });
+    // The handoff message is the newest one, and it is passed on its own.
+    const history = thread.messages.slice(0, -1);
+    const messages = agentMessages({ message: queued.message, history, context });
+    const session = await openTurnSession({ threadId: thread.id, engine: queued.harness, scope: row.userId, history, context, message: queued.message });
     const runtime = await agentRuntime(row.workspaceId);
     const payload: TurnPayload = {
       kind: "turn",
       harness: queued.harness,
       threadId: thread.id,
       projectId: thread.projectId,
-      prompt: flattenMessages(messages),
+      prompt: session.prompt(flattenMessages(messages)),
       message: queued.message,
       model: thread.model,
       effort: thread.effort,
       approval: thread.approval,
-      nativeSessionId: await getHarnessSession(thread.id, queued.harness),
+      nativeSessionId: session.plan.nativeSessionId,
       autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
       neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
       proxy: runtime.proxy,
@@ -207,7 +206,7 @@ export async function beginHandoff(row: RunRow): Promise<TurnPayload | null> {
     };
     await db.update(agentRuns).set({ payload: JSON.stringify(payload) }).where(eq(agentRuns.id, row.id));
     const events = followRun(row.id, { threadId: thread.id, approvalWaitMs: APPROVAL_WAIT_MS });
-    void writeBack(row, detail.issue.identifier, queued.harness, assistantId, events);
+    void writeBack(row, detail.issue.identifier, queued.harness, assistantId, events, session);
     return payload;
   } catch (err) {
     const message = err instanceof Error ? err.message : "This task could not start";
@@ -223,7 +222,8 @@ async function writeBack(
   identifier: string,
   harness: string,
   messageId: string,
-  events: AsyncGenerator<TurnEvent>
+  events: AsyncGenerator<TurnEvent>,
+  session: TurnSession
 ): Promise<void> {
   let text = "";
   let failure: string | null = null;
@@ -243,7 +243,12 @@ async function writeBack(
     }
   }
   try {
-    const reader = recordTurn(turnEventsToSse(watched()), { threadId: row.threadId!, messageId }).getReader();
+    const reader = recordTurn(turnEventsToSse(watched()), {
+      threadId: row.threadId!,
+      messageId,
+      onSession: (sessionId) => session.onSession(sessionId),
+      onComplete: () => session.onComplete(messageId),
+    }).getReader();
     while (!(await reader.read()).done) {
       /* the tap records the turn as it passes */
     }

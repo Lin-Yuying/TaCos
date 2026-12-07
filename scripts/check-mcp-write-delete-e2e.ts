@@ -62,7 +62,7 @@ for (const spec of writeTools) {
 }
 
 // 2. Every adapter keeps the TaCos MCP write path (no harness-native write tools).
-for (const file of ["codex-turn", "pi-turn", "opencode-turn", "codebuddy-turn", "dsh-turn"]) {
+for (const file of ["codex-turn", "pi-turn", "opencode-turn", "codebuddy-turn", "claude-turn"]) {
   const rel = `src/lib/harness/adapters/${file}.ts`;
   assert(fs.existsSync(path.join(root, rel)), `${rel} missing`);
 }
