@@ -326,7 +326,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
 
   return (
     <Modal open={composerOpen} onClose={() => {if(!busy)setComposerOpen(false);}} title={t("New task")} bare
-      className="!top-[120px] max-w-[680px] !rounded-[14px] !shadow-[0_16px_48px_rgba(0,0,0,.16),0_0_0_1px_rgba(0,0,0,.04)] max-[600px]:h-dvh max-[600px]:max-h-dvh max-[600px]:w-screen max-[600px]:max-w-none max-[600px]:rounded-none">
+      className="!top-[110px] max-w-[680px] !rounded-[14px] !shadow-[0_16px_48px_rgba(0,0,0,.16),0_0_0_1px_rgba(0,0,0,.04)] max-[600px]:h-dvh max-[600px]:max-h-dvh max-[600px]:w-screen max-[600px]:max-w-none max-[600px]:rounded-none">
       <fieldset disabled={busy} data-testid="new-task-dialog">
         <div
           onKeyDown={(e) => {

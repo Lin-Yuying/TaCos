@@ -112,7 +112,7 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
       {!ask && error && <p className="mt-2 text-small text-danger">{t(error)}</p>}
 
       {ask && (
-        <Modal open onClose={() => setAsk(null)} title={t("Plugins")} className="!top-[150px] max-w-[520px]" bare viewport>
+        <Modal open onClose={() => setAsk(null)} title={t("Plugins")} className="!top-[150px] max-w-[520px]" bare>
           <div data-testid="plugin-dialog">
             <div className="flex h-12 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
               <span>{t("Plugins")}</span>

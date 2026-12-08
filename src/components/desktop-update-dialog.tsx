@@ -35,7 +35,7 @@ export function DesktopUpdateDialog({ open, onClose, status, onInstall }: {
     <><dt className="text-small text-muted">{label}</dt><dd className="text-body text-text">{value}</dd></>
   );
   return (
-    <Modal open={open} onClose={onClose} title={t("New version available")} className="max-w-[520px] !top-[120px]" bare viewport>
+    <Modal open={open} onClose={onClose} title={t("New version available")} className="max-w-[520px] !top-[120px]" bare>
       <div data-testid="desktop-update-dialog">
         <div className="flex h-12 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
           <span>{t("Desktop app")}</span>

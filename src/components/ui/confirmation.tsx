@@ -18,7 +18,7 @@ export type ConfirmOptions = {
 export function ConfirmDialog({ message, options, onFinish }: { message: string | null; options?: ConfirmOptions; onFinish: (ok: boolean) => void }) {
   const t = useT();
   if (options?.eyebrow) return (
-    <Modal open={message !== null} title={message ?? t("Confirm")} className="!top-[220px] max-w-[440px] !p-0" viewport onClose={() => onFinish(false)}>
+    <Modal open={message !== null} title={message ?? t("Confirm")} className="!top-[220px] max-w-[440px] !p-0" onClose={() => onFinish(false)}>
       <div className="flex h-12 items-center pl-5 pr-2.5 text-small text-muted">
         <span className="flex-1">{options.eyebrow}</span>
         <button type="button" aria-label={t("Close")} onClick={() => onFinish(false)} className="grid size-[30px] place-items-center rounded-lg text-muted transition-colors hover:bg-active hover:text-text"><X size={16} /></button>
