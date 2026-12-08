@@ -10,7 +10,8 @@ import { userModelKeys } from "@/db/schema";
 import type { ModelKeysView } from "./ai-constants";
 import { decryptKey, encryptKey } from "./ai-secret";
 import { signedInHarnesses } from "./harness/gate";
-import { checkEndpointInput, keysForHarness, MAX_ENDPOINTS, speaksAnthropic, type OwnApi } from "./model-endpoint";
+import { checkEndpointInput, keysForHarness, LOCAL_KEY, listServiceModels, MAX_ENDPOINTS, parseEndpointTest, speaksAnthropic, testEndpoint, type AnthropicAuth, type OwnApi } from "./model-endpoint";
+import { findImportCandidates, readImportCandidate, type ImportCandidate } from "./model-import";
 import type { ModelAccess } from "./harness/models";
 import { FIRST_CLASS_HARNESS_IDS } from "./harness/registry";
 import type { DetectResult, HarnessId, HarnessKeys } from "./harness/types";
@@ -39,7 +40,10 @@ export async function getModelKeysView(userId: string): Promise<ModelKeysView> {
       baseUrl: row.baseUrl,
       models: modelList(row),
       anthropic: speaksAnthropic({ baseUrl: row.baseUrl, anthropic: row.anthropic === 1 }),
-      keyHint: `••••${key.slice(-4)}`,
+      anthropicUrl: row.anthropicUrl,
+      local: key === LOCAL_KEY,
+      lastTest: parseEndpointTest(row.lastTest),
+      keyHint: key === LOCAL_KEY ? "" : `••••${key.slice(-4)}`,
     });
     if (row.forEdits === 1) {
       view.editProvider = row.provider;
@@ -61,16 +65,22 @@ function refuseOnServer(): void {
  */
 export async function saveModelEndpoint(
   userId: string,
-  input: { id?: string; label: string; baseUrl: string; key: string; models: string }
+  input: { id?: string; label: string; baseUrl: string; key: string; models: string; anthropicUrl?: string }
 ): Promise<{ verified: boolean }> {
   refuseOnServer();
   const rows = await readRows(userId);
   const existing = input.id ? rows.find((row) => row.provider === input.id) : undefined;
   if (input.id && !existing) throw new TacosError("This API no longer exists", 400);
   if (!existing && rows.length >= MAX_ENDPOINTS) throw new TacosError("Too many APIs");
-  const { label, baseUrl, key, models, verified, anthropic } = await checkEndpointInput(
+  const { label, baseUrl, key, models, verified, anthropic, anthropicUrl, anthropicAuth } = await checkEndpointInput(
     input,
-    existing && { baseUrl: existing.baseUrl, apiKey: decryptKey(existing.apiKey) ?? "", anthropic: existing.anthropic === 1 }
+    existing && {
+      baseUrl: existing.baseUrl,
+      apiKey: decryptKey(existing.apiKey) ?? "",
+      anthropic: existing.anthropic === 1,
+      anthropicUrl: existing.anthropicUrl,
+      anthropicAuth: (existing.anthropicAuth || undefined) as AnthropicAuth | undefined,
+    }
   );
 
   const updatedAt = new Date().toISOString();
@@ -83,6 +93,8 @@ export async function saveModelEndpoint(
         baseUrl,
         models: joined,
         anthropic: anthropic ? 1 : 0,
+        anthropicUrl,
+        anthropicAuth,
         updatedAt,
         // A model taken off the list must not stay behind as the inline-edit choice.
         editModel: models.includes(existing.editModel) ? existing.editModel : models[0],
@@ -103,6 +115,8 @@ export async function saveModelEndpoint(
         baseUrl,
         models: joined,
         anthropic: anthropic ? 1 : 0,
+        anthropicUrl,
+        anthropicAuth,
         updatedAt,
       });
   }
@@ -134,6 +148,56 @@ export async function saveEditModel(userId: string, id: string, model: string): 
     .where(and(eq(userModelKeys.userId, userId), eq(userModelKeys.provider, id)));
 }
 
+async function ownRow(userId: string, id: string): Promise<{ row: KeyRow; apiKey: string }> {
+  const row = (await readRows(userId)).find((entry) => entry.provider === id);
+  const apiKey = row && decryptKey(row.apiKey);
+  if (!row || !apiKey) throw new TacosError("This API no longer exists", 400);
+  return { row, apiKey };
+}
+
+/** Test: asks the service again with the saved key, and keeps the result with the API. */
+export async function testModelEndpoint(userId: string, id: string): Promise<void> {
+  refuseOnServer();
+  const { row, apiKey } = await ownRow(userId, id);
+  const result = await testEndpoint({ baseUrl: row.baseUrl, apiKey, anthropicUrl: row.anthropicUrl || undefined });
+  await getDb()
+    .update(userModelKeys)
+    .set({ lastTest: JSON.stringify(result) })
+    .where(and(eq(userModelKeys.userId, userId), eq(userModelKeys.provider, id)));
+}
+
+/** Every model the service lists, for choosing which ones harnesses see. */
+export async function listModelEndpointModels(userId: string, id: string): Promise<string[]> {
+  refuseOnServer();
+  const { row, apiKey } = await ownRow(userId, id);
+  return listServiceModels({ baseUrl: row.baseUrl, apiKey });
+}
+
+/** APIs in Claude Code's and Codex's config files on this computer (this server is that computer). */
+export function findModelImports(): ImportCandidate[] {
+  refuseOnServer();
+  return findImportCandidates();
+}
+
+/** Adds the picked candidates, each checked like a typed one. Failures are reported per ref. */
+export async function importModelEndpoints(userId: string, refs: string[]): Promise<{ ref: string; error: string }[]> {
+  refuseOnServer();
+  const failed: { ref: string; error: string }[] = [];
+  for (const ref of refs) {
+    const candidate = readImportCandidate(ref);
+    if (!candidate?.key) {
+      failed.push({ ref, error: "No key was found for this API." });
+      continue;
+    }
+    try {
+      await saveModelEndpoint(userId, { label: candidate.label, baseUrl: candidate.baseUrl, key: candidate.key, models: candidate.model, anthropicUrl: candidate.anthropicUrl });
+    } catch (error) {
+      failed.push({ ref, error: error instanceof Error ? error.message : "Could not add this API" });
+    }
+  }
+  return failed;
+}
+
 /** What this person's inline edits and task drafts call, or null when they have nothing set up. */
 export async function resolveEditConfig(
   userId: string
@@ -148,7 +212,18 @@ async function readApis(userId: string): Promise<OwnApi[]> {
   const apis: OwnApi[] = [];
   for (const row of await readRows(userId)) {
     const apiKey = decryptKey(row.apiKey);
-    if (apiKey) apis.push({ id: row.provider, label: row.label, baseUrl: row.baseUrl, apiKey, models: modelList(row), anthropic: row.anthropic === 1 });
+    if (apiKey) {
+      apis.push({
+        id: row.provider,
+        label: row.label,
+        baseUrl: row.baseUrl,
+        apiKey,
+        models: modelList(row),
+        anthropic: row.anthropic === 1,
+        anthropicUrl: row.anthropicUrl || undefined,
+        anthropicAuth: (row.anthropicAuth || undefined) as AnthropicAuth | undefined,
+      });
+    }
   }
   return apis;
 }

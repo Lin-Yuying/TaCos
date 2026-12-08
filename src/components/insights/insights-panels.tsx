@@ -41,8 +41,8 @@ export function ProjectPanel({
             <th className="pb-1.5 pr-2 text-right font-medium">{t("Created")}</th>
             <th className="pb-1.5 pr-2 text-right font-medium">{t("Completed")}</th>
             <th className="pb-1.5 pr-2 text-right font-medium">{t("Active")}</th>
-            <th className="pb-1.5 pr-2 text-right font-medium">{t("Lead")}</th>
-            <th className="pb-1.5 text-right font-medium">{t("Cycle")}</th>
+            <th className="pb-1.5 pr-2 text-right font-medium">{t("Lead time")}</th>
+            <th className="pb-1.5 text-right font-medium">{t("Cycle time")}</th>
           </tr>
         </thead>
         <tbody>
@@ -114,7 +114,7 @@ export function CyclePanel({ rows }: { rows: InsightCycleRow[] }) {
               <span>
                 {cycle.unsized === 0
                   ? t("{points} pts", { points: cycle.estimate })
-                  : t("{points} pts · {count} unsized", { points: cycle.estimate, count: cycle.unsized })}
+                  : t("{points} pts · {count} without effort", { points: cycle.estimate, count: cycle.unsized })}
               </span>
             </div>
           </div>
@@ -364,8 +364,8 @@ export function TaskTable({
               <th className="py-1.5 pr-2 font-medium">{t("Assignees")}</th>
               <th className="py-1.5 pr-2 text-right font-medium">{t("Created")}</th>
               <th className="py-1.5 pr-2 text-right font-medium">{t("Completed")}</th>
-              <th className="py-1.5 pr-2 text-right font-medium">{t("Lead")}</th>
-              <th className="py-1.5 pr-2 text-right font-medium">{t("Cycle")}</th>
+              <th className="py-1.5 pr-2 text-right font-medium">{t("Lead time")}</th>
+              <th className="py-1.5 pr-2 text-right font-medium">{t("Cycle time")}</th>
               <th className="py-1.5 font-medium">{t("Agent")}</th>
             </tr>
           </thead>

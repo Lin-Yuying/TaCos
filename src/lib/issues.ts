@@ -3091,7 +3091,7 @@ function normalizeEstimate(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;
   const number = Number(value);
   if (!Number.isFinite(number) || number < 0 || number > 10_000) {
-    throw new TacosError("Estimate must be a number between 0 and 10000");
+    throw new TacosError("Effort must be a number between 0 and 10000");
   }
   return Math.round(number * 100) / 100;
 }

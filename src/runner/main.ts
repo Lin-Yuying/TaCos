@@ -21,7 +21,7 @@ import { turnTimer, writeTurnTiming, type TurnTimer } from "@/lib/harness/turn-t
 import type { TurnEvent } from "@/lib/harness/types";
 import { BACKGROUND_LIMITS, guardTurn, NO_TOTAL_LIMIT_MS } from "@/lib/harness/watchdog";
 import { keysForHarness } from "@/lib/model-endpoint";
-import type { ClaimedRun, EditPayload, HarnessRecipePayload, RunnerCapabilities, TurnPayload } from "@/lib/runner/protocol";
+import type { ClaimedRun, EditPayload, HarnessRecipePayload, HarnessUpdatesPayload, RunnerCapabilities, TurnPayload } from "@/lib/runner/protocol";
 import { readConfig } from "./keys";
 
 const SERVER = (process.env.TACOS_RUNNER_URL ?? "").replace(/\/+$/, "");
@@ -330,6 +330,15 @@ async function* recipeEvents(payload: HarnessRecipePayload): AsyncGenerator<Turn
   yield { type: "done" };
 }
 
+// Check for updates from Settings on a server: npm is asked here, about the versions installed here.
+async function* updateEvents(payload: HarnessUpdatesPayload): AsyncGenerator<TurnEvent> {
+  const { listHarnessDetect } = await import("@/lib/harness/registry");
+  const { checkAllHarnessUpdates } = await import("@/lib/harness/update-check");
+  const current = Object.fromEntries(listHarnessDetect().map((row) => [row.id, row.version]));
+  yield { type: "delta", text: JSON.stringify(await checkAllHarnessUpdates(current, payload.force)) };
+  yield { type: "done" };
+}
+
 async function execute(run: ClaimedRun): Promise<void> {
   const abort = new AbortController();
   const timer = turnTimer();
@@ -348,7 +357,9 @@ async function execute(run: ClaimedRun): Promise<void> {
           ? editEvents(run.payload, abort)
           : run.payload.kind === "harness-recipe"
             ? recipeEvents(run.payload)
-            : (async function* () {
+            : run.payload.kind === "harness-updates"
+              ? updateEvents(run.payload)
+              : (async function* () {
               // A delegation payload is replaced by beginDelegation before it reaches a runner.
               yield { type: "error" as const, message: "This delegated run was not prepared on the server." };
             })();

@@ -95,7 +95,7 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
       <h2 className="mb-2.5 mt-7 text-body font-semibold">{t("For this workspace")}</h2>
       <div className="rounded-xl border border-border bg-bg px-4">
         <Card icon={<CalendarRange />} name="Planning" badges={[t("Official")]} testId="plugin-planning"
-          description={t("Cycles, roadmap and initiatives. Adds cycle, estimate and milestone to every task in this workspace.")}
+          description={t("Cycles, roadmap and initiatives. Adds cycle, effort and milestone to every task in this workspace.")}
           meta={`${state.planning ? (members === 1 ? t("On for you") : t("On for all {n} members", { n: members })) : t("Off for everyone")} · ${planningData}`}
           actions={!canManage ? (
             <span className="inline-flex items-center gap-1.5 text-small text-muted"><Lock size={14} className="text-faint" aria-hidden />{state.planning ? t("On for everyone") : t("Off for everyone")}</span>
@@ -138,7 +138,7 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
                   <h3 className="text-lead font-semibold">{t("Turn off Planning for everyone?")}</h3>
                   <Points items={[
                     [<PanelLeft key="p" />, t("The Planning page leaves all {n} members’ sidebars", { n: members })],
-                    [<List key="l" />, t("Cycle, estimate and milestone are hidden on every task, in filters and in search")],
+                    [<List key="l" />, t("Cycle, effort and milestone are hidden on every task, in filters and in search")],
                     [<Bot key="b" />, t("Agents can no longer read or set cycles")],
                   ]} />
                   <p className="text-muted">{t("Nothing is deleted. Turn it on again and the {cycles} and {initiatives} come back as they were.", { cycles: cyclesText, initiatives: initiativesText })}</p>

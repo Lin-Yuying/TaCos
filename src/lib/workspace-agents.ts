@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { ensureAgentMember, getDb } from "@/db/client";
 import { projects, users, workspaceAgents, workspaceMembers } from "@/db/schema";
-import { getPersonalHarnessGate, HARNESS_OFF_HINT, harnessOffInWorkspace } from "@/lib/harness";
+import { getPersonalHarnessGate } from "@/lib/harness";
 import { harnessViewFor } from "@/lib/model-keys";
 import { resolveAgentApiEndpoints } from "@/lib/agent-api-config";
 import { runnerViewFor } from "@/lib/runner/hub";
@@ -97,8 +97,6 @@ async function availability(workspaceId: string, userId: string, source: AgentSo
             : "Add your API key in Settings → Model API.",
         };
   }
-  // Workspace switches govern shared agents; a member's own agent is theirs to run.
-  if (!personal && (await harnessOffInWorkspace(workspaceId, engine))) return { available: false, hint: HARNESS_OFF_HINT };
   if (isServerMode()) {
     const { online, capabilities } = await runnerViewFor(userId);
     const found = capabilities?.harnesses.find((item) => item.id === engine);

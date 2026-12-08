@@ -43,11 +43,7 @@ export { turnEventsToSse } from "./sse";
 export {
   getHarnessSettingsView,
   getPersonalHarnessGate,
-  harnessOffInWorkspace,
-  HARNESS_OFF_HINT,
-  loadHarnessEnabledMap,
   refreshHarnessSettingsView,
-  setHarnessEnabled,
 } from "./settings";
 
 export { runHarnessInstall, runHarnessUpgrade } from "./registry";

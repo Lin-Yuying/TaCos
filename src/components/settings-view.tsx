@@ -28,7 +28,6 @@ import {
 } from "@/app/auth-actions";
 import {
   saveAgentRuntimeAction,
-  setHarnessEnabledAction,
   runHarnessInstallAction,
   checkHarnessUpdatesAction,
 } from "@/app/ai-actions";
@@ -39,7 +38,7 @@ import { Modal } from "@/components/ui/modal";
 import { Menu, MenuItem } from "@/components/menu";
 import { useUI } from "@/components/ui-context";
 import { ICON_BTN, SETTINGS_PAGE, SETTINGS_SCROLL } from "@/lib/page-chrome";
-import { ModelKeysSection } from "@/components/model-keys-section";
+import { harnessesFor, ModelKeysSection, useModelKeysView } from "@/components/model-keys-section";
 import { AgentSettingsSection, type SkillChoice } from "@/components/agent-settings-section";
 import type { TeamAgent } from "@/lib/org/team";
 import { AgentUsageSection } from "@/components/agent-usage-section";
@@ -144,16 +143,39 @@ function shellQuote(value: string): string {
 
 const subscribeNever = () => () => {};
 
-// Which account each harness may spend. A subscription is used only in its own vendor's harness;
-// any other harness takes the member's API from Settings → Model API.
-const HARNESS_ACCOUNT: Record<string, string> = {
-  codex: "Account: your ChatGPT sign-in in Codex, or your API.",
-  claude: "Account: your API in Anthropic's format only (Anthropic's own or a gateway). TaCos does not use a Claude subscription.",
-  pi: "Account: your API only.",
-  opencode: "Account: OpenCode's own plans and free models, or your API.",
-  codebuddy: "Account: your WorkBuddy sign-in, or your API.",
-  agy: "Account: your Google sign-in in Antigravity only. It cannot use an API.",
+// What each harness can spend besides your API. A subscription is used only in its own vendor's
+// harness; Pi and Claude Code take only your API (Claude Code, one in Anthropic's format).
+const HARNESS_OWN_ACCOUNT: Record<string, string | null> = {
+  codex: "your ChatGPT sign-in in Codex",
+  opencode: "OpenCode's own plans and free models",
+  codebuddy: "your WorkBuddy sign-in",
+  pi: null,
+  claude: null,
 };
+
+/** One line under a harness: what it spends, naming the viewer's APIs it can actually use. */
+function HarnessAccount({ id, endpoints, known }: { id: string; endpoints: ModelKeysView["endpoints"]; known: boolean }) {
+  const t = useT();
+  if (id === "agy") return <>{t("Account: the Google sign-in in Antigravity. It cannot use an API.")}</>;
+  const label = HARNESS_LABEL_BY_ID[id];
+  const usable = endpoints.filter((endpoint) => harnessesFor(endpoint).includes(label)).map((endpoint) => endpoint.label);
+  const own = HARNESS_OWN_ACCOUNT[id];
+  const apis = !known
+    ? t("your API")
+    : usable.length > 0
+      ? t("your API: {names}", { names: usable.join(", ") })
+      : null;
+  if (own) return <>{apis ? t("Account: {own}, or {apis}.", { own: t(own), apis }) : t("Account: {own}.", { own: t(own) })}</>;
+  if (apis) return <>{t("Account: {apis}.", { apis })}</>;
+  return (
+    <>
+      {id === "claude" ? t("Needs an API in Anthropic's format.") : t("Needs your API.")}{" "}
+      <a href="#model-api" className="text-muted underline hover:text-text">{t("Add one in Model API")}</a>
+    </>
+  );
+}
+
+const HARNESS_LABEL_BY_ID: Record<string, string> = { codex: "Codex", claude: "Claude Code", pi: "Pi", opencode: "OpenCode", codebuddy: "WorkBuddy", agy: "Antigravity" };
 
 export function SettingsView({
   workspace,
@@ -260,7 +282,6 @@ export function SettingsView({
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [harnessRows, setHarnessRows] = useState(harness.rows);
-  const [harnessRules, setHarnessRules] = useState(harness.rules);
   const [harnessGateView, setHarnessGateView] = useState(harness.gate);
   const [harnessBusy, setHarnessBusy] = useState<string | null>(null);
   const harnessUpdateSeq = useRef(0);
@@ -269,20 +290,7 @@ export function SettingsView({
 
   const origin = useSyncExternalStore(subscribeNever, () => window.location.origin, () => "http://localhost:3000");
 
-  async function toggleHarness(id: string, enabled: boolean) {
-    if (!isAdmin) return;
-    setHarnessBusy(id);
-    setHarnessError(null);
-    const before = harnessRules;
-    // The switches govern shared agents and automations; the viewer's own Agent is unchanged.
-    setHarnessRules(before.map((rule) => (rule.id === id ? { ...rule, enabled } : rule)));
-    const result = await safeAction(async()=>setHarnessEnabledAction(workspace.id, id, enabled));
-    setHarnessBusy(null);
-    if (!result.ok) {
-      setHarnessRules(before);
-      setHarnessError(result.error);
-    }
-  }
+  const modelKeysState = useModelKeysView(modelKeys, serverMode);
 
 
   async function runHarnessRecipe(id: string, mode: "install" | "upgrade") {
@@ -1081,7 +1089,7 @@ export function SettingsView({
         </section>
         </SettingsPanel>
 
-        <SettingsPanel id="agent" title={t("Harness and model API")} description={t("Local harnesses run on this computer through the desktop runner. The model API is used for inline edits and task drafts.")}>
+        <SettingsPanel id="agent" title={t("Harness")} description={t("The harnesses on this computer. Your Agent runs them here, through the desktop runner; shared agents run on their manager's computer.")}>
         <div className="space-y-7" data-testid="harness-settings">
         <SettingsGroup
           id="settings-harness"
@@ -1104,7 +1112,9 @@ export function SettingsView({
                   {row.hint ? <span className="min-w-0 truncate">· {t(row.hint)}</span> : null}
                   <HarnessSubscription workspaceId={workspace.id} harnessId={row.id} compact />
                 </div>
-                {HARNESS_ACCOUNT[row.id] && <p className="mt-1 text-small text-faint" data-testid="harness-account-note">{t(HARNESS_ACCOUNT[row.id])}</p>}
+                <p className="mt-1 text-small text-faint" data-testid="harness-account-note">
+                  <HarnessAccount id={row.id} endpoints={modelKeysState.view.endpoints} known={modelKeysState.onThisComputer === true} />
+                </p>
               </div>
               <span className="flex items-center gap-2.5">
                 {(isAdmin || serverMode) && !row.installed && (
@@ -1125,28 +1135,6 @@ export function SettingsView({
             </div>
           ))}
         </SettingsGroup>
-        <SettingsGroup id="settings-harness-rules" title={t("Workspace rules")}>
-          {harnessRules.map((row) => (
-            <div key={row.id} className="grid grid-cols-[1fr_auto] items-center gap-3 border-b border-border py-3" data-testid="harness-rule-row">
-              <div className="min-w-0">
-                <div className="text-body text-text">{row.label}</div>
-                <div className="text-small text-faint">{row.enabled ? t("Shared agents and automations may use it") : t("Off for shared agents and automations")}</div>
-                {/* Antigravity's terms (section 6) forbid sharing one person's plan across users. */}
-                {row.id === "agy" && (
-                  <p className="mt-1 text-small text-faint" data-testid="agy-terms-note">
-                    {t("Antigravity's terms do not allow one person's plan to serve other people. A shared agent or automation on agy spends its manager's plan for everyone's tasks and can get that person's Antigravity access suspended.")}
-                  </p>
-                )}
-              </div>
-              <Switch
-                checked={row.enabled}
-                disabled={!isAdmin || Boolean(harnessBusy)}
-                onChange={(enabled) => void toggleHarness(row.id, enabled)}
-                label={t("Turn on {name}", { name: row.label })}
-              />
-            </div>
-          ))}
-        </SettingsGroup>
         </div>
         {!harnessGateView.agentAllowed && (
           <div className="rounded-md border border-border bg-elevated px-3 py-2 text-small text-muted" data-testid="harness-agent-disabled">
@@ -1155,8 +1143,10 @@ export function SettingsView({
         )}
         {harnessError && <div className="text-small text-danger">{t(harnessError)}</div>}
         {harnessNotice && <div className="text-small text-muted">{t(harnessNotice)}</div>}
-        <p className="text-small text-faint">{t("These switches decide which harnesses shared agents and automations in this workspace may use. Your own Agent can use every harness that is ready on your computer. Only a workspace admin can change them.")}</p>
-        <ModelKeysSection workspaceId={workspace.id} view={modelKeys} serverMode={serverMode} />
+        </SettingsPanel>
+
+        <SettingsPanel id="model-api" title={t("Model API")} description={t("Your own APIs. Pi and Claude Code run only on them; Codex, OpenCode and WorkBuddy can use them instead of their own plans. TaCos's inline edits use one too.")}>
+          <ModelKeysSection workspaceId={workspace.id} keys={modelKeysState} serverMode={serverMode} />
         </SettingsPanel>
 
         <SettingsPanel id="shared-agents" title={t("Shared agents")} bare>

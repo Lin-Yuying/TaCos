@@ -38,7 +38,7 @@ const COLUMNS: { property: ViewProperty; label: string }[] = [
   { property: "dates", label: "Updated" },
   { property: "labels", label: "Labels" },
   { property: "dueDate", label: "Due" },
-  { property: "estimate", label: "Estimate" },
+  { property: "estimate", label: "Effort" },
   { property: "project", label: "Project" },
 ];
 

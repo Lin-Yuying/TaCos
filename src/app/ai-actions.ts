@@ -47,12 +47,49 @@ async function refreshModelViews(workspaceId: string, userId: string): Promise<M
 
 export async function saveModelEndpointAction(
   workspaceId: string,
-  input: { id?: string; label: string; baseUrl: string; key: string; models: string }
+  input: { id?: string; label: string; baseUrl: string; key: string; models: string; anthropicUrl?: string }
 ): Promise<ActionResult<{ view: ModelKeysView; verified: boolean }>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
     const { verified } = await saveModelEndpoint(user.id, input);
     return { view: await refreshModelViews(workspaceId, user.id), verified };
+  });
+}
+
+export async function testModelEndpointAction(workspaceId: string, id: string): Promise<ActionResult<ModelKeysView>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const { testModelEndpoint } = await import("@/lib/model-keys");
+    await testModelEndpoint(user.id, id);
+    return refreshModelViews(workspaceId, user.id);
+  });
+}
+
+export async function listModelEndpointModelsAction(workspaceId: string, id: string): Promise<ActionResult<string[]>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const { listModelEndpointModels } = await import("@/lib/model-keys");
+    return listModelEndpointModels(user.id, id);
+  });
+}
+
+export async function findModelImportsAction(workspaceId: string): Promise<ActionResult<import("@/lib/model-import").ImportCandidate[]>> {
+  return run(async () => {
+    await requireWorkspace(workspaceId);
+    const { findModelImports } = await import("@/lib/model-keys");
+    return findModelImports();
+  });
+}
+
+export async function importModelEndpointsAction(
+  workspaceId: string,
+  refs: string[]
+): Promise<ActionResult<{ view: ModelKeysView; failed: { ref: string; error: string }[] }>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const { importModelEndpoints } = await import("@/lib/model-keys");
+    const failed = await importModelEndpoints(user.id, refs);
+    return { view: await refreshModelViews(workspaceId, user.id), failed };
   });
 }
 
@@ -115,25 +152,6 @@ export async function draftIssueAction(
     });
   });
 }
-
-export async function setHarnessEnabledAction(
-  workspaceId: string,
-  id: string,
-  enabled: boolean
-): Promise<ActionResult<{ id: string; enabled: boolean }>> {
-  return run(async () => {
-    await requireAdmin(workspaceId);
-    const { setHarnessEnabled, FIRST_CLASS_HARNESS_IDS } = await import("@/lib/harness");
-    if (!(FIRST_CLASS_HARNESS_IDS as readonly string[]).includes(id)) {
-      throw new Error("Unknown harness");
-    }
-    await setHarnessEnabled(workspaceId, id as import("@/lib/harness").HarnessId, enabled);
-    revalidatePath(`/${workspaceId}/settings`, "page");
-    revalidatePath(`/${workspaceId}/agent`, "page");
-    return { id, enabled };
-  });
-}
-
 
 export async function runHarnessInstallAction(
   workspaceId: string,
@@ -198,7 +216,11 @@ export async function checkHarnessUpdatesAction(
       string,
       string | null
     >;
-    const updates = await checkAllHarnessUpdates(currentById, force);
+    // On a server the harnesses live on the member's computer, so that computer asks npm.
+    const { isServerMode } = await import("@/lib/server-mode");
+    const updates = isServerMode()
+      ? (await (await import("@/lib/runner/hub")).checkHarnessUpdatesOnRunner(workspaceId, user.id, force)) ?? []
+      : await checkAllHarnessUpdates(currentById, force);
     const byId = new Map(updates.map((item) => [item.id, item]));
     const rows = view.rows.map((row) => {
       const info = byId.get(row.id);

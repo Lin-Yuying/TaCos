@@ -20,11 +20,10 @@ assert(offGate.agentAllowed === false, "all off must disable agent");
 assert(offGate.enabledReady.length === 0, "all off has no enabledReady");
 
 const settings = read("src/lib/harness/settings.ts");
-assert(settings.includes("getPersonalHarnessGate") && settings.includes("harnessOffInWorkspace"), "missing personal gate or workspace switch check");
+assert(settings.includes("getPersonalHarnessGate") && !settings.includes("harnessOffInWorkspace"), "missing personal gate, or the removed workspace switch is back");
 
 const view = read("src/components/settings-view.tsx");
 assert(view.includes("harness-agent-disabled"), "missing Agent disabled banner");
-assert(view.includes("setHarnessGateView"), "toggle must update gate locally");
 
 const gateSrc = read("src/lib/harness/gate.ts");
 assert(gateSrc.includes("anyEnabled"), "gate must require anyEnabled");

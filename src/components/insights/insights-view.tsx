@@ -557,7 +557,7 @@ function OverviewTab({ data, empty, previousCompleted, rangeLabel, currentUserId
               ))}
             </div>
           )}
-          {unsized > 0 && <p className="mt-auto text-small text-faint">{t("{count} tasks have no estimate · Unsized active work", { count: unsized })}</p>}
+          {unsized > 0 && <p className="mt-auto text-small text-faint">{t("{count} active tasks have no effort set", { count: unsized })}</p>}
         </section>
       </div>
     </div>

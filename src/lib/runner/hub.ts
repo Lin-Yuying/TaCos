@@ -140,6 +140,31 @@ export async function runHarnessRecipeOnRunner(
   return { ok: true, message, version };
 }
 
+/**
+ * Latest harness versions, read on the member's own computer: the harnesses and npm live there,
+ * not on the server. Null when the computer is away or did not answer.
+ */
+export async function checkHarnessUpdatesOnRunner(
+  workspaceId: string,
+  userId: string,
+  force: boolean
+): Promise<import("@/lib/harness/update-check").HarnessUpdateInfo[] | null> {
+  const { online } = await runnerViewFor(userId);
+  if (!online) return null;
+  let text = "";
+  for await (const event of await startRun({ userId, workspaceId, payload: { kind: "harness-updates", force } })) {
+    if (event.type === "delta") text += event.text;
+    if (event.type === "error") return null;
+    if (event.type === "done") break;
+  }
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return Array.isArray(parsed) ? (parsed as import("@/lib/harness/update-check").HarnessUpdateInfo[]) : null;
+  } catch {
+    return null;
+  }
+}
+
 function wake(userId: string): void {
   const set = hub().waiters.get(userId);
   if (!set) return;

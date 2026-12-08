@@ -95,7 +95,13 @@ export type HarnessRecipePayload = {
   mode: "install" | "upgrade";
 };
 
-export type RunPayload = TurnPayload | EditPayload | DelegationPayload | ApiDelegationPayload | ProactivePayload | HarnessRecipePayload;
+/** On a server, Check for updates asks the member's own computer, where the harnesses and npm are. */
+export type HarnessUpdatesPayload = {
+  kind: "harness-updates";
+  force: boolean;
+};
+
+export type RunPayload = TurnPayload | EditPayload | DelegationPayload | ApiDelegationPayload | ProactivePayload | HarnessRecipePayload | HarnessUpdatesPayload;
 
 export type ClaimedRun = {
   id: string;
@@ -109,7 +115,17 @@ export type RunEvents = { runId: string; sequence?: number; events: TurnEvent[] 
 
 /** `~/.tacos/runner/config.json` on a member's computer. The only place that holds their keys. */
 export type RunnerConfig = {
-  endpoints: { id: string; label: string; baseUrl: string; apiKey: string; models: string[]; anthropic?: boolean }[];
+  endpoints: {
+    id: string;
+    label: string;
+    baseUrl: string;
+    apiKey: string;
+    models: string[];
+    anthropic?: boolean;
+    anthropicUrl?: string;
+    anthropicAuth?: import("@/lib/model-endpoint").AnthropicAuth;
+    lastTest?: import("@/lib/model-endpoint").EndpointTest;
+  }[];
   editProvider: string | null;
   editModel: string;
   proxy: string;

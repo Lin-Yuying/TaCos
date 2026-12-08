@@ -45,7 +45,8 @@ export type ApprovalRequest = {
 export type HarnessKeys = {
   env: Record<string, string>;
   /** anthropic: the API speaks Anthropic's Messages format (model-endpoint.ts speaksAnthropic). */
-  endpoints: { id: string; label: string; baseUrl: string; envVar: string; models: string[]; anthropic: boolean }[];
+  // `bearer`: Claude Code sends this key as ANTHROPIC_AUTH_TOKEN (OpenRouter, local servers).
+  endpoints: { id: string; label: string; baseUrl: string; envVar: string; models: string[]; anthropic: boolean; bearer?: boolean }[];
 };
 
 export type TurnImage = { name: string; path: string; mime: string };
@@ -181,7 +182,6 @@ export type HarnessSettingsView = {
   /** The viewer's computer: every built-in harness, as that computer reports it. */
   rows: HarnessStatus[];
   /** The workspace switches, for every built-in harness whatever the viewer has installed. */
-  rules: { id: HarnessId; label: string; enabled: boolean }[];
   gate: HarnessGate;
 };
 

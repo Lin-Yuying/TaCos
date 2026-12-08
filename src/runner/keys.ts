@@ -8,7 +8,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ModelKeysView } from "@/lib/ai-constants";
-import { checkEndpointInput, MAX_ENDPOINTS, speaksAnthropic } from "@/lib/model-endpoint";
+import { checkEndpointInput, listServiceModels, LOCAL_KEY, MAX_ENDPOINTS, speaksAnthropic, testEndpoint } from "@/lib/model-endpoint";
+import { findImportCandidates, readImportCandidate, type ImportCandidate } from "@/lib/model-import";
 import type { RunnerConfig } from "@/lib/runner/protocol";
 import { TacosError } from "@/lib/tacos-error";
 
@@ -47,7 +48,10 @@ export function listKeys(): ModelKeysView {
       baseUrl: endpoint.baseUrl,
       models: endpoint.models,
       anthropic: speaksAnthropic(endpoint),
-      keyHint: `••••${endpoint.apiKey.slice(-4)}`,
+      anthropicUrl: endpoint.anthropicUrl ?? "",
+      local: endpoint.apiKey === LOCAL_KEY,
+      lastTest: endpoint.lastTest ?? null,
+      keyHint: endpoint.apiKey === LOCAL_KEY ? "" : `••••${endpoint.apiKey.slice(-4)}`,
     })),
     editProvider: config.editProvider,
     editModel: config.editModel,
@@ -60,19 +64,22 @@ export async function saveKey(input: {
   baseUrl: string;
   key: string;
   models: string;
+  anthropicUrl?: string;
 }): Promise<{ view: ModelKeysView; verified: boolean }> {
   const config = readConfig();
   const existing = input.id ? config.endpoints.find((endpoint) => endpoint.id === input.id) : undefined;
   if (input.id && !existing) throw new TacosError("This API no longer exists", 400);
   if (!existing && config.endpoints.length >= MAX_ENDPOINTS) throw new TacosError("Too many APIs");
-  const { label, baseUrl, key, models, verified, anthropic } = await checkEndpointInput(input, existing);
+  const { label, baseUrl, key, models, verified, anthropic, anthropicUrl, anthropicAuth } = await checkEndpointInput(input, existing);
+  const format = { anthropic, anthropicUrl, ...(anthropicAuth ? { anthropicAuth } : {}) };
   if (existing) {
-    Object.assign(existing, { label, baseUrl, models, anthropic, apiKey: key || existing.apiKey });
+    Object.assign(existing, { label, baseUrl, models, ...format, apiKey: key || existing.apiKey });
+    if (!anthropicAuth) delete existing.anthropicAuth;
     // A model taken off the list must not stay behind as the inline-edit choice.
     if (config.editProvider === existing.id && !models.includes(config.editModel)) config.editModel = models[0];
   } else {
     const id = `endpoint-${crypto.randomBytes(6).toString("hex")}`;
-    config.endpoints.push({ id, label, baseUrl, apiKey: key, models, anthropic });
+    config.endpoints.push({ id, label, baseUrl, apiKey: key, models, ...format });
     // The first API starts doing inline edits; a later one waits to be picked.
     if (!config.editProvider) {
       config.editProvider = id;
@@ -102,4 +109,44 @@ export function setEditModel(id: string, model: string): ModelKeysView {
   config.editModel = model;
   writeConfig(config);
   return listKeys();
+}
+
+/** Test: asks the service again with the saved key, and keeps the result with the API. */
+export async function testKey(id: string): Promise<ModelKeysView> {
+  const config = readConfig();
+  const endpoint = config.endpoints.find((entry) => entry.id === id);
+  if (!endpoint) throw new TacosError("This API no longer exists", 400);
+  endpoint.lastTest = await testEndpoint(endpoint);
+  writeConfig(config);
+  return listKeys();
+}
+
+/** Every model the service lists, for choosing which ones harnesses see. */
+export async function listModels(id: string): Promise<string[]> {
+  const endpoint = readConfig().endpoints.find((entry) => entry.id === id);
+  if (!endpoint) throw new TacosError("This API no longer exists", 400);
+  return listServiceModels(endpoint);
+}
+
+/** APIs found in Claude Code's and Codex's config files on this computer, without keys. */
+export function findImports(): ImportCandidate[] {
+  return findImportCandidates();
+}
+
+/** Adds the picked candidates, each checked like a typed one. Failures are reported per ref. */
+export async function importKeys(refs: string[]): Promise<{ view: ModelKeysView; failed: { ref: string; error: string }[] }> {
+  const failed: { ref: string; error: string }[] = [];
+  for (const ref of refs) {
+    const candidate = readImportCandidate(ref);
+    if (!candidate?.key) {
+      failed.push({ ref, error: "No key was found for this API." });
+      continue;
+    }
+    try {
+      await saveKey({ label: candidate.label, baseUrl: candidate.baseUrl, key: candidate.key, models: candidate.model, anthropicUrl: candidate.anthropicUrl });
+    } catch (error) {
+      failed.push({ ref, error: error instanceof Error ? error.message : "Could not add this API" });
+    }
+  }
+  return { view: listKeys(), failed };
 }

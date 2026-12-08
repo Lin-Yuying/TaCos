@@ -143,7 +143,8 @@ async function main() {
   assert(!JSON.stringify(saved.view).includes(SECRET), "the key view holds only the last 4 characters");
   const configFile = path.join(runnerDir, "config.json");
   assert((fs.statSync(configFile).mode & 0o077) === 0, "the key file is private to the account");
-  await keys.saveKey({ id: saved.view.endpoints[0].id, label: "Mine", baseUrl: "http://127.0.0.1:1/v1", key: "", models: "m" }).then(
+  // 192.0.2.1 is a documentation address: refused before anything is sent.
+  await keys.saveKey({ id: saved.view.endpoints[0].id, label: "Mine", baseUrl: "http://192.0.2.1:1/v1", key: "", models: "m" }).then(
     () => assert(false, "the stored key must not follow a changed address"),
     (err: Error) => assert(/required/.test(err.message), `changed address error: ${err.message}`)
   );
@@ -193,6 +194,12 @@ async function main() {
   const afterUpgrade = (await hub.runnerViewFor("u1")).capabilities?.harnesses.find((h) => h.id === "pi")?.version;
   assert(afterUpgrade === "10.0.0", `the computer reports the upgraded version (${afterUpgrade})`);
   console.log("ok   Upgrade runs on the computer and the new version comes back");
+
+  // On a server, Check for updates asks the member's computer, which has the harnesses and npm.
+  // Whether npm answers depends on the network, so only the shape is checked.
+  const updates = await hub.checkHarnessUpdatesOnRunner("w1", "u1", true);
+  assert(Array.isArray(updates) && updates.some((row) => row.id === "pi" && row.current === "10.0.0"), `update check on the computer: ${JSON.stringify(updates)}`);
+  console.log("ok   Check for updates runs on the computer, about the versions installed there");
 
   const refused = await routes["/api/runner/events"].POST!(
     new Request("http://x/", { method: "POST", headers: { authorization: "Bearer nope" }, body: "{}" })

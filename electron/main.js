@@ -861,7 +861,9 @@ ipcMain.handle("tacos:ssh-public-key", () => {
  * ------------------------------------------------------------------------- */
 
 let runner = null;
-const KEY_OPERATIONS = new Set(["listKeys", "saveKey", "removeKey", "setEditModel"]);
+const KEY_OPERATIONS = new Set(["listKeys", "saveKey", "removeKey", "setEditModel", "testKey", "listModels", "findImports", "importKeys"]);
+// Reads that change nothing, so the runner has no reason to reload its keys afterwards.
+const KEY_READS = new Set(["listKeys", "listModels", "findImports"]);
 
 function runnerDir() {
   if (process.env.TACOS_RUNNER_BUNDLE_DIR) return path.resolve(process.env.TACOS_RUNNER_BUNDLE_DIR);
@@ -922,7 +924,7 @@ ipcMain.handle("tacos:runner:keys", async (_event, operation, ...args) => {
   try {
     const keys = require(path.join(runnerDir(), "runner-keys.cjs"));
     const data = await keys[operation](...args);
-    if (operation !== "listKeys") runner?.child.postMessage("refresh");
+    if (!KEY_READS.has(operation)) runner?.child.postMessage("refresh");
     return { ok: true, data };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Could not change this API" };

@@ -38,6 +38,10 @@ contextBridge.exposeInMainWorld("tacosDesktop", {
       save: (input) => ipcRenderer.invoke("tacos:runner:keys", "saveKey", input),
       remove: (id) => ipcRenderer.invoke("tacos:runner:keys", "removeKey", id),
       setEditModel: (id, model) => ipcRenderer.invoke("tacos:runner:keys", "setEditModel", id, model),
+      test: (id) => ipcRenderer.invoke("tacos:runner:keys", "testKey", id),
+      models: (id) => ipcRenderer.invoke("tacos:runner:keys", "listModels", id),
+      findImports: () => ipcRenderer.invoke("tacos:runner:keys", "findImports"),
+      importKeys: (refs) => ipcRenderer.invoke("tacos:runner:keys", "importKeys", refs),
     },
   },
   // Markdown files handed over by Finder/Explorer. The page pulls the queue when it has

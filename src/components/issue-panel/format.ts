@@ -155,8 +155,8 @@ export function eventText(event: ActivityEvent, t: Translate, locale: Locale): s
     case "estimate_changed": {
       const to = event.data.to as number | null;
       return to === null
-        ? t("cleared the estimate")
-        : t("set the estimate to {points}", { points: String(to) });
+        ? t("cleared the effort")
+        : t("set the effort to {points} pts", { points: String(to) });
     }
     case "cycle_changed": {
       const to = event.data.toName as string | null;

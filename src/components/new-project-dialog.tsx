@@ -3,7 +3,7 @@
 import { useDraft } from "@/lib/ui/draft-store";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Lock, Pencil, User, Users } from "lucide-react";
+import { Check, Pencil, User, Users } from "lucide-react";
 import { createProjectAction, projectKeysAction } from "@/app/actions";
 import { useUI } from "@/components/ui-context";
 import { useT } from "@/components/i18n-context";
@@ -160,7 +160,8 @@ export function NewProjectDialog({ workspaceId, members, currentUserId }: {
           <DuePicker label={t("Target date")} showReminder={false} value={targetDate} reminder={null} triggerClassName={CHIP}
             onSave={async (date) => { setTargetDate(date); return true; }} />
           {/* Who can see a project follows the workspace's setting; a project has no visibility of its own yet. */}
-          <span className={CHIP} title={t("Everyone in the workspace can see this project")}><Lock aria-hidden />{t("Workspace")}</span>
+          {/* Plain text, not a chip: there is nothing to choose yet, so it must not look clickable. */}
+          <span className="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap px-1 text-small text-faint [&>svg]:size-3.5" title={t("Everyone in the workspace can see this project")}><Users aria-hidden />{t("Visible to the whole workspace")}</span>
         </div>
         {error && <p role="alert" className="mx-5 pb-3 text-small text-danger">{t(error)}</p>}
       </div>

@@ -336,11 +336,6 @@ export function NotificationsView({
     : items.map((item) => ({ key: item.id, review: null, item })), [view, reviews, items]);
   const selected = rows.find((row) => row.key === selectedKey) ?? rows[0] ?? null;
   const selectedIndex = selected ? rows.indexOf(selected) : -1;
-  // A picked row still unread when the page closes is read then.
-  const openUnread = useRef<string | null>(null);
-  useEffect(() => () => {
-    if (openUnread.current) void markNotificationReadAction(workspaceId, openUnread.current);
-  }, [workspaceId]);
 
   const targetOf = useCallback((row: InboxRow) => row.review
     ? { issueId: row.review.issueId }
@@ -401,7 +396,6 @@ export function NotificationsView({
 
   async function toggleRead(item: NotificationRow) {
     if (item.state === "unread") return markRead(item);
-    if (openUnread.current === item.id) openUnread.current = null;
     const ok = await perform(item.id, () => markNotificationUnreadAction(workspaceId, item.id));
     if (!ok) return;
     setItems((old) => old.map((row) => (row.id === item.id ? { ...row, state: "unread", readAt: null } : row)));
@@ -494,14 +488,14 @@ export function NotificationsView({
     setNextCursor(result.data.nextCursor);
   }
 
-  /** Picking a row shows it on the right; a picked row is read when you leave it (p01: the open row
-   * stays bold). The first row shown on arrival was not picked and stays unread. */
+  /** Picking a row shows it on the right and reads it at once, including the row already shown;
+   * markRead keeps it in Unread until another row is read, so it does not slide away. The first row
+   * shown on arrival was not picked and stays unread. */
   function select(key: string) {
-    if (selected && selected.key !== key && selectedKey === selected.key && selected.item?.state === "unread") void markRead(selected.item);
     setSelectedKey(key);
     setDraft("");
     const item = items.find((row) => row.id === key);
-    openUnread.current = item?.state === "unread" ? item.id : null;
+    if (item?.state === "unread") void markRead(item);
   }
 
   /** E / Open task: the task's panel, or the document or project the notice is about. */

@@ -257,10 +257,10 @@ export function WorkloadChart({ rows }: { rows: InsightWorkloadRow[] }) {
             {row.estimateActive !== null
               ? t("{points} pts active", { points: row.estimateActive })
               : row.active > 0
-                ? t("Unsized active work")
+                ? t("Active tasks without effort")
                 : ""}
             {row.unsizedActive > 0 && row.estimateActive !== null
-              ? ` · ${t("{count} unsized", { count: row.unsizedActive })}`
+              ? ` · ${t("{count} without effort", { count: row.unsizedActive })}`
               : ""}
           </div>
         </div>

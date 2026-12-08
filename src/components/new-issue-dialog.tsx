@@ -67,7 +67,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
   const t = useT();
   const modifier=usePrimaryModifier();
   const [assigneeQuery,setAssigneeQuery]=useState(""),[labelQuery,setLabelQuery]=useState("");
-  const { composerOpen, composerStatus, composerSeed, setComposerOpen, openIssue, aiReady, setProjectComposerOpen, confirm } =
+  const { composerOpen, composerStatus, composerSeed, setComposerOpen, openIssue, aiReady, setProjectComposerOpen, confirm, toast } =
     useUI();
   const searchParams = useSearchParams();
   const pathname = usePathname();
@@ -212,7 +212,11 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
       // reference exactly where the passage was.
       reset();
       composerSeed?.onCreated?.(result.data);
-      if (!continueCreating) {
+      if (continueCreating) {
+        // The form clears for the next task; say the last one was saved, with a way to open it.
+        const created = result.data;
+        toast(t("{identifier} created", { identifier: created.identifier }), { label: t("Open"), run: () => openIssue(created.id) });
+      } else {
         setComposerOpen(false);
         openIssue(result.data.id, undefined, composerSeed?.preferDocked ? { preferDocked: true } : undefined);
       }
@@ -618,8 +622,8 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
 
           {moreOpen && (
             <div className="mx-5 mb-3.5 grid grid-cols-2 gap-x-3 gap-y-2 text-small text-muted" data-testid="new-task-more-properties">
-              <label className="flex flex-col gap-1">{t("Estimate")}
-                <input aria-label={t("Estimate")} data-task-estimate type="number" min="0" step="1" value={estimate} onChange={event=>setEstimate(event.target.value)}
+              <label className="flex flex-col gap-1">{t("Effort (points)")}
+                <input aria-label={t("Effort (points)")} placeholder={t("e.g. 1 ≈ an hour, 3 ≈ a day")} data-task-estimate type="number" min="0" step="1" value={estimate} onChange={event=>setEstimate(event.target.value)}
                   className="h-[30px] rounded-lg border border-border bg-bg px-2.5 text-body text-text focus:border-border-strong focus:outline-none"/>
               </label>
               {fields.map(field=><label key={field.id} className="flex flex-col gap-1">{field.name}{field.type==="select"

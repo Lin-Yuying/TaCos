@@ -35,10 +35,16 @@ const AUTH_OVERRIDES = [
 const MISSING_SESSION = /No conversation found|session.*not found/i;
 export const CLAUDE_NO_KEY = "Claude Code runs only on your own API in Anthropic's format. Add one in Settings → Model API.";
 
-export function claudeEnv(base: NodeJS.ProcessEnv, key: string, baseUrl: string, mcpEnv: Record<string, string>, proxy?: string): NodeJS.ProcessEnv {
+export function claudeEnv(base: NodeJS.ProcessEnv, key: string, baseUrl: string, mcpEnv: Record<string, string>, proxy?: string, bearer = false): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base, ...mcpEnv };
   for (const name of AUTH_OVERRIDES) delete env[name];
-  env.ANTHROPIC_API_KEY = key;
+  // Bearer services (OpenRouter, local servers) take ANTHROPIC_AUTH_TOKEN with ANTHROPIC_API_KEY blank.
+  if (bearer) {
+    env.ANTHROPIC_AUTH_TOKEN = key;
+    env.ANTHROPIC_API_KEY = "";
+  } else {
+    env.ANTHROPIC_API_KEY = key;
+  }
   // The key goes only to the address it was added with; Anthropic's own needs no override.
   if (new URL(baseUrl).hostname !== ANTHROPIC_HOST) env.ANTHROPIC_BASE_URL = anthropicBaseUrl(baseUrl);
   if (proxy) for (const name of PROXY_KEYS) env[name] = proxy;
@@ -150,7 +156,7 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
     try {
       child = spawn(binary, claudeArgs(input, { mcpFile, briefFile, model: own.model, resume }), {
         cwd: input.cwd,
-        env: claudeEnv(process.env, own.key, own.endpoint.baseUrl, input.mcp?.env ?? {}, input.proxy),
+        env: claudeEnv(process.env, own.key, own.endpoint.baseUrl, input.mcp?.env ?? {}, input.proxy, own.endpoint.bearer),
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (err) {

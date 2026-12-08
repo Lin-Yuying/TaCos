@@ -845,6 +845,11 @@ export const userModelKeys = sqliteTable(
     models: text("models").notNull().default(""),
     // 1 when the API speaks Anthropic's Messages format, so Claude Code can run on it.
     anthropic: integer("anthropic").notNull().default(0),
+    // A separate Anthropic-format address and how it takes the key ("api-key" or "bearer").
+    anthropicUrl: text("anthropic_url").notNull().default(""),
+    anthropicAuth: text("anthropic_auth").notNull().default(""),
+    // The last Test, as JSON: { at, ok, ms, message }.
+    lastTest: text("last_test").notNull().default(""),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.provider] })]

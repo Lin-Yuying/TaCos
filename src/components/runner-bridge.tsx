@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import type { ModelKeysView } from "@/lib/ai-constants";
+import type { ImportCandidate } from "@/lib/model-import";
 
 export type DesktopRunner = {
   status: () => Promise<{ running: boolean; userId: string | null }>;
@@ -9,11 +10,16 @@ export type DesktopRunner = {
   stop: () => Promise<void>;
   keys: {
     list: () => Promise<DesktopResult<ModelKeysView>>;
-    save: (input: { id?: string; label: string; baseUrl: string; key: string; models: string }) => Promise<
+    save: (input: { id?: string; label: string; baseUrl: string; key: string; models: string; anthropicUrl?: string }) => Promise<
       DesktopResult<{ view: ModelKeysView; verified: boolean }>
     >;
     remove: (id: string) => Promise<DesktopResult<ModelKeysView>>;
     setEditModel: (id: string, model: string) => Promise<DesktopResult<ModelKeysView>>;
+    // Added in 3.1.3: an older desktop app has none of these.
+    test?: (id: string) => Promise<DesktopResult<ModelKeysView>>;
+    models?: (id: string) => Promise<DesktopResult<string[]>>;
+    findImports?: () => Promise<DesktopResult<ImportCandidate[]>>;
+    importKeys?: (refs: string[]) => Promise<DesktopResult<{ view: ModelKeysView; failed: { ref: string; error: string }[] }>>;
   };
 };
 

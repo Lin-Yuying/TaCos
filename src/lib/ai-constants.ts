@@ -6,6 +6,11 @@ export type ModelEndpointView = {
   models: string[];
   /** Speaks Anthropic's Messages format, so Claude Code can run on it. */
   anthropic: boolean;
+  /** A separate Anthropic-format address, as Claude Code takes it; "" when there is none. */
+  anthropicUrl: string;
+  /** A model server on this computer saved without a key (Ollama, LM Studio). */
+  local: boolean;
+  lastTest: { at: string; ok: boolean; ms: number | null; message: string } | null;
   // Last few characters only: the full key never leaves the server.
   keyHint: string;
 };

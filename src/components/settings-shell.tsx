@@ -7,7 +7,7 @@ import { useT } from "@/components/i18n-context";
 import { PageHead } from "@/components/ui/page-head";
 
 // Hash values double as deep links (#labels, #plugins, #page-templates).
-const SETTINGS_PAGES = ["profile", "general", "members", "labels", "page-templates", "plugins", "shared-agents", "agent", "access", "usage", "advanced"] as const;
+const SETTINGS_PAGES = ["profile", "general", "members", "labels", "page-templates", "plugins", "shared-agents", "agent", "model-api", "access", "usage", "advanced"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 // Sections that live inside a page (design-final p15): the hash opens the page and scrolls to them.
 const SECTION_PAGE: Record<string, SettingsPage> = { visibility: "general", danger: "general", projects: "advanced", cycles: "advanced", automations: "advanced" };
@@ -123,6 +123,15 @@ export function SettingsShell({
       history.replaceState(history.state, "", `${window.location.pathname}${window.location.search}#${window.location.hash.split("#").pop()}`);
     }
   });
+  // A plain #link or a typed hash changes the page without telling Next.js, whose
+  // router.refresh() would then put the old hash back. replaceState with null state is
+  // the call Next.js listens to for adopting the current URL.
+  useEffect(() => {
+    if (!onMain) return;
+    const adopt = () => history.replaceState(null, "", window.location.href);
+    window.addEventListener("hashchange", adopt);
+    return () => window.removeEventListener("hashchange", adopt);
+  }, [onMain]);
   const page = (id: SettingsPage, label: string): NavItem => ({ key: id, label, href: `${base}#${id}`, page: id });
   const route = (segment: string, label: string, testId?: string): NavItem => ({ key: segment, label, href: `${base}/${segment}`, testId });
   const away = (key: string, label: string, href: string): NavItem => ({ key, label, href });
@@ -140,7 +149,8 @@ export function SettingsShell({
         page("shared-agents", t("Shared agents")),
         away("squads", t("Squads"), `/${workspaceId}/team/squads`),
         away("skills", t("Skills"), `/${workspaceId}/team/skills`),
-        page("agent", t("Harness and model API")),
+        page("agent", t("Harness")),
+        page("model-api", t("Model API")),
         page("access", t("REST and MCP")),
         page("usage", t("Agent usage")),
       ],

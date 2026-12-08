@@ -141,11 +141,11 @@ async function main() {
   assert.equal((await issues.getIssueDetail("ws", sized.id))?.issue.estimate, null);
   await assert.rejects(
     () => issues.updateIssue("ws", sized.id, { estimate: -1 }, owner),
-    /Estimate must be/
+    /Effort must be/
   );
   await assert.rejects(
     () => issues.createIssue("ws", { title: "Bad estimate", project: "ONE", estimate: 20_000 }, owner),
-    /Estimate must be/
+    /Effort must be/
   );
 
   // --- templates ---

@@ -530,6 +530,12 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
             </Select>
           </div>
         </div>
+        {/* Antigravity's terms (section 6) forbid one person's plan serving other users. */}
+        {chosen === "agy" && (
+          <p className={HINT} data-testid="agy-terms-note">
+            {t("Antigravity's terms do not allow one person's plan to serve other people. A shared agent or automation on agy spends its manager's plan for everyone's tasks and can get that person's Antigravity access suspended.")}
+          </p>
+        )}
         <div className="flex flex-col gap-1.5"><span className={LABEL}>{t("Approval")}</span>
           <span className="inline-flex gap-px self-start rounded-lg bg-elevated p-0.5" role="radiogroup" aria-label={t("Approval")}>
             {APPROVALS.map((key) => (

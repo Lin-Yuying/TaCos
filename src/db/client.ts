@@ -2059,6 +2059,9 @@ function bootstrap(sqlite: Database.Database) {
   // H11: which harness wrote a reply, and the divider a turn on another harness starts with.
   addColumnIfMissing(sqlite, "agent_messages", "engine", "TEXT");
   addColumnIfMissing(sqlite, "user_model_keys", "anthropic", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(sqlite, "user_model_keys", "anthropic_url", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(sqlite, "user_model_keys", "anthropic_auth", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(sqlite, "user_model_keys", "last_test", "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(sqlite, "agent_messages", "harness_note", "TEXT");
   addColumnIfMissing(sqlite, "issues", "published_by", "TEXT");
   addColumnIfMissing(sqlite, "issues", "review_status", "TEXT NOT NULL DEFAULT 'approved'");

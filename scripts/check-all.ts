@@ -4,6 +4,7 @@
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const dir = path.join(process.cwd(), "scripts");
@@ -14,7 +15,15 @@ const files = fs
 const tsx = path.join(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs");
 const failed: string[] = [];
 for (const file of files) {
-  const run = spawnSync(process.execPath, [tsx, path.join(dir, file)], { encoding: "utf8" });
+  // Each check gets its own temp folder. Fake harnesses a check leaves running (a runner killed
+  // mid-turn orphans them) are stopped by that folder in their command line, then it is removed.
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "tacos-check-"));
+  const run = spawnSync(process.execPath, [tsx, path.join(dir, file)], {
+    encoding: "utf8",
+    env: { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp },
+  });
+  if (process.platform !== "win32") spawnSync("pkill", ["-KILL", "-f", temp]);
+  fs.rmSync(temp, { recursive: true, force: true });
   const out = `${run.stdout}${run.stderr}`.trim().split("\n");
   if (run.status === 0) {
     console.log(`ok   ${file}  ${out[out.length - 1] ?? ""}`);

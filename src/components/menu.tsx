@@ -25,13 +25,16 @@ export function Menu({ trigger, children, align = "left", side = "bottom", sideO
   const open = controlledOpen ?? uncontrolled;
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const openedByPointer = useRef(false);
+  // Whether the last thing done in the open menu was a click (vs a key): focus then returns to the
+  // trigger without a focus ring, which otherwise draws a dark box around the chip just clicked.
+  const pickedByPointer = useRef(false);
   const panel = useRef<HTMLDivElement>(null);
   const wrapper = useRef<HTMLSpanElement>(null);
   function cancelTimer() { clearTimeout(hoverTimer.current); hoverTimer.current = undefined; }
   useEffect(() => cancelTimer, []);
   function setOpen(next: boolean, hover = false) {
     cancelTimer();
-    if (next) openedByPointer.current = hover;
+    if (next) { openedByPointer.current = hover; pickedByPointer.current = false; }
     setUncontrolled(next);
     onOpenChange?.(next);
   }
@@ -53,13 +56,22 @@ export function Menu({ trigger, children, align = "left", side = "bottom", sideO
       if (!panel.current?.contains(document.activeElement)) setOpen(false);
     }, 210);
   }
-  const focusOptions = openOnHover ? {
-    onOpenAutoFocus(event: Event) { if (openedByPointer.current) event.preventDefault(); },
+  const focusOptions = {
+    ...(openOnHover ? { onOpenAutoFocus(event: Event) { if (openedByPointer.current) event.preventDefault(); } } : {}),
     onCloseAutoFocus(event: Event) {
-      if (openedByPointer.current && !panel.current?.contains(document.activeElement) && document.activeElement !== document.body)
+      if (openOnHover && openedByPointer.current && !panel.current?.contains(document.activeElement) && document.activeElement !== document.body) {
         event.preventDefault();
+        return;
+      }
+      const button = wrapper.current?.querySelector("button");
+      if (!pickedByPointer.current || !button) return;
+      // Inline, so it holds over the global :focus-visible ring; a key press brings the ring back.
+      button.style.outline = "none";
+      const clear = () => { button.style.outline = ""; };
+      button.addEventListener("blur", clear, { once: true });
+      button.addEventListener("keydown", clear, { once: true });
     },
-  } : {};
+  };
   return <Dropdown.Root open={open} onOpenChange={(next) => setOpen(next)} modal={false}>
     <span ref={wrapper} className={className} onPointerEnter={openOnHover ? enter : undefined} onPointerLeave={openOnHover ? leave : undefined}>
       <Dropdown.Trigger asChild><button ref={triggerRef} type="button" aria-label={ariaLabel}
@@ -75,12 +87,14 @@ export function Menu({ trigger, children, align = "left", side = "bottom", sideO
       </button></Dropdown.Trigger>
     </span>
     <Dropdown.Portal><Dropdown.Content {...focusOptions} ref={panel}
+      onPointerDownCapture={() => { pickedByPointer.current = true; }}
       onPointerEnter={openOnHover ? enter : undefined} onPointerLeave={openOnHover ? leave : undefined}
       onInteractOutside={openOnHover ? (event) => {
         if (event.target instanceof Node && wrapper.current?.contains(event.target)) event.preventDefault();
       } : undefined}
       side={side} align={align === "left" ? "start" : "end"} alignOffset={offset} sideOffset={sideOffset} collisionPadding={8}
       onKeyDown={(event) => {
+        pickedByPointer.current = false;
         if (menuPage && event.key === "Tab") {
           event.preventDefault();
           event.stopPropagation();
