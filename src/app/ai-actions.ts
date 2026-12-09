@@ -191,7 +191,9 @@ export async function runHarnessInstallAction(
       ok: result.ok,
       message: result.message,
       version: result.version ?? null,
-      rows: view.rows,
+      // On a server the rows come from this computer's last report, which predates the
+      // recipe; the version the recipe just read is the current one.
+      rows: result.version ? view.rows.map((row) => (row.id === harnessId ? { ...row, version: result.version ?? row.version } : row)) : view.rows,
       gate: view.gate,
     };
   });

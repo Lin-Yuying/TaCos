@@ -3,6 +3,8 @@
  * Empirical commands from findings/H-P0-01. Failures return diagnosable messages.
  */
 import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { promisify } from "node:util";
 import { warmHarnessDetectCache,clearHarnessDetectCache, findHarnessBinary, HARNESS_BIN_ENV, readHarnessVersion } from "./detect-bin";
 import { clearHarnessModelCache } from "./models";
@@ -155,39 +157,73 @@ export async function installHarnessRecipe(id: HarnessId): Promise<InstallResult
   return { ok: true, message, version };
 }
 
+/**
+ * The npm prefix that owns this binary, when it was installed with npm: …/lib/node_modules/<pkg>/…
+ * (or node_modules/<pkg> on Windows). Upgrading with that prefix replaces the copy TaCos runs,
+ * even when another copy elsewhere is what `<harness> update` would touch.
+ */
+function npmPrefixOf(binary: string, pkg: string): string | null {
+  if (!pkg) return null;
+  let real = binary;
+  try {
+    real = fs.realpathSync(binary);
+  } catch {
+    // Keep the path as found.
+  }
+  const marker = `${path.sep}node_modules${path.sep}${pkg.split("/").join(path.sep)}${path.sep}`;
+  const at = real.indexOf(marker);
+  if (at < 0) return null;
+  const modules = real.slice(0, at);
+  return modules.endsWith(`${path.sep}lib`) ? path.dirname(modules) : modules;
+}
+
+/**
+ * Upgrade the copy of a harness that TaCos runs. A machine can hold several copies (npm under
+ * nvm, npm under ~/.local, a native installer), so a command that "succeeds" on another copy
+ * is not enough: the version of this copy has to change.
+ */
 export async function upgradeHarnessRecipe(id: HarnessId): Promise<InstallResult> {
   const existing = findHarnessBinary(id);
-  const cli = UPGRADE_CLI[id];
+  const before = existing ? readHarnessVersion(id, existing) : null;
+  const pkg = NPM_PACKAGES[id];
+  const changed = async () => {
+    const { binary, version } = await afterDetect(id);
+    return { binary, version, moved: Boolean(binary && version && version !== before) };
+  };
+  const attempts: string[] = [];
 
+  const prefix = existing ? npmPrefixOf(existing, pkg) : null;
+  if (prefix) {
+    const npm = await runCapture("npm", ["i", "-g", "--prefix", prefix, `${pkg}@latest`], 300_000);
+    if (!npm.ok) attempts.push(diagnose(npm.error, `npm (${prefix})`));
+    const after = await changed();
+    if (after.moved) return { ok: true, message: `${id} upgraded to ${after.version}.`, version: after.version };
+  }
+
+  const cli = UPGRADE_CLI[id];
   if (existing && cli) {
     const result = await runCapture(existing, cli.args, 300_000);
-    if (result.ok) {
-      const { binary, version } = await afterDetect(id);
-      return {
-        ok: true,
-        message: `${id} upgrade finished${version ? ` (version ${version})` : ""}.`,
-        version,
-      };
-    }
-    // Fall through to npm when CLI upgrade is missing or fails.
+    if (!result.ok) attempts.push(diagnose(result.error, `${path.basename(existing)} ${cli.args.join(" ")}`));
+    const after = await changed();
+    if (after.moved) return { ok: true, message: `${id} upgraded to ${after.version}.`, version: after.version };
   }
 
-  const pkg = `${NPM_PACKAGES[id]}@latest`;
-  const npm = await npmGlobalInstall(pkg);
-  if (!npm.ok) {
-    return { ok: false, message: diagnose(npm.error, `${id} upgrade`) };
+  if (!prefix && pkg) {
+    const npm = await npmGlobalInstall(`${pkg}@latest`);
+    if (!npm.ok) attempts.push(diagnose(npm.error, "npm"));
+    const after = await changed();
+    if (after.moved) return { ok: true, message: `${id} upgraded to ${after.version}.`, version: after.version };
   }
+
   const { binary, version } = await afterDetect(id);
-  if (!binary) {
-    return {
-      ok: false,
-      message: `${id} upgrade finished, but the binary is not on PATH.`,
-      version: null,
-    };
-  }
   return {
-    ok: true,
-    message: `${id} upgraded at ${binary}${version ? ` (version ${version})` : ""}.`,
+    ok: false,
+    message: [
+      binary
+        ? `The copy TaCos runs (${binary}) is still ${version ?? before ?? "the old version"}; another copy on this computer may have been upgraded instead.`
+        : "The harness is no longer found on PATH.",
+      ...attempts,
+    ].join(" "),
     version,
   };
 }

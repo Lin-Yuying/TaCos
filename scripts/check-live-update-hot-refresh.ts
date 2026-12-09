@@ -28,7 +28,7 @@ assert(settings.includes("clearHarnessDetectCache"), "refresh must clear cache")
 const actions = read("src/app/ai-actions.ts");
 assert(actions.includes("checkHarnessUpdatesAction"), "missing check action");
 assert(actions.includes("refreshHarnessSettingsView"), "install must refresh view");
-assert(actions.includes("rows: view.rows"), "install must return rows");
+assert(/rows: [^\n]*view\.rows/.test(actions), "install must return rows");
 
 const view = read("src/components/settings-view.tsx");
 assert(view.includes("setHarnessRows(result.data.rows)"), "hot refresh must set rows");

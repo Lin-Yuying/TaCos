@@ -42,7 +42,6 @@ import { harnessesFor, ModelKeysSection, useModelKeysView } from "@/components/m
 import { AgentSettingsSection, type SkillChoice } from "@/components/agent-settings-section";
 import type { TeamAgent } from "@/lib/org/team";
 import { AgentUsageSection } from "@/components/agent-usage-section";
-import { Switch } from "@/components/ui/switch";
 import { HarnessSubscription } from "@/components/harness-subscription";
 import type { AgentView } from "@/lib/workspace-agents";
 import type { AgentUsageSummary } from "@/lib/agent-usage";
@@ -145,32 +144,28 @@ const subscribeNever = () => () => {};
 
 // What each harness can spend besides your API. A subscription is used only in its own vendor's
 // harness; Pi and Claude Code take only your API (Claude Code, one in Anthropic's format).
+/** The harness's own sign-in, when it has one; Pi and Claude Code run only on your APIs. */
 const HARNESS_OWN_ACCOUNT: Record<string, string | null> = {
-  codex: "your ChatGPT sign-in in Codex",
-  opencode: "OpenCode's own plans and free models",
-  codebuddy: "your WorkBuddy sign-in",
+  codex: "ChatGPT",
+  opencode: "OpenCode",
+  codebuddy: "WorkBuddy",
+  agy: "Google",
   pi: null,
   claude: null,
 };
 
-/** One line under a harness: what it spends, naming the viewer's APIs it can actually use. */
+/** One short line under a harness: the accounts it can run on, naming the viewer's APIs. */
 function HarnessAccount({ id, endpoints, known }: { id: string; endpoints: ModelKeysView["endpoints"]; known: boolean }) {
   const t = useT();
-  if (id === "agy") return <>{t("Account: the Google sign-in in Antigravity. It cannot use an API.")}</>;
-  const label = HARNESS_LABEL_BY_ID[id];
-  const usable = endpoints.filter((endpoint) => harnessesFor(endpoint).includes(label)).map((endpoint) => endpoint.label);
   const own = HARNESS_OWN_ACCOUNT[id];
-  const apis = !known
-    ? t("your API")
-    : usable.length > 0
-      ? t("your API: {names}", { names: usable.join(", ") })
-      : null;
-  if (own) return <>{apis ? t("Account: {own}, or {apis}.", { own: t(own), apis }) : t("Account: {own}.", { own: t(own) })}</>;
-  if (apis) return <>{t("Account: {apis}.", { apis })}</>;
+  // Antigravity signs in with Google only.
+  const usable = id === "agy" ? [] : endpoints.filter((endpoint) => harnessesFor(endpoint).includes(HARNESS_LABEL_BY_ID[id])).map((endpoint) => endpoint.label);
+  const parts = [own, ...(id !== "agy" && !known ? [t("your API")] : usable)].filter((part): part is string => Boolean(part));
+  if (parts.length > 0) return <>{t("Account: {accounts}", { accounts: parts.join(" · ") })}</>;
   return (
     <>
-      {id === "claude" ? t("Needs an API in Anthropic's format.") : t("Needs your API.")}{" "}
-      <a href="#model-api" className="text-muted underline hover:text-text">{t("Add one in Model API")}</a>
+      {id === "claude" ? t("Needs an API in Anthropic's format.") : t("Needs an API.")}{" "}
+      <a href="#model-api" className="text-muted underline hover:text-text">{t("Add API")}</a>
     </>
   );
 }
@@ -286,6 +281,7 @@ export function SettingsView({
   const [harnessBusy, setHarnessBusy] = useState<string | null>(null);
   const harnessUpdateSeq = useRef(0);
   const [harnessError, setHarnessError] = useState<string | null>(null);
+  const [harnessErrorDetail, setHarnessErrorDetail] = useState<string | null>(null);
   const [harnessNotice, setHarnessNotice] = useState<string | null>(null);
 
   const origin = useSyncExternalStore(subscribeNever, () => window.location.origin, () => "http://localhost:3000");
@@ -298,6 +294,7 @@ export function SettingsView({
     if (!isAdmin && !serverMode) return;
     setHarnessBusy(`${id}:${mode}`);
     setHarnessError(null);
+    setHarnessErrorDetail(null);
     setHarnessNotice(null);
     const result = await safeAction(async()=>runHarnessInstallAction(workspace.id, id, mode));
     setHarnessBusy(null);
@@ -307,7 +304,19 @@ export function SettingsView({
     }
     setHarnessRows(result.data.rows);
     setHarnessGateView(result.data.gate);
-    setHarnessNotice(result.data.message);
+    // One short line for the person; the command output stays in the hover text.
+    const name = HARNESS_LABEL_BY_ID[id] ?? id;
+    if (!result.data.ok) {
+      setHarnessError(mode === "upgrade" ? t("{name} was not upgraded.", { name }) : t("{name} was not installed.", { name }));
+      setHarnessErrorDetail(result.data.message);
+    } else {
+      const version = result.data.version?.match(/\d+\.\d+[\w.+-]*/)?.[0];
+      setHarnessNotice(
+        mode === "upgrade"
+          ? version ? t("{name} upgraded to {version}.", { name, version }) : t("{name} upgraded.", { name })
+          : t("{name} installed.", { name })
+      );
+    }
     // The new version may already be behind, and these rows carry no update info.
     void readHarnessUpdates(false);
   }
@@ -1089,7 +1098,7 @@ export function SettingsView({
         </section>
         </SettingsPanel>
 
-        <SettingsPanel id="agent" title={t("Harness")} description={t("The harnesses on this computer. Your Agent runs them here, through the desktop runner; shared agents run on their manager's computer.")}>
+        <SettingsPanel id="agent" title={t("Harness")}>
         <div className="space-y-7" data-testid="harness-settings">
         <SettingsGroup
           id="settings-harness"
@@ -1141,7 +1150,7 @@ export function SettingsView({
             {t("The Agent tab is disabled. Install or set up at least one harness on this computer to use Agent.")}
           </div>
         )}
-        {harnessError && <div className="text-small text-danger">{t(harnessError)}</div>}
+        {harnessError && <div className="text-small text-danger" title={harnessErrorDetail ?? undefined} data-testid="harness-error">{t(harnessError)}</div>}
         {harnessNotice && <div className="text-small text-muted">{t(harnessNotice)}</div>}
         </SettingsPanel>
 
