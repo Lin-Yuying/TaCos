@@ -20,7 +20,7 @@ export type TaskRun = {
   finishedAt: string | null;
 };
 
-export function taskRuns(issueId: string): TaskRun[] {
+export function taskRuns(issueId: string, viewerId?: string): TaskRun[] {
   const rows = getDb().$client.prepare(`SELECT r.id, r.agent_id, a.name AS agent_name, a.personal, a.manager_id, mu.display_name AS manager_name,
       r.user_id, ru.display_name AS requester_name, r.status, r.review_status, r.thread_id, r.created_at, r.finished_at
     FROM agent_runs r
@@ -31,19 +31,22 @@ export function taskRuns(issueId: string): TaskRun[] {
     id: string; agent_id: string | null; agent_name: string | null; personal: number | null; manager_id: string | null; manager_name: string | null;
     user_id: string; requester_name: string | null; status: string; review_status: string | null; thread_id: string | null; created_at: string; finished_at: string | null;
   }[];
-  return rows.map((row) => ({
-    id: row.id,
-    agentId: row.agent_id,
-    agentName: row.agent_name ?? "Agent",
-    personal: Boolean(row.personal),
-    managerName: row.manager_name,
-    managerId: row.manager_id,
-    requesterId: row.user_id,
-    requesterName: row.requester_name ?? "",
-    status: row.status,
-    reviewStatus: row.review_status,
-    threadId: row.thread_id,
-    createdAt: row.created_at,
-    finishedAt: row.finished_at,
-  }));
+  return rows.map((row) => {
+    const hidePrivate = Boolean(viewerId && row.personal && row.user_id !== viewerId);
+    return {
+      id: row.id,
+      agentId: hidePrivate ? null : row.agent_id,
+      agentName: hidePrivate ? "Personal agent" : (row.agent_name ?? "Agent"),
+      personal: Boolean(row.personal),
+      managerName: row.manager_name,
+      managerId: row.manager_id,
+      requesterId: row.user_id,
+      requesterName: row.requester_name ?? "",
+      status: row.status,
+      reviewStatus: row.review_status,
+      threadId: hidePrivate ? null : row.thread_id,
+      createdAt: row.created_at,
+      finishedAt: row.finished_at,
+    };
+  });
 }

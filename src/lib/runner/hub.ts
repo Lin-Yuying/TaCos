@@ -210,6 +210,22 @@ async function grantFor(row: typeof agentRuns.$inferSelect, payload: RunPayload)
   const [project] = payload.projectId
     ? await getDb().select({ key: projects.key }).from(projects).where(eq(projects.id, payload.projectId)).limit(1)
     : [];
+  const agentRow = row.agentId
+    ? (getDb().$client.prepare("SELECT personal FROM workspace_agents WHERE id = ?").get(row.agentId) as { personal: number } | undefined)
+    : undefined;
+  const isSharedAgent = Boolean(agentRow && agentRow.personal === 0);
+  let allowedProjectIds: string[] | null = null;
+  if (isSharedAgent) {
+    if (payload.projectId) {
+      allowedProjectIds = [payload.projectId];
+    } else if (row.issueId) {
+      const issueRow = getDb().$client.prepare("SELECT project_id AS projectId FROM issues WHERE id = ? AND workspace_id = ?").get(row.issueId, row.workspaceId) as { projectId: string } | undefined;
+      allowedProjectIds = issueRow ? [issueRow.projectId] : [];
+    } else {
+      const { listProjects } = await import("@/lib/issues");
+      allowedProjectIds = (await listProjects(row.workspaceId, row.userId)).map((p) => p.id);
+    }
+  }
   const grant = issueAgentToolGrant({
     threadId: payload.threadId,
     workspaceId: row.workspaceId,
@@ -221,6 +237,10 @@ async function grantFor(row: typeof agentRuns.$inferSelect, payload: RunPayload)
     neverAutoApproveTools: payload.neverAutoApproveTools,
     approvalWaitMs: payload.approvalWaitMs,
     readOnly: payload.readOnly,
+    agentId: row.agentId ?? null,
+    ...(isSharedAgent
+      ? { allowCrossWorkspace: false, allowedProjectIds, allowPrivateDocs: false }
+      : {}),
   });
   return grant.token;
 }
@@ -334,6 +354,8 @@ export async function queueDelegationRun(input: {
   subscription?: string | null;
   /** The computer it waits for, when that is not the asker's (a shared agent's manager). */
   runsOn?: string;
+  originRuleId?: string | null;
+  automationDepth?: number;
 }): Promise<string> {
   const id = crypto.randomUUID();
   await getDb().insert(agentRuns).values({
@@ -348,6 +370,8 @@ export async function queueDelegationRun(input: {
     subscription: input.subscription ?? null,
     payload: input.payload,
     status: "queued",
+    originRuleId: input.originRuleId ?? null,
+    automationDepth: input.automationDepth ?? 0,
     createdAt: new Date().toISOString(),
   });
   wake(input.runsOn ?? input.userId);

@@ -148,6 +148,13 @@ export async function queueAutomationRun(input: { workspaceId: string; userId: s
 
 async function queueReadOnlyRun(input: { workspaceId: string; userId: string }, agent: NonNullable<ReturnType<typeof personalAgent>>,
   what: { title: string; message: string; extra: Record<string, string> }): Promise<string> {
+  const active = sqlite().prepare(
+    `SELECT 1 FROM workspace_members m
+     JOIN workspaces w ON w.id = m.workspace_id AND w.deleted_at IS NULL
+     JOIN users u ON u.id = m.user_id AND u.kind = 'person'
+     WHERE m.workspace_id = ? AND m.user_id = ?`
+  ).get(input.workspaceId, input.userId);
+  if (!active) return "";
   const { startAgentThread, appendAgentMessage } = await import("@/lib/agent-threads");
   const engine = agent.engine || "codex";
   const thread = await startAgentThread({ workspaceId: input.workspaceId, projectId: "", visibility: "private", engine, approval: "ask", userId: input.userId });
@@ -188,6 +195,16 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
     const { agentContext, agentMessages, agentRuntime, flattenMessages } = await import("@/lib/ai");
     const { AGENT_TOOLS } = await import("@/lib/agent-tools");
     const db = getDb().$client;
+    const active = db.prepare(
+      `SELECT 1 FROM workspace_members m
+       JOIN workspaces w ON w.id = m.workspace_id AND w.deleted_at IS NULL
+       JOIN users u ON u.id = m.user_id AND u.kind = 'person'
+       WHERE m.workspace_id = ? AND m.user_id = ?`
+    ).get(row.workspaceId, row.userId);
+    if (!active) {
+      await finishRun(row.id, "cancelled", "Member left workspace");
+      return null;
+    }
     const workspace = db.prepare("SELECT name, key FROM workspaces WHERE id = ?").get(row.workspaceId) as { name: string; key: string };
     const user = db.prepare("SELECT display_name FROM users WHERE id = ?").get(row.userId) as { display_name: string };
     const thread = await loadThreadForTurn(row.workspaceId, row.userId, row.threadId!);
@@ -328,14 +345,27 @@ export async function letItDoIt(workspaceId: string, userId: string, id: string,
   const suggestion = ownSuggestion(workspaceId, userId, id);
   if (suggestion.status === "started") return suggestion;
   if (suggestion.status === "dismissed") throw new TacosError("This suggestion was dismissed", 409);
-  const { startAssignedRun } = await import("@/lib/agent-delegation");
-  const before = sqlite().prepare("SELECT max(rowid) FROM agent_runs").pluck().get() as number | null;
-  const note = [`You suggested this and the person said to go ahead: ${suggestion.title}.`, suggestion.detail, change?.trim() ? `They asked you to change this first: ${change.trim()}` : ""].filter(Boolean).join("\n\n");
-  await startAssignedRun({ workspaceId, issueId: suggestion.issueId, userId, agentId: suggestion.agentId, note, assign: false });
-  const run = sqlite().prepare(`SELECT id FROM agent_runs WHERE rowid > ? AND issue_id = ? AND agent_id = ? AND status IN (${OPEN.map(() => "?").join(",")}) ORDER BY rowid DESC LIMIT 1`)
-    .get(before ?? 0, suggestion.issueId, suggestion.agentId, ...OPEN) as { id: string } | undefined;
-  if (!run) throw new TacosError("My agent could not start. Check that your computer is connected.", 409);
-  sqlite().prepare("UPDATE agent_suggestions SET status = 'started', started_run_id = ? WHERE id = ?").run(run.id, id);
-  readNotices(userId, id);
-  return ownSuggestion(workspaceId, userId, id);
+  const claimed = sqlite().prepare(
+    `UPDATE agent_suggestions SET status = 'starting' WHERE id = ? AND workspace_id = ? AND user_id = ? AND status = 'open'`
+  ).run(id, workspaceId, userId);
+  if (claimed.changes !== 1) {
+    const latest = ownSuggestion(workspaceId, userId, id);
+    if (latest.status === "started") return latest;
+    throw new TacosError("This suggestion is already being started", 409);
+  }
+  try {
+    const { startAssignedRun } = await import("@/lib/agent-delegation");
+    const before = sqlite().prepare("SELECT max(rowid) FROM agent_runs").pluck().get() as number | null;
+    const note = [`You suggested this and the person said to go ahead: ${suggestion.title}.`, suggestion.detail, change?.trim() ? `They asked you to change this first: ${change.trim()}` : ""].filter(Boolean).join("\n\n");
+    await startAssignedRun({ workspaceId, issueId: suggestion.issueId, userId, agentId: suggestion.agentId, note, assign: false });
+    const run = sqlite().prepare(`SELECT id FROM agent_runs WHERE rowid > ? AND issue_id = ? AND agent_id = ? AND status IN (${OPEN.map(() => "?").join(",")}) ORDER BY rowid DESC LIMIT 1`)
+      .get(before ?? 0, suggestion.issueId, suggestion.agentId, ...OPEN) as { id: string } | undefined;
+    if (!run) throw new TacosError("My agent could not start. Check that your computer is connected.", 409);
+    sqlite().prepare("UPDATE agent_suggestions SET status = 'started', started_run_id = ? WHERE id = ?").run(run.id, id);
+    readNotices(userId, id);
+    return ownSuggestion(workspaceId, userId, id);
+  } catch (err) {
+    sqlite().prepare("UPDATE agent_suggestions SET status = 'open' WHERE id = ? AND status = 'starting'").run(id);
+    throw err;
+  }
 }

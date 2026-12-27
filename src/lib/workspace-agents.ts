@@ -294,6 +294,9 @@ export async function createAgent(input: {
   const name = input.name.trim();
   if (!name) throw new TacosError("Name the agent", 400);
   if (name.length > 80) throw new TacosError("Agent name is too long", 400);
+  if (!input.personal && /^personal:/i.test(name)) {
+    throw new TacosError('Shared agent names cannot start with "personal:"', 400);
+  }
   const source = asAgentSource(input.source);
   const engine = source === "api" ? "api" : (input.engine ?? "codex").trim();
   const projectIds = await validateProjects(input.workspaceId, input.projectIds ?? []);
@@ -350,6 +353,9 @@ export async function updateAgent(input: {
   if (input.patch.name !== undefined) {
     const name = input.patch.name.trim();
     if (!name) throw new TacosError("Name the agent", 400);
+    if (!current.personal && /^personal:/i.test(name)) {
+      throw new TacosError('Shared agent names cannot start with "personal:"', 400);
+    }
     patch.name = name.slice(0, 80);
   }
   if (input.patch.description !== undefined) patch.description = input.patch.description.trim().slice(0, 500);
@@ -391,6 +397,12 @@ export async function deleteAgent(workspaceId: string, userId: string, agentId: 
     .from(workspaceAgents)
     .where(and(eq(workspaceAgents.workspaceId, workspaceId), eq(workspaceAgents.id, agentId)))
     .limit(1);
+  // Cancel open runs and remove active task assignments before dropping the agent row.
+  const now = new Date().toISOString();
+  db.$client.prepare(`UPDATE agent_runs SET status = 'cancelled', error = 'Agent deleted', finished_at = ? WHERE agent_id = ? AND status IN ('queued','running')`).run(now, agentId);
+  if (row?.userId) {
+    db.$client.prepare(`DELETE FROM issue_assignees WHERE user_id = ? AND EXISTS (SELECT 1 FROM issues WHERE issues.id = issue_assignees.issue_id AND issues.workspace_id = ?)`).run(row.userId, workspaceId);
+  }
   await db
     .delete(workspaceAgents)
     .where(and(eq(workspaceAgents.workspaceId, workspaceId), eq(workspaceAgents.id, agentId)));

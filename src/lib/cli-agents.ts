@@ -355,6 +355,7 @@ function readSkills(binary: string): Promise<AgentSkill[]> {
         }
       }
     });
+    proc.stderr.resume();
     proc.on("error", (err) => finish(null, err));
     proc.on("exit", (code) => finish(null, new Error(`codex exited with code ${code ?? "unknown"}`)));
     send({
@@ -399,7 +400,9 @@ export function requireCli(engine: CliEngine): CliEngineStatus {
 export function normalizeProxy(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) return "";
-  if (trimmed.length > 200) throw new TacosError("Proxy address is too long");
+  if (trimmed.length > 200 || /[\x00-\x1f\x7f]/.test(trimmed)) {
+    throw new TacosError("Proxy address is invalid");
+  }
   const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
   let url: URL;
   try {
@@ -407,7 +410,7 @@ export function normalizeProxy(value: string): string {
   } catch {
     throw new TacosError("Proxy must look like http://127.0.0.1:7890");
   }
-  if (!["http:", "https:", "socks5:", "socks5h:"].includes(url.protocol)) {
+  if (!["http:", "https:", "socks5:", "socks5h:"].includes(url.protocol) || !url.hostname) {
     throw new TacosError("Proxy must use http, https or socks5");
   }
   return withScheme.replace(/\/+$/, "");
@@ -694,9 +697,15 @@ function codexStream(binary: string, prompt: CliPrompt, options: RunOptions): Re
   let stop = () => {};
 
   const agent = options.agent;
-  const work = true; // Unified Agent always mounts TaCos tools (H-P1-06).
-  const cwd = agent?.cwd ?? agentCwd();
+  const work = Boolean(agent);
+  const tempInlineCwd = work ? null : fs.mkdtempSync(path.join(os.tmpdir(), "tacos-inline-"));
+  const cwd = work ? (agent?.cwd ?? agentCwd()) : tempInlineCwd!;
   fs.mkdirSync(cwd, { recursive: true });
+  const cleanupTemp = () => {
+    if (tempInlineCwd) {
+      try { fs.rmSync(tempInlineCwd, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  };
 
   return new ReadableStream<Uint8Array>({
     start(controller) {
@@ -716,6 +725,7 @@ function codexStream(binary: string, prompt: CliPrompt, options: RunOptions): Re
         } else sse.done();
         stop = () => {};
         child?.kill();
+        cleanupTemp();
       };
 
       timer = setTimeout(
@@ -753,6 +763,7 @@ function codexStream(binary: string, prompt: CliPrompt, options: RunOptions): Re
         finished = true;
         if (timer) clearTimeout(timer);
         proc.kill();
+        cleanupTemp();
         sse.close();
       };
 
@@ -980,6 +991,14 @@ function piStream(binary: string, prompt: CliPrompt, options: RunOptions): Reada
   let child: ChildProcess | null = null;
   let timer: NodeJS.Timeout | null = null;
   let stop = () => {};
+  const work = Boolean(options.agent);
+  const tempInlineCwd = work ? null : fs.mkdtempSync(path.join(os.tmpdir(), "tacos-inline-pi-"));
+  const cwd = work ? (options.agent?.cwd ?? agentCwd()) : tempInlineCwd!;
+  const cleanupTemp = () => {
+    if (tempInlineCwd) {
+      try { fs.rmSync(tempInlineCwd, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  };
 
   return new ReadableStream<Uint8Array>({
     start(controller) {
@@ -997,26 +1016,29 @@ function piStream(binary: string, prompt: CliPrompt, options: RunOptions): Reada
         else sse.done();
         stop = () => {};
         child?.kill();
+        cleanupTemp();
       };
 
       timer = setTimeout(() => finish("Pi took longer than three minutes. Try a shorter question."), TIMEOUT_MS);
 
       let proc: ChildProcess;
       try {
+        const piArgs = [
+          "--print",
+          "--mode",
+          "json",
+          ...(work ? [] : ["--no-tools"]),
+          "--no-session",
+          "--system-prompt",
+          prompt.system,
+          "--",
+          prompt.body,
+        ];
         proc = spawn(
           binary,
-          [
-            "--print",
-            "--mode",
-            "json",
-            // H-P1-07: do not hard-gate Pi tools/MCP. H-P4-21 wires TaCos MCP + cards.
-            "--no-session",
-            "--system-prompt",
-            prompt.system,
-            prompt.body,
-          ],
+          piArgs,
           {
-            cwd: agentCwd(),
+            cwd,
             env: cliEnv(options.proxy),
             stdio: ["ignore", "pipe", "pipe"],
           }
@@ -1034,6 +1056,7 @@ function piStream(binary: string, prompt: CliPrompt, options: RunOptions): Reada
         finished = true;
         if (timer) clearTimeout(timer);
         proc.kill();
+        cleanupTemp();
         sse.close();
       };
 

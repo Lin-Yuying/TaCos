@@ -19,7 +19,7 @@ import { harnessViewFor, resolveEditConfig } from "./model-keys";
 import { resolveAgentApiEndpoints } from "./agent-api-config";
 import { requireRunnerOnline, runnerViewFor, startRun } from "./runner/hub";
 import { turnEventsToSse } from "./harness/sse";
-import { isServerMode } from "./server-mode";
+import { assertSafeEndpointUrl } from "@/lib/model-endpoint";
 
 const MAX_PROMPT = AI_EDIT_CHAR_LIMIT;
 
@@ -298,8 +298,11 @@ async function sendChat(
 ): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(endpoint(config.baseUrl), {
+    const url = endpoint(config.baseUrl);
+    await assertSafeEndpointUrl(url);
+    response = await fetch(url, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${config.apiKey}`,

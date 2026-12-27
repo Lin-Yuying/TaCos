@@ -164,6 +164,9 @@ export function updateSquad(workspaceId: string, actorId: string, squadId: strin
   }
   const fields = clean(input);
   assertLeader(workspaceId, input.leaderAgentId);
+  if (input.leaderAgentId !== before.leader_agent_id && !canManageSquad(workspaceId, actorId, input.leaderAgentId)) {
+    throw new TacosError("Only a workspace admin or the new leader’s manager can assign that leader", 403);
+  }
   const members = assertMembers(workspaceId, input.leaderAgentId, input.members);
   const db = sqlite();
   db.transaction(() => {
@@ -282,9 +285,9 @@ export function listSquads(workspaceId: string): Squad[] {
   return rows.map(toSquad);
 }
 
-/** The squad a task is assigned to, if any. */
+/** The squad a live (non-deleted) task is assigned to, if any. */
 export function squadOfIssue(issueId: string): Squad | null {
-  const row = sqlite().prepare("SELECT s.* FROM issues i JOIN squads s ON s.id = i.squad_id WHERE i.id = ?").get(issueId) as SquadRow | undefined;
+  const row = sqlite().prepare("SELECT s.* FROM issues i JOIN squads s ON s.id = i.squad_id WHERE i.id = ? AND i.deleted_at IS NULL").get(issueId) as SquadRow | undefined;
   return row ? toSquad(row) : null;
 }
 
@@ -374,17 +377,22 @@ export async function afterSquadRun(run: RunInfo, reply: string): Promise<{ revi
     };
     for (const member of targets) {
       const toId = member.agentId!;
-      const limit = fromId !== squad.leader.agentId && fromId !== toId && roundsBetween(run.issueId, fromId, toId) >= ROUNDS_LIMIT
-        ? { kind: "rounds" as const, other: squad.members.find((entry) => entry.agentId === fromId)?.name ?? "Another member" }
-        : handoffsToday(squad.id) >= DAILY_LIMIT ? { kind: "daily" as const, other: "" } : null;
+      if (toId === run.agentId) continue;
+      if (await hasOpenRun(run.issueId, toId)) continue;
+      const limit = sqlite().transaction(() => {
+        const currentLimit = fromId !== squad.leader.agentId && fromId !== toId && roundsBetween(run.issueId, fromId, toId) >= ROUNDS_LIMIT
+          ? { kind: "rounds" as const, other: squad.members.find((entry) => entry.agentId === fromId)?.name ?? "Another member" }
+          : handoffsToday(squad.id) >= DAILY_LIMIT ? { kind: "daily" as const, other: "" } : null;
+        if (currentLimit) return currentLimit;
+        sqlite().prepare("INSERT INTO squad_handoffs (id, squad_id, issue_id, from_agent_id, to_agent_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+          .run(crypto.randomUUID(), squad.id, run.issueId, fromId, toId, now());
+        return null;
+      }).immediate();
       if (limit) {
         await said();
         await reachLimit(squad, run, limit.kind, limit.other, member.name);
         return { review: false };
       }
-      if (await hasOpenRun(run.issueId, toId)) continue;
-      sqlite().prepare("INSERT INTO squad_handoffs (id, squad_id, issue_id, from_agent_id, to_agent_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(crypto.randomUUID(), squad.id, run.issueId, fromId, toId, now());
       started.push(member);
       await startAssignedRun({ workspaceId: run.workspaceId, issueId: run.issueId, userId: run.userId, agentId: toId, assign: false, note: `${squad.leader.name}, who leads ${squad.name}, handed you a part of this task. Its reply is the latest comment.` });
     }
@@ -432,24 +440,23 @@ async function reachLimit(squad: Squad, run: RunInfo, kind: "rounds" | "daily", 
 
 /** Assign a task to a squad (or take it off one with null). Wakes only the leader. */
 export async function assignIssueToSquad(workspaceId: string, actorId: string, issueId: string, squadId: string | null): Promise<void> {
-  const issue = sqlite().prepare("SELECT id, squad_id, status, review_status FROM issues WHERE workspace_id = ? AND id = ?").get(workspaceId, issueId) as
-    { id: string; squad_id: string | null; status: string; review_status: string } | undefined;
-  if (!issue) throw new TacosError("Task not found", 404);
   if (!roleIn(workspaceId, actorId)) throw new TacosError("Only people in this workspace can assign tasks", 403);
-  if (issue.squad_id === squadId) return;
+  const { findVisibleIssueRow, recordEvent } = await import("@/lib/issues");
+  const visible = await findVisibleIssueRow(workspaceId, issueId, actorId);
+  if (!visible) throw new TacosError("Task not found", 404);
+  if (visible.squadId === squadId) return;
   const squad = squadId ? getSquad(workspaceId, squadId) : null;
   const { cancelAgentRun, startAssignedRun } = await import("@/lib/agent-delegation");
-  const { recordEvent } = await import("@/lib/issues");
-  if (issue.squad_id) {
+  if (visible.squadId) {
     // Off the old squad: its leader and members stop work on the task.
-    const old = getSquad(workspaceId, issue.squad_id);
+    const old = getSquad(workspaceId, visible.squadId);
     for (const agentId of [old.leader.agentId, ...old.members.map((member) => member.agentId).filter(Boolean) as string[]]) {
-      await cancelAgentRun(workspaceId, issueId, agentId);
+      await cancelAgentRun(workspaceId, visible.id, agentId);
     }
   }
-  sqlite().prepare("UPDATE issues SET squad_id = ?, updated_at = ? WHERE id = ?").run(squadId, now(), issueId);
-  await recordEvent(issueId, squad ? "squad_assigned" : "squad_unassigned", squad ? { squadId: squad.id, squad: squad.name } : {}, { kind: "user", userId: actorId, displayName: userName(actorId) });
-  if (squad) await startAssignedRun({ workspaceId, issueId, userId: actorId, agentId: squad.leader.agentId, assign: false });
+  sqlite().prepare("UPDATE issues SET squad_id = ?, updated_at = ? WHERE id = ?").run(squadId, now(), visible.id);
+  await recordEvent(visible.id, squad ? "squad_assigned" : "squad_unassigned", squad ? { squadId: squad.id, squad: squad.name } : {}, { kind: "user", userId: actorId, displayName: userName(actorId) });
+  if (squad) await startAssignedRun({ workspaceId, issueId: visible.id, userId: actorId, agentId: squad.leader.agentId, assign: false });
 }
 
 /**

@@ -8,6 +8,7 @@ import {
 import { decideToolApproval, deniedText } from "@/lib/agent-tool-policy";
 import { toolRulesForThread } from "@/lib/org/tool-rules";
 import {
+  newApprovalRequestId,
   publishToolApproval,
   resolveAgentToolGrant,
   waitForAgentApproval,
@@ -74,15 +75,20 @@ export async function POST(request: Request) {
     projectKey: grant.projectKey,
     userId: grant.userId,
     threadId: grant.threadId,
+    readOnly: grant.readOnly,
+    allowCrossWorkspace: grant.allowCrossWorkspace,
+    allowedProjectIds: grant.allowedProjectIds,
+    allowPrivateDocs: grant.allowPrivateDocs,
+    agentId: grant.agentId,
   };
   let approvalMs = 0;
   // Plan items 10–11: a proactive run only reads; a personal agent's Deny rule refuses.
-  const decision = decideToolApproval(spec, grant, toolRulesForThread(grant.threadId));
+  const decision = decideToolApproval(spec, grant, toolRulesForThread(grant.threadId, grant.userId));
   if (decision === "deny") return denied(deniedText(name, grant));
   // TaCos mediates approval for every harness. Delete always confirms (H-P5-26), and so does a
-  // write to another workspace: text read in one workspace must not reach into the next unasked.
+  // write to another workspace/project: text read in one scope must not reach into another unasked.
   if (decision === "confirm" || (spec.write && (await writesElsewhere(toolContext, name, body.arguments)))) {
-    const requestId = `approval-${grant.threadId}-${name}-${Date.now()}`;
+    const requestId = newApprovalRequestId();
     const card = {
       requestId,
       tool: `tacos.${name}`,
@@ -90,11 +96,12 @@ export async function POST(request: Request) {
       description: spec.description,
       params: body.arguments,
     };
-    publishToolApproval(grant.threadId, card);
+    publishToolApproval(grant.threadId, card, { ttlMs: grant.approvalWaitMs });
     const askedAt = Date.now();
     const decision = await waitForAgentApproval(requestId, {
       signal: request.signal,
       timeoutMs: grant.approvalWaitMs,
+      owner: { workspaceId: grant.workspaceId, threadId: grant.threadId, userId: grant.userId },
     });
     approvalMs = Date.now() - askedAt;
     if (decision !== "accept") {

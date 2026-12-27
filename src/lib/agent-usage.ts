@@ -31,13 +31,18 @@ export type UsageRow = UsageTotals & {
   createdAt: string;
 };
 
+function finiteNonNeg(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
 function totalsOf(rows: { inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number }[]): UsageTotals {
   const totals = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0, totalTokens: 0 };
   for (const row of rows) {
-    totals.inputTokens += Number(row.inputTokens) || 0;
-    totals.outputTokens += Number(row.outputTokens) || 0;
-    totals.cachedTokens += Number(row.cachedTokens) || 0;
-    totals.reasoningTokens += Number(row.reasoningTokens) || 0;
+    totals.inputTokens += finiteNonNeg(row.inputTokens);
+    totals.outputTokens += finiteNonNeg(row.outputTokens);
+    totals.cachedTokens += finiteNonNeg(row.cachedTokens);
+    totals.reasoningTokens += finiteNonNeg(row.reasoningTokens);
   }
   totals.totalTokens = totals.inputTokens + totals.outputTokens;
   return totals;
@@ -71,11 +76,11 @@ export async function recordAgentUsage(input: {
     engine: input.engine,
     model: input.model ?? "",
     source: input.source,
-    inputTokens: Math.max(0, Math.round(Number(usage.inputTokens) || 0)),
-    outputTokens: Math.max(0, Math.round(Number(usage.outputTokens) || 0)),
-    cachedTokens: Math.max(0, Math.round(Number(usage.cachedTokens) || 0)),
-    reasoningTokens: Math.max(0, Math.round(Number(usage.reasoningTokens) || 0)),
-    durationMs: Math.max(0, Math.round(Number(input.durationMs) || 0)),
+    inputTokens: finiteNonNeg(usage.inputTokens),
+    outputTokens: finiteNonNeg(usage.outputTokens),
+    cachedTokens: finiteNonNeg(usage.cachedTokens),
+    reasoningTokens: finiteNonNeg(usage.reasoningTokens),
+    durationMs: finiteNonNeg(input.durationMs),
     createdAt: new Date().toISOString(),
   });
 }
@@ -104,14 +109,29 @@ export type AgentUsageSummary = {
   recent: UsageRow[];
 };
 
-/** Settings → Agent usage. Newest 30 days, grouped by agent and model. */
-export async function agentUsageSummary(workspaceId: string, days = 30): Promise<AgentUsageSummary> {
-  const since = new Date(Date.now() - Math.max(1, days) * 86_400_000).toISOString();
-  const rows = await getDb()
+/** Settings → Agent usage. Newest 30 days, grouped by agent and model (optionally scoped to viewer's visible tasks/agents). */
+export async function agentUsageSummary(workspaceId: string, days = 30, viewerId?: string): Promise<AgentUsageSummary> {
+  const since = new Date(Date.now() - Math.max(1, Math.min(365, Math.trunc(Number(days) || 30))) * 86_400_000).toISOString();
+  const rawRows = await getDb()
     .select()
     .from(agentUsage)
     .where(and(eq(agentUsage.workspaceId, workspaceId), gte(agentUsage.createdAt, since)))
     .orderBy(desc(agentUsage.createdAt));
+  let rows = rawRows;
+  if (viewerId) {
+    const { seesAllTasks } = await import("./issues");
+    if (!(await seesAllTasks(workspaceId, viewerId))) {
+      const db = getDb().$client;
+      const visibleIssueRows = db.prepare(
+        `SELECT i.id FROM issues i JOIN projects p ON p.id = i.project_id
+         WHERE i.workspace_id = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND (
+           p.created_by = ? OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?)
+         )`
+      ).all(workspaceId, viewerId, viewerId) as { id: string }[];
+      const visibleIssues = new Set(visibleIssueRows.map((r) => r.id));
+      rows = rawRows.filter((row) => row.userId === viewerId || (row.issueId !== null && visibleIssues.has(row.issueId)));
+    }
+  }
   const agentIds = [...new Set(rows.map((row) => row.agentId).filter((id): id is string => Boolean(id)))];
   const names = new Map<string, string>();
   if (agentIds.length) {

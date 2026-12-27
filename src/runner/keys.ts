@@ -70,7 +70,7 @@ export async function saveKey(input: {
   const existing = input.id ? config.endpoints.find((endpoint) => endpoint.id === input.id) : undefined;
   if (input.id && !existing) throw new TacosError("This API no longer exists", 400);
   if (!existing && config.endpoints.length >= MAX_ENDPOINTS) throw new TacosError("Too many APIs");
-  const { label, baseUrl, key, models, verified, anthropic, anthropicUrl, anthropicAuth } = await checkEndpointInput(input, existing);
+  const { label, baseUrl, key, models, verified, anthropic, anthropicUrl, anthropicAuth } = await checkEndpointInput(input, existing, { allowLoopback: true });
   const format = { anthropic, anthropicUrl, ...(anthropicAuth ? { anthropicAuth } : {}) };
   if (existing) {
     Object.assign(existing, { label, baseUrl, models, ...format, apiKey: key || existing.apiKey });
@@ -116,7 +116,7 @@ export async function testKey(id: string): Promise<ModelKeysView> {
   const config = readConfig();
   const endpoint = config.endpoints.find((entry) => entry.id === id);
   if (!endpoint) throw new TacosError("This API no longer exists", 400);
-  endpoint.lastTest = await testEndpoint(endpoint);
+  endpoint.lastTest = await testEndpoint(endpoint, { allowLoopback: true });
   writeConfig(config);
   return listKeys();
 }
@@ -125,7 +125,7 @@ export async function testKey(id: string): Promise<ModelKeysView> {
 export async function listModels(id: string): Promise<string[]> {
   const endpoint = readConfig().endpoints.find((entry) => entry.id === id);
   if (!endpoint) throw new TacosError("This API no longer exists", 400);
-  return listServiceModels(endpoint);
+  return listServiceModels(endpoint, { allowLoopback: true });
 }
 
 /** APIs found in Claude Code's and Codex's config files on this computer, without keys. */

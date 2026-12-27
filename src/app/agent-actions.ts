@@ -458,7 +458,12 @@ export async function deleteAgentAction(workspaceId: string, agentId: string): P
 export async function setAgentManagerAction(workspaceId: string, agentId: string, managerId: string): Promise<ActionResult<AgentView>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
+    const before = await getAgentView(workspaceId, user.id, agentId);
     setAgentManager(workspaceId, user.id, agentId, managerId);
+    if (before?.paused) {
+      const { resumeWaitingRuns } = await import("@/lib/agent-delegation");
+      await resumeWaitingRuns(agentId);
+    }
     refresh(workspaceId);
     const agent = await getAgentView(workspaceId, user.id, agentId);
     if (!agent) throw new Error("Agent not found");

@@ -650,7 +650,7 @@ function cleanupUserWorkspaceDeparture(
   raw.prepare(`DELETE FROM notification_mutes WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
   raw.prepare(`DELETE FROM personal_entity_state WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
   raw.prepare(`DELETE FROM automation_rules WHERE workspace_id = ? AND owner_user_id = ?`).run(workspaceId, userId);
-  raw.prepare(`DELETE FROM workspace_agents WHERE workspace_id = ? AND personal = 1 AND created_by = ?`).run(workspaceId, userId);
+  raw.prepare(`UPDATE workspace_agents SET enabled = 0, updated_at = ? WHERE workspace_id = ? AND personal = 1 AND created_by = ?`).run(now, workspaceId, userId);
   raw.prepare(`UPDATE agent_runs SET status = 'cancelled', error = 'Member left workspace', finished_at = ? WHERE workspace_id = ? AND user_id = ? AND status IN ('queued','running')`).run(now, workspaceId, userId);
   raw.prepare(`DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
   // Shared agents they managed pause until the owner or a co-admin picks a new manager.
@@ -5642,7 +5642,13 @@ export async function markNotificationRead(
     );
 }
 
-export async function markNotificationUnread(userId: string, notificationId: string) {
+function notificationWorkspaceFilter(workspaceId?: string) {
+  return workspaceId
+    ? or(eq(notifications.workspaceId, workspaceId), eq(notifications.type, "workspace_deleted"))
+    : undefined;
+}
+
+export async function markNotificationUnread(userId: string, notificationId: string, workspaceId?: string) {
   await getDb()
     .update(notifications)
     .set({ readAt: null, state: "unread", archiveReceipt: null })
@@ -5650,7 +5656,8 @@ export async function markNotificationUnread(userId: string, notificationId: str
       and(
         eq(notifications.userId, userId),
         eq(notifications.id, notificationId),
-        isNull(notifications.deletedAt)
+        isNull(notifications.deletedAt),
+        notificationWorkspaceFilter(workspaceId)
       )
     );
 }
@@ -5658,7 +5665,8 @@ export async function markNotificationUnread(userId: string, notificationId: str
 export async function setNotificationState(
   userId: string,
   notificationId: string,
-  state: "unread" | "read" | "done"
+  state: "unread" | "read" | "done",
+  workspaceId?: string
 ) {
   await getDb()
     .update(notifications)
@@ -5673,7 +5681,8 @@ export async function setNotificationState(
       and(
         eq(notifications.userId, userId),
         eq(notifications.id, notificationId),
-        isNull(notifications.deletedAt)
+        isNull(notifications.deletedAt),
+        notificationWorkspaceFilter(workspaceId)
       )
     );
 }
@@ -5681,7 +5690,8 @@ export async function setNotificationState(
 export async function snoozeNotification(
   userId: string,
   notificationId: string,
-  until: string | null
+  until: string | null,
+  workspaceId?: string
 ) {
   await getDb()
     .update(notifications)
@@ -5690,25 +5700,38 @@ export async function snoozeNotification(
       and(
         eq(notifications.userId, userId),
         eq(notifications.id, notificationId),
-        isNull(notifications.deletedAt)
+        isNull(notifications.deletedAt),
+        notificationWorkspaceFilter(workspaceId)
       )
     );
 }
 
 // Soft delete for a single explicit notification deletion.
-export async function deleteNotification(userId: string, notificationId: string) {
+export async function deleteNotification(userId: string, notificationId: string, workspaceId?: string) {
   await getDb()
     .update(notifications)
     .set({ deletedAt: nowIso(), archiveReceipt: null })
-    .where(and(eq(notifications.userId, userId), eq(notifications.id, notificationId)));
+    .where(
+      and(
+        eq(notifications.userId, userId),
+        eq(notifications.id, notificationId),
+        notificationWorkspaceFilter(workspaceId)
+      )
+    );
 }
 
-export async function restoreNotifications(userId: string, notificationIds: string[]) {
+export async function restoreNotifications(userId: string, notificationIds: string[], workspaceId?: string) {
   if (notificationIds.length === 0) return;
   await getDb()
     .update(notifications)
     .set({ deletedAt: null })
-    .where(and(eq(notifications.userId, userId), inArray(notifications.id, notificationIds)));
+    .where(
+      and(
+        eq(notifications.userId, userId),
+        inArray(notifications.id, notificationIds),
+        notificationWorkspaceFilter(workspaceId)
+      )
+    );
 }
 
 export type NotificationMute = {

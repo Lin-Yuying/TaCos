@@ -1,7 +1,7 @@
 import { AGENT_TOOLS, executeAgentTool, namesWriteTarget, NO_WRITE_TARGET, writesElsewhere } from "@/lib/agent-tools";
 import { decideToolApproval, deniedText } from "@/lib/agent-tool-policy";
 import { toolRulesForThread } from "@/lib/org/tool-rules";
-import { publishToolApproval, waitForAgentApproval, type ToolGrant } from "@/lib/agent-sessions";
+import { newApprovalRequestId, publishToolApproval, waitForAgentApproval, type ToolGrant } from "@/lib/agent-sessions";
 import type { TurnEvent, TurnUsage } from "@/lib/harness/types";
 import type { AgentApiEndpoint } from "@/lib/agent-api-config";
 import {
@@ -261,9 +261,14 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
         projectKey: input.grant.projectKey,
         userId: input.grant.userId,
         threadId: input.grant.threadId,
+        readOnly: input.grant.readOnly,
+        allowCrossWorkspace: input.grant.allowCrossWorkspace,
+        allowedProjectIds: input.grant.allowedProjectIds,
+        allowPrivateDocs: input.grant.allowPrivateDocs,
+        agentId: input.grant.agentId,
       };
       // Plan items 10–11: a proactive run only reads; a personal agent's Deny rule refuses.
-      const verdict = decideToolApproval(spec, input.grant, toolRulesForThread(input.grant.threadId));
+      const verdict = decideToolApproval(spec, input.grant, toolRulesForThread(input.grant.threadId, input.grant.userId));
       if (verdict === "deny") {
         const text = deniedText(call.name, input.grant);
         messages.push({ role: "tool", tool_call_id: call.id, content: text });
@@ -272,21 +277,22 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
       }
       let needsCard = verdict === "confirm";
       if (!needsCard && spec.write) {
-        needsCard = await writesElsewhere(ctx, call.name, parsed.value).catch(() => false);
+        needsCard = await writesElsewhere(ctx, call.name, parsed.value).catch(() => true);
       }
       if (needsCard) {
-        const requestId = `approval-${input.threadId}-${call.id}-${Date.now()}`;
+        const requestId = newApprovalRequestId();
         publishToolApproval(input.threadId, {
           requestId,
           tool: `tacos.${call.name}`,
           message: `Allow tool "${call.name}"?`,
           description: spec.description,
           params: parsed.value,
-        });
+        }, { ttlMs: input.approvalWaitMs });
         // Register the waiter before the card reaches the browser, or a fast answer is lost.
         const waiting = waitForAgentApproval(requestId, {
           signal: input.signal,
           timeoutMs: input.approvalWaitMs,
+          owner: { workspaceId: input.grant.workspaceId, threadId: input.grant.threadId, userId: input.grant.userId },
         });
         yield {
           type: "approval",

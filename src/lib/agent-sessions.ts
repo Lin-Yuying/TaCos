@@ -25,6 +25,11 @@ export type ToolGrant = {
   approvalWaitMs?: number;
   /** Plan item 11: a proactive run; every write is refused except memory and suggestions. */
   readOnly?: boolean;
+  /** Shared-agent grants disallow cross-workspace writes and private docs by default. */
+  allowCrossWorkspace?: boolean;
+  allowedProjectIds?: string[] | null;
+  allowPrivateDocs?: boolean;
+  agentId?: string | null;
 };
 
 export type ToolApprovalCard = {
@@ -40,18 +45,36 @@ export type ApprovalDecision = "accept" | "decline";
 const GRANT_TTL_MS = 30 * 60_000;
 export const APPROVAL_TTL_MS = 5 * 60_000;
 
-type Waiter = (decision: ApprovalDecision) => void;
+export type ApprovalOwner = {
+  workspaceId?: string;
+  threadId?: string;
+  runId?: string;
+  userId?: string;
+};
+
+type Waiter = {
+  resolve: (decision: ApprovalDecision) => void;
+  owner?: ApprovalOwner;
+};
 
 type Store = {
   grants: Map<string, ToolGrant>;
   approvals: Map<string, Set<Waiter>>;
+  approvalOwners: Map<string, ApprovalOwner>;
 };
 
 const globalStore = globalThis as unknown as { __tacosAgentRuntime?: Store };
 
 function store(): Store {
   if (!globalStore.__tacosAgentRuntime) {
-    globalStore.__tacosAgentRuntime = { grants: new Map(), approvals: new Map() };
+    globalStore.__tacosAgentRuntime = {
+      grants: new Map(),
+      approvals: new Map(),
+      approvalOwners: new Map(),
+    };
+  }
+  if (!globalStore.__tacosAgentRuntime.approvalOwners) {
+    globalStore.__tacosAgentRuntime.approvalOwners = new Map();
   }
   return globalStore.__tacosAgentRuntime;
 }
@@ -104,8 +127,12 @@ export function hasLiveAgentTurn(userId: string): boolean {
 export function revokeAgentToolGrant(token: string): void {
   const grant=store().grants.get(token);store().grants.delete(token);
   if(grant && ![...store().grants.values()].some(other=>other.threadId===grant.threadId && other.expiresAt>Date.now())){
-    for(const card of approvalQueues.get(grant.threadId)??[]) { answerAgentApproval(card.requestId,"decline");clearQueuedApproval(card.requestId); }
-    approvalQueues.delete(grant.threadId);
+    for(const card of approvalQueues.get(grant.threadId)??[]) {
+      answerAgentApproval(card.requestId,"decline",{ workspaceId: grant.workspaceId, threadId: grant.threadId, userId: grant.userId });
+      clearQueuedApproval(card.requestId);
+    }
+    const queue = approvalQueues.get(grant.threadId);
+    if (queue && queue.length === 0) approvalQueues.delete(grant.threadId);
   }
 }
 
@@ -123,32 +150,59 @@ export function markTurnAutoApprove(threadId: string, userId: string): boolean {
   return marked;
 }
 
-export function requestIdFor(toolCallId: string): string {
-  return `approval-${toolCallId}`;
+export function newApprovalRequestId(): string {
+  return `approval-${crypto.randomBytes(16).toString("hex")}`;
+}
+
+export function requestIdFor(_toolCallId?: string): string {
+  return newApprovalRequestId();
+}
+
+function ownerMatches(stored: ApprovalOwner | undefined, caller: ApprovalOwner | undefined): boolean {
+  if (!caller) return true;
+  if (!stored) return false;
+  if (caller.workspaceId !== undefined && stored.workspaceId !== caller.workspaceId) return false;
+  if (caller.threadId !== undefined && stored.threadId !== caller.threadId) return false;
+  if (caller.runId !== undefined && stored.runId !== caller.runId) return false;
+  if (caller.userId !== undefined && stored.userId !== caller.userId) return false;
+  return true;
+}
+
+export function hasApprovalWaiter(requestId: string, owner?: ApprovalOwner): boolean {
+  const set = store().approvals.get(requestId);
+  if (!set || set.size === 0) return false;
+  return ownerMatches(store().approvalOwners.get(requestId), owner);
 }
 
 // Resolves with the person's answer. A closed tab, an aborted turn or five minutes of
 // silence all mean "no": the write never happens without a deliberate Allow.
 export function waitForAgentApproval(
   requestId: string,
-  options: { signal?: AbortSignal; timeoutMs?: number } = {}
+  options: { signal?: AbortSignal; timeoutMs?: number; owner?: ApprovalOwner } = {}
 ): Promise<ApprovalDecision> {
-  const approvals = store().approvals;
+  const { approvals, approvalOwners } = store();
+  if (options.owner) {
+    approvalOwners.set(requestId, options.owner);
+  }
   return new Promise<ApprovalDecision>((resolve) => {
     let settled = false;
-    const finish = (decision: ApprovalDecision) => {
+    const waiter: Waiter = { resolve: finish, owner: options.owner };
+    function finish(decision: ApprovalDecision) {
       if (settled) return;
       settled = true;
       clearQueuedApproval(requestId);
       const set = approvals.get(requestId);
       if (set) {
-        set.delete(finish);
-        if (set.size === 0) approvals.delete(requestId);
+        set.delete(waiter);
+        if (set.size === 0) {
+          approvals.delete(requestId);
+          approvalOwners.delete(requestId);
+        }
       }
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
       resolve(decision);
-    };
+    }
     const onAbort = () => finish("decline");
     const timer = setTimeout(() => finish("decline"), options.timeoutMs ?? APPROVAL_TTL_MS);
     if (options.signal?.aborted) return finish("decline");
@@ -158,15 +212,23 @@ export function waitForAgentApproval(
       set = new Set();
       approvals.set(requestId, set);
     }
-    set.add(finish);
+    set.add(waiter);
   });
 }
 
-export function answerAgentApproval(requestId: string, decision: ApprovalDecision): boolean {
-  const set = store().approvals.get(requestId);
+export function answerAgentApproval(
+  requestId: string,
+  decision: ApprovalDecision,
+  owner?: ApprovalOwner
+): boolean {
+  const { approvals, approvalOwners } = store();
+  const set = approvals.get(requestId);
   if (!set || set.size === 0) return false;
-  // Copy before notify: finish() mutates the set.
-  for (const waiter of [...set]) waiter(decision);
+  if (!ownerMatches(approvalOwners.get(requestId), owner)) return false;
+  // Notify EVERY waiter for this requestId (authoritative tool waiter + UI approval_done observers).
+  for (const waiter of [...set]) {
+    waiter.resolve(decision);
+  }
   return true;
 }
 
@@ -182,7 +244,14 @@ function clearQueuedApproval(requestId:string){
 }
 
 /** Publish a tool approval card for a running turn (Pi / non-elicitation harnesses). */
-export function publishToolApproval(threadId: string, card: ToolApprovalCard): void {
+export function publishToolApproval(
+  threadId: string,
+  card: ToolApprovalCard,
+  options: { ttlMs?: number; owner?: ApprovalOwner } = {}
+): void {
+  if (options.owner) {
+    store().approvalOwners.set(card.requestId, options.owner);
+  }
   const listeners = approvalListeners.get(threadId);
   if (listeners && listeners.size > 0) {
     for (const listener of listeners) listener(card);
@@ -191,7 +260,8 @@ export function publishToolApproval(threadId: string, card: ToolApprovalCard): v
   clearQueuedApproval(card.requestId);
   const queue = approvalQueues.get(threadId) ?? [];
   queue.push(card);
-  const timer=setTimeout(()=>{answerAgentApproval(card.requestId,"decline");clearQueuedApproval(card.requestId);},APPROVAL_TTL_MS);timer.unref?.();queueTimers.set(card.requestId,timer);
+  const ttlMs = options.ttlMs ?? APPROVAL_TTL_MS;
+  const timer=setTimeout(()=>{answerAgentApproval(card.requestId,"decline");clearQueuedApproval(card.requestId);},ttlMs);timer.unref?.();queueTimers.set(card.requestId,timer);
   approvalQueues.set(threadId, queue);
 }
 

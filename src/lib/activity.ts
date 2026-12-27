@@ -349,7 +349,15 @@ export async function listWorkspaceActivity(
 
   const canSee = (row: typeof events.$inferSelect) => {
     if (row.visibility === "private") return row.ownerId === viewerId;
-    if (row.visibility === "workspace") return true;
+    if (row.visibility === "workspace") {
+      // Documents flipped to private after an event must stay hidden.
+      if (row.objectType === "document" && row.objectId) {
+        const doc = getDb().$client.prepare("SELECT shared, created_by AS createdBy, deleted_at AS deletedAt FROM pages WHERE id = ?").get(row.objectId) as { shared: number; createdBy: string; deletedAt: string | null } | undefined;
+        if (!doc || doc.deletedAt) return false;
+        if (!doc.shared && doc.createdBy !== viewerId) return false;
+      }
+      return true;
+    }
     if (visible.seeAll) return true;
     return row.projectId ? visible.projectIds?.has(row.projectId) ?? false : false;
   };

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { getTableColumns, sql, and, asc, desc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { agentHarnessSessions, agentMessages, agentSteps, agentThreadFlags, agentThreads, issues, projects, users } from "@/db/schema";
-import { claimIssue, listIssues, TacosError, type Status } from "./issues";
+import { claimIssue, findVisibleIssueRow, getProject, listIssues, TacosError, type Status } from "./issues";
 
 // Agent conversations are TaCos records, not browser state: a thread is bound to a
 // project, carries its history and trajectory, and can be reopened from the Agent tab.
@@ -142,12 +142,16 @@ export async function startAgentThread(input: {
   // An empty project id means "no project": a plain conversation over the whole workspace.
   const projectId = input.projectId.trim();
   if (projectId) {
-    const [project] = await db
-      .select({ id: projects.id })
-      .from(projects)
-      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, input.workspaceId)))
-      .limit(1);
+    const project = await getProject(input.workspaceId, projectId, input.userId);
     if (!project) throw new TacosError("Project not found", 404);
+  }
+  if (input.agentId) {
+    const agent = db.$client.prepare(
+      `SELECT personal, created_by AS createdBy FROM workspace_agents WHERE id = ? AND workspace_id = ?`
+    ).get(input.agentId, input.workspaceId) as { personal: number; createdBy: string } | undefined;
+    if (!agent || (agent.personal && agent.createdBy !== input.userId)) {
+      throw new TacosError("Agent not found", 404);
+    }
   }
 
   const id = crypto.randomUUID();
@@ -555,13 +559,7 @@ export async function setAgentThreadProject(
   if (!thread.mine) throw new TacosError("Only the author can change this conversation", 403);
   const next = projectId.trim();
   if (next) {
-    const [project] = await getDb()
-      .select({ id: projects.id })
-      .from(projects)
-      .where(
-        and(eq(projects.id, next), eq(projects.workspaceId, workspaceId), isNull(projects.deletedAt))
-      )
-      .limit(1);
+    const project = await getProject(workspaceId, next, userId);
     if (!project) throw new TacosError("Project not found", 404);
   }
   await getDb()
@@ -763,9 +761,12 @@ export async function forkAgentThreadFromMessage(
   if (end < 0) throw new TacosError("Message not found", 404);
   const slice = messages.slice(0, end + 1);
 
+  const visibleProject = thread.projectId
+    ? await getProject(workspaceId, thread.projectId, userId)
+    : null;
   const fork = await startAgentThread({
     workspaceId,
-    projectId: thread.projectId,
+    projectId: visibleProject ? visibleProject.id : "",
     visibility: "private",
     engine: thread.engine,
     model: thread.model,
@@ -955,10 +956,18 @@ export async function finishAgentStep(
 
 // Server turn path: store the harness the composer sent for this turn as last-used.
 // Never refuse a turn when the stored engine differs. Callers already authorize the thread.
-export async function setThreadEngine(threadId: string, engine: string): Promise<void> {
+export async function setThreadEngine(threadId: string, engine: string, actorId?: string): Promise<void> {
+  const next = engine.trim();
+  if (!next) return;
+  if (actorId) {
+    const row = getDb().$client.prepare("SELECT created_by AS createdBy FROM agent_threads WHERE id = ?").get(threadId) as { createdBy: string } | undefined;
+    if (!row || row.createdBy !== actorId) {
+      throw new TacosError("Only the author can change this conversation", 403);
+    }
+  }
   await getDb()
     .update(agentThreads)
-    .set({ engine, updatedAt: new Date().toISOString() })
+    .set({ engine: next, updatedAt: new Date().toISOString() })
     .where(eq(agentThreads.id, threadId));
 }
 
@@ -1049,11 +1058,7 @@ export async function startTaskChat(
   userId: string
 ): Promise<TaskChatStart> {
   const db = getDb();
-  const [task] = await db
-    .select()
-    .from(issues)
-    .where(and(eq(issues.workspaceId, workspaceId), or(eq(issues.id, issueId), eq(issues.identifier, issueId))))
-    .limit(1);
+  const task = await findVisibleIssueRow(workspaceId, issueId, userId);
   if (!task) throw new TacosError("Task not found", 404);
   if (task.reviewStatus !== "approved") throw new TacosError("This task is waiting for review", 409);
   if (task.claimedBy && task.claimedBy !== userId) {

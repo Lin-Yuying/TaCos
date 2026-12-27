@@ -29,7 +29,7 @@ export function parseAttachmentIds(raw: unknown): string[] {
   return [...new Set(raw as string[])];
 }
 
-/** Moves this person's finished drafts onto the thread, so whoever sees the thread sees them. */
+/** Moves this person's finished drafts onto the thread atomically, so whoever sees the thread sees them. */
 export async function bindTurnAttachments(
   workspaceId: string,
   userId: string,
@@ -38,26 +38,34 @@ export async function bindTurnAttachments(
 ): Promise<AgentAttachment[]> {
   if (ids.length === 0) return [];
   const db = getDb();
-  const rows = await db.select().from(attachments).where(inArray(attachments.id, ids));
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  const found = ids.map((id) => byId.get(id));
-  for (const row of found) {
-    if (
-      !row ||
-      row.workspaceId !== workspaceId ||
-      row.uploaderId !== userId ||
-      row.pageId !== AGENT_DRAFT_PAGE ||
-      !row.complete
-    ) {
-      throw new TacosError("An attached file is no longer available", 400, "Attach it again.");
+  const found = db.transaction((tx) => {
+    const rows = tx.select().from(attachments).where(inArray(attachments.id, ids)).all();
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const ordered = ids.map((id) => byId.get(id));
+    for (const row of ordered) {
+      if (
+        !row ||
+        row.workspaceId !== workspaceId ||
+        row.uploaderId !== userId ||
+        row.pageId !== AGENT_DRAFT_PAGE ||
+        !row.complete
+      ) {
+        throw new TacosError("An attached file is no longer available", 400, "Attach it again.");
+      }
     }
-  }
-  const out: AgentAttachment[] = [];
-  for (const row of found) {
-    await db.update(attachments).set({ pageId: threadPage(threadId) }).where(eq(attachments.id, row!.id));
-    out.push({ id: row!.id, name: row!.name, image: Boolean(attachmentImageType(row!.id)) });
-  }
-  return out;
+    const target = threadPage(threadId);
+    for (const row of ordered) {
+      const changed = tx.update(attachments)
+        .set({ pageId: target })
+        .where(eq(attachments.id, row!.id))
+        .run();
+      if (changed.changes !== 1) {
+        throw new TacosError("An attached file is no longer available", 400, "Attach it again.");
+      }
+    }
+    return ordered.map((row) => ({ id: row!.id, name: row!.name }));
+  }, { behavior: "immediate" });
+  return found.map((row) => ({ id: row.id, name: row.name, image: Boolean(attachmentImageType(row.id)) }));
 }
 
 /** A turn on this machine reads named copies: the store's own files have no extension. */

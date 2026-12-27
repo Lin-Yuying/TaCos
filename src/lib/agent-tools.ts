@@ -44,6 +44,11 @@ export type AgentToolContext = {
   userId: string;
   // conversation that runs the tool; stored as the source chat of new tasks
   threadId?: string;
+  readOnly?: boolean;
+  allowCrossWorkspace?: boolean;
+  allowedProjectIds?: string[] | null;
+  allowPrivateDocs?: boolean;
+  agentId?: string | null;
 };
 
 export type AgentToolSpec = {
@@ -618,6 +623,13 @@ async function updateOne(ctx: AgentToolContext, args: ToolArgs): Promise<string>
   if (args.parent !== undefined) patch.parent = str(args.parent) || null;
   if (Object.keys(patch).length === 0) throw new TacosError("Nothing to change");
   const { issue } = await requireProjectTask(ctx, str(args.id));
+  if (patch.status && (patch.status === "done" || patch.status === "canceled")) {
+    throw new TacosError(
+      "An agent cannot finish or cancel a task",
+      403,
+      "Hand the result in for review; the person who reviews it marks the task done"
+    );
+  }
   const detail = await updateIssue(ctx.workspaceId, issue.identifier, patch, chatActor(ctx));
   return `Updated ${detail.issue.identifier} — ${detail.issue.title}`;
 }
@@ -645,13 +657,24 @@ async function namedProject(workspaceId: string, userId: string, wanted: string)
   return project;
 }
 
+function assertProjectAllowed(ctx: AgentToolContext, projectId: string): void {
+  if (ctx.allowedProjectIds == null) return;
+  if (!projectId || !ctx.allowedProjectIds.includes(projectId)) {
+    throw new TacosError("This shared agent run cannot access that project", 403);
+  }
+}
+
 /** Where this call reads: this conversation's project, unless it names somewhere else. */
 async function readScope(ctx: AgentToolContext, args: ToolArgs): Promise<AgentToolContext> {
   const workspace = str(args.workspace);
   const project = str(args.project);
   const workspaceId = workspace ? (await joinedWorkspace(ctx.userId, workspace)).id : ctx.workspaceId;
+  if (workspaceId !== ctx.workspaceId && ctx.allowCrossWorkspace === false) {
+    throw new TacosError("This shared agent run cannot access other workspaces", 403);
+  }
   if (project) {
     const found = await namedProject(workspaceId, ctx.userId, project);
+    assertProjectAllowed(ctx, found.id);
     return { ...ctx, workspaceId, projectId: found.id, projectKey: found.key };
   }
   if (workspaceId === ctx.workspaceId) return ctx;
@@ -670,28 +693,48 @@ async function writeScope(ctx: AgentToolContext, name: string, args: ToolArgs): 
   const workspace = str(args.workspace);
   if (!workspace) throw new TacosError(NO_WRITE_TARGET);
   const { id: workspaceId } = await joinedWorkspace(ctx.userId, workspace);
+  if (workspaceId !== ctx.workspaceId && ctx.allowCrossWorkspace === false) {
+    throw new TacosError("This shared agent run cannot write to another workspace", 403);
+  }
   const project = str(args.project);
   if (project) {
     const found = await namedProject(workspaceId, ctx.userId, project);
+    assertProjectAllowed(ctx, found.id);
     return { ...ctx, workspaceId, projectId: found.id, projectKey: found.key };
   }
-  if (workspaceId === ctx.workspaceId) return ctx;
+  if (workspaceId === ctx.workspaceId) {
+    if (ctx.projectId) {
+      const visible = await getProject(workspaceId, ctx.projectId, ctx.userId);
+      if (!visible) throw new TacosError("This conversation's project is no longer accessible", 403);
+      assertProjectAllowed(ctx, visible.id);
+      return { ...ctx, projectId: visible.id, projectKey: visible.key };
+    }
+    return ctx;
+  }
   if (!WORKSPACE_ONLY_WRITES.has(name)) {
     throw new TacosError("Name the project too, with project: this is not the conversation's workspace.");
   }
   return { ...ctx, workspaceId, projectId: "", projectKey: "" };
 }
 
-/** True when a write names a workspace other than the conversation's. Those always ask first. */
+/** True when a write names a workspace or project other than the conversation's. Those always ask first. */
 export async function writesElsewhere(ctx: AgentToolContext, name: string, rawArgs: unknown): Promise<boolean> {
   const spec = AGENT_TOOLS.find((tool) => tool.name === name);
   if (!spec?.write) return false;
-  const workspace = str(asRecord(rawArgs).workspace);
+  const args = asRecord(rawArgs);
+  const workspace = str(args.workspace);
+  const project = str(args.project);
   if (!workspace) return false;
   try {
-    return (await joinedWorkspace(ctx.userId, workspace)).id !== ctx.workspaceId;
+    const targetWs = (await joinedWorkspace(ctx.userId, workspace)).id;
+    if (targetWs !== ctx.workspaceId) return true;
+    if (project) {
+      const found = await namedProject(targetWs, ctx.userId, project);
+      if (ctx.projectId && found.id !== ctx.projectId) return true;
+    }
+    return false;
   } catch {
-    return false; // The tool itself refuses this one and explains why.
+    return true; // Fail closed: confirm when scope resolution fails.
   }
 }
 
@@ -699,6 +742,9 @@ async function searchTool(ctx: AgentToolContext, args: ToolArgs) {
   const query = str(args.query);
   if (!query) throw new TacosError("Pass something to search for");
   const wanted = str(args.workspace);
+  if (ctx.allowCrossWorkspace === false && wanted && wanted.toLowerCase() === "all") {
+    throw new TacosError("This shared agent run cannot search other workspaces", 403);
+  }
   const targets =
     wanted.toLowerCase() === "all"
       ? await listUserWorkspaces(ctx.userId)
@@ -709,7 +755,18 @@ async function searchTool(ctx: AgentToolContext, args: ToolArgs) {
         ];
   const results = [];
   for (const target of targets) {
+    if (target.id !== ctx.workspaceId && ctx.allowCrossWorkspace === false) {
+      throw new TacosError("This shared agent run cannot search other workspaces", 403);
+    }
     for (const hit of await searchWorkspace(target.id, ctx.userId, query)) {
+      if (ctx.allowPrivateDocs === false && hit.kind === "doc") {
+        const page = await getPage(target.id, hit.openId, ctx.userId);
+        if (!page || !page.shared) continue;
+      }
+      if (ctx.allowedProjectIds != null && hit.kind === "issue") {
+        const detail = await getIssueDetail(target.id, hit.openId, ctx.userId);
+        if (!detail || !ctx.allowedProjectIds.includes(detail.issue.projectId)) continue;
+      }
       results.push({
         ...(target.key ? { workspace: target.key } : {}),
         kind: hit.kind,
@@ -748,9 +805,12 @@ async function runAgentTool(
   switch (name) {
     case "list_workspaces": {
       const joined = await listUserWorkspaces(ctx.userId);
+      const visible = ctx.allowCrossWorkspace === false
+        ? joined.filter((ws) => ws.id === ctx.workspaceId)
+        : joined;
       return {
         text: JSON.stringify(
-          joined.map((workspace) => ({
+          visible.map((workspace) => ({
             key: workspace.key,
             name: workspace.name,
             current: workspace.id === ctx.workspaceId,
@@ -762,7 +822,9 @@ async function runAgentTool(
     }
     case "list_projects": {
       const scope = await readScope(ctx, args);
-      const visible = await listProjects(scope.workspaceId, ctx.userId);
+      const visible = (await listProjects(scope.workspaceId, ctx.userId)).filter(
+        (project) => ctx.allowedProjectIds == null || ctx.allowedProjectIds.includes(project.id)
+      );
       return {
         text: JSON.stringify(
           visible.map((project) => ({
@@ -789,14 +851,17 @@ async function runAgentTool(
         limit: Math.min(100, Math.max(1, Number(args.limit) || 30)),
         cursor: str(args.cursor) || undefined,
       });
+      const scopedItems = ctx.allowedProjectIds == null
+        ? page.items
+        : page.items.filter((issue) => ctx.allowedProjectIds!.includes(issue.projectId));
       return {
         text: JSON.stringify(
           {
             project: scope.projectKey || "all",
-            total: page.total,
-            count: page.items.length,
-            tasks: page.items.map((issue) => taskSummary(issue, LIST_DESCRIPTION_CHARS)),
-            ...(page.nextCursor ? { nextCursor: page.nextCursor, note: "More tasks match: pass nextCursor as cursor, or narrow with q, status or project." } : {}),
+            total: ctx.allowedProjectIds == null ? page.total : scopedItems.length,
+            count: scopedItems.length,
+            tasks: scopedItems.map((issue) => taskSummary(issue, LIST_DESCRIPTION_CHARS)),
+            ...(page.nextCursor && ctx.allowedProjectIds == null ? { nextCursor: page.nextCursor, note: "More tasks match: pass nextCursor as cursor, or narrow with q, status or project." } : {}),
           },
           null,
           2
@@ -810,6 +875,7 @@ async function runAgentTool(
       if (!id) throw new TacosError("Task id is required");
       const detail = await getIssueDetail(scope.workspaceId, id, ctx.userId);
       if (!detail) throw new TacosError(`Task "${id}" not found`, 404);
+      assertProjectAllowed(ctx, detail.issue.projectId);
       const { issue, comments } = detail;
       const fieldValues = (await listFieldValues([issue.id]))[issue.id] ?? {};
       const customFields = Object.fromEntries(
@@ -864,7 +930,9 @@ async function runAgentTool(
       // Documents are a workspace-wide library, not project tasks, so the conversation's
       // project does not fence them; the person's own visibility rule does.
       const scope = await readScope(ctx, args);
-      const all = await listPages(scope.workspaceId, ctx.userId);
+      const all = (await listPages(scope.workspaceId, ctx.userId)).filter(
+        (page) => ctx.allowPrivateDocs !== false || page.shared
+      );
       const matches = id
         ? all.filter((page) => page.id === id)
         : all.filter((page) => page.title.trim().toLowerCase() === title.toLowerCase());
@@ -966,7 +1034,7 @@ async function runAgentTool(
       const title = str(args.title);
       if (!title) throw new TacosError("Document title is required");
       const page = await createPage(ctx.workspaceId, ctx.userId, {
-        projectId: ctx.projectId,
+        projectId: ctx.projectId || null,
         title,
       });
       const markdown = typeof args.markdown === "string" ? args.markdown : "";
@@ -987,6 +1055,9 @@ async function runAgentTool(
       }
       const page = await getPage(ctx.workspaceId, id, ctx.userId);
       if (!page) throw new TacosError(`Document "${id}" not found`, 404);
+      if (ctx.allowPrivateDocs === false && !page.shared) {
+        throw new TacosError(`Document "${id}" not found`, 404);
+      }
       const edits = (Array.isArray(args.edits) ? args.edits : []).map((raw) => {
         const edit = asRecord(raw);
         return {
@@ -1017,6 +1088,13 @@ async function runAgentTool(
     }
     case "remember": {
       if (str(args.id)) {
+        if (ctx.readOnly) {
+          const existing = await listMemories(ctx.workspaceId, ctx.userId);
+          const target = existing.find((m) => m.id === str(args.id));
+          if (target?.kind === "preference") {
+            throw new TacosError("Proactive runs cannot modify personal preferences", 403);
+          }
+        }
         const changed = await updateMemory({
           workspaceId: ctx.workspaceId,
           userId: ctx.userId,
@@ -1025,6 +1103,9 @@ async function runAgentTool(
           patch: { body: args.body, status: args.status, dueAt: args.due_at },
         });
         return { text: `Updated memory ${changed.id}` };
+      }
+      if (ctx.readOnly && str(args.kind) === "preference") {
+        throw new TacosError("Proactive runs cannot write personal preferences", 403);
       }
       const memory = await addMemory({
         workspaceId: ctx.workspaceId,
@@ -1049,7 +1130,7 @@ async function runAgentTool(
     }
     case "delete_task": {
       const { issue } = await requireProjectTask(ctx, str(args.id));
-      await deleteIssue(ctx.workspaceId, issue.identifier);
+      await deleteIssue(ctx.workspaceId, issue.identifier, chatActor(ctx));
       return { text: `Moved ${issue.identifier} to Trash — ${issue.title}` };
     }
     default:

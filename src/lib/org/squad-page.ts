@@ -227,7 +227,15 @@ export type SquadOfTask = {
 };
 
 export function squadOfTask(workspaceId: string, viewerId: string, issueId: string): SquadOfTask | null {
-  const row = sqlite().prepare("SELECT squad_id FROM issues WHERE workspace_id = ? AND id = ?").get(workspaceId, issueId) as { squad_id: string | null } | undefined;
+  const row = sqlite().prepare(
+    `SELECT i.squad_id, i.project_id FROM issues i
+     JOIN projects p ON p.id = i.project_id AND p.deleted_at IS NULL
+     JOIN workspaces w ON w.id = i.workspace_id AND w.deleted_at IS NULL
+     JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = ?
+     WHERE i.workspace_id = ? AND i.id = ? AND i.deleted_at IS NULL
+       AND (w.members_see_all_tasks = 1 OR w.created_by = ? OR m.role = 'admin'
+            OR p.created_by = ? OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?))`
+  ).get(viewerId, workspaceId, issueId, viewerId, viewerId, viewerId) as { squad_id: string | null; project_id: string } | undefined;
   if (!row?.squad_id) return null;
   const squad = getSquad(workspaceId, row.squad_id);
   const { state } = taskState(issueId, squad);

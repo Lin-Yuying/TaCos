@@ -94,11 +94,18 @@ function cleanPath(raw: string): string {
   return parts.join("/");
 }
 
+const SAFE_PLAIN_YAML = /^[A-Za-z0-9][A-Za-z0-9 .,/()_-]*$/;
+const YAML_RESERVED = /^(true|false|yes|no|on|off|null|~)$/i;
+
 /** The frontmatter the harnesses read: name (the slug) and description, then the body. */
 export function withFrontmatter(body: string, slug: string, description: string): string {
-  const rest = body.replace(/^---\n[\s\S]*?\n---\n?/, "").replace(/^\n+/, "");
-  const oneLine = description.replace(/\s+/g, " ").trim();
-  return `---\nname: ${slug}\ndescription: ${oneLine}\n---\n${rest}`;
+  const normalized = body.replace(/\r\n/g, "\n").replace(/\u0085|\u2028|\u2029/g, "\n");
+  const rest = normalized.replace(/^---\n[\s\S]*?\n---\n?/, "").replace(/^\n+/, "");
+  const oneLine = description.replace(/[\r\n\u0085\u2028\u2029\s]+/g, " ").trim();
+  const safeDesc = SAFE_PLAIN_YAML.test(oneLine) && !YAML_RESERVED.test(oneLine)
+    ? oneLine
+    : JSON.stringify(oneLine);
+  return `---\nname: ${slug}\ndescription: ${safeDesc}\n---\n${rest}`;
 }
 
 function cleanInput(input: SkillInput): { name: string; slug: string; description: string; files: SkillFile[] } {
@@ -111,12 +118,25 @@ function cleanInput(input: SkillInput): { name: string; slug: string; descriptio
   if (!description) throw new TacosError("Say what the skill is for: agents choose skills by their description", 400);
   if (description.length > 300) throw new TacosError("Keep the description under 300 characters", 400);
   const seen = new Set<string>();
+  const seenLower = new Set<string>();
+  const dirsLower = new Set<string>();
   const files: SkillFile[] = [];
   let total = 0;
   for (const file of input.files) {
     const path = cleanPath(file.path);
-    if (seen.has(path)) throw new TacosError(`${path} is listed twice`, 400);
+    const lower = path.toLowerCase();
+    if (seenLower.has(lower)) throw new TacosError(`${path} is listed twice (case-insensitive collision)`, 400);
+    // Reject file/directory prefix collisions (e.g. "a" and "a/b.md").
+    if (dirsLower.has(lower)) throw new TacosError(`${path} collides with a directory path`, 400);
+    const parts = lower.split("/");
+    let prefix = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      prefix = prefix ? `${prefix}/${parts[i]}` : parts[i];
+      if (seenLower.has(prefix)) throw new TacosError(`${path} collides with a file at ${prefix}`, 400);
+      dirsLower.add(prefix);
+    }
     seen.add(path);
+    seenLower.add(lower);
     const bytes = Buffer.byteLength(file.body);
     if (bytes > MAX_FILE_BYTES) throw new TacosError(`${path} is over 200 KB`, 400);
     total += bytes;
@@ -196,7 +216,7 @@ function mountsOf(skillIds: string[]): Map<string, SkillSummary["mounts"]> {
   const map = new Map<string, SkillSummary["mounts"]>();
   if (!skillIds.length) return map;
   const rows = sqlite().prepare(`SELECT s.skill_id, s.agent_id, s.enabled, a.name FROM agent_skills s JOIN workspace_agents a ON a.id = s.agent_id
-    WHERE s.skill_id IN (${skillIds.map(() => "?").join(",")}) ORDER BY a.created_at, a.rowid`).all(...skillIds) as { skill_id: string; agent_id: string; enabled: number; name: string }[];
+    WHERE a.personal = 0 AND s.skill_id IN (${skillIds.map(() => "?").join(",")}) ORDER BY a.created_at, a.rowid`).all(...skillIds) as { skill_id: string; agent_id: string; enabled: number; name: string }[];
   for (const row of rows) {
     const list = map.get(row.skill_id) ?? [];
     list.push({ agentId: row.agent_id, agentName: row.name, enabled: row.enabled === 1 });

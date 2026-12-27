@@ -62,9 +62,14 @@ export function deviceOf(capabilities: string | null): string | null {
   }
 }
 
-export function teamOverview(workspaceId: string, now = new Date()): TeamOverview {
+export function teamOverview(workspaceId: string, now = new Date(), viewerId?: string): TeamOverview {
   const db = getDb().$client;
   const createdBy = (db.prepare("SELECT created_by FROM workspaces WHERE id = ?").get(workspaceId) as { created_by: string | null } | undefined)?.created_by ?? null;
+  let viewerIsAdmin = !viewerId;
+  if (viewerId) {
+    const member = db.prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?").get(workspaceId, viewerId) as { role: string } | undefined;
+    viewerIsAdmin = member?.role === "admin" || createdBy === viewerId;
+  }
   const onlineSince = now.getTime() - ONLINE_WINDOW_MS;
   const people = (db.prepare(`SELECT u.id, u.display_name, u.avatar, u.email, m.role, p.seen_at
     FROM workspace_members m JOIN users u ON u.id = m.user_id AND u.kind = 'person'
@@ -75,7 +80,7 @@ export function teamOverview(workspaceId: string, now = new Date()): TeamOvervie
     id: row.id,
     displayName: row.display_name,
     avatar: row.avatar,
-    email: row.email,
+    email: viewerIsAdmin || row.id === viewerId ? row.email : null,
     role: workspaceRole(row.id, row.role, createdBy),
     online: Boolean(row.seen_at && new Date(row.seen_at).getTime() >= onlineSince),
     lastSeenAt: row.seen_at,

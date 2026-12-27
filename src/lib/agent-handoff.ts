@@ -284,7 +284,7 @@ export async function noticeHandoffFailed(row: RunRow): Promise<void> {
 export async function answerHandoff(runId: string, requestId: string, userId: string, allow: boolean): Promise<void> {
   if (!(await ownsRun(userId, runId))) throw new TacosError("Not your task", 403);
   const card = pendingRunApprovals(runId).find((item) => item.requestId === requestId);
-  if (!card || !answerAgentApproval(requestId, allow ? "accept" : "decline")) {
+  if (!card || !answerAgentApproval(requestId, allow ? "accept" : "decline", { userId })) {
     throw new TacosError("That request is no longer waiting for an answer", 404);
   }
 }

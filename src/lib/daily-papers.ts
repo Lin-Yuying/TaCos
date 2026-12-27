@@ -53,27 +53,30 @@ export function parseDailyPapers(markdown: string) {
 }
 
 export function paperDoi(text: string) {
-  return /\b(10\.\d{4,9}\/[-._;()/:A-Z0-9]+?)(?=[\s\])>]|$)/im.exec(text)?.[1].replace(/[.,;]+$/, "");
+  const bounded = text.slice(0, 60_000);
+  return /\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]{1,200})(?=[\s\])>]|$)/i.exec(bounded)?.[1].replace(/[.,;]+$/, "");
 }
 
 export function paperArticleUrl(doi: string | null, body: string) {
-  const source = body.match(/(?:^|\n)[ \t>*_-]*(?:DOI|Paper link|Article link|Source|论文链接|原文|来源)[ \t*_:：丨|\]-]+[^\n]*/i)?.[0] ?? "";
-  const doiUrl = /https?:\/\/(?:dx\.)?doi\.org\/[^\s<>\])]+/i.exec(body)?.[0];
+  const bounded = body.slice(0, 60_000);
+  const source = bounded.match(/(?:^|\n)[ \t>*_-]{0,16}(?:DOI|Paper link|Article link|Source|论文链接|原文|来源)[ \t*_:：丨|\]-]{1,16}[^\n]{0,2048}/i)?.[0] ?? "";
+  const doiUrl = /https?:\/\/(?:dx\.)?doi\.org\/[^\s<>\])]{1,500}/i.exec(bounded)?.[0];
   const found = paperDoi(doi ?? "") || paperDoi(source) || (doiUrl && paperDoi(doiUrl));
-  return found ? "https://doi.org/" + found.split("/").map(encodeURIComponent).join("/") : /https?:\/\/[^\s<>\])]+/i.exec(source)?.[0]?.replace(/[.,;]+$/, "") ?? null;
+  return found ? "https://doi.org/" + found.split("/").map(encodeURIComponent).join("/") : /https?:\/\/[^\s<>\])]{1,1000}/i.exec(source)?.[0]?.replace(/[.,;]+$/, "") ?? null;
 }
 
 export function splitPaperLanguages(body: string) {
-  const divider = /^#{1,6}[ \t]+(?:中文版本|中文版|Chinese(?: version)?)[ \t]*$/im.exec(body);
-  const english = divider ? body.slice(0, divider.index).trim() : "";
-  const chinese = divider ? body.slice(divider.index + divider[0].length).trim() : "";
+  const bounded = body.slice(0, 60_000);
+  const divider = /^#{1,6}[ \t]{1,16}(?:中文版本|中文版|Chinese(?: version)?)[ \t]{0,16}$/im.exec(bounded);
+  const english = divider ? bounded.slice(0, divider.index).trim() : "";
+  const chinese = divider ? bounded.slice(divider.index + divider[0].length).trim() : "";
   const section = (text: string) => ({ body: text, preview: paperEntry("", "", text.split("\n")).preview });
   const primary = section(english);
   const words = primary.preview.match(/[A-Za-z]{2,}/g)?.length ?? 0;
   const characters = primary.preview.match(/[\u3400-\u9fff]/gu)?.length ?? 0;
   return english && chinese && words > 0 && words >= characters
     ? { primary, chinese: section(chinese) }
-    : { primary: section(body), chinese: null };
+    : { primary: section(bounded), chinese: null };
 }
 
 export function parsePaperPaste(markdown: string, today: string, documentTitle?: string) {

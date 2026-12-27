@@ -154,8 +154,12 @@ function dueAt(one: Spec, now: Date): Date | null {
  * A server that was down at 9:00 runs it when it comes back the same day, once.
  */
 export async function runDuePersonalAutomations(now: Date = new Date()): Promise<string[]> {
-  const due = sqlite().prepare(`SELECT id, workspace_id, owner_user_id, name, enabled, trigger, actions, last_run_at, created_at FROM automation_rules
-    WHERE trigger = ? AND enabled = 1 AND owner_user_id IS NOT NULL`).all(TRIGGER) as (Row & { workspace_id: string; owner_user_id: string })[];
+  const due = sqlite().prepare(`SELECT r.id, r.workspace_id, r.owner_user_id, r.name, r.enabled, r.trigger, r.actions, r.last_run_at, r.created_at
+    FROM automation_rules r
+    JOIN workspaces w ON w.id = r.workspace_id AND w.deleted_at IS NULL
+    JOIN workspace_members m ON m.workspace_id = r.workspace_id AND m.user_id = r.owner_user_id
+    JOIN users u ON u.id = r.owner_user_id AND u.kind = 'person'
+    WHERE r.trigger = ? AND r.enabled = 1 AND r.owner_user_id IS NOT NULL`).all(TRIGGER) as (Row & { workspace_id: string; owner_user_id: string })[];
   const started: string[] = [];
   for (const row of due) {
     const one = spec(row);

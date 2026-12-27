@@ -95,6 +95,9 @@ export async function signIn(
   if (outcome === "limited") {
     throw new TacosError("Too many sign-in attempts. Try again later.", 429);
   }
+  if (user?.kind === "agent") {
+    throw new TacosError("Agent members cannot sign in", 403);
+  }
   if (outcome === "invalid" || !user) {
     throw new TacosError("Invalid username or password", 401);
   }

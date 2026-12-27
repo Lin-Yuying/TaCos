@@ -88,6 +88,10 @@ export type MyAgentThreadView = {
 
 export function myAgentThreadView(workspaceId: string, userId: string, threadId: string): MyAgentThreadView {
   const sqlite = getDb().$client;
+  const thread = sqlite.prepare(`SELECT id, created_by, visibility FROM agent_threads WHERE id = ? AND workspace_id = ?`).get(threadId, workspaceId) as { id: string; created_by: string; visibility: string } | undefined;
+  if (!thread || (thread.visibility !== "shared" && thread.created_by !== userId)) {
+    return { kind: "chat", identifier: null, taskTitle: null, taskStatus: null, run: null, suggestions: [] };
+  }
   const task = sqlite.prepare(`SELECT i.identifier, i.title, i.status FROM agent_threads t JOIN issues i ON i.id = t.focus_issue_id AND i.deleted_at IS NULL
     WHERE t.id = ? AND t.workspace_id = ?`).get(threadId, workspaceId) as { identifier: string; title: string; status: string } | undefined;
   const run = sqlite.prepare(`SELECT id, status, review_status, created_at,

@@ -61,7 +61,7 @@ export async function markWorkspaceNoticeReadAction(notificationId: string) {
 export async function deleteNotificationAction(workspaceId: string, notificationId: string) {
   try {
     const ws = await requireWorkspace(workspaceId);
-    await deleteNotification(ws.user.id, notificationId);
+    await deleteNotification(ws.user.id, notificationId, workspaceId);
     revalidatePath(`/${workspaceId}/notifications`);
     return { ok: true as const };
   } catch (err) {
@@ -107,7 +107,7 @@ export async function undoInboxArchiveAction(workspaceId: string, receipt: strin
 export async function markNotificationUnreadAction(workspaceId: string, notificationId: string) {
   try {
     const ws = await requireWorkspace(workspaceId);
-    await markNotificationUnread(ws.user.id, notificationId);
+    await markNotificationUnread(ws.user.id, notificationId, workspaceId);
     revalidatePath(`/${workspaceId}/notifications`);
     return { ok: true as const };
   } catch (err) {
@@ -122,7 +122,7 @@ export async function setNotificationStateAction(
 ) {
   try {
     const ws = await requireWorkspace(workspaceId);
-    await setNotificationState(ws.user.id, notificationId, state);
+    await setNotificationState(ws.user.id, notificationId, state, workspaceId);
     revalidatePath(`/${workspaceId}/notifications`);
     return { ok: true as const };
   } catch (err) {
@@ -137,7 +137,7 @@ export async function snoozeNotificationAction(
 ) {
   try {
     const ws = await requireWorkspace(workspaceId);
-    await snoozeNotification(ws.user.id, notificationId, until);
+    await snoozeNotification(ws.user.id, notificationId, until, workspaceId);
     revalidatePath(`/${workspaceId}/notifications`);
     return { ok: true as const };
   } catch (err) {
@@ -148,7 +148,7 @@ export async function snoozeNotificationAction(
 export async function restoreNotificationsAction(workspaceId: string, notificationIds: string[]) {
   try {
     const ws = await requireWorkspace(workspaceId);
-    await restoreNotifications(ws.user.id, notificationIds);
+    await restoreNotifications(ws.user.id, notificationIds, workspaceId);
     revalidatePath(`/${workspaceId}/notifications`);
     return { ok: true as const };
   } catch (err) {

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireWorkspace } from "@/lib/auth";
-import { createIssue, getIssueDetail, type IssueDetail } from "@/lib/issues";
+import { assertSeesIssue, createIssue, getIssueDetail, type IssueDetail } from "@/lib/issues";
 import { assignIssueToSquad, createSquad, deleteSquad, updateSquad, type SquadInput } from "@/lib/org/squads";
 import { squadOfTask, type SquadOfTask } from "@/lib/org/squad-page";
 import type { ActionResult } from "./actions";
@@ -78,6 +78,7 @@ export async function assignSquadAction(workspaceId: string, issueId: string, sq
 export async function squadOfTaskAction(workspaceId: string, issueId: string): Promise<ActionResult<SquadOfTask | null>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
+    await assertSeesIssue(workspaceId, issueId, user.id);
     return squadOfTask(workspaceId, user.id, issueId);
   });
 }

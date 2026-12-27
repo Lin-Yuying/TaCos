@@ -1,5 +1,6 @@
 import type { AgentApiEndpoint } from "@/lib/agent-api-config";
 import type { TurnUsage } from "@/lib/harness/types";
+import { assertSafeEndpointUrl } from "@/lib/model-endpoint";
 
 // #79: the OpenAI-compatible calls behind the built-in API agent. One place for the URL,
 // auth, retry classification and usage mapping so the loop and its compaction agree.
@@ -90,8 +91,11 @@ export async function fetchChat(input: {
 }): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(chatEndpoint(input.endpoint.baseUrl), {
+    const endpointUrl = chatEndpoint(input.endpoint.baseUrl);
+    await assertSafeEndpointUrl(endpointUrl);
+    response = await fetch(endpointUrl, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${input.endpoint.apiKey}`,
@@ -124,7 +128,23 @@ export async function fetchChat(input: {
   return response;
 }
 
-/** Parse an OpenAI-compatible SSE body into chunks. */
+const MAX_SSE_BUFFER_CHARS = 2 * 1024 * 1024;
+
+function* parseSseBlock(block: string): Generator<ApiStreamChunk> {
+  for (const line of block.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) continue;
+    const data = trimmed.slice(5).trim();
+    if (!data || data === "[DONE]") continue;
+    try {
+      yield JSON.parse(data) as ApiStreamChunk;
+    } catch {
+      /* a provider keep-alive is not a chunk */
+    }
+  }
+}
+
+/** Parse an OpenAI-compatible SSE body into chunks (handles CRLF, EOF flush, and caps buffer). */
 export async function* readSse(response: Response): AsyncGenerator<ApiStreamChunk> {
   if (!response.body) return;
   const decoder = new TextDecoder();
@@ -134,38 +154,41 @@ export async function* readSse(response: Response): AsyncGenerator<ApiStreamChun
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      if (buffer.length > MAX_SSE_BUFFER_CHARS) {
+        await reader.cancel().catch(() => {});
+        throw new Error("SSE buffer exceeded limit");
+      }
       let boundary = buffer.indexOf("\n\n");
       while (boundary >= 0) {
         const block = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
         boundary = buffer.indexOf("\n\n");
-        for (const line of block.split("\n")) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data:")) continue;
-          const data = trimmed.slice(5).trim();
-          if (!data || data === "[DONE]") continue;
-          try {
-            yield JSON.parse(data) as ApiStreamChunk;
-          } catch {
-            /* a provider keep-alive is not a chunk */
-          }
-        }
+        yield* parseSseBlock(block);
       }
+    }
+    buffer += decoder.decode().replace(/\r\n/g, "\n");
+    if (buffer.trim()) {
+      yield* parseSseBlock(buffer);
     }
   } finally {
     reader.releaseLock();
   }
 }
 
+function finiteCount(value: unknown): number {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0;
+}
+
 export function usageOf(chunk: ApiStreamChunk | null | undefined): TurnUsage | null {
   if (!chunk?.usage) return null;
   const usage = chunk.usage;
   return {
-    inputTokens: Number(usage.prompt_tokens ?? 0) || 0,
-    outputTokens: Number(usage.completion_tokens ?? 0) || 0,
-    cachedTokens: Number(usage.prompt_tokens_details?.cached_tokens ?? 0) || 0,
-    reasoningTokens: Number(usage.completion_tokens_details?.reasoning_tokens ?? 0) || 0,
+    inputTokens: finiteCount(usage.prompt_tokens),
+    outputTokens: finiteCount(usage.completion_tokens),
+    cachedTokens: finiteCount(usage.prompt_tokens_details?.cached_tokens),
+    reasoningTokens: finiteCount(usage.completion_tokens_details?.reasoning_tokens),
   };
 }
 

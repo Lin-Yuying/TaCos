@@ -38,9 +38,39 @@ export function parseMentions(text: string): string[] {
   return out;
 }
 
+// Linear-time code span/fence stripper to avoid quadratic regex backtracking on unclosed backticks.
+function stripCode(markdown: string): string {
+  let out = "";
+  let i = 0;
+  while (i < markdown.length) {
+    if (markdown.startsWith("```", i)) {
+      const end = markdown.indexOf("```", i + 3);
+      if (end < 0) {
+        out += " ";
+        break;
+      }
+      out += " ";
+      i = end + 3;
+      continue;
+    }
+    if (markdown[i] === "`") {
+      const nl = markdown.indexOf("\n", i + 1);
+      const end = markdown.indexOf("`", i + 1);
+      if (end >= 0 && (nl < 0 || end < nl)) {
+        out += " ";
+        i = end + 1;
+        continue;
+      }
+    }
+    out += markdown[i];
+    i += 1;
+  }
+  return out;
+}
+
 // The usernames a document's Markdown mentions. Code is quoted text, not an address to anyone.
 export function parseDocMentions(markdown: string): string[] {
-  return parseMentions(markdown.replace(/```[\s\S]*?```/g, " ").replace(/`[^`\n]*`/g, " "));
+  return parseMentions(stripCode(markdown));
 }
 
 export type MentionPerson = { id: string; username: string; displayName: string };

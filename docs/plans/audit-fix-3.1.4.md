@@ -9,8 +9,8 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 | --- | --- | --- | --- |
 | 0 | Worktree & CoW `node_modules` setup | done | — |
 | 1 | Auth, DB, Secrets, Access Control & Core Domain (`issues.ts`, `actions.ts`) | done | pending |
-| 2 | Agent Runtime, Approval Security, Tools, Delegation & Agent Org | in_progress | pending |
-| 3 | Harness Adapters, Desktop Runner, REST/Internal APIs, Uploads & MCP | pending | pending |
+| 2 | Agent Runtime, Approval Security, Tools, Delegation & Agent Org | done | pending |
+| 3 | Harness Adapters, Desktop Runner, REST/Internal APIs, Uploads & MCP | in_progress | pending |
 | 4 | Docs, Collab (Hocuspocus/Yjs), Markdown & Editor Core | pending | pending |
 | 5 | Automations, Search, Planning, Insights & Task Views/Fields/Templates | pending | pending |
 | 6 | Electron Desktop Shell, Deploy Scripts, Ops/Backups & Export/Import/Transfer | pending | pending |
@@ -20,12 +20,12 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 ## Findings Checklist
 
 ### Critical (C-01..C-16)
-- [ ] C-01 Shared Agent `ToolGrant` cross-user/cross-workspace escalation
-- [ ] C-02 Cross-user/cross-thread/cross-task approval spoofing & predictable `requestId`
-- [ ] C-03 `reviewDelegation` impersonating requester's personal agent
+- [x] C-01 Shared Agent `ToolGrant` cross-user/cross-workspace escalation
+- [x] C-02 Cross-user/cross-thread/cross-task approval spoofing & predictable `requestId`
+- [x] C-03 `reviewDelegation` impersonating requester's personal agent
 - [ ] C-04 OpenCode `"*": "allow"` builtin tool sandbox escape
 - [ ] C-05 Persistent `cwd` symlink traversal read/write/rm
-- [ ] C-06 Inline AI edit (`openCliStream`) leaving CLI tools & write sandbox enabled
+- [x] C-06 Inline AI edit (`openCliStream`) leaving CLI tools & write sandbox enabled
 - [ ] C-07 Electron unscoped privileged IPC exposed to remote pages/iframes
 - [ ] C-08 macOS `hasTrustedAppSignature` `stderr: "pipe"` bug + `mac-update.js` ad-hoc/quarantine/URL traversal
 - [ ] C-09 `auto-update.sh` low-disk HTTP 503 false rollback overwriting live DB
@@ -33,7 +33,7 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 - [ ] C-11 Inbox `onKey` bare `Enter` hijacking Deny/Reject `<button>` into Allow/Approve
 - [x] C-12 Overview comments cross-workspace/post-revocation IDOR
 - [x] C-13 Co-admin `rotateApiKey` owner escalation & `inviteTeammates` minting admin
-- [ ] C-14 Post-removal `personal.schedule` automation exfiltration & `seesAllTasks` fail-open
+- [x] C-14 Post-removal `personal.schedule` automation exfiltration & `seesAllTasks` fail-open
 - [ ] C-15 Zip bomb unbounded stream decompression + client `attachmentCapBytes` + 256MB `workspace.json` OOM
 - [ ] C-16 Host key import theft in non-server mode + default weak credentials/demo seed + `startTaskChat`/`assignIssueToSquad`/`squadOfTask` restricted/trashed task bypass
 
@@ -52,11 +52,11 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 - [ ] H-12 `agy` & `agent-acp` approval bypass & Deny→Allow confusion
 - [ ] H-13 `install-recipes` `curl | bash` & unapproved remote installs
 - [ ] H-14 `turn-files.ts` fallback raw `id` path traversal
-- [ ] H-15 Personal memories leaking into shared threads & proactive preference poisoning
-- [ ] H-16 Personal tool rules bypass & cross-project `writesElsewhere` bypass
-- [ ] H-17 Squad leader takeover & loop-limit bypass/deadlocks
-- [ ] H-18 Skill `SKILL.md`/`skill.md` collision & YAML frontmatter injection
-- [ ] H-19 `moveIssue` review gate, `editComment`/`deleteComment` `null===null`, `addCommentAction` options, automation loop across async delegation
+- [x] H-15 Personal memories leaking into shared threads & proactive preference poisoning
+- [x] H-16 Personal tool rules bypass & cross-project `writesElsewhere` bypass
+- [x] H-17 Squad leader takeover & loop-limit bypass/deadlocks
+- [x] H-18 Skill `SKILL.md`/`skill.md` collision & YAML frontmatter injection
+- [x] H-19 `moveIssue` review gate, `editComment`/`deleteComment` `null===null`, `addCommentAction` options, automation loop across async delegation
 - [ ] H-20 Model endpoint SSRF, missing `redirect: "error"`, unbounded probe body
 - [x] H-21 `ai-secret.ts` catching all errors & overwriting `ai.key` without `wx`
 - [ ] H-22 Pre-rate-limit key usage disk log + spoofable IP; TUS zero-byte quota DoS

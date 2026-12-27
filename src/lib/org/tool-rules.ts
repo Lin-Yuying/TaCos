@@ -12,7 +12,7 @@ export type ToolRule = "allow" | "ask" | "deny";
 export type RuleGroupId = "tasks" | "docs" | "comments";
 
 export const RULE_GROUPS: { id: RuleGroupId; tools: string[]; fallback: ToolRule | null }[] = [
-  { id: "tasks", tools: ["create_tasks", "update_tasks", "claim_task"], fallback: null },
+  { id: "tasks", tools: ["create_tasks", "update_tasks", "claim_task", "create_project"], fallback: null },
   { id: "docs", tools: ["create_doc", "edit_doc", "undo_doc_edit", "update_overview"], fallback: null },
   { id: "comments", tools: ["add_comment"], fallback: "ask" },
 ];
@@ -47,13 +47,23 @@ export function agentRuleGroups(agentId: string): { id: RuleGroupId; tools: stri
   return RULE_GROUPS.map((group) => ({ id: group.id, tools: group.tools, rule: rules[group.id] ?? group.fallback, set: group.id in rules }));
 }
 
-/** Rules by tool name for a run in this thread: only a personal agent's thread has any. */
-export function toolRulesForThread(threadId: string): Record<string, ToolRule> {
-  const row = sqlite().prepare(`SELECT a.id, a.personal FROM agent_threads t JOIN workspace_agents a ON a.id = t.agent_id
-    WHERE t.id = ? AND a.created_by = t.created_by`).get(threadId) as { id: string; personal: number } | undefined;
-  if (!row || !row.personal) return {};
+/** Rules by tool name for a run in this thread; falls back to the caller's personal agent rules when thread has no agent or is shared. */
+export function toolRulesForThread(threadId: string, userId?: string): Record<string, ToolRule> {
+  let row = sqlite().prepare(`SELECT a.id, a.personal, t.workspace_id AS workspaceId, t.created_by AS createdBy
+    FROM agent_threads t LEFT JOIN workspace_agents a ON a.id = t.agent_id
+    WHERE t.id = ?`).get(threadId) as { id: string | null; personal: number | null; workspaceId: string; createdBy: string } | undefined;
+  let agentId: string | null = null;
+  if (row && row.id && row.personal && (!userId || row.createdBy === userId)) {
+    agentId = row.id;
+  } else if (row && userId) {
+    const personal = sqlite().prepare(
+      `SELECT id FROM workspace_agents WHERE workspace_id = ? AND personal = 1 AND created_by = ? LIMIT 1`
+    ).get(row.workspaceId, userId) as { id: string } | undefined;
+    agentId = personal?.id ?? null;
+  }
+  if (!agentId) return {};
   const out: Record<string, ToolRule> = {};
-  for (const group of agentRuleGroups(row.id)) {
+  for (const group of agentRuleGroups(agentId)) {
     if (!group.rule) continue;
     for (const tool of group.tools) out[tool] = group.rule;
   }

@@ -184,9 +184,9 @@ export function anthropicBaseUrl(baseUrl: string): string {
 // may need a proxy, or the service may have no model list.
 type Probe = { result: "ok" | "rejected" | "unknown"; models: string[] };
 
-async function probeWith(baseUrl: string, headers: Record<string, string>): Promise<Probe> {
+async function probeWith(baseUrl: string, headers: Record<string, string>, options?: { allowLoopback?: boolean }): Promise<Probe> {
   try {
-    await assertSafeEndpointUrl(baseUrl);
+    await assertSafeEndpointUrl(baseUrl, options);
     const response = await fetch(`${baseUrl}/models`, {
       headers,
       signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
@@ -211,9 +211,9 @@ async function probeWith(baseUrl: string, headers: Record<string, string>): Prom
  * invalid_request_error. A model list cannot tell: some gateways list models in both shapes and
  * still refuse /messages.
  */
-async function answersMessagesWith(url: string, headers: Record<string, string>): Promise<"yes" | "no" | "rejected"> {
+async function answersMessagesWith(url: string, headers: Record<string, string>, options?: { allowLoopback?: boolean }): Promise<"yes" | "no" | "rejected"> {
   try {
-    await assertSafeEndpointUrl(url);
+    await assertSafeEndpointUrl(url, options);
     const response = await fetch(url, {
       method: "POST",
       headers: { ...headers, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json" },
@@ -230,8 +230,8 @@ async function answersMessagesWith(url: string, headers: Record<string, string>)
   }
 }
 
-async function answersMessages(baseUrl: string, key: string): Promise<boolean> {
-  return (await answersMessagesWith(`${baseUrl}/messages`, { "x-api-key": key })) === "yes";
+async function answersMessages(baseUrl: string, key: string, options?: { allowLoopback?: boolean }): Promise<boolean> {
+  return (await answersMessagesWith(`${baseUrl}/messages`, { "x-api-key": key }, options)) === "yes";
 }
 
 /**
@@ -239,11 +239,11 @@ async function answersMessages(baseUrl: string, key: string): Promise<boolean> {
  * local servers document ANTHROPIC_AUTH_TOKEN). Null when the service refused it both ways.
  * An address the person typed is trusted to speak the format unless the key is refused.
  */
-async function anthropicAuthFor(anthropicUrl: string, key: string): Promise<AnthropicAuth | null> {
+async function anthropicAuthFor(anthropicUrl: string, key: string, options?: { allowLoopback?: boolean }): Promise<AnthropicAuth | null> {
   const url = `${anthropicUrl}/v1/messages`;
-  const apiKey = await answersMessagesWith(url, { "x-api-key": key });
+  const apiKey = await answersMessagesWith(url, { "x-api-key": key }, options);
   if (apiKey === "yes") return "api-key";
-  const bearer = await answersMessagesWith(url, { Authorization: `Bearer ${key}` });
+  const bearer = await answersMessagesWith(url, { Authorization: `Bearer ${key}` }, options);
   if (bearer === "yes") return "bearer";
   if (apiKey === "rejected" && bearer === "rejected") return null;
   return bearer === "rejected" ? "api-key" : "bearer";
@@ -251,11 +251,11 @@ async function anthropicAuthFor(anthropicUrl: string, key: string): Promise<Anth
 
 // Anthropic's own API takes the key in x-api-key. Elsewhere Bearer comes first; a service that
 // turns it down gets one more try the Anthropic way before the key counts as rejected.
-async function probe(baseUrl: string, key: string): Promise<Probe> {
+async function probe(baseUrl: string, key: string, options?: { allowLoopback?: boolean }): Promise<Probe> {
   const anthropicHeaders = { "x-api-key": key, "anthropic-version": ANTHROPIC_VERSION };
-  if (isAnthropicHost(baseUrl)) return probeWith(baseUrl, anthropicHeaders);
-  const bearer = await probeWith(baseUrl, { Authorization: `Bearer ${key}` });
-  return bearer.result === "rejected" ? probeWith(baseUrl, anthropicHeaders) : bearer;
+  if (isAnthropicHost(baseUrl)) return probeWith(baseUrl, anthropicHeaders, options);
+  const bearer = await probeWith(baseUrl, { Authorization: `Bearer ${key}` }, options);
+  return bearer.result === "rejected" ? probeWith(baseUrl, anthropicHeaders, options) : bearer;
 }
 
 /** An Anthropic-format address as Claude Code takes it: no trailing /v1 or /messages. */
@@ -282,7 +282,8 @@ function normalizeBaseUrl(raw: string): string {
  */
 export async function checkEndpointInput(
   input: { label: string; baseUrl: string; key: string; models: string; anthropicUrl?: string },
-  existing?: { baseUrl: string; apiKey: string; anthropic?: boolean; anthropicUrl?: string; anthropicAuth?: AnthropicAuth }
+  existing?: { baseUrl: string; apiKey: string; anthropic?: boolean; anthropicUrl?: string; anthropicAuth?: AnthropicAuth },
+  options?: { allowLoopback?: boolean }
 ): Promise<{
   label: string;
   baseUrl: string;
@@ -294,9 +295,9 @@ export async function checkEndpointInput(
   anthropicAuth: AnthropicAuth | "";
 }> {
   const baseUrl = normalizeBaseUrl(input.baseUrl);
-  await assertSafeEndpointUrl(baseUrl);
+  await assertSafeEndpointUrl(baseUrl, options);
   const anthropicUrl = input.anthropicUrl?.trim() ? normalizeAnthropicUrl(input.anthropicUrl) : "";
-  if (anthropicUrl) await assertSafeEndpointUrl(anthropicUrl);
+  if (anthropicUrl) await assertSafeEndpointUrl(anthropicUrl, options);
   const label = input.label.trim() || new URL(baseUrl).hostname;
   if (label.length > MAX_LABEL) throw new TacosError("Name is too long");
   let key = input.key.trim();
@@ -316,16 +317,16 @@ export async function checkEndpointInput(
   let anthropic = isAnthropicHost(baseUrl) || Boolean(existing?.anthropic && sameAddress);
   let anthropicAuth: AnthropicAuth | "" = sameAddress ? (existing?.anthropicAuth ?? "") : "";
   if (key || models.length === 0) {
-    const checked = await probe(baseUrl, spend);
+    const checked = await probe(baseUrl, spend, options);
     if (checked.result === "rejected") throw new TacosError("The service rejected this API key");
     verified = checked.result === "ok";
     if (anthropicUrl) {
-      const auth = await anthropicAuthFor(anthropicUrl, spend);
+      const auth = await anthropicAuthFor(anthropicUrl, spend, options);
       if (!auth) throw new TacosError("The Anthropic address rejected this API key");
       anthropic = true;
       anthropicAuth = auth;
     } else if (verified) {
-      anthropic = isAnthropicHost(baseUrl) || (await answersMessages(baseUrl, spend));
+      anthropic = isAnthropicHost(baseUrl) || (await answersMessages(baseUrl, spend, options));
       anthropicAuth = anthropic ? "api-key" : "";
     }
     if (models.length === 0) models = checked.models;
@@ -339,18 +340,24 @@ export async function checkEndpointInput(
 }
 
 /** Every model the service lists for this key, for choosing which ones harnesses see. */
-export async function listServiceModels(api: Pick<OwnApi, "baseUrl" | "apiKey">): Promise<string[]> {
-  const checked = await probe(api.baseUrl, api.apiKey);
+export async function listServiceModels(
+  api: Pick<OwnApi, "baseUrl" | "apiKey">,
+  options?: { allowLoopback?: boolean }
+): Promise<string[]> {
+  const checked = await probe(api.baseUrl, api.apiKey, options);
   if (checked.result === "rejected") throw new TacosError("The service rejected this API key");
   if (checked.result !== "ok") throw new TacosError("Could not read this API's models.");
   return [...new Set(checked.models)].slice(0, MAX_MODELS * 2);
 }
 
 /** Test: asks for the model list (and the Anthropic address, if any) and times the answer. */
-export async function testEndpoint(api: Pick<OwnApi, "baseUrl" | "apiKey" | "anthropicUrl">): Promise<EndpointTest> {
+export async function testEndpoint(
+  api: Pick<OwnApi, "baseUrl" | "apiKey" | "anthropicUrl">,
+  options?: { allowLoopback?: boolean }
+): Promise<EndpointTest> {
   const at = new Date().toISOString();
   const started = Date.now();
-  const checked = await probe(api.baseUrl, api.apiKey);
+  const checked = await probe(api.baseUrl, api.apiKey, options);
   const ms = Date.now() - started;
   if (checked.result === "rejected") return { at, ok: false, ms, message: "The service rejected this API key" };
   if (checked.result !== "ok") return { at, ok: false, ms: null, message: "No answer from the OpenAI-format address" };
