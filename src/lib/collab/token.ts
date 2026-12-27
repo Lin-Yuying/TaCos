@@ -23,11 +23,30 @@ export function issueCollabToken(claim: Omit<CollabClaim, "expires">): string {
 }
 
 export function readCollabToken(token: string): CollabClaim | null {
-  const [body, signature] = token.split(".");
+  if (typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [body, signature] = parts;
   if (!body || !signature) return null;
   const expected = Buffer.from(sign(body));
   const given = Buffer.from(signature);
   if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
-  const claim = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as CollabClaim;
-  return claim.expires > Date.now() ? claim : null;
+  let claim: unknown;
+  try {
+    claim = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (!claim || typeof claim !== "object") return null;
+  const c = claim as Partial<CollabClaim>;
+  if (
+    typeof c.workspaceId !== "string" ||
+    typeof c.pageId !== "string" ||
+    typeof c.userId !== "string" ||
+    typeof c.expires !== "number" ||
+    !Number.isFinite(c.expires)
+  ) {
+    return null;
+  }
+  return c.expires > Date.now() ? (c as CollabClaim) : null;
 }

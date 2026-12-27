@@ -23,15 +23,74 @@ import { deleteSelectedImage, DOC_IMAGE_CLASS } from "@/lib/editor/doc-image";
 import { documentColor, pageReferenceAt, pageReferenceMarkdown } from "@/lib/markdown";
 import { mentionText } from "@/lib/mentions";
 
+export function safeEditorImageSrc(raw: string | null | undefined): string | null {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value) return null;
+  if (/^\/api\/files\/[\w-]+(?:\?preview=1)?$/.test(value)) return value;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.toString();
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+const MAX_BLOCK_DEPTH = 16;
+
 const DocumentImage = Image.extend({
-  addAttributes(){return {...this.parent?.(),src:{default:null,parseHTML:element=>element.getAttribute("data-original-src")??element.getAttribute("src")}};},
-  renderHTML({HTMLAttributes}){return ["img",mergeAttributes(this.options.HTMLAttributes,HTMLAttributes,{src:imagePreviewUrl(String(HTMLAttributes.src??"")),"data-original-src":HTMLAttributes.src,loading:"lazy",decoding:"async"})];},
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      src: {
+        default: null,
+        parseHTML: (element) =>
+          safeEditorImageSrc(element.getAttribute("src")) ??
+          safeEditorImageSrc(element.getAttribute("data-original-src")),
+      },
+    };
+  },
+  renderHTML({ HTMLAttributes }) {
+    const safeSrc = safeEditorImageSrc(String(HTMLAttributes.src ?? ""));
+    if (!safeSrc) return ["img", mergeAttributes(this.options.HTMLAttributes, { alt: String(HTMLAttributes.alt ?? ""), loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" })];
+    return ["img", mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, { src: imagePreviewUrl(safeSrc), "data-original-src": safeSrc, loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" })];
+  },
   // The original file is downloaded from the editor's right-click menu, so the image carries
   // its original address instead of a link under every picture.
-  addNodeView(){return ({node})=>{
-    const dom=document.createElement("span"),image=document.createElement("img");dom.contentEditable="false";dom.className="block";image.className=DOC_IMAGE_CLASS;image.loading="lazy";image.decoding="async";
-    const paint=(value:typeof node)=>{const src=String(value.attrs.src??"");image.src=imagePreviewUrl(src);image.dataset.originalSrc=src;image.alt=String(value.attrs.alt??"");if(value.attrs.title)image.title=String(value.attrs.title);};paint(node);dom.append(image);return {dom,update(next){if(next.type!==node.type)return false;paint(next);return true;}};
-  };},
+  addNodeView() {
+    return ({ node }) => {
+      const dom = document.createElement("span");
+      const image = document.createElement("img");
+      dom.contentEditable = "false";
+      dom.className = "block";
+      image.className = DOC_IMAGE_CLASS;
+      image.loading = "lazy";
+      image.decoding = "async";
+      image.referrerPolicy = "no-referrer";
+      const paint = (value: typeof node) => {
+        const safeSrc = safeEditorImageSrc(String(value.attrs.src ?? ""));
+        if (safeSrc) {
+          image.src = imagePreviewUrl(safeSrc);
+          image.dataset.originalSrc = safeSrc;
+        } else {
+          image.removeAttribute("src");
+          delete image.dataset.originalSrc;
+        }
+        image.alt = String(value.attrs.alt ?? "");
+        if (value.attrs.title) image.title = String(value.attrs.title);
+      };
+      paint(node);
+      dom.append(image);
+      return {
+        dom,
+        update(next) {
+          if (next.type !== node.type) return false;
+          paint(next);
+          return true;
+        },
+      };
+    };
+  },
   addKeyboardShortcuts() {
     return {
       Backspace: ({ editor }) => deleteSelectedImage(editor.state, (tr) => editor.view.dispatch(tr)),
@@ -53,8 +112,10 @@ function takeFence(src: string, name: string): { raw: string; header: string; bo
   let depth = 1;
   let close = -1;
   for (let i = 0; i < lines.length; i += 1) {
-    if (/^:::(?:toggle|callout)\b/.test(lines[i])) depth += 1;
-    else if (/^:::\s*$/.test(lines[i])) {
+    if (/^:::(?:toggle|callout)\b/.test(lines[i])) {
+      depth += 1;
+      if (depth > MAX_BLOCK_DEPTH) return undefined;
+    } else if (/^:::\s*$/.test(lines[i])) {
       depth -= 1;
       if (depth === 0) {
         close = i;
@@ -131,10 +192,15 @@ const DocTextStyle = TextStyle.extend({
     level: "inline",
     start: (src: string) => src.indexOf("{color:"),
     tokenize: (src: string) => {
-      const match = /^\{color:(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})\}([^\n]*?)\{\/color\}/.exec(src);
-      const color = match ? documentColor(match[1]) : null;
-      if (!match || !color) return undefined;
-      return { type: "textColor", raw: match[0], text: match[2], color };
+      if (!src.startsWith("{color:")) return undefined;
+      const closeBrace = src.indexOf("}", 7);
+      if (closeBrace < 0 || closeBrace > 14) return undefined;
+      const color = documentColor(src.slice(7, closeBrace));
+      if (!color) return undefined;
+      const end = src.indexOf("{/color}", closeBrace + 1);
+      const nl = src.indexOf("\n", closeBrace + 1);
+      if (end < 0 || (nl >= 0 && nl < end)) return undefined;
+      return { type: "textColor", raw: src.slice(0, end + 8), text: src.slice(closeBrace + 1, end), color };
     },
   },
   parseMarkdown: (token, helpers) => {
@@ -208,7 +274,11 @@ export const IssueRef = Node.create({
     type: "issueRef",
     attrs: { label: token.label, issueId: token.issueId },
   }),
-  renderMarkdown: (node) => `[${node.attrs?.label}](issue:${node.attrs?.issueId})`,
+  renderMarkdown: (node) => {
+    const label = String(node.attrs?.label ?? "").replace(/([\[\]\\])/g, "\\$1");
+    const issueId = String(node.attrs?.issueId ?? "").replace(/([()\\\s])/g, "");
+    return `[${label}](issue:${issueId})`;
+  },
 });
 
 export const PageEmbed = Node.create({

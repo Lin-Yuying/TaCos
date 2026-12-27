@@ -29,7 +29,7 @@ async function ProjectsContent({ params, searchParams }: { params: Promise<{ wor
     listProjectDirectoryDates(workspaceId, user.id, new Set(projects.map((project) => project.id))),
     Promise.all(projects.map((project) => countIssuesByStatus(workspaceId, project.id, user.id))),
   ]);
-  const facts = projectDirectoryFacts(projects.map((project) => project.id));
+  const facts = await projectDirectoryFacts(projects.map((project) => project.id), { workspaceId, viewerId: user.id });
   const people = new Map(members.map((person) => [person.id, person]));
   return (
     <ProjectsIndex

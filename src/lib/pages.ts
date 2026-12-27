@@ -3,7 +3,7 @@ import { mentionedPersonalAgents } from "@/lib/org/personal-agents";
 import crypto from "node:crypto";
 import { and, sql, getTableColumns, desc, eq, gte, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "../db/client";
-import { events, pageAccess, pageCollab, pageComments, pageFavorites, pageVersions, pages, users } from "../db/schema";
+import { events, pageAccess, pageCollab, pageComments, pageFavorites, pageVersions, pages, users, workspaceMembers } from "../db/schema";
 import { attachmentImageType, getAttachment, removePageAttachments } from "./attachments";
 import { collabDocWritten, withStoredCollabPage, collabAccessChanged } from "./collab/live";
 import { isPageLevel, levelAllows, type PageLevel } from "./page-level";
@@ -85,23 +85,45 @@ export type PageRef = { id: string; title: string; icon: string | null;path?:str
 export type PageEditor = PageAuthor & { agent: boolean };
 export function listPageEditors(workspaceId: string, pageIds: string[]): Record<string, PageEditor> {
   if (!pageIds.length) return {};
-  const marks = pageIds.map(() => "?").join(",");
-  const rows = getDb().$client.prepare(`SELECT p.id AS pageId, u.id, u.display_name AS displayName, u.avatar, u.username LIKE 'agent.%' AS agent
-    FROM pages p
-    LEFT JOIN page_versions v ON v.id = (SELECT id FROM page_versions WHERE page_id = p.id AND reason <> 'unsaved' ORDER BY seq DESC LIMIT 1)
-    JOIN users u ON u.id = COALESCE(v.actor_id, p.created_by)
-    WHERE p.workspace_id = ? AND p.id IN (${marks})`).all(workspaceId, ...pageIds) as (PageAuthor & { pageId: string; agent: number })[];
-  return Object.fromEntries(rows.map(({ pageId, agent, ...author }) => [pageId, { ...author, agent: agent === 1 }]));
+  const out: Record<string, PageEditor> = {};
+  const stmtCache = new Map<number, ReturnType<ReturnType<typeof getDb>["$client"]["prepare"]>>();
+  for (let i = 0; i < pageIds.length; i += 500) {
+    const chunk = pageIds.slice(i, i + 500);
+    let stmt = stmtCache.get(chunk.length);
+    if (!stmt) {
+      const marks = chunk.map(() => "?").join(",");
+      stmt = getDb().$client.prepare(`SELECT p.id AS pageId, u.id, u.display_name AS displayName, u.avatar, u.username LIKE 'agent.%' AS agent
+        FROM pages p
+        LEFT JOIN page_versions v ON v.id = (SELECT id FROM page_versions WHERE page_id = p.id AND reason <> 'unsaved' ORDER BY seq DESC LIMIT 1)
+        JOIN users u ON u.id = COALESCE(v.actor_id, p.created_by)
+        WHERE p.workspace_id = ? AND p.id IN (${marks})`);
+      stmtCache.set(chunk.length, stmt);
+    }
+    const rows = stmt.all(workspaceId, ...chunk) as (PageAuthor & { pageId: string; agent: number })[];
+    for (const { pageId, agent, ...author } of rows) out[pageId] = { ...author, agent: agent === 1 };
+  }
+  return out;
 }
 
 /** Annotations 2026-12-05 (p09): the document lists' "Owner" column is who created each page. */
 export function listPageOwners(workspaceId: string, pageIds: string[]): Record<string, PageEditor> {
   if (!pageIds.length) return {};
-  const marks = pageIds.map(() => "?").join(",");
-  const rows = getDb().$client.prepare(`SELECT p.id AS pageId, u.id, u.display_name AS displayName, u.avatar, u.username LIKE 'agent.%' AS agent
-    FROM pages p JOIN users u ON u.id = p.created_by
-    WHERE p.workspace_id = ? AND p.id IN (${marks})`).all(workspaceId, ...pageIds) as (PageAuthor & { pageId: string; agent: number })[];
-  return Object.fromEntries(rows.map(({ pageId, agent, ...author }) => [pageId, { ...author, agent: agent === 1 }]));
+  const out: Record<string, PageEditor> = {};
+  const stmtCache = new Map<number, ReturnType<ReturnType<typeof getDb>["$client"]["prepare"]>>();
+  for (let i = 0; i < pageIds.length; i += 500) {
+    const chunk = pageIds.slice(i, i + 500);
+    let stmt = stmtCache.get(chunk.length);
+    if (!stmt) {
+      const marks = chunk.map(() => "?").join(",");
+      stmt = getDb().$client.prepare(`SELECT p.id AS pageId, u.id, u.display_name AS displayName, u.avatar, u.username LIKE 'agent.%' AS agent
+        FROM pages p JOIN users u ON u.id = p.created_by
+        WHERE p.workspace_id = ? AND p.id IN (${marks})`);
+      stmtCache.set(chunk.length, stmt);
+    }
+    const rows = stmt.all(workspaceId, ...chunk) as (PageAuthor & { pageId: string; agent: number })[];
+    for (const { pageId, agent, ...author } of rows) out[pageId] = { ...author, agent: agent === 1 };
+  }
+  return out;
 }
 
 // The one identity a shared page shows its reader: who wrote it.
@@ -331,8 +353,13 @@ export async function createPage(
     // Subpages live wherever their parent lives; a project doc's children are project docs.
     if (projectId === null) projectId = parent.projectId;
   }
-  if (projectId && !(await getProject(workspaceId, projectId))) {
-    throw new TacosError("Project not found", 404);
+  if (projectId) {
+    const hasWs = Boolean(db.$client.prepare("SELECT 1 FROM workspaces WHERE id = ?").get(workspaceId));
+    const project = hasWs
+      ? await getProject(workspaceId, projectId, viewerId)
+      : await getProject(workspaceId, projectId);
+    if (!project) throw new TacosError("Project not found", 404);
+    projectId = project.id;
   }
   let title = (input.title ?? "").trim().slice(0, 120) || "Untitled";
   // A trailing number keeps "Untitled" pages distinguishable when several are created
@@ -553,14 +580,24 @@ async function preparePageMove(workspaceId:string,pageId:string,viewerId:string,
   const parent=target.parentId?await getPage(workspaceId,target.parentId,viewerId):null;
   if(target.parentId&&!parent)throw new TacosError("Parent page not found",404);
   if(parent){if(ids.includes(parent.id))throw new TacosError("A page cannot move inside itself",400);await requirePageLevel(parent,viewerId,"edit");}
-  const projectId=parent?parent.projectId:target.projectId===undefined?page.projectId:target.projectId;
-  if(projectId&&!(await getProject(workspaceId,projectId)))throw new TacosError("Project not found",404);
+  const rawProjectId = parent ? parent.projectId : target.projectId === undefined ? page.projectId : target.projectId;
+  let projectId: string | null = rawProjectId;
+  if (rawProjectId) {
+    const hasWs = Boolean(db.$client.prepare("SELECT 1 FROM workspaces WHERE id = ?").get(workspaceId));
+    const project = hasWs
+      ? await getProject(workspaceId, rawProjectId, viewerId)
+      : await getProject(workspaceId, rawProjectId);
+    if (!project) throw new TacosError("Project not found", 404);
+    projectId = project.id;
+  }
   const shared=parent?parent.shared:target.shared ?? page.shared;
   const people=parent?db.select().from(pageAccess).where(eq(pageAccess.pageId,parent.id)).all():[];
   const oldPeople=db.select().from(pageAccess).where(eq(pageAccess.pageId,pageId)).all();
   const key=(members:typeof people)=>JSON.stringify(members.map((p)=>[p.userId,p.level]).sort());
   const sharingChanged=shared!==page.shared||!!parent&&(parent.shareLevel!==page.shareLevel||key(people)!==key(oldPeople));
-  if(sharingChanged&&page.createdBy!==viewerId)throw new TacosError("Only the page owner can change sharing",403);
+  if (sharingChanged && (page.createdBy !== viewerId || descendants.some((child) => child.createdBy !== viewerId))) {
+    throw new TacosError("Only the page owner can change sharing", 403);
+  }
   const impact={token:moveVersion(workspaceId),requiresConfirmation:sharingChanged||projectId!==page.projectId,descendantCount:descendants.length,shared,level:parent?.shareLevel??page.shareLevel,projectId,sharingChanged};
   return {page,parent,ids,people,impact};
 }
@@ -589,6 +626,9 @@ function applyPageMove(tx:Pick<ReturnType<typeof getDb>,"select"|"insert"|"updat
     if(impact.sharingChanged&&parent){
       tx.delete(pageAccess).where(inArray(pageAccess.pageId,ids)).run();
       if(people.length)tx.insert(pageAccess).values(ids.flatMap((id)=>people.map((person)=>({...person,pageId:id})))).run();
+    }
+    if(impact.sharingChanged){
+      tx.update(events).set({visibility:impact.shared?"workspace":"private"}).where(and(eq(events.workspaceId,workspaceId),eq(events.objectType,"document"),inArray(events.objectId,ids))).run();
     }
 }
 /** A batch is reviewed against one tree snapshot and committed in one transaction. */
@@ -678,7 +718,8 @@ async function ownedSubtree(workspaceId: string, pageId: string, viewerId: strin
   const page = await getPage(workspaceId, pageId, viewerId);
   if (!page) throw new TacosError("Page not found", 404);
   if (page.createdBy !== viewerId) throw new TacosError("Only the page owner can change sharing", 403);
-  return [pageId, ...(await descendantsOf(workspaceId, pageId)).map((p) => p.id)];
+  const owned = (await descendantsOf(workspaceId, pageId)).filter((p) => p.createdBy === viewerId);
+  return [pageId, ...owned.map((p) => p.id)];
 }
 
 export async function listPageAccess(
@@ -701,11 +742,14 @@ export async function setPageShareLevel(
   viewerId: string,
   level: PageLevel
 ): Promise<void> {
+  if (!isPageLevel(level)) throw new TacosError("Invalid access level", 400);
   const ids = await ownedSubtree(workspaceId, pageId, viewerId);
-  await getDb()
-    .update(pages)
-    .set({ shareLevel: level })
-    .where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, ids)));
+  await withStoredCollabPage(pageId, async () => {
+    await getDb()
+      .update(pages)
+      .set({ shareLevel: level })
+      .where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, ids)));
+  });
   collabAccessChanged(ids);
 }
 
@@ -717,10 +761,15 @@ export async function setPageMemberLevel(
   userId: string,
   level: PageLevel | null
 ): Promise<void> {
+  if (level !== null && !isPageLevel(level)) throw new TacosError("Invalid access level", 400);
+  const memberRows = getDb().select({ userId: workspaceMembers.userId }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, workspaceId)).all();
+  if (memberRows.length > 0 && !memberRows.some((m) => m.userId === userId)) throw new TacosError("Member not found", 404);
   const ids = await ownedSubtree(workspaceId, pageId, viewerId);
   const db = getDb();
-  await db.delete(pageAccess).where(and(inArray(pageAccess.pageId, ids), eq(pageAccess.userId, userId)));
-  if (level) await db.insert(pageAccess).values(ids.map((id) => ({ pageId: id, userId, level })));
+  await withStoredCollabPage(pageId, async () => {
+    await db.delete(pageAccess).where(and(inArray(pageAccess.pageId, ids), eq(pageAccess.userId, userId)));
+    if (level) await db.insert(pageAccess).values(ids.map((id) => ({ pageId: id, userId, level })));
+  });
   collabAccessChanged(ids);
 }
 
@@ -741,11 +790,13 @@ type VersionWrite = {
   templateName?: string;
 };
 
+const MAX_UNSAVED_VERSIONS = 5;
+
 async function latestVersion(pageId: string) {
   const [row] = await getDb()
     .select()
     .from(pageVersions)
-    .where(eq(pageVersions.pageId, pageId))
+    .where(and(eq(pageVersions.pageId, pageId), inArray(pageVersions.reason, PAGE_TEXT_REASONS)))
     .orderBy(desc(pageVersions.seq))
     .limit(1);
   return row ?? null;
@@ -808,9 +859,21 @@ function recordVersion(
     createdAt: at,
     updatedAt: at,
   }).run();
-  db
-    .delete(pageVersions)
-    .where(and(eq(pageVersions.pageId, page.id), lt(pageVersions.seq, seq - MAX_VERSIONS_PER_PAGE + 1))).run();
+  if (write.reason === "unsaved") {
+    const unsaved = db
+      .select({ id: pageVersions.id })
+      .from(pageVersions)
+      .where(and(eq(pageVersions.pageId, page.id), eq(pageVersions.reason, "unsaved")))
+      .orderBy(desc(pageVersions.seq))
+      .all();
+    if (unsaved.length > MAX_UNSAVED_VERSIONS) {
+      db.delete(pageVersions).where(inArray(pageVersions.id, unsaved.slice(MAX_UNSAVED_VERSIONS).map((r) => r.id))).run();
+    }
+  } else {
+    db
+      .delete(pageVersions)
+      .where(and(eq(pageVersions.pageId, page.id), inArray(pageVersions.reason, PAGE_TEXT_REASONS), lt(pageVersions.seq, seq - MAX_VERSIONS_PER_PAGE + 1))).run();
+  }
 }
 
 // One notice to each member newly mentioned in the text who can read the page, including
@@ -900,7 +963,16 @@ export async function updatePage(
     next.doc === undefined
       ? null
       : next.doc.includes("[[")
-        ? pageLinkTargets(next.doc, await listPageRefs(workspaceId, viewerId))
+        ? pageLinkTargets(
+            next.doc,
+            page.shared
+              ? (await listPageRefs(workspaceId, viewerId)).filter((ref) =>
+                  Boolean(
+                    getDb().select({ id: pages.id }).from(pages).where(and(eq(pages.id, ref.id), eq(pages.shared, 1))).get()
+                  )
+                )
+              : await listPageRefs(workspaceId, viewerId)
+          )
         : [];
   getDb().transaction(() => {
   const written = getDb()
@@ -972,12 +1044,14 @@ export async function keepUnsavedText(
   if (!page) throw new TacosError("Page not found", 404);
   await requirePageLevel(page, viewerId, "edit");
   assertDocSize(doc);
-  await recordVersion(page, {
-    title: page.title,
-    doc,
-    actorId: viewerId,
-    via: "you",
-    reason: "unsaved",
+  getDb().transaction(() => {
+    recordVersion(page, {
+      title: page.title,
+      doc,
+      actorId: viewerId,
+      via: "you",
+      reason: "unsaved",
+    });
   });
 }
 
@@ -1105,16 +1179,23 @@ export async function restorePageVersion(
 }
 
 async function writeBack(page: DocPage, write: VersionWrite): Promise<DocPage> {
-  const links = write.doc.includes("[[")
-    ? pageLinkTargets(write.doc, await listPageRefs(page.workspaceId, write.actorId))
-    : [];
-  const written = await getDb()
-    .update(pages)
-    .set({ title: write.title, doc: write.doc, revision: page.revision + 1, updatedAt: nowIso() })
-    .where(and(eq(pages.workspaceId, page.workspaceId), eq(pages.id, page.id), eq(pages.revision, page.revision)));
-  if (written.changes === 0) throw new TacosError(PAGE_CONFLICT, 409);
-  await recordVersion(page, write);
-  replacePageLinks(page.workspaceId, page.id, links);
+  const allRefs = write.doc.includes("[[") ? await listPageRefs(page.workspaceId, write.actorId) : [];
+  const refs = page.shared
+    ? allRefs.filter((ref) =>
+        Boolean(getDb().select({ id: pages.id }).from(pages).where(and(eq(pages.id, ref.id), eq(pages.shared, 1))).get())
+      )
+    : allRefs;
+  const links = write.doc.includes("[[") ? pageLinkTargets(write.doc, refs) : [];
+  getDb().transaction(() => {
+    const written = getDb()
+      .update(pages)
+      .set({ title: write.title, doc: write.doc, revision: page.revision + 1, updatedAt: nowIso() })
+      .where(and(eq(pages.workspaceId, page.workspaceId), eq(pages.id, page.id), eq(pages.revision, page.revision)))
+      .run();
+    if (written.changes === 0) throw new TacosError(PAGE_CONFLICT, 409);
+    recordVersion(page, write);
+    replacePageLinks(page.workspaceId, page.id, links);
+  });
   const updated = await findPage(page.workspaceId, page.id);
   if (!updated) throw new TacosError("Page not found", 404);
   collabDocWritten(page.id, updated.doc, updated.revision);
@@ -1206,10 +1287,12 @@ export async function setPageShared(
   if (!page) throw new TacosError("Page not found", 404);
   if (page.createdBy !== viewerId) throw new TacosError("Only the page owner can change sharing", 403);
   const ids = await ownedSubtree(workspaceId,pageId,viewerId);
-  await getDb()
-    .update(pages)
-    .set({ shared: shared ? 1 : 0 })
-    .where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, ids)));
+  await withStoredCollabPage(pageId, async () => {
+    await getDb()
+      .update(pages)
+      .set({ shared: shared ? 1 : 0 })
+      .where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, ids)));
+  });
   collabAccessChanged(ids);
   // A page's past activity follows its current visibility, so making a page private
   // does not leave its titles in the workspace feed.
@@ -1248,11 +1331,21 @@ export async function deletePage(
   const page = await getPage(workspaceId, pageId, viewerId);
   if (!page) throw new TacosError("Page not found", 404);
   if (page.createdBy !== viewerId) throw new TacosError("Only the page owner can delete it", 403);
-  const ids = [pageId, ...(await descendantsOf(workspaceId, pageId)).map((p) => p.id)];
-  await getDb()
-    .update(pages)
-    .set({ deletedAt: nowIso(), trashRoot: pageId })
-    .where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, ids)));
+  const descendants = await descendantsOf(workspaceId, pageId);
+  const owned = descendants.filter((p) => p.createdBy === viewerId);
+  const ownedSet = new Set([pageId, ...owned.map((p) => p.id)]);
+  const ids = [...ownedSet];
+  // Non-owned private subpages stay live at top-level instead of being trashed by another user.
+  const detach = descendants.filter((p) => p.createdBy !== viewerId && p.parentId && ownedSet.has(p.parentId)).map((p) => p.id);
+  getDb().transaction((tx) => {
+    if (detach.length) {
+      tx.update(pages).set({ parentId: null }).where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, detach))).run();
+    }
+    tx.update(pages)
+      .set({ deletedAt: nowIso(), trashRoot: pageId })
+      .where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, ids)))
+      .run();
+  });
   // The owner may finish sending text already typed; it is retained in the Trash state.
   collabAccessChanged(ids,viewerId);
   return ids;
@@ -1307,13 +1400,14 @@ export async function restorePage(
   const row = await findTrashed(workspaceId, pageId, viewerId);
   await requirePageLevel({ ...row, shared: row.shared === 1 }, viewerId, "edit");
   const db = getDb();
-  // A parent that is gone or still in the Trash cannot hold it: it comes back at the top.
-  const parent = row.parentId ? await findPage(workspaceId, row.parentId) : null;
+  // A parent that is gone, still in the Trash, or not editable by this user cannot hold it: it comes back at the top.
+  const parent = row.parentId ? await getPage(workspaceId, row.parentId, viewerId) : null;
+  const parentEditable = parent ? levelAllows(await pageLevel(parent, viewerId), "edit") : false;
   db.$client.transaction(()=>{
    const job=db.$client.prepare("SELECT state,completed FROM maintenance_jobs WHERE id=?").get(`page:${pageId}`) as {state:string;completed:number}|undefined;
    if(job&&(job.state==="running"||job.completed>0))throw new TacosError("Permanent deletion has started. This document cannot be restored.",409);
    db.update(pages).set({deletedAt:null,trashRoot:null}).where(and(eq(pages.workspaceId,workspaceId),eq(pages.trashRoot,pageId))).run();
-   if(row.parentId&&!parent)db.update(pages).set({parentId:null}).where(eq(pages.id,pageId)).run();
+   if(row.parentId&&(!parent||!parentEditable))db.update(pages).set({parentId:null}).where(eq(pages.id,pageId)).run();
   }).immediate();
 }
 

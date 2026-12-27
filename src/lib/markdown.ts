@@ -105,11 +105,25 @@ export function pageReferenceAt(src: string, start: number): PageReference | nul
 }
 
 export function* pageReferences(src: string): Generator<PageReference> {
-  const pattern = new RegExp(PAGE_REFERENCE_AT.source, "g");
-  for (const match of src.matchAll(pattern)) {
-    const reference = pageReferenceAt(match[0], 0);
-    if (!reference) continue;
-    yield { ...reference, start: match.index, end: match.index + reference.raw.length };
+  let at = 0;
+  while (at < src.length) {
+    const open = src.indexOf("[[", at);
+    if (open < 0) return;
+    const start = open > 0 && src[open - 1] === "!" ? open - 1 : open;
+    const close = src.indexOf("]]", open + 2);
+    if (close < 0) return;
+    const candidate = src.slice(start, close + 2);
+    if (candidate.includes("\n")) {
+      at = open + 2;
+      continue;
+    }
+    const reference = pageReferenceAt(candidate, 0);
+    if (reference && reference.start === 0) {
+      yield { ...reference, start, end: close + 2 };
+      at = close + 2;
+    } else {
+      at = open + 2;
+    }
   }
 }
 
@@ -244,6 +258,14 @@ export function tokenizeInline(text: string, depth = 0): InlineToken[] {
   let close=text.length, line=text.length;
   nextClose[text.length]=nextLine[text.length]=text.length;
   for(let at=text.length-1;at>=0;at--){if(text[at]==="]")close=at;if(text[at]==="\n")line=at;nextClose[at]=close;nextLine[at]=line;}
+  const nextColorClose = new Int32Array(text.length + 1);
+  let colorClose = -1;
+  nextColorClose[text.length] = -1;
+  for (let at = text.length - 1; at >= 0; at--) {
+    if (text.startsWith("{/color}", at)) colorClose = at;
+    else if (text[at] === "\n") colorClose = -1;
+    nextColorClose[at] = colorClose;
+  }
   const urls = new Map<number, RegExpExecArray | null>();
 
   const flush = (end: number) => {
@@ -265,22 +287,26 @@ export function tokenizeInline(text: string, depth = 0): InlineToken[] {
 
     const rest = text.slice(i);
 
-    if (depth < 6) {
-      const color = text[i] === '{' ? rest.match(/^\{color:(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})\}([^\n]*?)\{\/color\}/) : null;
-      const hex = color ? documentColor(color[1]) : null;
-      if (color && hex) {
-        flush(i);
-        const open = `{color:${color[1]}}`;
-        out.push({
-          type: "color",
-          text: color[2],
-          color: hex,
-          start: i,
-          inner: i + open.length,
-          end: i + color[0].length,
-        });
-        i += color[0].length;
-        continue;
+    if (depth < 6 && text[i] === "{") {
+      if (text.startsWith("{color:", i)) {
+        const braceEnd = text.indexOf("}", i + 7);
+        if (braceEnd > i + 7 && braceEnd <= i + 14) {
+          const hex = documentColor(text.slice(i + 7, braceEnd));
+          const cEnd = nextColorClose[braceEnd + 1];
+          if (hex && cEnd >= braceEnd + 1) {
+            flush(i);
+            out.push({
+              type: "color",
+              text: text.slice(braceEnd + 1, cEnd),
+              color: hex,
+              start: i,
+              inner: braceEnd + 1,
+              end: cEnd + 8,
+            });
+            i = cEnd + 8;
+            continue;
+          }
+        }
       }
     }
 
@@ -564,22 +590,26 @@ function fenceBody(lines: string[]): string {
   return body.join("\n").replace(/^\n+/, "").replace(/\n+$/, "");
 }
 
-export function parseBlock(raw: string): Block {
+const MAX_BLOCK_DEPTH = 16;
+
+export function parseBlock(raw: string, depth = 0): Block {
   const lines = raw.split("\n");
   const first = lines[0] ?? "";
 
-  const toggle = /^:::toggle(?:\s+(\{open\}))?(?:\s+(.*))?$/.exec(first);
-  if (toggle && /^:::\s*$/.test(lines[lines.length - 1] ?? "")) {
-    return {
-      kind: "toggle",
-      open: toggle[1] === "{open}",
-      summary: parseInline((toggle[2] ?? "").trim()),
-      body: parseBlocks(fenceBody(lines)),
-    };
-  }
+  if (depth < MAX_BLOCK_DEPTH) {
+    const toggle = /^:::toggle(?:\s+(\{open\}))?(?:\s+(.*))?$/.exec(first);
+    if (toggle && /^:::\s*$/.test(lines[lines.length - 1] ?? "")) {
+      return {
+        kind: "toggle",
+        open: toggle[1] === "{open}",
+        summary: parseInline((toggle[2] ?? "").trim()),
+        body: parseBlocks(fenceBody(lines), depth + 1),
+      };
+    }
 
-  if (/^:::callout\s*$/.test(first) && /^:::\s*$/.test(lines[lines.length - 1] ?? "")) {
-    return { kind: "callout", body: parseBlocks(fenceBody(lines)) };
+    if (/^:::callout\s*$/.test(first) && /^:::\s*$/.test(lines[lines.length - 1] ?? "")) {
+      return { kind: "callout", body: parseBlocks(fenceBody(lines), depth + 1) };
+    }
   }
 
   const fence = FENCE.exec(first);
@@ -701,8 +731,8 @@ export function setCodeLang(raw: string, index: number, lang: string): string {
   return raw;
 }
 
-export function parseBlocks(src: string): Block[] {
-  return splitBlocks(src).map(parseBlock);
+export function parseBlocks(src: string, depth = 0): Block[] {
+  return splitBlocks(src).map((raw) => parseBlock(raw, depth));
 }
 
 /* ------------------------------------------------------------------ *
@@ -1167,12 +1197,12 @@ export function applyInlineStyle(
     let first = -1;
     let last = -1;
     merged.forEach((piece, index) => {
-      const end = at + piece.text.length;
-      if (end > start && at < end) {
+      const pieceEnd = at + piece.text.length;
+      if (pieceEnd > start && at < end) {
         if (first < 0) first = index;
         last = index;
       }
-      at = end;
+      at = pieceEnd;
     });
     if (first < 0) return null;
     const group = merged.slice(first, last + 1);

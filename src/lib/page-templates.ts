@@ -191,7 +191,7 @@ export async function createPageFromTemplate(
   const parent = parentId ? await getPage(workspaceId, parentId, viewerId) : null;
   if (parentId && !parent) throw new TacosError("Parent page not found", 404);
   const projectId = parent ? parent.projectId : options.projectId ?? null;
-  const project = projectId ? await getProject(workspaceId, projectId) : null;
+  const project = projectId ? await getProject(workspaceId, projectId, viewerId) : null;
   if (projectId && !project) throw new TacosError("Project not found", 404);
   const author = await pageAuthor(viewerId);
   const variables: TemplateVariables = {
@@ -202,9 +202,10 @@ export async function createPageFromTemplate(
 
   return createPage(workspaceId, viewerId, {
     parentId,
-    projectId,
+    projectId: project?.id ?? null,
     title: fillPageTemplate(template.title, variables).trim().slice(0, TEMPLATE_TITLE_MAX),
     doc: fillPageTemplate(template.doc, variables),
+    icon: template.icon,
     template: { id: template.id, name: template.name },
   });
 }

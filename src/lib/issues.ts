@@ -682,6 +682,8 @@ export async function removeMember(workspaceId: string, userId: string, actorId:
     }
     cleanupUserWorkspaceDeparture(db.$client, workspaceId, userId);
   }, { behavior: "immediate" });
+  const { collabUserRemoved } = await import("./collab/live");
+  collabUserRemoved(workspaceId, userId);
 }
 
 // Walking away is the member's own decision: it drops their project rows and inbox
@@ -702,6 +704,8 @@ export async function leaveWorkspace(workspaceId: string, userId: string) {
     }
     cleanupUserWorkspaceDeparture(db.$client, workspaceId, userId);
   }, { behavior: "immediate" });
+  const { collabUserRemoved } = await import("./collab/live");
+  collabUserRemoved(workspaceId, userId);
 }
 
 const WORKSPACE_TRASH_DAYS = 30;
@@ -762,6 +766,8 @@ export async function deleteWorkspace(workspaceId: string, userId: string, confi
     .update(workspaces)
     .set({ deletedAt: notifiedAt, deletedBy: userId })
     .where(eq(workspaces.id, workspaceId));
+  const { collabWorkspaceClosed } = await import("./collab/live");
+  collabWorkspaceClosed(workspaceId);
 }
 
 export type DeletedWorkspace = {
@@ -5308,11 +5314,11 @@ function notificationScope(workspaceId: string, userId: string) {
       isNull(notifications.pageId),
       sql`EXISTS (
         SELECT 1 FROM pages pg
-        JOIN workspaces nw ON nw.id = pg.workspace_id
-        JOIN workspace_members nm ON nm.workspace_id = nw.id AND nm.user_id = ${userId}
+        LEFT JOIN workspaces nw ON nw.id = pg.workspace_id
+        JOIN workspace_members nm ON nm.workspace_id = pg.workspace_id AND nm.user_id = ${userId}
         WHERE pg.id = ${notifications.pageId}
           AND pg.workspace_id = ${workspaceId}
-          AND pg.deleted_at IS NULL AND nw.deleted_at IS NULL
+          AND pg.deleted_at IS NULL AND (nw.id IS NULL OR nw.deleted_at IS NULL)
           AND (pg.created_by = ${userId} OR pg.shared = 1
             OR EXISTS (SELECT 1 FROM page_access pa WHERE pa.page_id = pg.id AND pa.user_id = ${userId}))
       )`

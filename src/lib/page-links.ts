@@ -238,9 +238,12 @@ export async function listUnresolvedPageLinks(
     JOIN pages s ON s.id = l.source_id
     LEFT JOIN pages t ON t.id = l.target_page_id
       AND t.deleted_at IS NULL AND (t.shared = 1 OR t.created_by = ${viewerId})
+    LEFT JOIN pages t_priv ON t_priv.id = l.target_page_id
+      AND t_priv.deleted_at IS NULL AND t_priv.shared = 0 AND t_priv.created_by <> ${viewerId}
     WHERE l.workspace_id = ${workspaceId} AND l.source_kind = 'page'
       AND s.deleted_at IS NULL AND (s.shared = 1 OR s.created_by = ${viewerId})
       AND t.id IS NULL
+      AND t_priv.id IS NULL
     ORDER BY s.updated_at DESC, s.title, l.target_title`);
 }
 
@@ -253,8 +256,10 @@ export async function pageLinkCounts(
     SELECT l.target_page_id AS target, COUNT(DISTINCT l.source_id) AS count
     FROM page_links l
     JOIN pages s ON s.id = l.source_id
+    JOIN pages t ON t.id = l.target_page_id
     WHERE l.workspace_id = ${workspaceId} AND l.source_kind = 'page'
       AND s.deleted_at IS NULL AND (s.shared = 1 OR s.created_by = ${viewerId})
+      AND t.deleted_at IS NULL AND (t.shared = 1 OR t.created_by = ${viewerId})
     GROUP BY l.target_page_id`);
   return Object.fromEntries(rows.map((row) => [row.target, Number(row.count)]));
 }

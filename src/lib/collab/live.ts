@@ -3,6 +3,8 @@
 type CollabLive = {
   replace: (pageId: string, markdown: string, revision: number) => void;
   accessChanged: (pageIds: string[], keepUserId?: string) => void;
+  userRemoved: (workspaceId: string, userId: string) => void;
+  workspaceClosed: (workspaceId: string) => void;
   withStored: <T>(pageId: string, work: () => Promise<T>) => Promise<T>;
 };
 
@@ -25,4 +27,14 @@ export function withStoredCollabPage<T>(pageId: string, work: () => Promise<T>):
   return shared.__tacosCollab?.withStored(pageId, work) ?? work();
 }
 
-export function collabAccessChanged(pageIds: string[], keepUserId?: string): void { shared.__tacosCollab?.accessChanged(pageIds,keepUserId); }
+export function collabAccessChanged(pageIds: string[], keepUserId?: string): void {
+  shared.__tacosCollab?.accessChanged(pageIds, keepUserId);
+}
+
+export function collabUserRemoved(workspaceId: string, userId: string): void {
+  shared.__tacosCollab?.userRemoved(workspaceId, userId);
+}
+
+export function collabWorkspaceClosed(workspaceId: string): void {
+  shared.__tacosCollab?.workspaceClosed(workspaceId);
+}

@@ -2,13 +2,14 @@ import { Server, type Hocuspocus } from "@hocuspocus/server";
 import { getSchema, type AnyExtension } from "@tiptap/core";
 import { Node as PmNode } from "@tiptap/pm/model";
 import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import * as Y from "yjs";
 import { getDb } from "@/db/client";
-import { pageCollab, workspaceMembers } from "@/db/schema";
+import { pageCollab, pages, workspaceMembers, workspaces } from "@/db/schema";
 import { documentMarkdown, markdownToDocument } from "@/lib/editor/document-markdown";
 import { documentExtensions } from "@/lib/editor/extensions";
-import { getPage, requirePageLevel, updatePage } from "@/lib/pages";
+import { getPage, MAX_DOC_CHARS, requirePageLevel, updatePage } from "@/lib/pages";
+import { TacosError } from "@/lib/tacos-error";
 import { setCollabLive } from "./live";
 import { readCollabToken } from "./token";
 
@@ -17,6 +18,8 @@ import { readCollabToken } from "./token";
 const FIELD = "default";
 const STORE_AFTER_MS = 2000;
 const STORE_AT_MOST_MS = 10_000;
+const MAX_COLLAB_PAYLOAD_BYTES = 2 * 1024 * 1024;
+const MAX_COLLAB_STATE_BYTES = 8 * 1024 * 1024;
 
 type Context = { workspaceId: string; userId: string };
 
@@ -62,40 +65,77 @@ export async function startCollabServer(port = collabPort()): Promise<{ stop: ()
   const settled = new Map<string, string>();
   // Who to write the text as. Hocuspocus reports only the latest change, and an outside write has
   // no person on it: going by that would drop typing that was still waiting to store.
-  const editors = new Map<string, Context>();
+  const editors = new Map<string, Context[]>();
+
+  function activeMember(workspaceId: string, userId: string): boolean {
+    const [member] = getDb()
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId), isNull(workspaces.deletedAt)))
+      .limit(1)
+      .all();
+    return Boolean(member);
+  }
 
   async function persistDocument(documentName: string, document: Y.Doc): Promise<void> {
-      const editor = editors.get(documentName);
-      if (!editor) return;
-      const { workspaceId, userId } = editor;
-      const state = Y.encodeStateAsUpdate(document);
-      const text = toMarkdown(document);
-      const page = await getPage(workspaceId, documentName, userId);
-      if (!page) {
-        // In the Trash: the page cannot take the text, and restoring it should bring the text back.
-        await getDb()
-          .update(pageCollab)
-          .set({ state: Buffer.from(state), updatedAt: new Date().toISOString() })
-          .where(eq(pageCollab.pageId, documentName));
+    const recent = editors.get(documentName);
+    if (!recent || recent.length === 0) return;
+    const state = Y.encodeStateAsUpdate(document);
+    if (state.byteLength > MAX_COLLAB_STATE_BYTES) return;
+    const text = toMarkdown(document);
+    if (text.length > MAX_DOC_CHARS) return;
+
+    const rawPage = getDb()
+      .select({ workspaceId: pages.workspaceId, deletedAt: pages.deletedAt })
+      .from(pages)
+      .where(eq(pages.id, documentName))
+      .get();
+    if (!rawPage) return;
+    // In the Trash: preserve state for restore without overwriting page content.
+    if (rawPage.deletedAt) {
+      await getDb()
+        .update(pageCollab)
+        .set({ state: Buffer.from(state), updatedAt: new Date().toISOString() })
+        .where(eq(pageCollab.pageId, documentName));
+      return;
+    }
+
+    let chosen: { workspaceId: string; userId: string; page: NonNullable<Awaited<ReturnType<typeof getPage>>> } | null = null;
+    for (let i = recent.length - 1; i >= 0; i -= 1) {
+      const ctx = recent[i];
+      if (!activeMember(ctx.workspaceId, ctx.userId)) continue;
+      const page = await getPage(ctx.workspaceId, documentName, ctx.userId);
+      if (!page) continue;
+      const canEdit = await requirePageLevel(page, ctx.userId, "edit").then(() => true, () => false);
+      if (canEdit) {
+        chosen = { workspaceId: ctx.workspaceId, userId: ctx.userId, page };
+        break;
+      }
+    }
+    if (!chosen) return;
+
+    let revision = chosen.page.revision;
+    try {
+      if (text !== chosen.page.doc && text !== settled.get(documentName)) {
+        const written = await updatePage(
+          chosen.workspaceId,
+          documentName,
+          chosen.userId,
+          { doc: text, baseRevision: chosen.page.revision },
+          { fromCollab: true }
+        );
+        revision = written.revision;
+        settled.set(documentName, text);
+      }
+    } catch (err) {
+      // Do NOT persist rejected Yjs state; swallow expected TacosError so Hocuspocus can unload cleanly.
+      if (err instanceof TacosError && (err.status === 400 || err.status === 403 || err.status === 404 || err.status === 409)) {
         return;
       }
-      let revision = page.revision;
-      try {
-        if (text !== page.doc && text !== settled.get(documentName)) {
-          const written = await updatePage(
-            workspaceId,
-            documentName,
-            userId,
-            { doc: text, baseRevision: page.revision },
-            { fromCollab: true }
-          );
-          revision = written.revision;
-          settled.set(documentName, text);
-        }
-      } finally {
-        // Also when the page refused the text: it stays here for the next store to try.
-        await saveState(documentName, state, revision);
-      }
+      throw err;
+    }
+    await saveState(documentName, state, revision);
   }
 
   const server = new Server<Context>({
@@ -104,17 +144,13 @@ export async function startCollabServer(port = collabPort()): Promise<{ stop: ()
     quiet: true,
     debounce: STORE_AFTER_MS,
     maxDebounce: STORE_AT_MOST_MS,
+    websocketOptions: { maxPayload: MAX_COLLAB_PAYLOAD_BYTES },
 
     async onAuthenticate({ token, documentName, connectionConfig }) {
       const claim = readCollabToken(token);
       if (!claim || claim.pageId !== documentName) throw new Error("Not allowed");
-      // Someone removed since the token was issued does not get back in on it.
-      const [member] = await getDb()
-        .select({ userId: workspaceMembers.userId })
-        .from(workspaceMembers)
-        .where(and(eq(workspaceMembers.workspaceId, claim.workspaceId), eq(workspaceMembers.userId, claim.userId)))
-        .limit(1);
-      if (!member) throw new Error("Not allowed");
+      // Someone removed or workspace deleted since token issuance does not get back in.
+      if (!activeMember(claim.workspaceId, claim.userId)) throw new Error("Not allowed");
       const page = await getPage(claim.workspaceId, claim.pageId, claim.userId);
       if (!page) throw new Error("Not allowed");
       const canEdit = await requirePageLevel(page, claim.userId, "edit").then(
@@ -141,7 +177,12 @@ export async function startCollabServer(port = collabPort()): Promise<{ stop: ()
     },
 
     async onChange({ documentName, context }) {
-      if (context.userId) editors.set(documentName, context);
+      if (context.userId) {
+        const list = (editors.get(documentName) ?? []).filter((entry) => entry.userId !== context.userId || entry.workspaceId !== context.workspaceId);
+        list.push(context);
+        if (list.length > 20) list.shift();
+        editors.set(documentName, list);
+      }
     },
 
     async onStoreDocument({ document, documentName }) {
@@ -168,6 +209,36 @@ export async function startCollabServer(port = collabPort()): Promise<{ stop: ()
         }
       }
     },
+    userRemoved(workspaceId, userId) {
+      for (const [pageId, document] of hocuspocus.documents.entries()) {
+        for (const connection of [...document.connections.keys()]) {
+          if (connection.context.workspaceId === workspaceId && connection.context.userId === userId) {
+            connection.close();
+            connection.webSocket.close(4000, "Member removed from workspace");
+          }
+        }
+        const remaining = editors.get(pageId)?.filter((entry) => !(entry.workspaceId === workspaceId && entry.userId === userId));
+        if (remaining) {
+          if (remaining.length) editors.set(pageId, remaining);
+          else editors.delete(pageId);
+        }
+      }
+    },
+    workspaceClosed(workspaceId) {
+      for (const [pageId, document] of hocuspocus.documents.entries()) {
+        for (const connection of [...document.connections.keys()]) {
+          if (connection.context.workspaceId === workspaceId) {
+            connection.close();
+            connection.webSocket.close(4000, "Workspace closed");
+          }
+        }
+        const remaining = editors.get(pageId)?.filter((entry) => entry.workspaceId !== workspaceId);
+        if (remaining) {
+          if (remaining.length) editors.set(pageId, remaining);
+          else editors.delete(pageId);
+        }
+      }
+    },
     async withStored(pageId, work) {
       const document = hocuspocus.documents.get(pageId);
       if (!document) return work();
@@ -179,23 +250,28 @@ export async function startCollabServer(port = collabPort()): Promise<{ stop: ()
     replace(pageId, markdown, revision) {
       const document = hocuspocus.documents.get(pageId);
       if (!document) return;
-      const saved = getDb().select().from(pageCollab).where(eq(pageCollab.pageId, pageId)).get();
-      if (!saved) {
-        writeText(document, markdown);
-        settled.set(pageId, toMarkdown(document));
-        void saveState(pageId, Y.encodeStateAsUpdate(document), revision);
-        return;
-      }
-      // Whoever wrote this started from the stored page, so it is applied to the stored state and
-      // merged in. Applying it to the live text would delete whatever was typed since the last store.
-      const stored = new Y.Doc();
-      Y.applyUpdate(stored, new Uint8Array(saved.state));
-      const before = Y.encodeStateVector(stored);
-      writeText(stored, markdown);
-      Y.applyUpdate(document, Y.encodeStateAsUpdate(stored, before), "tacos-text");
-      settled.set(pageId, toMarkdown(stored));
-      void saveState(pageId, Y.encodeStateAsUpdate(stored), revision);
-      stored.destroy();
+      void document.saveMutex.runExclusive(async () => {
+        const saved = getDb().select().from(pageCollab).where(eq(pageCollab.pageId, pageId)).get();
+        if (!saved) {
+          writeText(document, markdown);
+          settled.set(pageId, toMarkdown(document));
+          await saveState(pageId, Y.encodeStateAsUpdate(document), revision);
+          return;
+        }
+        // Whoever wrote this started from the stored page, so it is applied to the stored state and
+        // merged in. Applying it to the live text would delete whatever was typed since the last store.
+        const stored = new Y.Doc();
+        try {
+          Y.applyUpdate(stored, new Uint8Array(saved.state));
+          const before = Y.encodeStateVector(stored);
+          writeText(stored, markdown);
+          Y.applyUpdate(document, Y.encodeStateAsUpdate(stored, before), "tacos-text");
+          settled.set(pageId, toMarkdown(stored));
+          await saveState(pageId, Y.encodeStateAsUpdate(stored), revision);
+        } finally {
+          stored.destroy();
+        }
+      });
     },
   });
 
