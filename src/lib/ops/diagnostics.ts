@@ -20,15 +20,18 @@ const HARNESS_TOTAL_BYTES = 512 * 1024;
 const HARNESS_FILES = 10;
 const HARNESS_LINES = 200;
 
-const SECRET_KEY = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|COOKIE|CREDENTIAL|PRIVATE|DSN)/i;
-const CONFIG_KEYS = new Set([
+const SECRET_KEY = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|COOKIE|CREDENTIAL|PRIVATE|DSN|PROXY)/i;
+const ALLOWED_CONFIG_KEYS = new Set([
   "NODE_ENV",
-  "NODE_OPTIONS",
   "PORT",
   "HOSTNAME",
-  "HTTPS_PROXY",
-  "HTTP_PROXY",
-  "NO_PROXY",
+  "TACOS_SERVER_MODE",
+  "TACOS_TIMEZONE",
+  "TACOS_BACKUP_KEEP_DAYS",
+  "TACOS_UPLOAD_MAX_MB",
+  "TACOS_WORKSPACE_QUOTA_MB",
+  "TACOS_COLLAB_PORT",
+  "TACOS_SEED_DEMO",
 ]);
 
 export type DiagnosticsBundle = {
@@ -41,16 +44,12 @@ export type DiagnosticsBundle = {
 
 function configEntries(env: NodeJS.ProcessEnv): Array<[string, string]> {
   return Object.entries(env)
-    .filter(
-      ([key]) => key.startsWith("TACOS_") || CONFIG_KEYS.has(key) || SECRET_KEY.test(key)
-    )
+    .filter(([key]) => ALLOWED_CONFIG_KEYS.has(key) || SECRET_KEY.test(key))
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, value]) => [key, value ?? ""]);
 }
 
 function secretValues(env: NodeJS.ProcessEnv): string[] {
-  // Every secret-looking variable, not only the ones the bundle lists, because a log can
-  // mention a key that is not part of the exported configuration.
   return Object.entries(env)
     .filter(([key, value]) => SECRET_KEY.test(key) && typeof value === "string" && value.length >= 8)
     .map(([, value]) => String(value))
@@ -59,9 +58,7 @@ function secretValues(env: NodeJS.ProcessEnv): string[] {
 
 function redactValue(key: string, value: string): string {
   if (SECRET_KEY.test(key) && value) return "<redacted>";
-  return value
-    .replace(/(\w+:\/\/)([^/\s:@]+):([^/\s@]+)@/g, "$1$2:<redacted>@")
-    .replace(/\b(?:sk|tac|ghp|gho|github_pat|pat|glpat|dsh)[-_A-Za-z0-9]{12,}\b/g, "<redacted-token>");
+  return redact(value, []);
 }
 
 function redact(text: string, secrets: string[]): string {
@@ -70,10 +67,16 @@ function redact(text: string, secrets: string[]): string {
     if (secret) out = out.split(secret).join("<redacted>");
   }
   return out
-    .replace(/\b(?:sk|tac|ghp|gho|github_pat|pat|glpat|dsh)[-_A-Za-z0-9]{12,}\b/g, "<redacted-token>")
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "<redacted-private-key>")
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b/g, "<redacted-jwt>")
+    .replace(/\b(?:sk|tac|tacos|ghp|gho|github_pat|pat|glpat|dsh|AIza|xox[baprs])[-_A-Za-z0-9]{12,}\b/g, "<redacted-token>")
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "<redacted-token>")
     .replace(/(\w+:\/\/)([^/\s:@]+):([^/\s@]+)@/g, "$1$2:<redacted>@")
-    .replace(/("(?:api_?key|apiKey|token|secret|password)"\s*:\s*")[^"]+(")/gi, "$1<redacted>$2")
-    .replace(/(Bearer\s+)[A-Za-z0-9._~+\/-]{8,}/g, "$1<redacted>");
+    .replace(/([?&](?:token|key|api_?key|access_?token|secret|password)=)[^&#\s]+/gi, "$1<redacted>")
+    .replace(/((?:Bearer|Basic)\s+)[A-Za-z0-9._~+\/=-]{8,}/gi, "$1<redacted>")
+    .replace(/((?:x-api-key|cookie|set-cookie|authorization)\s*[:=]\s*)[^\r\n]+/gi, "$1<redacted>")
+    .replace(/("(?:api_?key|apiKey|token|secret|password|auth_?token|runner_?token|session_?token|credential)"\s*:\s*")[^"]+(")/gi, "$1<redacted>$2")
+    .replace(/\b((?:api_?key|auth_?token|runner_?token|session_?token|password|secret)\s*=\s*["']?)[^\s"',}\r\n]{6,}/gi, "$1<redacted>");
 }
 
 async function tailFile(file: string, maxBytes: number): Promise<string> {

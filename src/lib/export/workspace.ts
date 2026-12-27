@@ -154,7 +154,11 @@ function attachmentZipPath(id: string, name: string): string {
 }
 
 function csvCell(value: unknown): string {
-  const text = value === null || value === undefined ? "" : String(value);
+  const raw = value === null || value === undefined ? "" : String(value);
+  const text =
+    typeof value === "string" && /^[\s]*[=+\-@\t\r]/.test(raw) && !/^-?\d+(?:\.\d+)?$/.test(raw.trim())
+      ? `'${raw}`
+      : raw;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -530,11 +534,24 @@ export async function writeWorkspaceExport(
     .where(eq(taskFields.workspaceId, workspaceId))
     .orderBy(asc(taskFields.createdAt));
 
-  const pageRows = await db
+  const allPageRows = await db
     .select()
     .from(pages)
     .where(and(eq(pages.workspaceId, workspaceId), isNull(pages.deletedAt)))
     .orderBy(asc(pages.position), asc(pages.createdAt));
+  // Effective sharing: a page is exported if it is shared itself or inherits sharing from an ancestor.
+  const pageById = new Map(allPageRows.map((row) => [row.id, row]));
+  const isEffectivelyShared = (row: PageRow): boolean => {
+    const seen = new Set<string>();
+    let current: PageRow | undefined = row;
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      if (current.shared === 1) return true;
+      current = current.parentId ? pageById.get(current.parentId) : undefined;
+    }
+    return false;
+  };
+  const pageRows = allPageRows.filter(isEffectivelyShared);
   const docPaths = buildDocPaths(pageRows);
   const pageIds = new Set(pageRows.map((page) => page.id));
   const pageAccessRows =
@@ -603,7 +620,7 @@ export async function writeWorkspaceExport(
   const ruleRows = await db
     .select()
     .from(automationRules)
-    .where(eq(automationRules.workspaceId, workspaceId))
+    .where(and(eq(automationRules.workspaceId, workspaceId), isNull(automationRules.ownerUserId)))
     .orderBy(asc(automationRules.createdAt));
   const automationExport: ExportAutomationRule[] = ruleRows.map((row) => ({
     id: row.id,
@@ -616,27 +633,31 @@ export async function writeWorkspaceExport(
     updatedAt: row.updatedAt,
   }));
 
-  const attachmentRows = await db
-    .select({
-      id: attachments.id,
-      workspaceId: attachments.workspaceId,
-      pageId: attachments.pageId,
-      uploaderId: attachments.uploaderId,
-      name: attachments.name,
-      size: attachments.size,
-      createdAt: attachments.createdAt,
-    })
-    .from(attachments)
-    .innerJoin(pages, eq(pages.id, attachments.pageId))
-    .where(
-      and(
-        eq(attachments.workspaceId, workspaceId),
-        eq(attachments.complete, 1),
-        eq(pages.workspaceId, workspaceId),
-        isNull(pages.deletedAt)
-      )
-    )
-    .orderBy(asc(attachments.createdAt));
+  const attachmentRows =
+    pageIds.size > 0
+      ? await db
+          .select({
+            id: attachments.id,
+            workspaceId: attachments.workspaceId,
+            pageId: attachments.pageId,
+            uploaderId: attachments.uploaderId,
+            name: attachments.name,
+            size: attachments.size,
+            createdAt: attachments.createdAt,
+          })
+          .from(attachments)
+          .innerJoin(pages, eq(pages.id, attachments.pageId))
+          .where(
+            and(
+              eq(attachments.workspaceId, workspaceId),
+              eq(attachments.complete, 1),
+              eq(pages.workspaceId, workspaceId),
+              isNull(pages.deletedAt),
+              inArray(attachments.pageId, [...pageIds])
+            )
+          )
+          .orderBy(asc(attachments.createdAt))
+      : [];
 
   const [taskCountRow] = await db
     .select({ n: sql<number>`count(*)` })
@@ -647,10 +668,19 @@ export async function writeWorkspaceExport(
     .from(comments)
     .innerJoin(issues, eq(issues.id, comments.issueId))
     .where(and(eq(issues.workspaceId, workspaceId), isNull(issues.deletedAt), isNull(comments.deletedAt)));
-  const [pageCommentCountRow] = await db
-    .select({ n: sql<number>`count(*)` })
-    .from(pageComments)
-    .where(and(eq(pageComments.workspaceId, workspaceId), isNull(pageComments.deletedAt)));
+  const [pageCommentCountRow] =
+    pageIds.size > 0
+      ? await db
+          .select({ n: sql<number>`count(*)` })
+          .from(pageComments)
+          .where(
+            and(
+              eq(pageComments.workspaceId, workspaceId),
+              isNull(pageComments.deletedAt),
+              inArray(pageComments.pageId, [...pageIds])
+            )
+          )
+      : [{ n: 0 }];
 
   const workspaceInfo: ExportWorkspaceInfo = {
     name: workspace.name,
@@ -698,6 +728,7 @@ export async function writeWorkspaceExport(
       yield `,"pageComments":[`;
       first = true;
       for await (const comment of pageCommentRecords(workspaceId, people, () => {})) {
+        if (!pageIds.has(comment.pageId)) continue;
         yield `${first ? "" : ","}${json(comment)}`;
         first = false;
       }

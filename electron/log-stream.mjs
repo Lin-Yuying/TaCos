@@ -3,9 +3,19 @@ import path from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
-const active = new Set();
+const active = new Map();
 const maintaining = new Map();
 const mb = (name, fallback) => Math.max(1, Number(process.env[name]) || fallback) * 1024 * 1024;
+
+function retainActive(file) {
+  active.set(file, (active.get(file) || 0) + 1);
+}
+
+function releaseActive(file) {
+  const next = (active.get(file) || 0) - 1;
+  if (next <= 0) active.delete(file);
+  else active.set(file, next);
+}
 
 async function inUse(file){
  if(active.has(file))return true;
@@ -51,8 +61,9 @@ async function maintainLogs(dir) {
 
 /** A long-lived asynchronous sink. pipe() and write callbacks provide backpressure. */
 function createLogStream(file) {
-  const dir=path.dirname(file),marker=`${file}.active-${process.pid}`; let handle,bytes=0;
-  active.add(file);
+  const dir=path.dirname(file),marker=`${file}.active-${process.pid}`; let handle,bytes=0,released=false;
+  const release=()=>{if(released)return;released=true;releaseActive(file);};
+  retainActive(file);
   const ready=fs.promises.mkdir(dir,{recursive:true,mode:0o700}).then(async()=>{
     await fs.promises.writeFile(marker,String(process.pid),{mode:0o600});
     handle=await fs.promises.open(file,"a",0o600);
@@ -74,8 +85,8 @@ function createLogStream(file) {
   const stream=new Writable({highWaterMark:64*1024,
     write(chunk,_encoding,done){append([chunk]).then(()=>done(),done);},
     writev(chunks,done){append(chunks.map(row=>row.chunk)).then(()=>done(),done);},
-    final(done){ready.then(()=>handle?.close()).then(()=>fs.promises.rm(marker,{force:true})).then(()=>{active.delete(file);void maintainLogs(dir).catch(()=>{});done();},done);},
-    destroy(error,done){active.delete(file);Promise.resolve(handle?.close()).catch(()=>{}).then(()=>fs.promises.rm(marker,{force:true})).catch(()=>{}).finally(()=>done(error));}
+    final(done){ready.then(()=>handle?.close()).then(()=>fs.promises.rm(marker,{force:true})).then(()=>{release();void maintainLogs(dir).catch(()=>{});done();},done);},
+    destroy(error,done){release();Promise.resolve(handle?.close()).catch(()=>{}).then(()=>fs.promises.rm(marker,{force:true})).catch(()=>{}).finally(()=>done(error));}
   });
   ready.catch(error=>stream.destroy(error));
   return stream;

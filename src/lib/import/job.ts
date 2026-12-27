@@ -72,6 +72,7 @@ export async function previewWorkspaceImport(input: {
     fingerprint: source.fingerprint,
     options: input.options,
     actorId: user.id,
+    initiatingWorkspaceId: input.workspaceId,
   });
   return previewOf(source.id, plan);
 }
@@ -91,6 +92,7 @@ export async function startWorkspaceImport(input: {
     fingerprint: source.fingerprint,
     options: input.options,
     actorId: user.id,
+    initiatingWorkspaceId: input.workspaceId,
   });
   if (plan.duplicateWorkspaceId) {
     const job = await createTransferJob({
@@ -181,6 +183,7 @@ async function runImportJob(input: {
       fingerprint: input.sourceFingerprint,
       options: input.options,
       actorId: input.actor.id,
+      initiatingWorkspaceId: input.initiatingWorkspaceId,
     });
     if (plan.duplicateWorkspaceId) {
       await updateTransferJob(
@@ -205,8 +208,9 @@ async function runImportJob(input: {
       plan,
       sourcePath: importSourcePath(input.sourceId),
       actor: input.actor,
+      initiatingWorkspaceId: input.initiatingWorkspaceId,
       onWorkspaceCreated: (targetWorkspaceId) => {
-        void updateTransferJob(input.jobId, { targetWorkspaceId }).catch(() => {});
+        return updateTransferJob(input.jobId, { targetWorkspaceId }).then(() => undefined);
       },
       onProgress: (phase, progress) => {
         void updateTransferJob(input.jobId, { phase, progress }).catch(() => {});

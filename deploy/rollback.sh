@@ -27,14 +27,28 @@ SNAP="$(ls -1dt "$BACKUP_DIR"/pre_upgrade-* 2>/dev/null | head -1 || true)"
 [ -n "$SNAP" ] || { echo "No pre-upgrade backup in $BACKUP_DIR. Refusing to roll back without restoring data." >&2; exit 1; }
 [ -f "$SNAP/tacos.db" ] || { echo "$SNAP has no tacos.db." >&2; exit 1; }
 
-echo "Verifying $SNAP/tacos.db before stopping the service."
+echo "Verifying $SNAP/tacos.db and manifest before stopping the service."
 "$NODE" -e '
-const Database = require("/opt/tacos/app/node_modules/better-sqlite3");
-const db = new Database(process.argv[1], { readonly: true, fileMustExist: true });
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const Database = require("/opt/tacos/app.old/node_modules/better-sqlite3");
+const snapDir = process.argv[1];
+const expectedVersion = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(path.join(snapDir, "manifest.json"), "utf8"));
+if (expectedVersion !== "unknown" && manifest.appVersion && manifest.appVersion !== expectedVersion) {
+  console.error(`snapshot version ${manifest.appVersion} does not match ${expectedVersion}`);
+  process.exit(1);
+}
+const dbFile = path.join(snapDir, "tacos.db");
+if (!manifest.sha256) { console.error("snapshot manifest missing sha256"); process.exit(1); }
+const actual = crypto.createHash("sha256").update(fs.readFileSync(dbFile)).digest("hex");
+if (actual !== manifest.sha256) { console.error("snapshot sha256 mismatch"); process.exit(1); }
+const db = new Database(dbFile, { readonly: true, fileMustExist: true });
 const result = db.pragma("integrity_check", { simple: true });
 db.close();
 if (result !== "ok") { console.error(`integrity check failed: ${result}`); process.exit(1); }
-' "$SNAP/tacos.db"
+' "$SNAP" "$PREVIOUS_VERSION"
 
 echo "Rolling back to version $PREVIOUS_VERSION with $SNAP."
 # If anything below fails, bring the service back up rather than leaving it stopped.

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import {
   attachments,
@@ -27,6 +27,7 @@ import {
   createProject,
   createWorkspace,
   deriveProjectKey,
+  withStagedImportWorkspace,
   type MutationActor,
 } from "@/lib/issues";
 import { createPage, splitImportedMarkdown } from "@/lib/pages";
@@ -81,7 +82,11 @@ async function uniqueWorkspaceKey(name: string, preferred: string | null): Promi
   return key;
 }
 
-async function memberMap(plan: ImportPlan, actor: ImportActor): Promise<Map<string, ImportActor>> {
+async function memberMap(
+  plan: ImportPlan,
+  actor: ImportActor,
+  initiatingWorkspaceId?: string
+): Promise<Map<string, ImportActor>> {
   const usernames = new Set(plan.members.map((member) => member.username));
   for (const issue of plan.issues) {
     for (const username of issue.assignees) usernames.add(username);
@@ -95,9 +100,16 @@ async function memberMap(plan: ImportPlan, actor: ImportActor): Promise<Map<stri
   const map = new Map<string, ImportActor>();
   map.set(actor.username.toLowerCase(), actor);
   if (usernames.size === 0) return map;
-  const rows = await getDb()
-    .select({ id: users.id, username: users.username, displayName: users.displayName })
-    .from(users);
+  const rows = initiatingWorkspaceId
+    ? await getDb()
+        .select({ id: users.id, username: users.username, displayName: users.displayName })
+        .from(workspaceMembers)
+        .innerJoin(users, and(eq(users.id, workspaceMembers.userId), eq(users.kind, "person")))
+        .where(eq(workspaceMembers.workspaceId, initiatingWorkspaceId))
+    : await getDb()
+        .select({ id: users.id, username: users.username, displayName: users.displayName })
+        .from(users)
+        .where(eq(users.kind, "person"));
   for (const row of rows) {
     if (usernames.has(row.username)) map.set(row.username.toLowerCase(), row);
   }
@@ -113,8 +125,13 @@ function userFor(
 }
 
 /** The owner/admin starts the workspace; the imported admin members keep their role. */
-async function addMembers(plan: ImportPlan, workspaceId: string, actor: ImportActor): Promise<void> {
-  const map = await memberMap(plan, actor);
+async function addMembers(
+  plan: ImportPlan,
+  workspaceId: string,
+  actor: ImportActor,
+  initiatingWorkspaceId?: string
+): Promise<void> {
+  const map = await memberMap(plan, actor, initiatingWorkspaceId);
   const db = getDb();
   const seen = new Set<string>([actor.id]);
   for (const member of plan.members) {
@@ -145,29 +162,38 @@ async function copyAttachments(input: {
 }): Promise<{ copied: number; omitted: number }> {
   const db = getDb();
   const entries = importEntryMap(input.reader.list());
+  const capBytes = Math.max(0, input.plan.attachmentCapBytes || 0);
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
   let copied = 0;
   let omitted = 0;
+  let copiedBytes = 0;
   let index = 0;
   for (const item of input.plan.attachments) {
     index += 1;
     const pageId = input.pageIdByExternal.get(item.pageExternalId);
     const entry = entries.get(item.zipPath.replace(/\\/g, "/"));
-    if (!pageId || !entry) {
+    const remainingCap = capBytes > 0 ? Math.max(0, capBytes - copiedBytes) : Number.MAX_SAFE_INTEGER;
+    if (!pageId || !entry || (capBytes > 0 && remainingCap === 0)) {
       omitted += 1;
       continue;
     }
     const id = crypto.randomUUID();
     const dest = path.join(UPLOAD_DIR, id);
+    let writtenBytes = 0;
     try {
-      await pipeline(Readable.from(input.reader.stream(entry)), fs.createWriteStream(dest));
+      const source = Readable.from(input.reader.stream(entry, remainingCap));
+      source.on("data", (chunk: Buffer) => {
+        writtenBytes += chunk.length;
+      });
+      await pipeline(source, fs.createWriteStream(dest, { mode: 0o600 }));
+      copiedBytes += writtenBytes;
       await db.insert(attachments).values({
         id,
         workspaceId: input.workspaceId,
         pageId,
         uploaderId: input.actor.id,
         name: item.name.slice(0, 200) || entry.name.split("/").pop() || "file",
-        size: entry.uncompressedSize,
+        size: writtenBytes,
         complete: 1,
         createdAt: isoOrNull(item.createdAt) ?? new Date().toISOString(),
       });
@@ -211,6 +237,7 @@ export async function applyImportPlan(input: {
   plan: ImportPlan;
   sourcePath: string;
   actor: ImportActor;
+  initiatingWorkspaceId?: string;
   onWorkspaceCreated?: (workspaceId: string) => void | Promise<void>;
   onProgress?: (phase: string, progress: number) => void;
 }): Promise<ImportApplied> {
@@ -240,8 +267,11 @@ export async function applyImportPlan(input: {
       })
       .where(eq(workspaces.id, workspaceId));
     await input.onWorkspaceCreated?.(workspaceId);
-    await addMembers(plan, workspaceId, actor);
-    const members = await memberMap(plan, actor);
+    const activeWorkspaceId = workspaceId;
+    return await withStagedImportWorkspace(activeWorkspaceId, async () => {
+    const workspaceId = activeWorkspaceId;
+    await addMembers(plan, workspaceId, actor, input.initiatingWorkspaceId);
+    const members = await memberMap(plan, actor, input.initiatingWorkspaceId);
     const mutationActor = actorFor(actor);
 
     progress("Creating projects", 5);
@@ -405,6 +435,7 @@ export async function applyImportPlan(input: {
     const pageDoc = new Map<string, string>();
     let copied = { copied: 0, omitted: 0 };
     const reader = await ZipReader.open(input.sourcePath);
+    const readerEntries = importEntryMap(reader.list());
     try {
       const pendingPages = [...plan.pages];
       const knownPages = new Set(pendingPages.map((page) => page.externalId));
@@ -420,7 +451,7 @@ export async function applyImportPlan(input: {
         const page = pendingPages.splice(index, 1)[0];
         let doc = page.doc ?? "";
         if (page.doc === null && page.markdownPath) {
-          const entry = reader.list().find((candidate) => !candidate.directory && candidate.name.replace(/\\/g, "/") === page.markdownPath);
+          const entry = readerEntries.get(page.markdownPath.replace(/\\/g, "/"));
           if (!entry) {
             warnings.push(`Document "${page.title}" was skipped because its Markdown file is missing.`);
             continue;
@@ -529,6 +560,7 @@ export async function applyImportPlan(input: {
       },
       warnings: [...new Set(warnings)],
     };
+    });
   } catch (error) {
     if (workspaceId) {
       await rollbackImportedWorkspace(workspaceId).catch((rollbackError) => {

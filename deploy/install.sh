@@ -12,6 +12,12 @@ NODE_VERSION="v24.13.0"
 KEPT_PORT=""
 [ -f /etc/tacos/env ] && KEPT_PORT="$(sed -n 's/^PORT=//p' /etc/tacos/env)"
 PORT="${TACOS_PORT:-${KEPT_PORT:-3200}}"
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65534 ]; then
+  echo "Invalid PORT: $PORT (expected 1..65534)" >&2
+  exit 1
+fi
+STATE=/var/lib/tacos/auto-update
+install -d -m 700 "$STATE"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 if ! id tacos >/dev/null 2>&1; then
@@ -28,11 +34,19 @@ fi
 install -d -m 755 /opt/tacos /opt/tacos/deploy
 
 if [ ! -x /opt/tacos/node/bin/node ] || [ "$(/opt/tacos/node/bin/node -v)" != "$NODE_VERSION" ]; then
-  curl -fsSL "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-x64.tar.xz" -o /tmp/tacos-node.tar.xz
+  NODE_TMP="$(mktemp -d /tmp/tacos-node.XXXXXX)"
+  chmod 700 "$NODE_TMP"
+  trap 'rm -rf "$NODE_TMP"' EXIT
+  curl -fsSL "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-x64.tar.xz" -o "$NODE_TMP/node.tar.xz"
+  curl -fsSL "https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt" -o "$NODE_TMP/SHASUMS256.txt"
+  EXPECTED_SHA="$(awk -v f="node-$NODE_VERSION-linux-x64.tar.xz" '$2 == f {print $1}' "$NODE_TMP/SHASUMS256.txt")"
+  [ -n "$EXPECTED_SHA" ] || { echo "Missing Node SHA-256 checksum for $NODE_VERSION" >&2; exit 1; }
+  echo "$EXPECTED_SHA  $NODE_TMP/node.tar.xz" | sha256sum -c --quiet - || { echo "Node checksum mismatch" >&2; exit 1; }
   rm -rf /opt/tacos/node
   mkdir -p /opt/tacos/node
-  tar -xJf /tmp/tacos-node.tar.xz -C /opt/tacos/node --strip-components=1
-  rm /tmp/tacos-node.tar.xz
+  tar --no-same-owner -xJf "$NODE_TMP/node.tar.xz" -C /opt/tacos/node --strip-components=1
+  rm -rf "$NODE_TMP"
+  trap - EXIT
 fi
 
 # U-12 preflight: a release copy plus a verified pre-upgrade backup need room.
@@ -78,6 +92,8 @@ fi
 rm -rf /opt/tacos/app.new
 cp -R "$PAYLOAD" /opt/tacos/app.new
 rm -rf /opt/tacos/app.old
+printf '%s\n' "${OLD_VERSION:-unknown}" > "$STATE/swap-in-progress"
+chmod 600 "$STATE/swap-in-progress"
 [ -d /opt/tacos/app ] && mv /opt/tacos/app /opt/tacos/app.old
 mv /opt/tacos/app.new /opt/tacos/app
 
@@ -95,9 +111,11 @@ systemctl enable tacos.service
 systemctl restart tacos.service
 # U-12: verify the version that actually came up, not just that a port answers.
 for _ in $(seq 1 30); do
-  BODY="$(curl -fsS "http://127.0.0.1:$PORT/api/health" 2>/dev/null || true)"
+  BODY="$(curl -sS "http://127.0.0.1:$PORT/api/health" 2>/dev/null || true)"
+  HEALTH_OK="$(printf '%s' "$BODY" | /opt/tacos/node/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const h=JSON.parse(s);process.stdout.write(h.version===process.argv[1]&&h.database?.integrity==="ok"?"ok":"")}catch{}})' "$PAYLOAD_VERSION")"
   RUNNING_VERSION="$(printf '%s' "$BODY" | /opt/tacos/node/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).version||""))}catch{}})')"
-  if [ "$RUNNING_VERSION" = "$PAYLOAD_VERSION" ]; then
+  if [ "$HEALTH_OK" = "ok" ]; then
+    rm -f "$STATE/swap-in-progress"
     echo "TaCos $PAYLOAD_VERSION is running on 127.0.0.1:$PORT"
     exit 0
   fi

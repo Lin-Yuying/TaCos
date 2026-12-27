@@ -138,7 +138,7 @@ async function probeServer(base) {
  * ------------------------------------------------------------------------- */
 
 function localServerDir() {
-  const override = process.env.TACOS_LOCAL_SERVER_DIR;
+  const override = !app.isPackaged ? process.env.TACOS_LOCAL_SERVER_DIR : undefined;
   if (override) {
     const dir = path.resolve(override);
     return fs.existsSync(path.join(dir, "server.js")) ? dir : null;
@@ -276,7 +276,7 @@ function isLoopbackAddress(value) {
 function nodeBinary() {
   const winNode = (base) => (base ? path.join(base, "node.exe") : "");
   const candidates = [
-    process.env.TACOS_NODE,
+    !app.isPackaged ? process.env.TACOS_NODE : undefined,
     readSettings().nodePath,
     ...(process.platform === "win32"
       ? [
@@ -549,20 +549,26 @@ function createWindow() {
   });
 
   win.webContents.on("will-navigate", (event, targetUrl) => {
-    if (!serverUrl) return;
     try {
       const target = new URL(targetUrl);
-      if (/^https?:$/.test(target.protocol) && target.origin !== new URL(serverUrl).origin) {
-        event.preventDefault();
-        shell.openExternal(targetUrl);
+      if (serverUrl && (target.protocol === "http:" || target.protocol === "https:") && target.origin === new URL(serverUrl).origin) {
+        return;
       }
     } catch {
-      // ignore malformed URLs
+      // block malformed URLs
     }
+    event.preventDefault();
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url)) shell.openExternal(url);
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        shell.openExternal(parsed.toString());
+      }
+    } catch {
+      // ignore invalid URLs
+    }
     return { action: "deny" };
   });
 
@@ -597,6 +603,26 @@ function fromSetup(event) {
   const contents = mainWindow?.webContents;
   return !!contents && event.sender === contents && event.senderFrame === contents.mainFrame
     && event.senderFrame.url === pathToFileURL(path.join(__dirname, "setup.html")).href;
+}
+
+function fromSetupOrError(event) {
+  const contents = mainWindow?.webContents;
+  if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame) return false;
+  const href = event.senderFrame.url || "";
+  const setupHref = pathToFileURL(path.join(__dirname, "setup.html")).href;
+  const errorHref = pathToFileURL(path.join(__dirname, "error.html")).href;
+  const startingHref = pathToFileURL(path.join(__dirname, "starting.html")).href;
+  return href === setupHref || href.startsWith(`${errorHref}?`) || href === errorHref || href === startingHref;
+}
+
+function fromConnectedMainFrame(event) {
+  const contents = mainWindow?.webContents;
+  if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame || !serverUrl) return false;
+  try {
+    return new URL(event.senderFrame.url).origin === new URL(serverUrl).origin;
+  } catch {
+    return false;
+  }
 }
 
 ipcMain.handle("tacos:has-local-server", (event) => fromSetup(event) && !!localServerDir());
@@ -728,9 +754,10 @@ function buildMenu() {
   return Menu.buildFromTemplate(template);
 }
 
-ipcMain.handle("tacos:get-server-url", () => serverUrl || readSettings().serverUrl || DEFAULT_SERVER);
+ipcMain.handle("tacos:get-server-url", (event) => (fromSetupOrError(event) || fromConnectedMainFrame(event) ? serverUrl || readSettings().serverUrl || DEFAULT_SERVER : ""));
 
-ipcMain.handle("tacos:get-server-history", () => {
+ipcMain.handle("tacos:get-server-history", (event) => {
+  if (!fromSetupOrError(event)) return [];
   const current = serverUrl || readSettings().serverUrl || DEFAULT_SERVER;
   return [...new Set([current, ...rememberedServers()])].slice(0, MAX_SERVER_HISTORY);
 });
@@ -794,7 +821,8 @@ async function startTunnel(config) {
   return `http://127.0.0.1:${localPort}`;
 }
 
-ipcMain.handle("tacos:connect-ssh", async (_event, raw) => {
+ipcMain.handle("tacos:connect-ssh", async (event, raw) => {
+  if (!fromSetupOrError(event)) return { ok: false, error: "Not allowed." };
   if (connecting) return { ok: false, error: "Already connecting — one moment." };
   connecting = true;
   try {
@@ -804,9 +832,9 @@ ipcMain.handle("tacos:connect-ssh", async (_event, raw) => {
       (rawPort && !/^\d+$/.test(rawPort)) ||
       !Number.isInteger(remotePort) ||
       remotePort <= 0 ||
-      remotePort > 65535
+      remotePort > 65534
     ) {
-      throw new Error("Enter a port between 1 and 65535.");
+      throw new Error("Enter a port between 1 and 65534.");
     }
     const config = { target: String(raw?.target || "").trim(), remotePort };
     logLine(`ssh connect requested: ${config.target} port ${config.remotePort}`);
@@ -832,16 +860,18 @@ ipcMain.handle("tacos:connect-ssh", async (_event, raw) => {
   }
 });
 
-ipcMain.handle("tacos:get-ssh-config", () => readSettings().sshTunnel || null);
-ipcMain.handle("tacos:get-ssh-history", () => rememberedSshConnections(readSettings()));
-ipcMain.handle("tacos:clear-ssh-history", () => {
+ipcMain.handle("tacos:get-ssh-config", (event) => (fromSetupOrError(event) ? readSettings().sshTunnel || null : null));
+ipcMain.handle("tacos:get-ssh-history", (event) => (fromSetupOrError(event) ? rememberedSshConnections(readSettings()) : []));
+ipcMain.handle("tacos:clear-ssh-history", (event) => {
+  if (!fromSetupOrError(event)) return [];
   writeSettings({ sshHistory: [] });
   return [];
 });
 
 // The admin adds this line on the server. Made only when someone asks for it, and kept
 // apart from their own keys so that removing TaCos's access touches nothing else.
-ipcMain.handle("tacos:ssh-public-key", () => {
+ipcMain.handle("tacos:ssh-public-key", (event) => {
+  if (!fromSetupOrError(event)) return { ok: false, error: "Not allowed." };
   const key = sshKeyPath();
   if (!fs.existsSync(key)) {
     fs.mkdirSync(path.dirname(key), { recursive: true, mode: 0o700 });
@@ -866,7 +896,7 @@ const KEY_OPERATIONS = new Set(["listKeys", "saveKey", "removeKey", "setEditMode
 const KEY_READS = new Set(["listKeys", "listModels", "findImports"]);
 
 function runnerDir() {
-  if (process.env.TACOS_RUNNER_BUNDLE_DIR) return path.resolve(process.env.TACOS_RUNNER_BUNDLE_DIR);
+  if (!app.isPackaged && process.env.TACOS_RUNNER_BUNDLE_DIR) return path.resolve(process.env.TACOS_RUNNER_BUNDLE_DIR);
   if (app.isPackaged) return path.join(process.resourcesPath, "server", "runner");
   return path.join(__dirname, "..", "dist", "server", "runner");
 }
@@ -909,17 +939,22 @@ function startRunner({ token, userId }) {
   runner = { child, userId };
 }
 
-ipcMain.handle("tacos:runner:status", () => ({ running: Boolean(runner), userId: runner?.userId ?? null }));
+ipcMain.handle("tacos:runner:status", (event) => (fromConnectedMainFrame(event) ? { running: Boolean(runner), userId: runner?.userId ?? null } : { running: false, userId: null }));
 
-ipcMain.handle("tacos:runner:ensure", (_event, input) => {
+ipcMain.handle("tacos:runner:ensure", (event, input) => {
+  if (!fromConnectedMainFrame(event)) return;
   if (!serverUrl || typeof input?.token !== "string" || typeof input?.userId !== "string") return;
   if (runner?.userId === input.userId) return;
   startRunner(input);
 });
 
-ipcMain.handle("tacos:runner:stop", () => stopRunner());
+ipcMain.handle("tacos:runner:stop", (event) => {
+  if (!fromConnectedMainFrame(event)) return;
+  stopRunner();
+});
 
-ipcMain.handle("tacos:runner:keys", async (_event, operation, ...args) => {
+ipcMain.handle("tacos:runner:keys", async (event, operation, ...args) => {
+  if (!fromConnectedMainFrame(event)) return { ok: false, error: "Not allowed." };
   if (!KEY_OPERATIONS.has(operation)) return { ok: false, error: "Unknown operation" };
   try {
     const keys = require(path.join(runnerDir(), "runner-keys.cjs"));
@@ -931,7 +966,8 @@ ipcMain.handle("tacos:runner:keys", async (_event, operation, ...args) => {
   }
 });
 
-ipcMain.handle("tacos:connect", async (_event, raw) => {
+ipcMain.handle("tacos:connect", async (event, raw) => {
+  if (!fromSetupOrError(event)) return { ok: false, error: "Not allowed." };
   if (connecting) return { ok: false, error: "Already connecting — one moment." };
   const normalized = normalizeServerUrl(raw);
   if (!normalized) {
@@ -957,7 +993,8 @@ ipcMain.handle("tacos:connect", async (_event, raw) => {
   }
 });
 
-ipcMain.handle("tacos:retry", async () => {
+ipcMain.handle("tacos:retry", async (event) => {
+  if (!fromSetupOrError(event)) return { ok: false, error: "Not allowed." };
   const savedTunnel = readSettings().sshTunnel;
   if (savedTunnel) {
     try {
@@ -1004,12 +1041,14 @@ ipcMain.handle("tacos:retry", async () => {
   }
 });
 
-ipcMain.handle("tacos:change-server", async () => {
+ipcMain.handle("tacos:change-server", async (event) => {
+  if (!fromSetupOrError(event) && !fromConnectedMainFrame(event)) return { ok: false, error: "Not allowed." };
   await showSetup();
   return { ok: true };
 });
 
-ipcMain.handle("tacos:open-logs", async () => {
+ipcMain.handle("tacos:open-logs", async (event) => {
+  if (!fromSetupOrError(event) && !fromConnectedMainFrame(event)) return { ok: false, error: "Not allowed." };
   const dir = app.getPath("logs");
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -1067,7 +1106,8 @@ app.on("open-file", (event, filePath) => {
   queueOpenFile(filePath);
 });
 
-ipcMain.handle("tacos:take-open-files", async () => {
+ipcMain.handle("tacos:take-open-files", async (event) => {
+  if (!fromConnectedMainFrame(event)) return [];
   const paths = pendingOpenFiles.splice(0);
   const files = [];
   for (const filePath of paths) {
@@ -1107,7 +1147,7 @@ if (!app.requestSingleInstanceLock()) {
     // Before anything starts that looks for an Agent CLI or runs one.
     await adoptShellPath({ log: logLine });
     // Packaged builds only. Dev stays idle. No UI / timers in H-DESKTOP-UPDATE-01.
-    initAppUpdater({ log: logLine, getServerUrl: () => serverUrl });
+    initAppUpdater({ log: logLine, getServerUrl: () => serverUrl, isTrustedFrame: (event) => fromConnectedMainFrame(event), isSetupOrConnected: (event) => fromSetupOrError(event) || fromConnectedMainFrame(event) });
     // Windows and Linux pass the opened file on the command line instead of sending
     // open-file; both end up in the same queue.
     for (const arg of process.argv.slice(1)) queueOpenFile(arg);
@@ -1130,7 +1170,7 @@ if (!app.requestSingleInstanceLock()) {
     // installer. Booting the bundled server first made every launch flash through
     // Starting → bundled app → connect page → the server they actually use.
     const startupSettings = readSettings();
-    const saved = startupSettings.serverUrl;
+    const saved = startupSettings.serverUrl ? normalizeServerUrl(startupSettings.serverUrl) : null;
     if (saved) {
       if (!isLoopbackAddress(saved)) {
         logLine(`opening saved server ${saved}`);
@@ -1231,6 +1271,8 @@ if (!app.requestSingleInstanceLock()) {
   ["SIGTERM", "SIGINT", "SIGHUP"].forEach((signal) => {
     process.on(signal, () => {
       quitting = true;
+      stopRunner();
+      stopTunnel();
       stopLocalServer();
       stopDevServer();
       app.quit();

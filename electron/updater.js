@@ -1,7 +1,7 @@
 const { app, ipcMain, BrowserWindow, dialog, net, session, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const macUpdate = require("./mac-update");
 
 // H-DESKTOP-UPDATE-01/04: desktop app binary updates via electron-updater.
@@ -39,6 +39,8 @@ let selfInstall = null;
 let selfSwapStarted = false;
 let agentWaitTimer = null;
 let getServerUrl = () => null;
+let isTrustedFrame = () => true;
+let isSetupOrConnected = () => true;
 let log = (message) => console.log("[tacos-updater]", message);
 
 const MENU_CHECK_LABEL = "Check for App Updates…";
@@ -199,18 +201,21 @@ async function downloadForSelfInstall() {
   if (!availableInfo) throw new Error("No update information to download from.");
   preparationAbort=new AbortController();
   setStatus({ state: "downloading", progress: 0, error: null });
-  selfInstall = await macUpdate.prepare({
-    signal:preparationAbort.signal,
-    bundle:currentBundle(),
-    onStage:stage=>setStatus({stage}),
-    net,
-    userData: app.getPath("userData"),
-    info: availableInfo,
-    arch: process.arch,
-    log,
-    onProgress: (percent) => setStatus({ state: "downloading", progress: percent }),
-  });
-  preparationAbort=null;
+  try {
+    selfInstall = await macUpdate.prepare({
+      signal:preparationAbort.signal,
+      bundle:currentBundle(),
+      onStage:stage=>setStatus({stage}),
+      net,
+      userData: app.getPath("userData"),
+      info: availableInfo,
+      arch: process.arch,
+      log,
+      onProgress: (percent) => setStatus({ state: "downloading", progress: percent }),
+    });
+  } finally {
+    preparationAbort=null;
+  }
   downloadFinished(availableInfo.version);
 }
 
@@ -322,33 +327,26 @@ function hasTrustedAppSignature() {
       const idx = bundle.indexOf(".app/");
       if (idx >= 0) bundle = bundle.slice(0, idx + 4);
       else bundle = app.getAppPath();
-      const out = execFileSync("/usr/bin/codesign", ["-dv", "--verbose=4", bundle], {
+      const res = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=4", bundle], {
         encoding: "utf8",
-        stderr: "pipe",
       });
-      // codesign prints details on stderr; execFileSync may put them in exception or stdout.
-      const text = `${out}`;
-      return /Authority=Developer ID Application/i.test(text);
+      // codesign prints signature details to stderr.
+      const text = `${res.stdout || ""}\n${res.stderr || ""}`;
+      if (/Signature=adhoc|flags=0x2\(adhoc\)/i.test(text)) return false;
+      return res.status === 0 && /Authority=Developer ID Application/i.test(text);
     }
     if (process.platform === "win32") {
       const exe = process.execPath.replace(/'/g, "''");
       const ps = `Get-AuthenticodeSignature -FilePath '${exe}' | Select-Object -ExpandProperty Status`;
+      const psExe = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
       const out = execFileSync(
-        "powershell.exe",
+        psExe,
         ["-NoProfile", "-NonInteractive", "-Command", ps],
         { encoding: "utf8", timeout: 15000 },
       );
       return /\bValid\b/i.test(String(out).trim());
     }
   } catch (err) {
-    // codesign writes to stderr and often exits non-zero while still printing Authority lines.
-    const msg = `${err && err.stderr ? err.stderr : ""}${err && err.stdout ? err.stdout : ""}${err && err.message ? err.message : err}`;
-    if (process.platform === "darwin" && /Authority=Developer ID Application/i.test(msg)) {
-      return true;
-    }
-    if (process.platform === "darwin" && /Signature=adhoc|flags=0x2\(adhoc\)/i.test(msg)) {
-      return false;
-    }
     log(`signature probe failed: ${err && err.message ? err.message : err}`);
   }
   // Fail closed: unknown signature → open the download page.
@@ -376,13 +374,13 @@ function focusedWindow() {
   return null;
 }
 
-function startSelfSwap() {
+function startSelfSwap(relaunch = true) {
   if (selfSwapStarted) return true;
   if (!status.enabled || status.state !== "downloaded" || installRoute() !== "self" || !selfInstall) return false;
   selfSwapStarted = true;
   try {
-    macUpdate.startSwap({ ...selfInstall, target: currentBundle(), args: process.argv.slice(1) });
-    log(`app update ${status.availableVersion || ""} queued for install on quit`);
+    macUpdate.startSwap({ ...selfInstall, target: currentBundle(), args: process.argv.slice(1), relaunch });
+    log(`app update ${status.availableVersion || ""} queued for install on quit (relaunch=${relaunch})`);
     return true;
   } catch (err) {
     selfSwapStarted = false;
@@ -393,7 +391,7 @@ function startSelfSwap() {
 
 function runQuitAndInstall() {
   if (!autoUpdater) return;
-  if (startSelfSwap()) {
+  if (startSelfSwap(true)) {
     setImmediate(() => app.quit());
     return;
   }
@@ -599,14 +597,20 @@ function registerIpc() {
   if (ipcReady) return;
   ipcReady = true;
 
-  ipcMain.handle("tacos:app-update:status", () => snapshot());
-  ipcMain.handle("tacos:app-update:cancel",()=>{installRequested=false;preparationAbort?.abort();return {ok:true};});
+  ipcMain.handle("tacos:app-update:status", (event) => (isSetupOrConnected(event) ? snapshot() : { enabled: false, state: "idle", currentVersion: "", availableVersion: null, progress: null, error: null }));
+  ipcMain.handle("tacos:app-update:cancel", (event) => {
+    if (!isTrustedFrame(event)) return { ok: false, error: "Not allowed." };
+    installRequested = false;
+    preparationAbort?.abort();
+    return { ok: true };
+  });
   app.on?.("before-quit", () => {
     preparationAbort?.abort();
-    startSelfSwap();
+    startSelfSwap(false);
   });
 
-  ipcMain.handle("tacos:app-update:check", async () => {
+  ipcMain.handle("tacos:app-update:check", async (event) => {
+    if (!isTrustedFrame(event)) return { ok: false, error: "Not allowed.", status: snapshot() };
     if (!status.enabled || !autoUpdater) {
       return {
         ok: false,
@@ -626,7 +630,8 @@ function registerIpc() {
     };
   });
 
-  ipcMain.handle("tacos:app-update:download", async () => {
+  ipcMain.handle("tacos:app-update:download", async (event) => {
+    if (!isTrustedFrame(event)) return { ok: false, error: "Not allowed.", status: snapshot() };
     if (!status.enabled || !autoUpdater) {
       return {
         ok: false,
@@ -641,7 +646,8 @@ function registerIpc() {
     return { ok: true, status: snapshot() };
   });
 
-  ipcMain.handle("tacos:app-update:install", async () => {
+  ipcMain.handle("tacos:app-update:install", async (event) => {
+    if (!isTrustedFrame(event)) return { ok: false, error: "Not allowed.", status: snapshot() };
     if (status.state === "available" || status.state === "downloading") {
       if (installRoute() === "page") return offerDownloadPage(status.availableVersion || "", false);
       installRequested = true;
@@ -654,7 +660,8 @@ function registerIpc() {
   // The top-bar pill asks the in-app questions (including a running Agent) and calls
   // this, so restarting does not show the native install dialog a second time. A build
   // that cannot replace itself still goes through the download-page prompt.
-  ipcMain.handle("tacos:app-update:restart", async () => {
+  ipcMain.handle("tacos:app-update:restart", async (event) => {
+    if (!isTrustedFrame(event)) return { ok: false, error: "Not allowed.", status: snapshot() };
     if (status.state !== "downloaded") {
       return { ok: false, error: "No downloaded update is ready to install.", status: snapshot() };
     }
@@ -719,6 +726,8 @@ function bindUpdaterEvents(updater) {
 function initAppUpdater(options = {}) {
   if (typeof options.log === "function") log = options.log;
   if (typeof options.getServerUrl === "function") getServerUrl = options.getServerUrl;
+  if (typeof options.isTrustedFrame === "function") isTrustedFrame = options.isTrustedFrame;
+  if (typeof options.isSetupOrConnected === "function") isSetupOrConnected = options.isSetupOrConnected;
   status.currentVersion = app.getVersion();
   registerIpc();
 

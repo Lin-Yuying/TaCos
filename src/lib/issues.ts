@@ -5,6 +5,7 @@ import { applyView, normalizeFieldValue, type FieldValues, type TaskField } from
 import { parseStoredDefinition } from "./task-views";
 import { TacosError } from "./tacos-error";
 import { removeWorkspaceAttachments } from "./attachments";
+import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import { mentionText, parseMentions } from "./mentions";
 import { parseNotificationData, type NotificationData } from "./notification-data";
@@ -917,6 +918,13 @@ const projectColumns = {
   createdBy: projects.createdBy,
 };
 
+const stagedImportWorkspace = new AsyncLocalStorage<string>();
+
+/** Allows workspaceFacts inside a single in-progress import while deleted_at hides it externally. */
+export function withStagedImportWorkspace<T>(workspaceId: string, fn: () => Promise<T>): Promise<T> {
+  return stagedImportWorkspace.run(workspaceId, fn);
+}
+
 type WorkspaceFacts = { ownerId: string | null; seeAll: boolean; role: string | null };
 
 async function workspaceFacts(
@@ -925,11 +933,17 @@ async function workspaceFacts(
 ): Promise<WorkspaceFacts> {
   const db = getDb();
   const [ws] = await db
-    .select({ ownerId: workspaces.createdBy, seeAll: workspaces.membersSeeAllTasks })
+    .select({
+      ownerId: workspaces.createdBy,
+      seeAll: workspaces.membersSeeAllTasks,
+      deletedAt: workspaces.deletedAt,
+    })
     .from(workspaces)
-    .where(and(eq(workspaces.id, workspaceId), isNull(workspaces.deletedAt)))
+    .where(eq(workspaces.id, workspaceId))
     .limit(1);
-  if (!ws) throw new TacosError("Workspace not found", 404);
+  if (!ws || (ws.deletedAt && stagedImportWorkspace.getStore() !== workspaceId)) {
+    throw new TacosError("Workspace not found", 404);
+  }
   let role: string | null = null;
   if (viewerId) {
     const [membership] = await db

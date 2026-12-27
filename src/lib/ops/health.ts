@@ -17,14 +17,24 @@ import {
 
 const OFFLINE_AFTER_MS = 70_000;
 const QUICK_CHECK_TTL_MS = 60_000;
+const BACKUP_LIST_TTL_MS = 30_000;
 const GIB = 1024 * 1024 * 1024;
 
 type CachedCheck = { at: number; value: string };
+type CachedBackups = { at: number; value: Awaited<ReturnType<typeof listBackupFiles>> };
 
-function healthCache(): { quick?: CachedCheck } {
-  const holder = globalThis as { __tacosHealthCache?: { quick?: CachedCheck } };
+function healthCache(): { quick?: CachedCheck; backups?: CachedBackups } {
+  const holder = globalThis as { __tacosHealthCache?: { quick?: CachedCheck; backups?: CachedBackups } };
   holder.__tacosHealthCache ??= {};
   return holder.__tacosHealthCache;
+}
+
+async function cachedBackupFiles(): Promise<Awaited<ReturnType<typeof listBackupFiles>>> {
+  const cache = healthCache();
+  if (cache.backups && Date.now() - cache.backups.at < BACKUP_LIST_TTL_MS) return cache.backups.value;
+  const value = await listBackupFiles();
+  cache.backups = { at: Date.now(), value };
+  return value;
 }
 
 export function resetHealthCache(): void {
@@ -177,7 +187,7 @@ export async function systemHealth(options: { retentionDays?: number } = {}): Pr
     fileSize(dbFile),
     fileSize(`${dbFile}-wal`),
     diskSpace(DATA_DIR),
-    listBackupFiles(),
+    cachedBackupFiles(),
   ]);
   const schema = schemaInfo();
   const integrity = quickIntegrityCheck();
@@ -231,6 +241,7 @@ export async function systemHealth(options: { retentionDays?: number } = {}): Pr
 /** The public health payload: no absolute paths, identities or configuration values. */
 export async function publicHealth(): Promise<Record<string, unknown>> {
   const health = await systemHealth();
+  const integrityOk = health.database.integrity === "ok";
   return {
     status: health.status,
     version: health.version,
@@ -238,8 +249,8 @@ export async function publicHealth(): Promise<Record<string, unknown>> {
     mode: health.mode,
     uptimeSeconds: health.uptimeSeconds,
     database: {
-      ok: health.database.integrity === "ok",
-      integrity: health.database.integrity,
+      ok: integrityOk,
+      integrity: integrityOk ? "ok" : "error",
       sizeBytes: health.database.sizeBytes,
       walBytes: health.database.walBytes,
       schemaVersion: health.database.schemaVersion,

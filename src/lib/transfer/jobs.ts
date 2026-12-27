@@ -18,7 +18,7 @@ const STALE_AFTER_MS = 15 * 60 * 1000;
 const PROCESS_STARTED_AT = Date.now();
 
 function staleCutoff(now = Date.now()): string {
-  return new Date(Math.min(now - STALE_AFTER_MS, PROCESS_STARTED_AT)).toISOString();
+  return new Date(Math.max(now - STALE_AFTER_MS, PROCESS_STARTED_AT)).toISOString();
 }
 
 export type TransferKind = "export" | "import";

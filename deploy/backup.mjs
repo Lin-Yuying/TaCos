@@ -8,7 +8,7 @@
 // before it replaces /opt/tacos/app.
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -18,7 +18,26 @@ const Database = require("better-sqlite3");
 
 const dataDir = process.env.TACOS_DATA_DIR || "/var/lib/tacos/data";
 const backupRoot = process.env.TACOS_BACKUP_DIR || "/var/lib/tacos/backups";
-const KEEP = Math.max(1, Math.min(90, Number(process.env.TACOS_BACKUP_KEEP_DAYS) || 14));
+function readKeepDays() {
+  if (process.env.TACOS_BACKUP_KEEP_DAYS) {
+    return Math.max(1, Math.min(90, Number(process.env.TACOS_BACKUP_KEEP_DAYS) || 14));
+  }
+  let db;
+  try {
+    db = new Database(path.join(dataDir, "tacos.db"), { readonly: true, fileMustExist: true });
+    const row = db.prepare("SELECT value FROM ops_settings WHERE key = 'backup_retention_days'").get();
+    const parsed = Number(row?.value);
+    if (Number.isFinite(parsed)) return Math.max(1, Math.min(90, Math.round(parsed)));
+  } catch {
+    // Fall back to default if the table does not exist yet.
+  } finally {
+    db?.close();
+  }
+  return 14;
+}
+const KEEP = readKeepDays();
+const LOCK_STALE_MS = 30 * 60 * 1000;
+const lockFile = path.join(backupRoot, ".ops.lock");
 const kind = (process.argv.find((arg) => arg.startsWith("--kind=")) || "").slice("--kind=".length) || "scheduled";
 const now = new Date();
 const createdAt = now.toISOString();
@@ -131,23 +150,56 @@ function record(row) {
   }
 }
 
+function acquireLock() {
+  mkdirSync(backupRoot, { recursive: true, mode: 0o700 });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = openSync(lockFile, "wx", 0o600);
+      writeFileSync(fd, `${process.pid} ${new Date().toISOString()}\n`);
+      closeSync(fd);
+      return;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      let stale = false;
+      try {
+        stale = Date.now() - statSync(lockFile).mtimeMs > LOCK_STALE_MS;
+      } catch {
+        stale = true;
+      }
+      if (!stale) fail("another backup or restore is already running");
+      const stalePath = `${lockFile}.stale.${crypto.randomBytes(4).toString("hex")}`;
+      try {
+        renameSync(lockFile, stalePath);
+        rmSync(stalePath, { force: true });
+      } catch {
+        // Another process raced us; retry once.
+      }
+    }
+  }
+  fail("another backup or restore is already running");
+}
+
 if (!existsSync(path.join(dataDir, "tacos.db"))) fail(`no database at ${path.join(dataDir, "tacos.db")}`);
-mkdirSync(target, { recursive: true });
-rmSync(path.join(target, "tacos.db"), { force: true });
+acquireLock();
+const staging = `${target}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+const oldTarget = `${target}.old-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+let backupSucceeded = false;
+try {
+mkdirSync(staging, { recursive: true, mode: 0o700 });
 
 let db;
 try {
   db = new Database(path.join(dataDir, "tacos.db"), { readonly: true });
-  await db.backup(path.join(target, "tacos.db"));
+  await db.backup(path.join(staging, "tacos.db"));
+  chmodSync(path.join(staging, "tacos.db"), 0o600);
 } catch (error) {
   fail(`database backup failed: ${error.message}`);
 } finally {
   db?.close();
 }
 
-const check = integrity(path.join(target, "tacos.db"));
+const check = integrity(path.join(staging, "tacos.db"));
 if (check !== "ok") {
-  rmSync(target, { recursive: true, force: true });
   fail(`backup integrity check failed: ${check}`);
 }
 
@@ -159,15 +211,16 @@ if (existsSync(uploads)) {
   const previous = days.at(-1);
   const linkDest = previous ? [`--link-dest=${path.join(backupRoot, previous, "uploads")}`] : [];
   try {
-    execFileSync("rsync", ["-a", "--delete", ...linkDest, `${uploads}/`, `${path.join(target, "uploads")}/`]);
+    mkdirSync(path.join(staging, "uploads"), { recursive: true, mode: 0o700 });
+    execFileSync("rsync", ["-a", "--delete", ...linkDest, `${uploads}/`, `${path.join(staging, "uploads")}/`]);
   } catch (error) {
     fail(`uploads copy failed: ${error.message}`);
   }
 }
 
-const dbBytes = statSync(path.join(target, "tacos.db")).size;
-const uploadsBytes = sizeOf(path.join(target, "uploads"));
-const sha256 = await hashFile(path.join(target, "tacos.db"));
+const dbBytes = statSync(path.join(staging, "tacos.db")).size;
+const uploadsBytes = sizeOf(path.join(staging, "uploads"));
+const sha256 = await hashFile(path.join(staging, "tacos.db"));
 const manifest = {
   format: 1,
   kind,
@@ -177,9 +230,13 @@ const manifest = {
   sha256,
   dbBytes,
   uploadsBytes,
-  schemaVersion: schemaVersion(path.join(target, "tacos.db")),
+  schemaVersion: schemaVersion(path.join(staging, "tacos.db")),
 };
-writeFileSync(path.join(target, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
+writeFileSync(path.join(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
+if (existsSync(target)) renameSync(target, oldTarget);
+renameSync(staging, target);
+rmSync(oldTarget, { recursive: true, force: true });
+backupSucceeded = true;
 record({
   id: crypto.randomUUID(),
   kind,
@@ -194,6 +251,15 @@ record({
   startedAt: createdAt,
   finishedAt: new Date().toISOString(),
 });
+} finally {
+  if (!backupSucceeded) {
+    rmSync(staging, { recursive: true, force: true });
+    if (existsSync(oldTarget) && !existsSync(target)) {
+      try { renameSync(oldTarget, target); } catch {}
+    }
+  }
+  rmSync(lockFile, { force: true });
+}
 
 // Retention: date folders and pre-upgrade snapshots older than KEEP days. Manual/safety
 // folders are pruned by the app with the same setting.

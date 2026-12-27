@@ -66,11 +66,15 @@ fi
 echo "Updating TaCos ${CURRENT:-unknown} to $VERSION."
 [ "$DRY_RUN" = 1 ] && { echo "Dry run: would download $URL"; exit 0; }
 
+if ! printf '%s' "$URL" | grep -Eq '^https://github\.com/[^[:space:]]+$'; then
+  echo "Refusing unexpected release download URL: $URL" >&2
+  exit 1
+fi
 WORK="$(mktemp -d /tmp/tacos-update.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 curl -fsSL --max-time 600 -o "$WORK/server.tar.gz" "$URL"
 echo "$SHA  $WORK/server.tar.gz" | sha256sum -c --quiet - || { echo "The download does not match the release digest; not installing." >&2; exit 1; }
-tar -xzf "$WORK/server.tar.gz" -C "$WORK"
+tar --no-same-owner --no-same-permissions -xzf "$WORK/server.tar.gz" -C "$WORK"
 PAYLOAD_VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$WORK/payload/package.json" | head -1)"
 [ "$PAYLOAD_VERSION" = "$VERSION" ] || { echo "The package says version $PAYLOAD_VERSION, the release says $VERSION; not installing." >&2; exit 1; }
 
@@ -80,11 +84,11 @@ if (cd "$WORK" && ./deploy/install.sh ./payload); then
 fi
 
 touch "$STATE/failed-$VERSION"
-RUNNING="$(curl -fsS --max-time 5 "http://127.0.0.1:$PORT/api/health" 2>/dev/null | "$NODE" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).version||""))}catch{}})' || true)"
-if [ -n "$CURRENT" ] && [ "$RUNNING" = "$CURRENT" ] && [ "$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$APP/package.json" | head -1)" = "$CURRENT" ]; then
-  echo "Install of $VERSION stopped before replacing $CURRENT; the server still runs $CURRENT." >&2
+if [ ! -f "$STATE/swap-in-progress" ]; then
+  echo "Install of $VERSION stopped before replacing ${CURRENT:-the running app}; refusing to roll back." >&2
   exit 1
 fi
-echo "TaCos $VERSION did not come up; rolling back to ${CURRENT:-the previous version}." >&2
+echo "TaCos $VERSION did not come up after swap; rolling back to ${CURRENT:-the previous version}." >&2
 /opt/tacos/deploy/rollback.sh
+rm -f "$STATE/swap-in-progress"
 exit 1

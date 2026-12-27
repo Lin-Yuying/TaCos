@@ -16,6 +16,8 @@ function parseTarget(raw) {
 
 function sshArgs({ user, host, localPort, remotePort, identityFile }) {
   return [
+    "-F",
+    process.platform === "win32" ? "NUL" : "/dev/null",
     "-N",
     "-L",
     `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
@@ -24,6 +26,10 @@ function sshArgs({ user, host, localPort, remotePort, identityFile }) {
     `127.0.0.1:${localPort + 1}:127.0.0.1:${remotePort + 1}`,
     "-o",
     "BatchMode=yes",
+    "-o",
+    "IdentitiesOnly=yes",
+    "-o",
+    "ForwardAgent=no",
     "-o",
     "ExitOnForwardFailure=yes",
     "-o",
@@ -36,6 +42,7 @@ function sshArgs({ user, host, localPort, remotePort, identityFile }) {
     "-o",
     "StrictHostKeyChecking=accept-new",
     ...(identityFile ? ["-i", identityFile] : []),
+    "--",
     `${user}@${host}`,
   ];
 }
@@ -60,6 +67,7 @@ function createTunnel(options) {
   let backoff = 1000;
   let timer = null;
   let lastError = "";
+  let authFailed = false;
 
   const launch = () => {
     timer = null;
@@ -75,9 +83,13 @@ function createTunnel(options) {
       if (child !== proc) return;
       child = null;
       if (stopped) return;
+      if (/permission denied|host key verification failed|publickey|too many authentication failures|remote host identification has changed/i.test(lastError)) {
+        authFailed = true;
+      }
       // A forward that held for a while earns a fresh start; a refused key should not spin.
       if (Date.now() - startedAt > 60_000) backoff = 1000;
       log(`ssh tunnel ended (${reason}); restarting in ${backoff} ms`);
+      if (authFailed) return;
       timer = setTimeout(launch, backoff);
       backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
     };
@@ -89,6 +101,7 @@ function createTunnel(options) {
     start() {
       if (!stopped) return;
       stopped = false;
+      authFailed = false;
       backoff = 1000;
       launch();
     },
@@ -104,6 +117,7 @@ function createTunnel(options) {
     async waitReady(timeoutMs = 20_000) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
+        if (authFailed || stopped) return false;
         if (child && (await portAnswers(options.localPort))) return true;
         await new Promise((resolve) => setTimeout(resolve, 300));
       }

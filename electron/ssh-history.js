@@ -13,7 +13,7 @@ function normalizeSshConnection(value) {
     !validPort ||
     !Number.isInteger(remotePort) ||
     remotePort <= 0 ||
-    remotePort > 65535
+    remotePort > 65534
   ) {
     return null;
   }

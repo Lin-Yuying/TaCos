@@ -30,7 +30,9 @@ done
 old="$target.updating-old"
 rm -rf "$old"
 if ! mv "$target" "$old"; then
-  open -n "$target" --args "$@"
+  if [ "\${TACOS_SWAP_NO_RELAUNCH:-0}" != "1" ]; then
+    open -n "$target" --args "$@"
+  fi
   exit 1
 fi
 if mv "$new" "$target"; then
@@ -40,7 +42,9 @@ else
   mv "$old" "$target"
 fi
 xattr -dr com.apple.quarantine "$target" 2>/dev/null
-open -n "$target" --args "$@"
+if [ "\${TACOS_SWAP_NO_RELAUNCH:-0}" != "1" ]; then
+  open -n "$target" --args "$@"
+fi
 `;
 
 function bundleOf(exePath) {
@@ -77,13 +81,19 @@ async function sha512Of(file) {
 async function fetchZip({ net, url, dest, total, onProgress, signal }) {
   const abort = new AbortController();
   let stall = setTimeout(() => abort.abort(), STALL_MS);
+  const maxBytes = Math.max(512 * 1024 * 1024, Math.ceil((Number(total) || 0) * 1.2));
   try {
-    const response = await net.fetch(url, { signal: signal ? AbortSignal.any([signal,abort.signal]):abort.signal });
+    const response = await net.fetch(url, { signal: signal ? AbortSignal.any([signal, abort.signal]) : abort.signal });
     if (!response.ok || !response.body) throw new Error(`Download failed with HTTP ${response.status}`);
     let got = 0;
     const counted = Readable.fromWeb(response.body);
     counted.on("data", (chunk) => {
       got += chunk.length;
+      if (got > maxBytes) {
+        counted.destroy(new Error("Downloaded update exceeds maximum allowed size"));
+        abort.abort();
+        return;
+      }
       clearTimeout(stall);
       stall = setTimeout(() => abort.abort(), STALL_MS);
       if (total) onProgress(Math.min(100, (got / total) * 100));
@@ -106,6 +116,7 @@ async function prepare({ net, userData, info, arch, log, onProgress, signal, onS
   const file = zipFor(info.files, arch);
   if (!file || !file.sha512) throw new Error(`The release has no zip for ${arch}`);
   if(!/^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(info.version))throw new Error("Invalid release version");
+  if (!/^[A-Za-z0-9._-]+\.zip$/.test(String(file.url || ""))) throw new Error("Invalid release archive name");
   const pending = path.join(userData, "pending-update");
   const dir = path.join(pending, info.version);
   await fs.promises.mkdir(dir, { recursive: true });
@@ -139,6 +150,10 @@ async function prepare({ net, userData, info, arch, log, onProgress, signal, onS
   const name = (await fs.promises.readdir(unpacked)).find((entry) => entry.endsWith(".app"));
   if (!name) throw new Error("The downloaded zip holds no app");
   const appPath = path.join(unpacked, name);
+  const appStat = await fs.promises.lstat(appPath);
+  if (!appStat.isDirectory() || appStat.isSymbolicLink()) {
+    throw new Error("The downloaded app bundle is not a regular directory");
+  }
   const id = await plistValue(appPath, "CFBundleIdentifier",signal);
   const version = await plistValue(appPath, "CFBundleShortVersionString",signal);
   if (id !== APP_ID || version !== info.version) {
@@ -152,10 +167,11 @@ async function prepare({ net, userData, info, arch, log, onProgress, signal, onS
 }
 
 /** Starts the swap. The caller then quits; the swap waits for that. */
-function startSwap({ appPath, dir, target, args }) {
+function startSwap({ appPath, dir, target, args, relaunch = true }) {
   const child = spawn("/bin/sh", ["-c", SWAP_SCRIPT, "sh", String(process.pid), appPath, target, dir, ...args], {
     detached: true,
     stdio: "ignore",
+    env: { ...process.env, TACOS_SWAP_NO_RELAUNCH: relaunch ? "0" : "1" },
   });
   child.unref();
 }

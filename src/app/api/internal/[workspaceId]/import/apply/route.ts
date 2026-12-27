@@ -1,5 +1,7 @@
 import { errorResponse, readJsonBody } from "@/lib/api-auth";
+import { workspaceQuotaBytes } from "@/lib/attachments";
 import { startWorkspaceImport } from "@/lib/import/job";
+import { attachmentCapBytes } from "@/lib/transfer/format";
 import { TacosError } from "@/lib/tacos-error";
 
 export async function POST(req: Request, ctx: { params: Promise<{ workspaceId: string }> }) {
@@ -8,6 +10,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ workspaceId: s
     const body = await readJsonBody(req);
     const sourceId = typeof body.sourceId === "string" ? body.sourceId.trim() : "";
     if (!sourceId) throw new TacosError("sourceId is required. Preview the import again.", 400);
+    const maxCap = Math.min(attachmentCapBytes(), workspaceQuotaBytes());
+    const requestedCap =
+      typeof body.attachmentCapBytes === "number" && Number.isFinite(body.attachmentCapBytes) && body.attachmentCapBytes > 0
+        ? Math.min(Math.floor(body.attachmentCapBytes), maxCap)
+        : maxCap;
     const job = await startWorkspaceImport({
       workspaceId,
       sourceId,
@@ -16,9 +23,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ workspaceId: s
         ...(typeof body.workspaceName === "string" && body.workspaceName.trim()
           ? { workspaceName: body.workspaceName.trim() }
           : {}),
-        ...(typeof body.attachmentCapBytes === "number" && body.attachmentCapBytes > 0
-          ? { attachmentCapBytes: body.attachmentCapBytes }
-          : {}),
+        attachmentCapBytes: requestedCap,
       },
     });
     return Response.json(job, { status: 202 });

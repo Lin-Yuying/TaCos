@@ -12,8 +12,8 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 | 2 | Agent Runtime, Approval Security, Tools, Delegation & Agent Org | done | `ac420fe` |
 | 3 | Harness Adapters, Desktop Runner, REST/Internal APIs, Uploads & MCP | done | `2f859de` |
 | 4 | Docs, Collab (Hocuspocus/Yjs), Markdown & Editor Core | done | `3260c5d` |
-| 5 | Automations, Search, Planning, Insights & Task Views/Fields/Templates | done | pending |
-| 6 | Electron Desktop Shell, Deploy Scripts, Ops/Backups & Export/Import/Transfer | pending | pending |
+| 5 | Automations, Search, Planning, Insights & Task Views/Fields/Templates | done | `56dff97` |
+| 6 | Electron Desktop Shell, Deploy Scripts, Ops/Backups & Export/Import/Transfer | done | pending |
 | 7 | Frontend App Router Pages & Components | pending | pending |
 | 8 | Controlled E2E Experiments (`对照实验`), Regression Suite & Full Verification | pending | pending |
 
@@ -26,16 +26,16 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 - [x] C-04 OpenCode `"*": "allow"` builtin tool sandbox escape
 - [x] C-05 Persistent `cwd` symlink traversal read/write/rm
 - [x] C-06 Inline AI edit (`openCliStream`) leaving CLI tools & write sandbox enabled
-- [ ] C-07 Electron unscoped privileged IPC exposed to remote pages/iframes
-- [ ] C-08 macOS `hasTrustedAppSignature` `stderr: "pipe"` bug + `mac-update.js` ad-hoc/quarantine/URL traversal
-- [ ] C-09 `auto-update.sh` low-disk HTTP 503 false rollback overwriting live DB
+- [x] C-07 Electron unscoped privileged IPC exposed to remote pages/iframes
+- [x] C-08 macOS `hasTrustedAppSignature` `stderr: "pipe"` bug + `mac-update.js` ad-hoc/quarantine/URL traversal
+- [x] C-09 `auto-update.sh` low-disk HTTP 503 false rollback overwriting live DB
 - [ ] C-10 `DocumentImage` unvalidated protocol + right-click download Stored XSS + plain-text paste HTML parse
 - [ ] C-11 Inbox `onKey` bare `Enter` hijacking Deny/Reject `<button>` into Allow/Approve
 - [x] C-12 Overview comments cross-workspace/post-revocation IDOR
 - [x] C-13 Co-admin `rotateApiKey` owner escalation & `inviteTeammates` minting admin
 - [x] C-14 Post-removal `personal.schedule` automation exfiltration & `seesAllTasks` fail-open
-- [ ] C-15 Zip bomb unbounded stream decompression + client `attachmentCapBytes` + 256MB `workspace.json` OOM
-- [ ] C-16 Host key import theft in non-server mode + default weak credentials/demo seed + `startTaskChat`/`assignIssueToSquad`/`squadOfTask` restricted/trashed task bypass
+- [x] C-15 Zip bomb unbounded stream decompression + client `attachmentCapBytes` + 256MB `workspace.json` OOM
+- [x] C-16 Host key import theft in non-server mode + default weak credentials/demo seed + `startTaskChat`/`assignIssueToSquad`/`squadOfTask` restricted/trashed task bypass
 
 ### High (H-01..H-30)
 - [x] H-01 `device_accounts.verified_at` TTL & `tacos_device` validation/rotation
@@ -43,7 +43,7 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 - [ ] H-03 Join code & sensitive admin/key/proxy/path RSC leaks to plain members
 - [ ] H-04 Cross-tenant user/email enumeration & unconsented member addition
 - [x] H-05 `deleteSiteMember` not revoking `runner_tokens` & model keys
-- [ ] H-06 `requireOpsOwner` bypass via throwaway workspace
+- [x] H-06 `requireOpsOwner` bypass via throwaway workspace
 - [x] H-07 Subtree page ACL/share/delete/purge over non-owned private subpages
 - [x] H-08 Hocuspocus sockets kept open after member removal/workspace deletion
 - [ ] H-09 `membersSeeAllTasks=0` leaks across Trash/Review/Move/REST pages/Templates/page_links/Initiatives/Cycles/Insights/Views/Search/Export/Activity/Automations
@@ -57,22 +57,22 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 - [x] H-17 Squad leader takeover & loop-limit bypass/deadlocks
 - [x] H-18 Skill `SKILL.md`/`skill.md` collision & YAML frontmatter injection
 - [x] H-19 `moveIssue` review gate, `editComment`/`deleteComment` `null===null`, `addCommentAction` options, automation loop across async delegation
-- [ ] H-20 Model endpoint SSRF, missing `redirect: "error"`, unbounded probe body
+- [x] H-20 Model endpoint SSRF, missing `redirect: "error"`, unbounded probe body
 - [x] H-21 `ai-secret.ts` catching all errors & overwriting `ai.key` without `wx`
 - [x] H-22 Pre-rate-limit key usage disk log + spoofable IP; TUS zero-byte quota DoS
 - [x] H-23 ReDoS (`mentions.ts`, `daily-papers.ts`, `markdown.ts`), invalid cycle dates, unbounded Yjs payload
-- [ ] H-24 Restore atomicity/uploads/lock, deploy script hardening, `storage/logs` & `diagnostics` redaction, `staleCutoff` `Math.max`, CSV formula injection
+- [x] H-24 Restore atomicity/uploads/lock, deploy script hardening, `storage/logs` & `diagnostics` redaction, `staleCutoff` `Math.max`, CSV formula injection
 - [ ] H-25 Inbox blind approval (`request.params`) & Agent Chat approval queue TOCTOU
 - [ ] H-26 Agent Chat unmount abort + `DelegationRow`/`HandoffRow` polling races/lockouts
 - [ ] H-27 `useDocCollab` `localStorage` token leak, auth fallback & 8s offline unmount
 - [ ] H-28 `DocDiffRendered` dropping lists/todos/images/embeds
 - [ ] H-29 `ProjectOverview`/`MarkdownEditor` stale snapshot overwrite & tab-switch data loss
-- [ ] H-30 Electron `will-navigate` protocol block & no auto `openExternal`
+- [x] H-30 Electron `will-navigate` protocol block & no auto `openExternal`
 
 ### Medium & Low Groups
 - [x] M-Auth/Crypto (scrypt async, cookie `Secure`, session rotation, agent login block, `deleteSiteMember` tx, GCM `authTagLength: 16`, bootstrap tx)
 - [ ] M-API/MCP/Transfers (MCP rate-limit/body/null-batch, rate-limiter LRU, project oracle, deps filter, `.ics` CRLF, `tacos-mcp.mjs`, export job oracle, `apply.ts` folder-wrap)
 - [ ] M-Core/Docs/Collab/Harness/Runner (issues tx & validation, recurrence, reminders UTC, `changeIssueCollection`, `bulkUpdateIssues`, collab mutex, `keepUnsavedText`, CLI `--` args, brief delimiter, SSE CRLF, usage finite, `hub.ts` leak, `event-spool`, `killProcessTree`)
-- [ ] M-Search/Planning/Insights/Views/Cleanup (FTS5 NUL/pagination, cycle rollover/burndown, insights reopen, view favorites/subscriptions, field restore, `permanent-cleanup`, `ssh-tunnel`, `backup.mjs`)
+- [x] M-Search/Planning/Insights/Views/Cleanup (FTS5 NUL/pagination, cycle rollover/burndown, insights reopen, view favorites/subscriptions, field restore, `permanent-cleanup`, `ssh-tunnel`, `backup.mjs`)
 - [ ] M-Frontend (notifications `Object.hasOwn`, activity/review redirect auth/encode, `draft-journal` UUID, `openCollabCache`, runner stop on switch, board/grid/table/calendar/bulk/batch/planning/insights/org forms)
 - [ ] Low cleanup group (`applyInlineStyle` shadowing, `/api/health` error text, `verifyPassword` length, `instrumentation.ts` isolation, `mailto:`, `personal:` prefix, `VirtualStack`, `DocOutlinePanel`, `useStoredJson`, `CopyButton`, `ThreadSidebar`)

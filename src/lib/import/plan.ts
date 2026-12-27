@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import path from "node:path";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { users } from "@/db/schema";
+import { users, workspaceMembers } from "@/db/schema";
 import { normalizePriority, normalizeStatus } from "@/lib/issues";
 import { splitImportedMarkdown } from "@/lib/pages";
 import { completedImportForFingerprint } from "@/lib/transfer/jobs";
@@ -42,6 +43,9 @@ import { importEntryMap } from "./zip-paths";
 import { cell, mapCsvHeaders, parseCsv, splitList, type CsvMapping } from "./csv";
 
 const MAX_IMPORTED_DOC_BYTES = 4 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES = 10_000;
+const MAX_WORKSPACE_JSON_BYTES = 64 * 1024 * 1024;
+const MAX_TOTAL_TEXT_BYTES = 128 * 1024 * 1024;
 const MAX_CONFLICT_SAMPLES = 5;
 
 class ConflictList {
@@ -138,10 +142,17 @@ type People = {
   byName: Map<string, { id: string; username: string; displayName: string }>;
 };
 
-async function loadPeople(): Promise<People> {
-  const rows = await getDb()
-    .select({ id: users.id, username: users.username, displayName: users.displayName })
-    .from(users);
+async function loadPeople(initiatingWorkspaceId?: string): Promise<People> {
+  const rows = initiatingWorkspaceId
+    ? await getDb()
+        .select({ id: users.id, username: users.username, displayName: users.displayName })
+        .from(workspaceMembers)
+        .innerJoin(users, and(eq(users.id, workspaceMembers.userId), eq(users.kind, "person")))
+        .where(eq(workspaceMembers.workspaceId, initiatingWorkspaceId))
+    : await getDb()
+        .select({ id: users.id, username: users.username, displayName: users.displayName })
+        .from(users)
+        .where(eq(users.kind, "person"));
   return {
     byUsername: new Map(rows.map((row) => [row.username.toLowerCase(), row])),
     byName: new Map(
@@ -533,7 +544,7 @@ async function planCanonical(context: BuildContext, raw: ExportWorkspaceJson, in
         pageExternalId,
         name,
         mime: stringValue(attachment.mime) || "application/octet-stream",
-        size: numberValue(attachment.size, zipEntry.uncompressedSize),
+        size: zipEntry.uncompressedSize,
         createdAt: stringValue(attachment.createdAt) || new Date().toISOString(),
         cover: coverIds.has(id),
         links: [],
@@ -859,15 +870,25 @@ async function planMarkdown(
     throw new TacosError("No Markdown documents or CSV files were found in this archive", 400);
   }
   const docs: DocNode[] = [];
+  let totalTextBytes = 0;
   for (const [name, entry] of markdownEntries) {
     if (entry.uncompressedSize > MAX_IMPORTED_DOC_BYTES) {
       context.conflicts.add("document", "Markdown files larger than 4 MB were skipped", name);
       continue;
     }
+    if (totalTextBytes + entry.uncompressedSize > MAX_TOTAL_TEXT_BYTES) {
+      throw new TacosError("The archive's documents and CSV files exceed the 128 MB limit", 400);
+    }
     let content: string;
     try {
-      content = (await context.reader.read(entry, MAX_IMPORTED_DOC_BYTES)).toString("utf8");
-    } catch {
+      const buffer = await context.reader.read(entry, MAX_IMPORTED_DOC_BYTES);
+      totalTextBytes += buffer.length;
+      if (totalTextBytes > MAX_TOTAL_TEXT_BYTES) {
+        throw new TacosError("The archive's documents and CSV files exceed the 128 MB limit", 400);
+      }
+      content = buffer.toString("utf8");
+    } catch (error) {
+      if (error instanceof TacosError) throw error;
       context.conflicts.add("document", "Markdown files that could not be read were skipped", name);
       continue;
     }
@@ -963,7 +984,12 @@ async function planMarkdown(
       context.conflicts.add("csv", "CSV files larger than 64 MB were skipped", csvPath);
       continue;
     }
-    const text = (await context.reader.read(entry, 64 * 1024 * 1024)).toString("utf8");
+    if (totalTextBytes + entry.uncompressedSize > MAX_TOTAL_TEXT_BYTES) {
+      throw new TacosError("The archive's documents and CSV files exceed the 128 MB limit", 400);
+    }
+    const buffer = await context.reader.read(entry, Math.min(64 * 1024 * 1024, MAX_TOTAL_TEXT_BYTES - totalTextBytes));
+    totalTextBytes += buffer.length;
+    const text = buffer.toString("utf8");
     const table = parseCsv(text);
     const mapping = mapCsvHeaders(table.headers);
     for (const header of mapping.unmapped) context.unmapped.add(csvPath, header, table.rows.length);
@@ -1066,6 +1092,7 @@ export async function buildImportPlan(input: {
   fingerprint: string;
   options?: ImportOptions;
   actorId: string;
+  initiatingWorkspaceId?: string;
 }): Promise<ImportPlan> {
   const options = input.options ?? {};
   const includeAttachments = options.includeAttachments ?? true;
@@ -1074,10 +1101,12 @@ export async function buildImportPlan(input: {
     : attachmentCapBytes();
   const reader = await ZipReader.open(input.sourcePath);
   try {
-    const entries = importEntryMap(
-      reader.list().filter((entry) => !isJunkEntry(entry.name))
-    );
-    const people = await loadPeople();
+    const rawEntries = reader.list().filter((entry) => !isJunkEntry(entry.name));
+    if (rawEntries.length > MAX_ARCHIVE_ENTRIES) {
+      throw new TacosError(`The archive has more than ${MAX_ARCHIVE_ENTRIES} entries`, 400);
+    }
+    const entries = importEntryMap(rawEntries);
+    const people = await loadPeople(input.initiatingWorkspaceId);
     const context: BuildContext = {
       reader,
       entries,
@@ -1094,13 +1123,13 @@ export async function buildImportPlan(input: {
     };
     const canonicalEntry = entries.get(EXPORT_WORKSPACE_FILE);
     if (canonicalEntry) {
-      if (canonicalEntry.uncompressedSize > 256 * 1024 * 1024) {
-        throw new TacosError("The export's workspace.json is larger than 256 MB", 400);
+      if (canonicalEntry.uncompressedSize > MAX_WORKSPACE_JSON_BYTES) {
+        throw new TacosError("The export's workspace.json is larger than 64 MB", 400);
       }
       let parsed: ExportWorkspaceJson;
       try {
         parsed = JSON.parse(
-          (await reader.read(canonicalEntry, 256 * 1024 * 1024)).toString("utf8")
+          (await reader.read(canonicalEntry, MAX_WORKSPACE_JSON_BYTES)).toString("utf8")
         ) as ExportWorkspaceJson;
       } catch {
         throw new TacosError("The export's workspace.json is not valid JSON", 400);

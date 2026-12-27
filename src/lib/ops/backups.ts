@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { closeDb, dbMaintenanceMessage, getDb, setDbMaintenance } from "@/db/client";
+import { resetCachedSecret } from "@/lib/ai-secret";
 import { DATA_DIR } from "@/lib/data-dir";
 import { TacosError } from "@/lib/tacos-error";
 import { directoryUsage } from "@/lib/storage-usage";
@@ -139,7 +140,13 @@ async function withOpsLock<T>(work: () => Promise<T>): Promise<T> {
         stale = true;
       }
       if (stale) {
-        await fs.promises.rm(file, { force: true });
+        const stalePath = `${file}.stale.${crypto.randomBytes(4).toString("hex")}`;
+        try {
+          await fs.promises.rename(file, stalePath);
+          await fs.promises.rm(stalePath, { force: true });
+        } catch {
+          // Another process raced us; retry open.
+        }
         continue;
       }
       throw new TacosError(
@@ -275,10 +282,10 @@ async function createBackupLocked(
   options: { prune?: boolean } = {}
 ): Promise<{ run: BackupRunView; name: string }> {
   const root = backupRoot();
-  await fs.promises.mkdir(root, { recursive: true });
+  await fs.promises.mkdir(root, { recursive: true, mode: 0o700 });
   const name = backupName(kind);
   const dir = path.join(root, name);
-  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
   const id = crypto.randomUUID();
   const startedAt = new Date().toISOString();
   const version = appVersion();
@@ -286,6 +293,7 @@ async function createBackupLocked(
   try {
     // SQLite's online backup keeps the server writable while it copies.
     await getDb().$client.backup(path.join(dir, "tacos.db"));
+    await fs.promises.chmod(path.join(dir, "tacos.db"), 0o600).catch(() => {});
     const uploadFiles = await copyUploads(dir);
     const facts = inspectDatabase(path.join(dir, "tacos.db"));
     if (facts.integrity !== "ok") {
@@ -470,11 +478,13 @@ async function pruneBackups(retentionDays: number): Promise<void> {
 }
 
 async function putBackSafety(safetyDir: string): Promise<string> {
-  // Replaces the live database with the safety copy and verifies it; used when the
-  // selected backup turns out to be unusable after the swap began.
+  // Atomic replacement of live database with safety copy.
+  const temp = `${databaseFile()}.restore.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
+  await fs.promises.copyFile(path.join(safetyDir, "tacos.db"), temp);
+  await fs.promises.chmod(temp, 0o600).catch(() => {});
   await fs.promises.rm(`${databaseFile()}-wal`, { force: true });
   await fs.promises.rm(`${databaseFile()}-shm`, { force: true });
-  await fs.promises.copyFile(path.join(safetyDir, "tacos.db"), databaseFile());
+  await fs.promises.rename(temp, databaseFile());
   return inspectDatabase(databaseFile()).integrity;
 }
 
@@ -512,11 +522,12 @@ export async function restoreBackup(
       throw new TacosError(`Backup integrity check failed: ${lockedCheck.integrity}`, 400);
     }
     const manifest = await readBackupManifest(path.dirname(backupDb));
-    if (manifest?.sha256) {
-      const actual = await hashFile(backupDb);
-      if (actual !== manifest.sha256) {
-        throw new TacosError("Backup checksum does not match its manifest", 400);
-      }
+    if (!manifest?.sha256) {
+      throw new TacosError("Backup manifest is missing its checksum", 400);
+    }
+    const actual = await hashFile(backupDb);
+    if (actual !== manifest.sha256) {
+      throw new TacosError("Backup checksum does not match its manifest", 400);
     }
     // Do not prune while restoring: the selected backup can be older than retention.
     const safety = await createBackupLocked("safety", actor, { prune: false });
@@ -526,17 +537,37 @@ export async function restoreBackup(
     setDbMaintenance("TaCos is restoring a backup. Retry in a moment.");
     const closeError = closeDb();
     if (closeError) {
-      setDbMaintenance(null);
+      resetCachedSecret();
+    setDbMaintenance(null);
       throw new TacosError(`Could not close the database before restore: ${closeError}`, 500);
     }
     try {
+      const tempDb = `${databaseFile()}.restore.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
+      await fs.promises.copyFile(backupDb, tempDb);
+      await fs.promises.chmod(tempDb, 0o600).catch(() => {});
+      const stagedCheck = inspectDatabase(tempDb);
+      if (stagedCheck.integrity !== "ok") {
+        await fs.promises.rm(tempDb, { force: true }).catch(() => {});
+        throw new TacosError(`The restored database failed its integrity check: ${stagedCheck.integrity}`, 500);
+      }
       await fs.promises.rm(`${databaseFile()}-wal`, { force: true });
       await fs.promises.rm(`${databaseFile()}-shm`, { force: true });
       swapped = true;
-      await fs.promises.copyFile(backupDb, databaseFile());
+      await fs.promises.rename(tempDb, databaseFile());
       const after = inspectDatabase(databaseFile());
       if (after.integrity !== "ok") {
         throw new TacosError(`The restored database failed its integrity check: ${after.integrity}`, 500);
+      }
+      const backupUploads = path.join(dir, "uploads");
+      if (fs.existsSync(backupUploads)) {
+        const liveUploads = path.join(DATA_DIR, "uploads");
+        const tempUploads = `${liveUploads}.restore.${process.pid}`;
+        const oldUploads = `${liveUploads}.old.${process.pid}`;
+        await fs.promises.rm(tempUploads, { recursive: true, force: true });
+        await fs.promises.cp(backupUploads, tempUploads, { recursive: true, force: true });
+        if (fs.existsSync(liveUploads)) await fs.promises.rename(liveUploads, oldUploads);
+        await fs.promises.rename(tempUploads, liveUploads);
+        await fs.promises.rm(oldUploads, { recursive: true, force: true }).catch(() => {});
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -549,7 +580,8 @@ export async function restoreBackup(
           recovered = false;
         }
       }
-      setDbMaintenance(null);
+      resetCachedSecret();
+    setDbMaintenance(null);
       recordServerEvent("error", "restore failed", { backup: name, recovered, error: message });
       throw new TacosError(
         recovered
@@ -558,6 +590,7 @@ export async function restoreBackup(
         500
       );
     }
+    resetCachedSecret();
     setDbMaintenance(null);
     // The database is now the backup's copy, so re-record the safety backup and this
     // restore in the restored database and in its operations log.

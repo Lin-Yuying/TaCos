@@ -430,9 +430,28 @@ export class ZipReader {
     return entry.method === STORE ? raw : raw.pipe(createInflateRaw());
   }
 
-  async *stream(entry: ZipSourceEntry): AsyncGenerator<Buffer> {
-    for await (const chunk of this.source(entry)) {
-      yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+  async *stream(entry: ZipSourceEntry, maxBytes?: number): AsyncGenerator<Buffer> {
+    const cap = maxBytes === undefined ? entry.uncompressedSize : Math.min(maxBytes, entry.uncompressedSize);
+    const limit = Number.isFinite(cap) && cap >= 0 ? cap : 0;
+    const raw = entry.compressedSize === 0 ? null : this.source(entry);
+    if (!raw) return;
+    const crc = new Crc32();
+    let total = 0;
+    try {
+      for await (const chunk of raw) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        total += buf.length;
+        if (total > limit) {
+          throw new Error(`"${entry.name}" exceeded its allowed decompressed size`);
+        }
+        crc.update(buf);
+        yield buf;
+      }
+      if (entry.crc !== 0 && crc.digest() !== entry.crc) {
+        throw new Error(`"${entry.name}" failed its checksum`);
+      }
+    } finally {
+      raw.destroy();
     }
   }
 
@@ -441,16 +460,12 @@ export class ZipReader {
       throw new Error(`"${entry.name}" is too large to read (${Math.ceil(entry.uncompressedSize / 1024 / 1024)} MB)`);
     }
     const chunks: Buffer[] = [];
-    const crc = new Crc32();
     let size = 0;
-    for await (const chunk of this.stream(entry)) {
+    for await (const chunk of this.stream(entry, maxBytes)) {
       size += chunk.length;
-      if (size > maxBytes) throw new Error(`"${entry.name}" is larger than its directory entry says`);
-      crc.update(chunk);
       chunks.push(chunk);
     }
     if (size !== entry.uncompressedSize) throw new Error(`"${entry.name}" is truncated`);
-    if (entry.crc !== 0 && crc.digest() !== entry.crc) throw new Error(`"${entry.name}" failed its checksum`);
     return Buffer.concat(chunks);
   }
 
