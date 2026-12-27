@@ -47,6 +47,10 @@ function httpJson(method, path, body) {
       reject(new Error(`TACOS_URL is not a valid URL: ${baseUrl}`));
       return;
     }
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      reject(new Error(`TACOS_URL must use http: or https:, got ${url.protocol}`));
+      return;
+    }
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const sendRequest = url.protocol === "https:" ? httpsRequest : httpRequest;
     const req = sendRequest(
@@ -106,7 +110,11 @@ function query(params) {
 }
 
 function issuePath(id) {
-  return `/api/v1/issues/${encodeURIComponent(id)}`;
+  const value = String(id ?? "").trim();
+  if (!value || value === "." || value === ".." || value.includes("/") || value.includes("\\")) {
+    throw new Error("Invalid issue id");
+  }
+  return `/api/v1/issues/${encodeURIComponent(value)}`;
 }
 
 const TASK_FIELDS = {
@@ -269,7 +277,12 @@ async function callTool(name, args) {
 }
 
 async function handle(message) {
+  if (!message || typeof message !== "object" || Array.isArray(message)) {
+    send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
+    return;
+  }
   const { id, method, params } = message;
+  if (id === undefined && typeof method === "string" && method.startsWith("notifications/")) return;
   if (method === "initialize") {
     reply(id, {
       protocolVersion: params?.protocolVersion ?? PROTOCOL_VERSION,

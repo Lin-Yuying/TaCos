@@ -22,9 +22,9 @@ export async function POST(req: Request, ctx: Ctx) {
     const { id } = await ctx.params;
     const row = await findTrashedIssueRow(key.workspaceId, id);
     if (!row) throw new TacosError(`Issue "${id}" is not in the trash`, 404);
-    const project = await getProject(key.workspaceId, row.projectId);
-    assertKeyProjectId(key, row.projectId, project?.key ?? row.projectId);
     await assertSeesIssue(key.workspaceId, row.id, key.createdBy);
+    const project = await getProject(key.workspaceId, row.projectId, key.createdBy);
+    assertKeyProjectId(key, row.projectId, project?.key ?? row.projectId);
     const restored = await restoreIssue(key.workspaceId, row.id, apiActor(key));
     return Response.json({ restored });
   } catch (err) {

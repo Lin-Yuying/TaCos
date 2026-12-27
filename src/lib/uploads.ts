@@ -1,10 +1,10 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import { FileStore } from "@tus/file-store";
 import { Server } from "@tus/server";
 import { getDb } from "../db/client";
-import { attachments, workspaceMembers } from "../db/schema";
+import { attachments, workspaceMembers, workspaces } from "../db/schema";
 import { AGENT_DRAFT_PAGE } from "./agent-attachments.shared";
 import {
   UPLOAD_DIR,
@@ -31,11 +31,20 @@ async function checkCreate(metadata: Record<string, string | null | undefined>, 
   const pageId = metadata.pageId;
   if (!userId) throw refuse(401, "Not signed in");
   if (!workspaceId || !pageId) throw refuse(400, "An upload needs a workspace and a page");
-  if (size === undefined) throw refuse(400, "An upload needs its length up front");
+  if (size === undefined || !Number.isSafeInteger(size) || size <= 0) {
+    throw refuse(400, "An upload needs a positive length up front");
+  }
   const [member] = await getDb()
     .select({ userId: workspaceMembers.userId })
     .from(workspaceMembers)
-    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)))
+    .leftJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.userId, userId),
+        or(isNull(workspaces.id), isNull(workspaces.deletedAt))
+      )
+    )
     .limit(1);
   if (!member) throw refuse(403, "Forbidden");
   if (pageId !== AGENT_DRAFT_PAGE) {
@@ -63,14 +72,41 @@ function createServer() {
     namingFunction: () => crypto.randomUUID(),
     onIncomingRequest: async (req, uploadId) => {
       if (req.method === "POST") return;
-      // Only who started an upload may continue it.
+      const userId = uploader.getStore();
+      if (!userId) throw refuse(401, "Not signed in");
+      // Only who started an upload may continue it, and only while they still belong & can edit.
       const row = await getAttachment(uploadId);
-      if (!row || row.uploaderId !== uploader.getStore()) throw refuse(404, "Upload not found");
+      if (!row || row.uploaderId !== userId) throw refuse(404, "Upload not found");
+      const [member] = await getDb()
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .leftJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, row.workspaceId),
+            eq(workspaceMembers.userId, userId),
+            or(isNull(workspaces.id), isNull(workspaces.deletedAt))
+          )
+        )
+        .limit(1);
+      if (!member) throw refuse(403, "Forbidden");
+      if (row.pageId !== AGENT_DRAFT_PAGE) {
+        const page = await getPage(row.workspaceId, row.pageId, userId);
+        if (!page) throw refuse(404, "Page not found");
+        try {
+          await requirePageLevel(page, userId, "edit");
+        } catch (err) {
+          if (err instanceof TacosError) throw refuse(err.status, err.message);
+          throw err;
+        }
+      }
     },
     onUploadCreate: async (_req, upload) => {
       const metadata = upload.metadata ?? {};
       const { userId, workspaceId, pageId } = await checkCreate(metadata, upload.size);
       getDb().transaction(tx=>{
+      const pending = tx.select({ count: sql<number>`count(*)` }).from(attachments).where(and(eq(attachments.workspaceId, workspaceId), eq(attachments.uploaderId, userId), eq(attachments.complete, 0))).get();
+      if (Number(pending?.count ?? 0) >= 50) throw refuse(429, "Too many unfinished uploads");
       const usage=tx.select({total:sql<number>`coalesce(sum(${attachments.size}),0)`}).from(attachments).where(eq(attachments.workspaceId,workspaceId)).get();
       if(Number(usage?.total??0)+(upload.size??0)>workspaceQuotaBytes())throw refuse(413,"This workspace is out of upload space");
       tx.insert(attachments).values({
@@ -98,8 +134,16 @@ const globalUploads = globalThis as unknown as { __tacosUploads?: ReturnType<typ
 /** Runs one tus request for this person. Browsers cannot send it from another site. */
 export async function handleUpload(req: Request, userId: string): Promise<Response> {
   const origin = req.headers.get("origin");
-  if (origin && new URL(origin).host !== req.headers.get("host")) {
-    return new Response("Forbidden", { status: 403 });
+  if (origin) {
+    let originHost = "";
+    try {
+      originHost = new URL(origin).host;
+    } catch {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (originHost !== req.headers.get("host")) {
+      return new Response("Forbidden", { status: 403 });
+    }
   }
   // A cancelled upload is left to removeStaleUploads, so its row and file go together.
   if (req.method === "DELETE") return new Response(null, { status: 405 });

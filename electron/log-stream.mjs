@@ -53,9 +53,11 @@ async function maintainLogs(dir) {
 function createLogStream(file) {
   const dir=path.dirname(file),marker=`${file}.active-${process.pid}`; let handle,bytes=0;
   active.add(file);
-  const ready=fs.promises.mkdir(dir,{recursive:true}).then(async()=>{
+  const ready=fs.promises.mkdir(dir,{recursive:true,mode:0o700}).then(async()=>{
     await fs.promises.writeFile(marker,String(process.pid),{mode:0o600});
-    handle=await fs.promises.open(file,"a"); bytes=(await handle.stat()).size;
+    handle=await fs.promises.open(file,"a",0o600);
+    await fs.promises.chmod(file,0o600).catch(()=>{});
+    bytes=(await handle.stat()).size;
     void maintainLogs(dir).catch(()=>{});
   });
   const append=async chunks=>{
@@ -63,7 +65,7 @@ function createLogStream(file) {
     if(bytes>=mb("TACOS_LOG_MAX_MB",8)){
       await handle.close();
       await fs.promises.rename(file,`${file}.${Date.now()}-${Math.random().toString(36).slice(2,8)}.log`);
-      handle=await fs.promises.open(file,"a");bytes=0;
+      handle=await fs.promises.open(file,"a",0o600);bytes=0;
       void maintainLogs(dir).catch(()=>{});
     }
     const buffer=Buffer.concat(chunks.map(chunk=>Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)));

@@ -65,6 +65,8 @@ export type TurnInput = {
   markCodexPhase?: (phase: CodexPhase) => void;
   /** Local TaCos chat only: do not start desktop-only tools outside its task workspace. */
   isolateAmbientMcp?: boolean;
+  /** Enforce read-only sandbox (e.g. proactive/read-only runs). */
+  readOnly?: boolean;
   /** Attached images; each adapter hands them over in its own way. */
   images?: TurnImage[];
   model: string | null;

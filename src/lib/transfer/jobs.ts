@@ -46,7 +46,7 @@ export type TransferJob = {
   finishedAt: string | null;
 };
 
-export type TransferJobView = TransferJob & { downloadUrl: string | null };
+export type TransferJobView = Omit<TransferJob, "artifactPath"> & { downloadUrl: string | null };
 
 function parseSummary(raw: string): Record<string, unknown> {
   try {
@@ -82,11 +82,12 @@ function toJob(row: JobRow): TransferJob {
 }
 
 export function toJobView(job: TransferJob, now = Date.now()): TransferJobView {
+  const { artifactPath, ...safeJob } = job;
   const downloadUrl =
-    job.kind === "export" && job.status === "done" && job.artifactPath
+    job.kind === "export" && job.status === "done" && artifactPath
       ? `/api/export/download?token=${signTransferToken(job.id, now + DOWNLOAD_TTL_MS)}`
       : null;
-  return { ...job, downloadUrl };
+  return { ...safeJob, downloadUrl };
 }
 
 export async function createTransferJob(input: {

@@ -14,9 +14,17 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
   if (!row || !row.complete || row.uploaderId !== userId || !threadOfPage(row.pageId)) {
     return Response.json({ error: "Not found" }, { status: 404 });
   }
-  const file = path.join(UPLOAD_DIR, row.id);
-  if (!fs.existsSync(file)) return Response.json({ error: "Not found" }, { status: 404 });
+  const root = path.resolve(UPLOAD_DIR);
+  const file = path.resolve(root, row.id);
+  if (!file.startsWith(`${root}${path.sep}`) || !fs.existsSync(file)) {
+    return Response.json({ error: "Not found" }, { status: 404 });
+  }
   return new Response(Readable.toWeb(fs.createReadStream(file)) as ReadableStream, {
-    headers: { "Content-Type": "application/octet-stream", "Content-Length": String(fs.statSync(file).size) },
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(fs.statSync(file).size),
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
   });
 }

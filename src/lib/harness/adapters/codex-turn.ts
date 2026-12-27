@@ -11,6 +11,7 @@ import { startCodexGateway, type CodexGateway } from "../codex-gateway";
 import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
 import { thinkingStep } from "../thinking";
 import { writeBriefFile } from "../brief-file";
+import { killProcessTree, sanitizedHarnessEnv } from "../safe-fs";
 import { isolateCodexMcpArgs } from "./codex-ambient-mcp";
 
 const TURN_TIMEOUT_MS = 300_000;
@@ -206,7 +207,7 @@ function stepFromItem(item: CodexItem, completed: boolean): Extract<TurnEvent, {
 }
 
 function cliEnv(proxy: string | undefined): NodeJS.ProcessEnv {
-  const env = { ...process.env };
+  const env = sanitizedHarnessEnv(process.env);
   const value = (proxy ?? "").trim();
   if (value) {
     env.HTTPS_PROXY = value;
@@ -277,7 +278,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     if (timer) clearTimeout(timer);
     if (error) failed = connectionHint(error);
     else if (!text.trim()) failed = lastError ? connectionHint(lastError) : "Codex returned an empty reply.";
-    child?.kill();
+    killProcessTree(child);
     notify?.();
   };
 
@@ -303,7 +304,16 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
   // The default effort comes from this machine's Codex config and means nothing to someone else's API.
   if (input.effort && !own) args.push("-c", `model_reasoning_effort=${tomlString(input.effort)}`);
   const childEnv = cliEnv(input.proxy);
-  if (input.isolateAmbientMcp) args.push(...await isolateCodexMcpArgs(binary, input.cwd, childEnv));
+  if (input.isolateAmbientMcp) {
+    try {
+      args.push(...await isolateCodexMcpArgs(binary, input.cwd, childEnv));
+    } catch (err) {
+      gateway?.close();
+      yield { type: "error", message: err instanceof Error ? err.message : "Could not isolate ambient Codex MCP servers." };
+      yield { type: "done" };
+      return;
+    }
+  }
   if (finished || input.signal?.aborted) {
     finish("The turn was cancelled.");
     gateway?.close();
@@ -604,7 +614,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
       send({ jsonrpc: "2.0", method: "initialized" });
       const common = {
         cwd: input.cwd,
-        sandbox: input.approval === "full" ? "danger-full-access" : "workspace-write",
+        sandbox: input.readOnly ? "read-only" : input.approval === "full" ? "danger-full-access" : "workspace-write",
         // Full keeps machine sandbox open. MCP still uses on-request so delete tools can ask (H-P3-19).
         approvalPolicy: "on-request",
       };
@@ -640,7 +650,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
           method: "thread/start",
           params: {
             cwd: input.cwd,
-            sandbox: input.approval === "full" ? "danger-full-access" : "workspace-write",
+            sandbox: input.readOnly ? "read-only" : input.approval === "full" ? "danger-full-access" : "workspace-write",
             approvalPolicy: "on-request",
             ephemeral: false,
           },
@@ -726,6 +736,6 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
   } finally {
     input.signal?.removeEventListener("abort", onAbort);
     if (timer) clearTimeout(timer);
-    proc.kill();
+    killProcessTree(proc);
   }
 }

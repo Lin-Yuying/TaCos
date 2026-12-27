@@ -385,12 +385,28 @@ function readBody(req: http.IncomingMessage): Promise<Buffer | null> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let settled = false;
     req.on("data", (chunk: Buffer) => {
+      if (settled) return;
       size += chunk.length;
-      if (size <= MAX_BODY_BYTES) chunks.push(chunk);
+      if (size > MAX_BODY_BYTES) {
+        settled = true;
+        req.resume();
+        resolve(null);
+        return;
+      }
+      chunks.push(chunk);
     });
-    req.on("end", () => resolve(size <= MAX_BODY_BYTES ? Buffer.concat(chunks) : null));
-    req.on("error", reject);
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -474,6 +490,7 @@ export async function startCodexGateway(own: OwnEndpoint, proxy: string | undefi
         authorization: `Bearer ${own.key}`,
       },
       body,
+      redirect: "error",
       signal,
       dispatcher: agent,
     });
@@ -513,6 +530,7 @@ export async function startCodexGateway(own: OwnEndpoint, proxy: string | undefi
       res.end(await upstream.text());
       return;
     }
+    if (chatOnly.size >= 256) chatOnly.delete(chatOnly.values().next().value!);
     chatOnly.add(base);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     await translateStream(upstream, res, new ResponsesStream((chunk) => res.write(chunk), asString(request.model), custom, grouped));

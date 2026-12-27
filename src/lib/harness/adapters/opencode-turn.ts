@@ -9,6 +9,7 @@ import path from "node:path";
 import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessions";
 import { findHarnessBinary } from "../detect-bin";
 import { ownEndpoint } from "../own-endpoint";
+import { killProcessTree, sanitizedHarnessEnv } from "../safe-fs";
 import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
@@ -48,33 +49,32 @@ function buildConfig(input: TurnInput): Record<string, unknown> {
           },
         }
       : {}),
-    // Deny host builtins. Allow MCP (and other) tools so TaCos can mediate writes.
+    // Deny host builtins by default. Only TaCos MCP tools are allowed; TaCos mediates writes.
     permission: {
       edit: "deny",
       bash: "deny",
       write: "deny",
-      "*": "allow",
+      "tacos_*": "allow",
+      "*": "deny",
     },
   };
 }
 
 function buildEnv(input: TurnInput): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...sanitizedHarnessEnv(process.env),
     OPENCODE_CONFIG_CONTENT: JSON.stringify(buildConfig(input)),
     OPENCODE_DISABLE_PROJECT_CONFIG: "1",
     OPENCODE_PERMISSION: JSON.stringify({
       edit: "deny",
       bash: "deny",
       write: "deny",
-      "*": "allow",
+      "tacos_*": "allow",
+      "*": "deny",
     }),
   };
   if (input.proxy) {
     for (const key of PROXY_KEYS) env[key] = input.proxy;
-  }
-  if (input.mcp?.env) {
-    Object.assign(env, input.mcp.env);
   }
   const own = ownEndpoint(input);
   if (own) env[own.endpoint.envVar] = own.key;
@@ -166,7 +166,7 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
     unsubscribe();
     if (error) push({ type: "error", message: error });
     push({ type: "done" });
-    child?.kill();
+    killProcessTree(child);
     wake?.();
   };
 
@@ -388,6 +388,6 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
     });
     wake = null;
   }
-  } finally {clearTimeout(timer);unsubscribe();input.signal?.removeEventListener("abort",onAbort);child?.kill();queue.length=0;}
+  } finally {clearTimeout(timer);unsubscribe();input.signal?.removeEventListener("abort",onAbort);killProcessTree(child);queue.length=0;}
 
 }

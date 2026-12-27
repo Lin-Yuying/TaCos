@@ -70,8 +70,19 @@ function noteTiming(tool, ms, response) {
 // after five minutes.
 function request(url, { method, headers, body }) {
   return new Promise((resolve, reject) => {
-    const send = url.startsWith("https:") ? httpsRequest : httpRequest;
-    const req = send(url, { method, headers }, (res) => {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      reject(new Error("Invalid TACOS_AGENT_URL"));
+      return;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      reject(new Error("TACOS_AGENT_URL must use http: or https:"));
+      return;
+    }
+    const send = parsed.protocol === "https:" ? httpsRequest : httpRequest;
+    const req = send(parsed, { method, headers }, (res) => {
       const chunks = [];
       res.on("data", (chunk) => chunks.push(chunk));
       res.on("end", () => resolve({ status: res.statusCode ?? 0, approvalMs: res.headers["x-tacos-approval-ms"], text: Buffer.concat(chunks).toString("utf8") }));
@@ -83,7 +94,12 @@ function request(url, { method, headers, body }) {
 }
 
 async function handle(message) {
+  if (!message || typeof message !== "object" || Array.isArray(message)) {
+    send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
+    return;
+  }
   const { id, method, params } = message;
+  if (id === undefined && typeof method === "string" && method.startsWith("notifications/")) return;
   if (method === "initialize") {
     reply(id, {
       protocolVersion: params?.protocolVersion ?? PROTOCOL_VERSION,

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { assertNoSymlinkUnder, mkdirNoFollow, writeFileNoFollow } from "./safe-fs";
 import type { HarnessId } from "./types";
 
 // Agent org decision 8: a turn's brief goes into the instruction file the harness reads on
@@ -24,7 +25,7 @@ export function briefFileName(harness: HarnessId): string | null {
 
 /** Splices `brief` into `existing`: replaces an old block, or appends one after a blank line. */
 export function spliceBrief(existing: string, brief: string): string {
-  const text = brief.trim();
+  const text = brief.replaceAll(BRIEF_BEGIN, "").replaceAll(BRIEF_END, "").trim();
   const block = text ? `${BRIEF_BEGIN}\n${text}\n${BRIEF_END}\n` : "";
   const start = existing.indexOf(BRIEF_BEGIN);
   const endAt = start >= 0 ? existing.indexOf(BRIEF_END, start) : -1;
@@ -42,11 +43,11 @@ export function spliceBrief(existing: string, brief: string): string {
 export function writeBriefFile(cwd: string, harness: HarnessId, brief: string): string | null {
   const name = briefFileName(harness);
   if (!name) return null;
-  const file = path.join(cwd, name);
-  fs.mkdirSync(cwd, { recursive: true });
+  const file = assertNoSymlinkUnder(cwd, path.join(cwd, name));
+  mkdirNoFollow(cwd, cwd, 0o700);
   const existing = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   const next = spliceBrief(existing, brief);
-  if (next !== existing) fs.writeFileSync(file, next);
+  if (next !== existing) writeFileNoFollow(cwd, file, next, { mode: 0o600 });
   return file;
 }
 
@@ -54,12 +55,11 @@ export function writeBriefFile(cwd: string, harness: HarnessId, brief: string): 
 // owns and reaches it through --append-system-prompt-file. The same file every turn keeps the
 // front of the prompt unchanged, which is what its prompt cache matches on.
 export function writeClaudeBrief(cwd: string, brief: string): string {
-  const dir = path.join(cwd, ".tacos-claude");
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, "brief.md");
+  const dir = mkdirNoFollow(cwd, path.join(cwd, ".tacos-claude"), 0o700);
+  const file = assertNoSymlinkUnder(cwd, path.join(dir, "brief.md"));
   const text = `${brief.trim()}\n`;
   const existing = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
-  if (existing !== text) fs.writeFileSync(file, text);
+  if (existing !== text) writeFileNoFollow(cwd, file, text, { mode: 0o600 });
   return file;
 }
 
@@ -93,16 +93,18 @@ export function splitBrief(brief: string, limit = AGY_PART_BYTES): string[] {
 
 /** Writes this turn's brief as agy rule files under `cwd`, removing parts a longer brief left. */
 export function writeAgyBrief(cwd: string, brief: string): string[] {
-  const dir = path.join(cwd, AGY_RULES);
-  fs.mkdirSync(dir, { recursive: true });
+  const dir = mkdirNoFollow(cwd, path.join(cwd, AGY_RULES), 0o700);
   const parts = splitBrief(brief);
   const files = parts.map((part, index) => {
-    const file = path.join(dir, `tacos-brief-${index + 1}.md`);
-    fs.writeFileSync(file, `${part}\n`);
+    const file = assertNoSymlinkUnder(cwd, path.join(dir, `tacos-brief-${index + 1}.md`));
+    writeFileNoFollow(cwd, file, `${part}\n`, { mode: 0o600 });
     return file;
   });
   for (const name of fs.readdirSync(dir)) {
-    if (AGY_PART.test(name) && !files.includes(path.join(dir, name))) fs.rmSync(path.join(dir, name));
+    const full = path.join(dir, name);
+    if (AGY_PART.test(name) && !files.includes(full)) {
+      if (!fs.lstatSync(full).isSymbolicLink()) fs.rmSync(full);
+    }
   }
   return files;
 }

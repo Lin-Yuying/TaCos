@@ -1032,7 +1032,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
           if (!row) throw new Error(`Issue "${id}" is not in the trash`);
           if (viewerId) await assertSeesIssue(workspaceId, row.id, viewerId);
           if (allowedProjectIds !== null && !allowedProjectIds.includes(row.projectId)) {
-            const project = await getProject(workspaceId, row.projectId);
+            const project = await getProject(workspaceId, row.projectId, viewerId ?? undefined);
             throw projectAllowedError(project?.key ?? row.projectId);
           }
           return ok({ restored: await restoreIssue(workspaceId, row.id, actor) });

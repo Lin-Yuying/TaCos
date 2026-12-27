@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { newApprovalRequestId } from "@/lib/agent-sessions";
+import { killProcessTree, sanitizedHarnessEnv } from "@/lib/harness/safe-fs";
 import type { ApprovalRequest, TurnEvent, TurnInput } from "@/lib/harness/types";
 import type { TurnLog } from "@/lib/harness/turn-log";
 import { thinkingStep } from "@/lib/harness/thinking";
@@ -65,17 +67,30 @@ function promptText(input: TurnInput, launch: AcpLaunch | null, resumed: boolean
 function permissionOption(options: unknown): { allow: string | null; deny: string | null } {
   const list = Array.isArray(options) ? options : [];
   let allow: string | null = null;
+  let allowOnce: string | null = null;
   let deny: string | null = null;
+  let denyOnce: string | null = null;
+  const allowRe = /\b(?:allow|approve|accept|proceed|yes)\b/;
+  const denyRe = /\b(?:reject|deny|decline|cancel|no|block|forbid)\b/;
   for (const raw of list) {
     if (!raw || typeof raw !== "object") continue;
     const option = raw as { optionId?: unknown; name?: unknown; kind?: unknown };
     const id = typeof option.optionId === "string" ? option.optionId : "";
     if (!id) continue;
-    const text = `${String(option.kind ?? "")} ${String(option.name ?? "")}`.toLowerCase();
-    if (!allow && /allow|approve|accept|proceed|yes/.test(text)) allow = id;
-    if (!deny && /reject|deny|decline|cancel|no/.test(text)) deny = id;
+    const kind = String(option.kind ?? "").toLowerCase().trim();
+    const name = String(option.name ?? "").toLowerCase().trim();
+    // Explicit ACP kind always takes priority over free-text names.
+    if (kind === "reject_once") { denyOnce ??= id; continue; }
+    if (kind === "reject_always" || kind === "reject") { deny ??= id; continue; }
+    if (kind === "allow_once") { allowOnce ??= id; continue; }
+    if (kind === "allow_always" || kind === "allow") { allow ??= id; continue; }
+    const isDeny = denyRe.test(kind) || denyRe.test(name);
+    const isAllow = allowRe.test(kind) || allowRe.test(name);
+    // Ambiguous options matching both allow & deny are never selected as allow.
+    if (isDeny && !deny) deny = id;
+    else if (isAllow && !isDeny && !allow) allow = id;
   }
-  return { allow, deny };
+  return { allow: allowOnce ?? allow, deny: denyOnce ?? deny };
 }
 
 export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpLaunch | null = null): AsyncGenerator<TurnEvent> {
@@ -122,7 +137,7 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
   try {
     child = spawn(binary, launch?.args ?? [], {
       cwd: input.cwd,
-      env: { ...process.env, ...(input.mcp?.env ?? {}) },
+      env: sanitizedHarnessEnv(process.env),
       stdio: ["pipe", "pipe", "pipe"],
     });
   } catch (err) {
@@ -189,7 +204,7 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
       send({ jsonrpc: "2.0", id, result: allow ? { outcome: { outcome: "selected", optionId: allow } } : { outcome: { outcome: "cancelled" } } });
       return;
     }
-    const requestId = `approval-${input.sessionId}-${String(toolCall.toolCallId ?? id)}`;
+    const requestId = newApprovalRequestId();
     const options = permissionOption(params.options);
     const card: ApprovalRequest = {
       requestId,
@@ -373,6 +388,6 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
   } finally {
     clearTimeout(timer);
     input.signal?.removeEventListener("abort", onAbort);
-    child?.kill();
+    killProcessTree(child);
   }
 }

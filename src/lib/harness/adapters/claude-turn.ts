@@ -16,6 +16,7 @@ import { ANTHROPIC_HOST, anthropicBaseUrl } from "@/lib/model-endpoint";
 import { writeClaudeBrief } from "../brief-file";
 import { findHarnessBinary } from "../detect-bin";
 import { ownEndpoint } from "../own-endpoint";
+import { sanitizedHarnessEnv, writeFileNoFollow, killProcessTree } from "../safe-fs";
 import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
@@ -36,7 +37,7 @@ const MISSING_SESSION = /No conversation found|session.*not found/i;
 export const CLAUDE_NO_KEY = "Claude Code runs only on your own API in Anthropic's format. Add one in Settings → Model API.";
 
 export function claudeEnv(base: NodeJS.ProcessEnv, key: string, baseUrl: string, mcpEnv: Record<string, string>, proxy?: string, bearer = false): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...base, ...mcpEnv };
+  const env: NodeJS.ProcessEnv = sanitizedHarnessEnv(base, mcpEnv);
   for (const name of AUTH_OVERRIDES) delete env[name];
   // Bearer services (OpenRouter, local servers) take ANTHROPIC_AUTH_TOKEN with ANTHROPIC_API_KEY blank.
   if (bearer) {
@@ -53,10 +54,9 @@ export function claudeEnv(base: NodeJS.ProcessEnv, key: string, baseUrl: string,
 
 function writeMcpConfig(cwd: string, mcp: NonNullable<TurnInput["mcp"]>): string {
   const dir = path.join(cwd, ".tacos-claude");
-  fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "mcp.json");
   const config = { mcpServers: { tacos: { type: "stdio", command: mcp.command, args: mcp.args, env: mcp.env ?? {} } } };
-  fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  writeFileNoFollow(cwd, file, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
   return file;
 }
 
@@ -142,7 +142,7 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
     unsubscribe();
     if (error) push({ type: "error", message: error });
     push({ type: "done" });
-    child?.kill();
+    killProcessTree(child);
   };
 
   // One attempt. A resume the CLI no longer knows falls back once to a fresh session.
@@ -156,7 +156,7 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
     try {
       child = spawn(binary, claudeArgs(input, { mcpFile, briefFile, model: own.model, resume }), {
         cwd: input.cwd,
-        env: claudeEnv(process.env, own.key, own.endpoint.baseUrl, input.mcp?.env ?? {}, input.proxy, own.endpoint.bearer),
+        env: claudeEnv(process.env, own.key, own.endpoint.baseUrl, {}, input.proxy, own.endpoint.bearer),
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (err) {
@@ -312,6 +312,7 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
     if (timer) clearTimeout(timer);
     unsubscribe();
     input.signal?.removeEventListener("abort", onAbort);
-    (child as ChildProcess | null)?.kill();
+    killProcessTree(child as ChildProcess | null);
+    void mcpFile;
   }
 }

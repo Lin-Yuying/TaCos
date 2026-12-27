@@ -28,13 +28,33 @@ export async function isolateCodexMcpArgs(binary: string, cwd: string, env: Node
     if (!probe) {
       // `mcp list` reads effective configuration; it doesn't open the configured servers.
       // The short deadline preserves legacy behavior on older binaries or failed reads.
-      probe = new Promise<string[]>((resolve) => {
+      probe = new Promise<string[]>((resolve, reject) => {
         execFile(binary, ["-c", "plugins={}", "mcp", "list", "--json"], {
           cwd, env, timeout: 1_500, maxBuffer: 1024 * 1024, windowsHide: true,
         }, (error, stdout) => {
-          const result = error ? hit?.names ?? [] : enabledAmbientCodexMcpNames(stdout);
+          if (error) {
+            if (hit?.names) {
+              cached.set(key, { names: hit.names, expires: Date.now() + FAILED_WINDOW_MS });
+              resolve(hit.names);
+              return;
+            }
+            reject(new Error(`Could not inspect ambient Codex MCP servers: ${error.message}`));
+            return;
+          }
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(stdout);
+          } catch {
+            reject(new Error("Could not parse ambient Codex MCP server list."));
+            return;
+          }
+          if (!Array.isArray(parsed)) {
+            reject(new Error("Unexpected ambient Codex MCP server list format."));
+            return;
+          }
+          const result = enabledAmbientCodexMcpNames(stdout);
           if (cached.size >= 64) cached.delete(cached.keys().next().value!);
-          cached.set(key, { names: result, expires: Date.now() + (error ? FAILED_WINDOW_MS : WINDOW_MS) });
+          cached.set(key, { names: result, expires: Date.now() + WINDOW_MS });
           resolve(result);
         });
       }).finally(() => inFlight.delete(key));

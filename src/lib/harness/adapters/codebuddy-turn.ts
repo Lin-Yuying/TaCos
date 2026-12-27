@@ -16,6 +16,7 @@ import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
 import { count, usageTotal } from "../usage";
 import { writeBriefFile } from "../brief-file";
+import { killProcessTree, sanitizedHarnessEnv, writeFileNoFollow } from "../safe-fs";
 
 const TURN_TIMEOUT_MS = 300_000;
 // The login cannot be read ahead of a turn, so it shows up here: as reply text, on a failed result.
@@ -26,6 +27,7 @@ const PROXY_KEYS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "A
 // members sharing a project cannot overwrite each other's file and this machine's login stays out.
 function writeOwnConfig(own: OwnEndpoint): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacos-codebuddy-"));
+  try { fs.chmodSync(dir, 0o700); } catch { /* best effort */ }
   const model = {
     id: own.model,
     name: own.model,
@@ -35,17 +37,16 @@ function writeOwnConfig(own: OwnEndpoint): string {
     url: `${own.endpoint.baseUrl}/chat/completions`,
     supportsToolCall: true,
   };
-  fs.writeFileSync(path.join(dir, "models.json"), `${JSON.stringify({ models: [model], availableModels: [own.model] }, null, 2)}\n`);
+  writeFileNoFollow(dir, path.join(dir, "models.json"), `${JSON.stringify({ models: [model], availableModels: [own.model] }, null, 2)}\n`, { mode: 0o600 });
   return dir;
 }
 
 function buildEnv(
   proxy: string | undefined,
-  mcpEnv: Record<string, string>,
   own: OwnEndpoint | null,
   configDir: string | null
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...mcpEnv };
+  const env: NodeJS.ProcessEnv = sanitizedHarnessEnv(process.env);
   if (own && configDir) {
     // Either of these would win over the models.json key.
     delete env.CODEBUDDY_AUTH_TOKEN;
@@ -61,7 +62,6 @@ function buildEnv(
 
 function writeMcpConfig(cwd: string, mcp: NonNullable<TurnInput["mcp"]>): string {
   const dir = path.join(cwd, ".tacos-codebuddy");
-  fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "mcp.json");
   const config = {
     mcpServers: {
@@ -74,7 +74,7 @@ function writeMcpConfig(cwd: string, mcp: NonNullable<TurnInput["mcp"]>): string
       },
     },
   };
-  fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  writeFileNoFollow(cwd, file, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
   return file;
 }
 
@@ -136,7 +136,7 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
   // Only stdin takes images.
   const images = input.images ?? [];
   if (images.length) args.push("--input-format", "stream-json");
-  else args.push(messageText(input));
+  else args.push("--", messageText(input));
 
   const queue: TurnEvent[] = [];
   let queuedBytes=0;
@@ -172,6 +172,7 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
   // After the process exits: it keeps writing logs to this dir until then.
   const removeConfig = () => {
     if (configDir) fs.rmSync(/* turbopackIgnore: true */ configDir, { recursive: true, force: true });
+    if (mcpFile) fs.rmSync(/* turbopackIgnore: true */ mcpFile, { force: true });
   };
 
   const finish = (error?: string) => {
@@ -180,14 +181,14 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
     unsubscribe();
     if (error) push({ type: "error", message: error });
     push({ type: "done" });
-    child?.kill();
+    killProcessTree(child);
     wake?.();
   };
 
   try {
     child = spawn(binary, args, {
       cwd: input.cwd,
-      env: buildEnv(input.proxy, input.mcp?.env ?? {}, own, configDir),
+      env: buildEnv(input.proxy, own, configDir),
       stdio: [images.length ? "pipe" : "ignore", "pipe", "pipe"],
     });
     child.stdin?.on("error", () => {});
@@ -377,7 +378,7 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
       if (event.type === "done" || event.type === "error") {
         clearTimeout(timer);
         unsubscribe();
-        child?.kill();
+        killProcessTree(child);
         return;
       }
     }
@@ -391,6 +392,6 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
     });
     wake = null;
   }
-  } finally {clearTimeout(timer);unsubscribe();input.signal?.removeEventListener("abort",onAbort);child?.kill();queue.length=0;}
+  } finally {clearTimeout(timer);unsubscribe();input.signal?.removeEventListener("abort",onAbort);killProcessTree(child);removeConfig();queue.length=0;}
 
 }

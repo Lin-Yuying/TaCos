@@ -33,7 +33,11 @@ export function readConfig(): RunnerConfig {
 
 function writeConfig(config: RunnerConfig): void {
   const file = configPath();
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(dir, 0o700); } catch { /* best effort */ }
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (stat?.isSymbolicLink()) throw new TacosError("Refusing to write config through a symlink", 400);
   const temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(config, null, 2), { mode: 0o600 });
   fs.renameSync(temp, file);

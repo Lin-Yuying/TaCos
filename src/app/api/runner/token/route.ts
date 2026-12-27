@@ -8,5 +8,8 @@ export async function POST() {
   if (!isServerMode()) return Response.json({ serverMode: false });
   const user = await getSessionUser();
   if (!user) return Response.json({ error: "Sign in first" }, { status: 401 });
-  return Response.json({ serverMode: true, token: await issueRunnerToken(user.id), userId: user.id });
+  return Response.json(
+    { serverMode: true, token: await issueRunnerToken(user.id), userId: user.id },
+    { headers: { "Cache-Control": "private, no-store" } }
+  );
 }

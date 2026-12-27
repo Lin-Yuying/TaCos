@@ -15,15 +15,42 @@ const INSTALL_HINT = "Install the Antigravity CLI (agy), then run agy once in Te
 
 // A TaCos tool call is already checked by TaCos's tool route (rules, Ask/Auto/Full, deletes), so
 // agy's own prompt for it is answered here; anything else agy wants to do gets a card.
-const TACOS_SERVER = /(^|[^a-z0-9])tacos([^a-z0-9]|$)/i;
-const OWN_ACTIONS = new Set(["edit", "delete", "move", "execute"]);
+const TACOS_TOOL_NAME = /^(?:tacos\s*[/.:]\s*|mcp__tacos__)([a-z][a-z0-9_]*)$/i;
+const KNOWN_TACOS_TOOLS = new Set([
+  "add_comment",
+  "claim_task",
+  "create_doc",
+  "create_project",
+  "create_tasks",
+  "delete_task",
+  "edit_doc",
+  "forget_memory",
+  "get_doc",
+  "get_overview",
+  "get_task",
+  "list_memories",
+  "list_projects",
+  "list_tasks",
+  "list_workspaces",
+  "remember",
+  "search_workspace",
+  "suggest",
+  "undo_doc_edit",
+  "update_overview",
+  "update_tasks",
+]);
+const OWN_ACTIONS = new Set(["edit", "delete", "move", "execute", "read", "fetch", "search"]);
 
 function isTacosTool(toolCall: Record<string, unknown>): boolean {
-  const kind = typeof toolCall.kind === "string" ? toolCall.kind : "";
+  const kind = typeof toolCall.kind === "string" ? toolCall.kind.toLowerCase() : "";
   if (OWN_ACTIONS.has(kind)) return false;
-  const names = [toolCall.title, toolCall.name, toolCall.server, toolCall.serverName]
+  if (toolCall.server === "tacos" || toolCall.serverName === "tacos") return true;
+  const labels = [toolCall.title, toolCall.name]
     .filter((value): value is string => typeof value === "string");
-  return names.some((name) => TACOS_SERVER.test(name));
+  return labels.some((label) => {
+    const match = TACOS_TOOL_NAME.exec(label.trim());
+    return Boolean(match && KNOWN_TACOS_TOOLS.has(match[1].toLowerCase()));
+  });
 }
 
 function launch(binary: string): AcpLaunch {

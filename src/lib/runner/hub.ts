@@ -466,7 +466,8 @@ export function followRun(
       for (const requestId of live.pending.keys()) answerAgentApproval(requestId, "decline");
       if (live.cancelled) {
         // Stays long enough for the computer to read the cancel on its next check.
-        setTimeout(() => hub().live.delete(runId), POLL_MS);
+        const cleanupTimer = setTimeout(() => hub().live.delete(runId), POLL_MS);
+        cleanupTimer.unref?.();
         await finishRun(runId, "cancelled");
       } else {
         hub().live.delete(runId);
@@ -526,7 +527,9 @@ export function addRunInstruction(runId: string, text: string): void {
   const live = hub().live.get(runId);
   if (!live || live.cancelled) throw new TacosError("This run is not running", 409);
   if (!live.steerable) throw new TacosError("It can’t take an instruction yet. Try again once the run has started.", 409);
-  (live.instructions ??= []).push(text);
+  const list = (live.instructions ??= []);
+  if (list.length >= 20) throw new TacosError("Too many queued instructions for this run.", 429);
+  list.push(text.slice(0, 4000));
 }
 
 export function runCancelled(runId: string): boolean {

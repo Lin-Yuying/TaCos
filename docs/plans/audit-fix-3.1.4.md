@@ -8,9 +8,9 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 | Phase | Scope | Status | Commit |
 | --- | --- | --- | --- |
 | 0 | Worktree & CoW `node_modules` setup | done | — |
-| 1 | Auth, DB, Secrets, Access Control & Core Domain (`issues.ts`, `actions.ts`) | done | pending |
-| 2 | Agent Runtime, Approval Security, Tools, Delegation & Agent Org | done | pending |
-| 3 | Harness Adapters, Desktop Runner, REST/Internal APIs, Uploads & MCP | in_progress | pending |
+| 1 | Auth, DB, Secrets, Access Control & Core Domain (`issues.ts`, `actions.ts`) | done | `c632d62` |
+| 2 | Agent Runtime, Approval Security, Tools, Delegation & Agent Org | done | `ac420fe` |
+| 3 | Harness Adapters, Desktop Runner, REST/Internal APIs, Uploads & MCP | done | pending |
 | 4 | Docs, Collab (Hocuspocus/Yjs), Markdown & Editor Core | pending | pending |
 | 5 | Automations, Search, Planning, Insights & Task Views/Fields/Templates | pending | pending |
 | 6 | Electron Desktop Shell, Deploy Scripts, Ops/Backups & Export/Import/Transfer | pending | pending |
@@ -23,8 +23,8 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 - [x] C-01 Shared Agent `ToolGrant` cross-user/cross-workspace escalation
 - [x] C-02 Cross-user/cross-thread/cross-task approval spoofing & predictable `requestId`
 - [x] C-03 `reviewDelegation` impersonating requester's personal agent
-- [ ] C-04 OpenCode `"*": "allow"` builtin tool sandbox escape
-- [ ] C-05 Persistent `cwd` symlink traversal read/write/rm
+- [x] C-04 OpenCode `"*": "allow"` builtin tool sandbox escape
+- [x] C-05 Persistent `cwd` symlink traversal read/write/rm
 - [x] C-06 Inline AI edit (`openCliStream`) leaving CLI tools & write sandbox enabled
 - [ ] C-07 Electron unscoped privileged IPC exposed to remote pages/iframes
 - [ ] C-08 macOS `hasTrustedAppSignature` `stderr: "pipe"` bug + `mac-update.js` ad-hoc/quarantine/URL traversal
@@ -47,11 +47,11 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 - [ ] H-07 Subtree page ACL/share/delete/purge over non-owned private subpages
 - [ ] H-08 Hocuspocus sockets kept open after member removal/workspace deletion
 - [ ] H-09 `membersSeeAllTasks=0` leaks across Trash/Review/Move/REST pages/Templates/page_links/Initiatives/Cycles/Insights/Views/Search/Export/Activity/Automations
-- [ ] H-10 Harness child env leaking `TACOS_RUNNER_TOKEN` & `0644` `mcp.json`
-- [ ] H-11 Runner Codex ambient MCP isolation fail-open & proactive `workspace-write`
-- [ ] H-12 `agy` & `agent-acp` approval bypass & Deny→Allow confusion
-- [ ] H-13 `install-recipes` `curl | bash` & unapproved remote installs
-- [ ] H-14 `turn-files.ts` fallback raw `id` path traversal
+- [x] H-10 Harness child env leaking `TACOS_RUNNER_TOKEN` & `0644` `mcp.json`
+- [x] H-11 Runner Codex ambient MCP isolation fail-open & proactive `workspace-write`
+- [x] H-12 `agy` & `agent-acp` approval bypass & Deny→Allow confusion
+- [x] H-13 `install-recipes` `curl | bash` & unapproved remote installs
+- [x] H-14 `turn-files.ts` fallback raw `id` path traversal
 - [x] H-15 Personal memories leaking into shared threads & proactive preference poisoning
 - [x] H-16 Personal tool rules bypass & cross-project `writesElsewhere` bypass
 - [x] H-17 Squad leader takeover & loop-limit bypass/deadlocks
@@ -59,7 +59,7 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 - [x] H-19 `moveIssue` review gate, `editComment`/`deleteComment` `null===null`, `addCommentAction` options, automation loop across async delegation
 - [ ] H-20 Model endpoint SSRF, missing `redirect: "error"`, unbounded probe body
 - [x] H-21 `ai-secret.ts` catching all errors & overwriting `ai.key` without `wx`
-- [ ] H-22 Pre-rate-limit key usage disk log + spoofable IP; TUS zero-byte quota DoS
+- [x] H-22 Pre-rate-limit key usage disk log + spoofable IP; TUS zero-byte quota DoS
 - [ ] H-23 ReDoS (`mentions.ts`, `daily-papers.ts`, `markdown.ts`), invalid cycle dates, unbounded Yjs payload
 - [ ] H-24 Restore atomicity/uploads/lock, deploy script hardening, `storage/logs` & `diagnostics` redaction, `staleCutoff` `Math.max`, CSV formula injection
 - [ ] H-25 Inbox blind approval (`request.params`) & Agent Chat approval queue TOCTOU

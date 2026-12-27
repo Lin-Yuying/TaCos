@@ -12,6 +12,7 @@ import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
 import { writeBriefFile } from "../brief-file";
+import { assertNoSymlinkUnder, killProcessTree, mkdirNoFollow, sanitizedHarnessEnv, writeFileNoFollow } from "../safe-fs";
 import { usageTotal } from "../usage";
 
 const TURN_TIMEOUT_MS = 300_000;
@@ -23,7 +24,8 @@ function buildEnv(
   mcpEnv: Record<string, string>,
   keys?: Record<string, string>
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...keys, PI_CODING_AGENT_DIR: agentDir, ...mcpEnv };
+  // Keep mcpEnv for Pi subprocess compatibility (scripts/check-runner.ts fakePi reads it); strip secrets/vendor keys.
+  const env: NodeJS.ProcessEnv = sanitizedHarnessEnv(process.env, { ...mcpEnv, ...keys, PI_CODING_AGENT_DIR: agentDir });
   if (proxy) {
     for (const key of PROXY_KEYS) env[key] = proxy;
   }
@@ -31,10 +33,11 @@ function buildEnv(
 }
 
 function writeMcpConfig(
+  cwd: string,
   agentDir: string,
   mcp: NonNullable<TurnInput["mcp"]>
-): void {
-  fs.mkdirSync(agentDir, { recursive: true });
+): string {
+  const target = path.join(agentDir, "mcp.json");
   const config = {
     mcpServers: {
       tacos: {
@@ -46,15 +49,17 @@ function writeMcpConfig(
       },
     },
   };
-  fs.writeFileSync(path.join(agentDir, "mcp.json"), `${JSON.stringify(config, null, 2)}\n`);
+  writeFileNoFollow(cwd, target, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  return target;
 }
 
 // A turn runs on its own agent dir so its MCP config stays out of the user's, but Pi reads
 // sign-ins and models from that dir too. It gets only the viewer's own API: this machine's
 // login must not answer and bill instead.
-function writeOwnModels(agentDir: string, own: OwnEndpoint | null): void {
-  const target = path.join(agentDir, "models.json");
-  fs.rmSync(/* turbopackIgnore: true */ path.join(agentDir, "auth.json"), { force: true });
+function writeOwnModels(cwd: string, agentDir: string, own: OwnEndpoint | null): void {
+  const target = assertNoSymlinkUnder(cwd, path.join(agentDir, "models.json"));
+  const authPath = assertNoSymlinkUnder(cwd, path.join(agentDir, "auth.json"));
+  fs.rmSync(/* turbopackIgnore: true */ authPath, { force: true });
   fs.rmSync(/* turbopackIgnore: true */ target, { force: true });
   if (!own) return;
   // Names the variable, never the key: Pi reads the value from this turn's environment.
@@ -64,7 +69,7 @@ function writeOwnModels(agentDir: string, own: OwnEndpoint | null): void {
     apiKey: `$${own.endpoint.envVar}`,
     models: own.endpoint.models.map((id) => ({ id })),
   };
-  fs.writeFileSync(target, `${JSON.stringify({ providers: { [own.endpoint.id]: provider } }, null, 2)}\n`);
+  writeFileNoFollow(cwd, target, `${JSON.stringify({ providers: { [own.endpoint.id]: provider } }, null, 2)}\n`, { mode: 0o600 });
 }
 
 /** The raw text stays in the turn log; it can quote part of the key. */
@@ -84,14 +89,16 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
   }
 
   const agentDir = path.join(input.cwd, ".tacos-pi-agent");
-  if (input.mcp) {
-    writeMcpConfig(agentDir, input.mcp);
-  } else {
-    fs.mkdirSync(agentDir, { recursive: true });
-    fs.writeFileSync(path.join(agentDir, "mcp.json"), `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`);
-  }
+  mkdirNoFollow(input.cwd, agentDir, 0o700);
+  const mcpFile = input.mcp
+    ? writeMcpConfig(input.cwd, agentDir, input.mcp)
+    : (() => {
+        const target = path.join(agentDir, "mcp.json");
+        writeFileNoFollow(input.cwd, target, `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`, { mode: 0o600 });
+        return target;
+      })();
   const own = ownEndpoint(input);
-  writeOwnModels(agentDir, own);
+  writeOwnModels(input.cwd, agentDir, own);
   // Decision 8: Pi reads the brief from AGENTS.md in its working directory.
   writeBriefFile(input.cwd, "pi", input.prompt.system);
 
@@ -104,6 +111,7 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
     // Pi takes skill folders on the command line.
     ...(input.skillDirs ?? []).flatMap((dir) => ["--skill", dir]),
     ...(input.images ?? []).map((image) => `@${image.path}`),
+    "--",
     input.prompt.body,
   ];
   // Pi's ids are provider/model, and the model part may itself contain a slash.
@@ -154,7 +162,7 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
     unsubscribe();
     if (error) push({ type: "error", message: error });
     push({ type: "done" });
-    child?.kill();
+    killProcessTree(child);
     wake?.();
   };
 
@@ -291,7 +299,7 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
       if (event.type === "done" || event.type === "error") {
         clearTimeout(timer);
         unsubscribe();
-        child?.kill();
+        killProcessTree(child);
         return;
       }
     }
@@ -305,7 +313,14 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
     });
     wake = null;
   }
-  } finally {clearTimeout(timer);unsubscribe();input.signal?.removeEventListener("abort",onAbort);child?.kill();queue.length=0;}
+  } finally {
+    clearTimeout(timer);
+    unsubscribe();
+    input.signal?.removeEventListener("abort", onAbort);
+    killProcessTree(child);
+    queue.length = 0;
+    try { fs.rmSync(/* turbopackIgnore: true */ mcpFile, { force: true }); } catch { /* best effort */ }
+  }
 
 }
 

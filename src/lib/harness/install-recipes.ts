@@ -101,40 +101,11 @@ async function afterDetect(id: HarnessId): Promise<{ binary: string | null; vers
 
 export async function installHarnessRecipe(id: HarnessId): Promise<InstallResult> {
   const pkg = NPM_PACKAGES[id];
-
-  // OpenCode: try official installer first, then npm package.
-  if (id === "opencode") {
-    const curl = await runCapture(
-      "bash",
-      ["-lc", "curl -fsSL https://opencode.ai/install | bash"],
-      300_000
-    );
-    if (curl.ok) {
-      const { binary, version } = await afterDetect(id);
-      if (binary) {
-        return {
-          ok: true,
-          message: `OpenCode installed at ${binary}.`,
-          version,
-        };
-      }
-    }
-    const npm = await npmGlobalInstall(pkg);
-    if (!npm.ok) {
-      return { ok: false, message: diagnose(npm.error, "OpenCode install") };
-    }
-    const { binary, version } = await afterDetect(id);
-    if (!binary) {
-      return {
-        ok: false,
-        message:
-          "OpenCode install finished, but the binary is not on PATH. Open a new login shell or set TACOS_OPENCODE_BIN.",
-        version: null,
-      };
-    }
-    return { ok: true, message: `OpenCode installed at ${binary}.`, version };
+  if (!pkg) {
+    return { ok: false, message: `Automatic install is not available for ${id}. Install it manually.` };
   }
 
+  // Never execute remote `curl | bash` scripts: install only from the allowlisted npm package.
   const npm = await npmGlobalInstall(pkg);
   if (!npm.ok) {
     return { ok: false, message: diagnose(npm.error, `${id} install`) };

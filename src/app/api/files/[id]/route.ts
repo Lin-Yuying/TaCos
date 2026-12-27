@@ -30,9 +30,11 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       ? row.uploaderId === user.id
       : Boolean(await getPage(row.workspaceId, row.pageId, user.id));
   if (!allowed) return Response.json({ error: "Not found" }, { status: 404 });
-  const file = path.join(UPLOAD_DIR, row.id);
-  if (!fs.existsSync(file)) return Response.json({ error: "Not found" }, { status: 404 });
-  const image = attachmentImageType(row.id);
+  const root = path.resolve(UPLOAD_DIR);
+  const file = path.resolve(root, row.id);
+  if (!file.startsWith(`${root}${path.sep}`) || !fs.existsSync(file)) return Response.json({ error: "Not found" }, { status: 404 });
+  const rawImage = attachmentImageType(row.id);
+  const image = rawImage && rawImage !== "image/svg+xml" ? rawImage : null;
   const name = encodeURIComponent(row.name);
   if(new URL(_req.url).searchParams.get("preview")==="1"){
     if(!image)return Response.json({error:"Not an image"},{status:415});

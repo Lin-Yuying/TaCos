@@ -38,6 +38,7 @@ const log = (message: string) => console.log(`[runner] ${message}`);
 function serverFetch(pathname: string, init: RequestInit = {}): Promise<Response> {
   return fetch(`${SERVER}${pathname}`, {
     ...init,
+    redirect: "error",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}`, ...init.headers },
   });
 }
@@ -157,16 +158,28 @@ function mcpShim(toolToken: string, timingFile: string) {
   };
 }
 
+const MAX_TURN_FILE_BYTES = 100 * 1024 * 1024;
+
 async function fetchTurnFiles(payload: TurnPayload, dir: string, signal: AbortSignal): Promise<TurnFile[]> {
   const files: TurnFile[] = [];
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   for (const attachment of payload.attachments ?? []) {
     const response = await serverFetch(`/api/runner/files/${encodeURIComponent(attachment.id)}`, { signal });
     if (!response.ok) throw new Error(`Could not fetch the attached file ${attachment.name}`);
+    const contentLength = Number(response.headers.get("content-length") ?? 0);
+    if (contentLength > MAX_TURN_FILE_BYTES) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`Attached file ${attachment.name} exceeds the size limit`);
+    }
+    const buf = Buffer.from(await response.arrayBuffer());
+    if (buf.length > MAX_TURN_FILE_BYTES) {
+      throw new Error(`Attached file ${attachment.name} exceeds the size limit`);
+    }
     // Two files may share a name; the id keeps them apart.
     const folder = path.join(dir, safeName(attachment.id, "file"));
-    fs.mkdirSync(folder, { recursive: true });
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     const file = path.join(folder, fileName(attachment.name, attachment.id));
-    fs.writeFileSync(file, Buffer.from(await response.arrayBuffer()));
+    fs.writeFileSync(file, buf, { mode: 0o600 });
     files.push({ name: attachment.name, path: file });
   }
   return files;
@@ -216,6 +229,8 @@ async function* turnEvents(
     model: turnModel.model || defaults.model || null,
     effort: turnModel.effort || defaults.effort || null,
     approval: payload.approval,
+    readOnly: payload.readOnly,
+    isolateAmbientMcp: payload.harness === "codex",
     skills: skills.length > 0 ? skills : undefined,
     skillDirs: mounted.length > 0 ? mounted.map((skill) => skill.dir) : undefined,
     autoApproveTools: payload.autoApproveTools,
@@ -390,8 +405,9 @@ function refresh(): void {
 
 const MAX_RUNS=Math.max(1,Math.min(8,Math.floor(Number(process.env.TACOS_RUNNER_SLOTS)||2)));
 const activeRuns=new Set<Promise<void>>();
-async function pollLoop(): Promise<never> {
-  while (true) {
+let shuttingDown = false;
+async function pollLoop(): Promise<void> {
+  while (!shuttingDown) {
     try {
       await checkEventSpoolCapacity();
       if(activeRuns.size>=MAX_RUNS){await Promise.race(activeRuns);continue;}
@@ -405,13 +421,20 @@ async function pollLoop(): Promise<never> {
       const { run } = (await response.json()) as { run: ClaimedRun | null };
       if(run){const work=execute(run).catch(error=>log(String(error))).finally(()=>activeRuns.delete(work));activeRuns.add(work);}
     } catch (err) {
-      if (!pollAbort?.signal.aborted) {
+      if (!pollAbort?.signal.aborted && !shuttingDown) {
         log(err instanceof Error ? err.message : "poll failed");
         await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
       }
     }
   }
 }
+
+const shutdown = () => {
+  shuttingDown = true;
+  pollAbort?.abort();
+};
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
 
 if (!SERVER || !TOKEN) {
   log("TACOS_RUNNER_URL and TACOS_RUNNER_TOKEN are required");

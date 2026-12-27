@@ -42,7 +42,7 @@ export function filterPagesForKey(
 
 export async function assertKeyPageProject(key: ApiKeyRecord, page: DocPage): Promise<void> {
   if (pageProjectAllowed(key, page.projectId) || !page.projectId) return;
-  const project = await getProject(key.workspaceId, page.projectId);
+  const project = await getProject(key.workspaceId, page.projectId, key.createdBy);
   assertKeyProjectId(key, page.projectId, project?.key ?? page.projectId);
 }
 

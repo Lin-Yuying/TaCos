@@ -11,11 +11,14 @@ type JsonRpcMessage = {
   params?: { name?: string };
 };
 
+const MAX_MCP_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_MCP_BATCH_ITEMS = 64;
+
 function parseMessages(raw: string): JsonRpcMessage[] | null {
   if (!raw.trim()) return null;
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed)) return parsed as JsonRpcMessage[];
+    if (Array.isArray(parsed)) return parsed.slice(0, MAX_MCP_BATCH_ITEMS) as JsonRpcMessage[];
     if (parsed && typeof parsed === "object") return [parsed as JsonRpcMessage];
     return null;
   } catch {
@@ -26,7 +29,7 @@ function parseMessages(raw: string): JsonRpcMessage[] | null {
 function toolCalls(messages: JsonRpcMessage[] | null): Array<JsonRpcMessage & { params: { name: string } }> {
   return (messages ?? []).filter(
     (message): message is JsonRpcMessage & { params: { name: string } } =>
-      message.method === "tools/call" && typeof message.params?.name === "string"
+      Boolean(message && typeof message === "object" && message.method === "tools/call" && typeof message.params?.name === "string")
   );
 }
 
@@ -47,6 +50,8 @@ function readOnlyToolCallError(messages: JsonRpcMessage[] | null): Record<string
   if (!messages || messages.length !== 1) return null;
   const message = messages[0];
   if (
+    !message ||
+    typeof message !== "object" ||
     message.method !== "tools/call" ||
     typeof message.params?.name !== "string" ||
     !(MCP_WRITE_TOOL_NAMES as readonly string[]).includes(message.params.name)
@@ -78,11 +83,25 @@ export async function POST(req: Request) {
     return errorResponse(err);
   }
 
-  let messages: JsonRpcMessage[] | null = null;
+  const contentLength = Number(req.headers.get("content-length") ?? 0);
+  if (contentLength > MAX_MCP_BODY_BYTES) {
+    return errorResponse(new TacosError("MCP request body exceeds 2 MB limit.", 413));
+  }
+  let rawBody = "";
   try {
-    messages = parseMessages(await req.clone().text());
+    rawBody = await req.clone().text();
   } catch {
-    messages = null;
+    rawBody = "";
+  }
+  if (Buffer.byteLength(rawBody, "utf8") > MAX_MCP_BODY_BYTES) {
+    return errorResponse(new TacosError("MCP request body exceeds 2 MB limit.", 413));
+  }
+  const messages = parseMessages(rawBody);
+  if (messages && messages.some((m) => !m || typeof m !== "object" || Array.isArray(m))) {
+    return Response.json(
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
+      { status: 400 }
+    );
   }
 
   const readOnly = !apiKeyHasScope(key, "write");
@@ -97,9 +116,14 @@ export async function POST(req: Request) {
         );
       }
     }
-    for (const mode of toolCallModes(messages)) {
+    const modes = toolCallModes(messages);
+    for (const mode of modes) {
       assertKeyScope(key, mode);
       const limited = takeApiKeyToken(key.id, mode);
+      if (!limited.ok) throw new ApiKeyRateLimitError(limited.retryAfterSeconds);
+    }
+    if (modes.length === 0) {
+      const limited = takeApiKeyToken(key.id, "read");
       if (!limited.ok) throw new ApiKeyRateLimitError(limited.retryAfterSeconds);
     }
   } catch (err) {
