@@ -109,6 +109,9 @@ function tomlTables(text: string): Map<string, string> {
   return tables;
 }
 
+const ALLOWED_ENV_KEYS =
+  /^(OPENAI|ANTHROPIC|DEEPSEEK|GEMINI|GOOGLE|OPENROUTER|TOGETHER|GROQ|MISTRAL|XAI|MOONSHOT|DASHSCOPE|ZHIPU|SILICONFLOW|VOLC|ARK|TACOS_MODEL)_[A-Z0-9_]*$/;
+
 /** ~/.codex/config.toml [model_providers.*] and an OPENAI_API_KEY in ~/.codex/auth.json. */
 function fromCodex(home: string): Found[] {
   const found: Found[] = [];
@@ -125,8 +128,9 @@ function fromCodex(home: string): Found[] {
       if (!baseUrl) continue;
       const envKey = tomlString(body, "env_key");
       // The desktop app does not read your shell, so a key kept in an environment variable is
-      // found only when this process happens to have it.
-      const key = tomlString(body, "experimental_bearer_token") || (envKey ? (process.env[envKey] ?? "").trim() : "");
+      // found only when this process happens to have it and it is an allowlisted provider var.
+      const envVal = envKey && ALLOWED_ENV_KEYS.test(envKey) ? (process.env[envKey] ?? "").trim() : "";
+      const key = tomlString(body, "experimental_bearer_token") || envVal;
       found.push({
         ref: `codex:provider:${id}`,
         source: "codex",

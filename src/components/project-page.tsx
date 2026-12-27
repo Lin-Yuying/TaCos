@@ -128,9 +128,9 @@ export async function ProjectPage({
         listOverviewGrants(workspaceId, project.id),
         listOverviewComments(workspaceId, project.id),
         listOverviewDocEdits(workspaceId, project.id),
-        countUnseenDocEdits(project.id, user.id),
+        countUnseenDocEdits(workspaceId, project.id, user.id),
         listProjectResources(workspaceId, project.id, user.id),
-        trashedIssueTitles(workspaceId, referencedIssueIds(project.doc)),
+        trashedIssueTitles(workspaceId, referencedIssueIds(project.doc), user.id),
         // Same context the docs pages build, so `[[…]]` and `![[…]]` typed into the
         // Overview resolve to the documents the reader may open.
         listPageRefs(workspaceId, user.id),

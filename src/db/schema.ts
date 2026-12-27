@@ -911,6 +911,9 @@ export const agentRuns = sqliteTable("agent_runs", {
   model: text("model").notNull().default(""),
   // #79: plan usage snapshot captured when the run started; JSON SubscriptionInfo.
   subscription: text("subscription"),
+  // Automation loop prevention across async agent delegations.
+  originRuleId: text("origin_rule_id"),
+  automationDepth: integer("automation_depth").notNull().default(0),
   createdAt: text("created_at").notNull(),
   finishedAt: text("finished_at"),
 });

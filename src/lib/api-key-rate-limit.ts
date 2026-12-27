@@ -13,8 +13,12 @@ const LIMITS: Record<ApiKeyRateMode, { perMinute: number; burst: number }> = {
 };
 
 type Bucket = { tokens: number; updatedAt: number };
-const buckets = new Map<string, Partial<Record<ApiKeyRateMode, Bucket>>>();
+const globalRate = globalThis as unknown as {
+  __tacosApiKeyBuckets?: Map<string, Partial<Record<ApiKeyRateMode, Bucket>>>;
+};
+const buckets = (globalRate.__tacosApiKeyBuckets ??= new Map());
 const IDLE_MS = 10 * 60 * 1000;
+const MAX_BUCKETS = 10_000;
 
 export type ApiKeyRateLimitResult =
   | { ok: true }
@@ -29,13 +33,22 @@ export function takeApiKeyToken(
   const capacity = Math.min(limit.burst, limit.perMinute);
   const refillPerMs = limit.perMinute / 60_000;
   let entry = buckets.get(keyId);
-  if (!entry) {
-    if (buckets.size > 5_000) {
+  if (entry) {
+    // Refresh insertion order for simple LRU eviction.
+    buckets.delete(keyId);
+    buckets.set(keyId, entry);
+  } else {
+    if (buckets.size >= 5_000) {
       for (const [id, value] of buckets) {
         if (Math.max(value.read?.updatedAt ?? 0, value.write?.updatedAt ?? 0) < now - IDLE_MS) {
           buckets.delete(id);
         }
       }
+    }
+    while (buckets.size >= MAX_BUCKETS) {
+      const oldest = buckets.keys().next().value;
+      if (oldest === undefined) break;
+      buckets.delete(oldest);
     }
     entry = {};
     buckets.set(keyId, entry);

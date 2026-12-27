@@ -1,5 +1,8 @@
 /** Rules for one model API, shared by the database store and a member computer's own file. */
+import dns from "node:dns/promises";
+import net from "node:net";
 import type { HarnessId, HarnessKeys } from "./harness/types";
+import { isServerMode } from "./server-mode";
 import { TacosError } from "./tacos-error";
 
 const MAX_KEY = 4_000;
@@ -8,6 +11,7 @@ const MAX_LABEL = 60;
 export const MAX_ENDPOINTS = 20;
 const MAX_MODELS = 200;
 const VERIFY_TIMEOUT_MS = 10_000;
+const MAX_PROBE_BYTES = 2 * 1024 * 1024;
 // Anthropic's own API always speaks its Messages format and takes the key in x-api-key.
 export const ANTHROPIC_HOST = "api.anthropic.com";
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -40,10 +44,115 @@ export const LOCAL_KEY = "local";
 
 function isAnthropicHost(baseUrl: string): boolean {
   try {
-    return new URL(baseUrl).hostname === ANTHROPIC_HOST;
+    const parsed = new URL(baseUrl);
+    return parsed.protocol === "https:" && parsed.hostname === ANTHROPIC_HOST;
   } catch {
     return false;
   }
+}
+
+function ipv4Bytes(ip: string): number[] | null {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return nums;
+}
+
+function isBlockedIp(raw: string, allowLoopback: boolean): boolean {
+  const ip = raw.replace(/^\[|\]$/g, "").toLowerCase();
+  const kind = net.isIP(ip);
+  if (kind === 4) {
+    const b = ipv4Bytes(ip)!;
+    // Unspecified, link-local / cloud metadata, multicast/reserved.
+    if (b[0] === 0) return true;
+    if (b[0] === 169 && b[1] === 254) return true;
+    if (b[0] >= 224) return true;
+    // Loopback.
+    if (b[0] === 127) return !allowLoopback;
+    // RFC1918 / CGNAT private ranges blocked when loopback/private endpoints are disabled.
+    if (!allowLoopback) {
+      if (b[0] === 10) return true;
+      if (b[0] === 172 && b[1] >= 16 && b[1] <= 31) return true;
+      if (b[0] === 192 && b[1] === 168) return true;
+      if (b[0] === 100 && b[1] >= 64 && b[1] <= 127) return true;
+    }
+    return false;
+  }
+  if (kind === 6) {
+    if (ip === "::") return true;
+    if (ip.startsWith("::ffff:")) return isBlockedIp(ip.slice(7), allowLoopback);
+    if (ip === "::1") return !allowLoopback;
+    if (ip.startsWith("fe80:") || ip.startsWith("fe9") || ip.startsWith("fea") || ip.startsWith("feb")) return true;
+    if (ip.startsWith("ff")) return true;
+    if (ip.startsWith("fd00:ec2:")) return true;
+    if (!allowLoopback && (ip.startsWith("fc") || ip.startsWith("fd"))) return true;
+    return false;
+  }
+  return false;
+}
+
+/** Rejects metadata, unspecified, and (in server mode unless opted in) loopback/private model URLs. */
+export async function assertSafeEndpointUrl(rawUrl: string, options: { allowLoopback?: boolean } = {}): Promise<URL> {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new TacosError("Enter the API's full address, starting with http:// or https://");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new TacosError("Enter the API's full address, starting with http:// or https://");
+  }
+  const allowLoopback =
+    options.allowLoopback ??
+    (!isServerMode() || process.env.TACOS_ALLOW_PRIVATE_MODEL_URLS === "1");
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "metadata.google.internal" || host === "metadata.goog") {
+    throw new TacosError("That endpoint address is not allowed", 400);
+  }
+  if (net.isIP(host)) {
+    if (isBlockedIp(host, allowLoopback)) {
+      throw new TacosError("That endpoint address is not allowed", 400);
+    }
+    return url;
+  }
+  if (host === "localhost" && !allowLoopback) {
+    throw new TacosError("That endpoint address is not allowed", 400);
+  }
+  try {
+    const records = await dns.lookup(host, { all: true });
+    for (const rec of records) {
+      if (isBlockedIp(rec.address, allowLoopback)) {
+        throw new TacosError("That endpoint address is not allowed", 400);
+      }
+    }
+  } catch (err) {
+    if (err instanceof TacosError) throw err;
+    // Let unresolvable hosts fail cleanly during fetch/probe.
+  }
+  return url;
+}
+
+async function readBoundedText(response: Response, maxBytes = MAX_PROBE_BYTES): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("Response body exceeded size limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /** Whether Claude Code can run on this API. */
@@ -77,6 +186,7 @@ type Probe = { result: "ok" | "rejected" | "unknown"; models: string[] };
 
 async function probeWith(baseUrl: string, headers: Record<string, string>): Promise<Probe> {
   try {
+    await assertSafeEndpointUrl(baseUrl);
     const response = await fetch(`${baseUrl}/models`, {
       headers,
       signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
@@ -84,7 +194,7 @@ async function probeWith(baseUrl: string, headers: Record<string, string>): Prom
       redirect: "error",
     });
     if (response.status === 401 || response.status === 403) return { result: "rejected", models: [] };
-    const text = await response.text();
+    const text = await readBoundedText(response);
     if (response.status === 400 && text.includes("API_KEY_INVALID")) return { result: "rejected", models: [] };
     if (!response.ok) return { result: "unknown", models: [] };
     const data = (JSON.parse(text) as { data?: { id?: unknown }[] }).data ?? [];
@@ -103,6 +213,7 @@ async function probeWith(baseUrl: string, headers: Record<string, string>): Prom
  */
 async function answersMessagesWith(url: string, headers: Record<string, string>): Promise<"yes" | "no" | "rejected"> {
   try {
+    await assertSafeEndpointUrl(url);
     const response = await fetch(url, {
       method: "POST",
       headers: { ...headers, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json" },
@@ -112,7 +223,7 @@ async function answersMessagesWith(url: string, headers: Record<string, string>)
     });
     if (response.status === 401 || response.status === 403) return "rejected";
     if (response.status !== 400) return "no";
-    const body = (await response.json()) as { type?: unknown; error?: { type?: unknown } };
+    const body = JSON.parse(await readBoundedText(response, 128 * 1024)) as { type?: unknown; error?: { type?: unknown } };
     return body.type === "error" && body.error?.type === "invalid_request_error" ? "yes" : "no";
   } catch {
     return "no";
@@ -183,7 +294,9 @@ export async function checkEndpointInput(
   anthropicAuth: AnthropicAuth | "";
 }> {
   const baseUrl = normalizeBaseUrl(input.baseUrl);
+  await assertSafeEndpointUrl(baseUrl);
   const anthropicUrl = input.anthropicUrl?.trim() ? normalizeAnthropicUrl(input.anthropicUrl) : "";
+  if (anthropicUrl) await assertSafeEndpointUrl(anthropicUrl);
   const label = input.label.trim() || new URL(baseUrl).hostname;
   if (label.length > MAX_LABEL) throw new TacosError("Name is too long");
   let key = input.key.trim();

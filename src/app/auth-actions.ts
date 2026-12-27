@@ -1,7 +1,8 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { revalidatePath } from "next/cache";
+import net from "node:net";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { users } from "@/db/schema";
@@ -20,6 +21,7 @@ import {
   signIn,
   getSessionUser,
   hasDeviceVerificationSchema,
+  isSecureCookie,
   landingWorkspaceId,
   linkVerifiedDeviceAccount,
   listDeviceAccounts,
@@ -27,7 +29,8 @@ import {
   requireAdmin,
   requireUser,
   requireWorkspace,
-  SESSION_COOKIE,
+  revokeCurrentSessionToken,
+  setSessionCookie,
 } from "@/lib/auth";
 import { accountLanding, rememberAccountLanding } from "@/lib/account-landing-route";
 import { normalizeUsername } from "@/lib/mentions";
@@ -49,11 +52,60 @@ import {
 
 export type ActionResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_IP_LIMIT = 60;
+const AUTH_GLOBAL_LIMIT = 300;
+const AUTH_MAX_BUCKETS = 10_000;
+
+type ThrottleBucket = { count: number; resetAt: number };
+const globalAuth = globalThis as typeof globalThis & { __tacosAuthThrottle?: Map<string, ThrottleBucket> };
+function authBuckets(): Map<string, ThrottleBucket> {
+  if (!globalAuth.__tacosAuthThrottle) globalAuth.__tacosAuthThrottle = new Map();
+  return globalAuth.__tacosAuthThrottle;
+}
+
+function consumeBucket(key: string, limit: number, now: number): boolean {
+  const map = authBuckets();
+  const existing = map.get(key);
+  if (!existing || existing.resetAt <= now) {
+    if (map.size >= AUTH_MAX_BUCKETS) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+    map.set(key, { count: 1, resetAt: now + AUTH_WINDOW_MS });
+    return true;
+  }
+  if (existing.count >= limit) return false;
+  existing.count += 1;
+  map.delete(key);
+  map.set(key, existing);
+  return true;
+}
+
+async function checkAuthThrottle(scope: string): Promise<void> {
+  let ip = "unknown";
+  try {
+    const hdrs = await headers();
+    const raw = hdrs.get("x-forwarded-for")?.split(",")[0]?.trim()
+      ?? hdrs.get("x-real-ip")?.trim()
+      ?? "";
+    if (raw.length > 0 && raw.length <= 45 && net.isIP(raw)) ip = raw;
+  } catch {
+    // Outside request context (tests)
+  }
+  const now = Date.now();
+  if (!consumeBucket(`${scope}:global`, AUTH_GLOBAL_LIMIT, now) || !consumeBucket(`${scope}:ip:${ip}`, AUTH_IP_LIMIT, now)) {
+    throw new TacosError("Too many requests. Try again later.", 429);
+  }
+}
+
 async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
   try {
     return { ok: true, data: await fn() };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Something went wrong" };
+    if (err instanceof TacosError) return { ok: false, error: err.message };
+    console.error("[auth-action]", err);
+    return { ok: false, error: "Something went wrong" };
   }
 }
 
@@ -63,16 +115,16 @@ export async function registerAction(input: {
   password: string;
 }): Promise<ActionResult<{ next: string }>> {
   return run(async () => {
+    if (process.env.TACOS_ALLOW_SIGNUP === "0") {
+      throw new TacosError("Registration is disabled on this server", 403);
+    }
+    await checkAuthThrottle("register");
     const { id } = await createSiteMember(input);
-    await linkVerifiedDeviceAccount(id);
+    const active = await getSessionUser();
+    await revokeCurrentSessionToken();
+    await linkVerifiedDeviceAccount(id, { rotate: !active });
     const token = await createSession(id);
-    const store = await cookies();
-    store.set(SESSION_COOKIE, token, {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24 * 30,
-    });
+    await setSessionCookie(token);
     return { next: "/" };
   });
 }
@@ -93,20 +145,18 @@ export async function loginAction(input: {
   addingAccount?: boolean;
 }): Promise<ActionResult<{ next: string }>> {
   return run(async () => {
+    await checkAuthThrottle("login");
     if (input.addingAccount && !hasDeviceVerificationSchema()) {
       throw new TacosError(DEVICE_VERIFICATION_UNAVAILABLE, 503);
     }
+    const existingSession = await getSessionUser();
     const user = await signIn(normalizeUsername(input.username), input.password);
     // If persisting credential proof fails, don't replace the outgoing browser session.
-    await linkVerifiedDeviceAccount(user.id);
+    const rotate = !input.addingAccount && !existingSession;
+    await linkVerifiedDeviceAccount(user.id, { rotate });
+    await revokeCurrentSessionToken();
     const token = await createSession(user.id);
-    const store = await cookies();
-    store.set(SESSION_COOKIE, token, {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24 * 30,
-    });
+    await setSessionCookie(token);
     if (input.addingAccount) {
       const account = await getSessionUser();
       if (account?.id === user.id) {
@@ -133,6 +183,7 @@ export async function saveLocaleAction(locale: string): Promise<ActionResult<{ l
     const store = await cookies();
     store.set(LOCALE_COOKIE, chosen, {
       sameSite: "lax",
+      secure: await isSecureCookie(),
       path: "/",
       maxAge: 60 * 60 * 24 * 730,
     });
@@ -153,16 +204,11 @@ export async function signOutAction(currentRoute?: string): Promise<{ next: stri
     try {
       const targets = await listDeviceAccounts({ verifiedOnly: true });
       for (const target of targets) {
-        if (target.id === outgoing) continue;
+        if (target.id === outgoing || target.siteRole === "admin") continue;
         const landing = await accountLanding(target);
         const token = await createVerifiedDeviceSession(target.id);
         if (!token) continue; // Link was revoked concurrently; try the next eligible account.
-        (await cookies()).set(SESSION_COOKIE, token, {
-          httpOnly: true,
-          sameSite: "lax",
-          path: "/",
-          maxAge: 60 * 60 * 24 * 30,
-        });
+        await setSessionCookie(token);
         next = landing;
         break;
       }
@@ -255,6 +301,7 @@ export async function joinWorkspaceAction(input: {
   code: string;
 }): Promise<ActionResult<{ id: string; name: string; key: string }>> {
   return run(async () => {
+    await checkAuthThrottle("join");
     const user = await getSessionUser();
     if (!user) throw new TacosError("Not signed in", 401);
     const result = await joinWorkspace({ code: input.code, userId: user.id });
@@ -269,6 +316,7 @@ export async function inviteMemberAction(
   who: string
 ): Promise<ActionResult<{ id: string; username: string; displayName: string }>> {
   return run(async () => {
+    await checkAuthThrottle("invite");
     await requireAdmin(workspaceId);
     const member = await inviteMember(workspaceId, who);
     revalidatePath(`/${workspaceId}`, "layout");
@@ -279,8 +327,9 @@ export async function inviteMemberAction(
 // design-final p14/03: emails or user names, one role for all of them. Admins only.
 export async function inviteTeammatesAction(workspaceId: string, entries: string[], role: "member" | "admin") {
   return run(async () => {
-    await requireAdmin(workspaceId);
-    const outcome = await inviteTeammates(workspaceId, entries, role === "admin" ? "admin" : "member");
+    await checkAuthThrottle("invite");
+    const ws = await requireAdmin(workspaceId);
+    const outcome = await inviteTeammates(workspaceId, entries, role === "admin" ? "admin" : "member", ws.user.id);
     if (outcome.added.length) revalidatePath(`/${workspaceId}`, "layout");
     return outcome;
   });

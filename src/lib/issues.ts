@@ -346,8 +346,7 @@ const JOIN_CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const JOIN_CODE_DAYS = 7;
 
 export function generateJoinCode(): string {
-  const bytes = crypto.randomBytes(6);
-  const chars = [...bytes].map((byte) => JOIN_CODE_LETTERS[byte % JOIN_CODE_LETTERS.length]);
+  const chars = Array.from({ length: 6 }, () => JOIN_CODE_LETTERS[crypto.randomInt(JOIN_CODE_LETTERS.length)]);
   return `${chars.slice(0, 3).join("")}-${chars.slice(3).join("")}`;
 }
 
@@ -464,12 +463,39 @@ export type InviteOutcome = {
  * account joins now with the chosen role; for an address without an account TaCos sends no mail,
  * so the caller tells the admin to share the invite link. The caller checks the admin role.
  */
-export async function inviteTeammates(workspaceId: string, entries: string[], role: "member" | "admin"): Promise<InviteOutcome> {
+export async function inviteTeammates(
+  workspaceId: string,
+  entries: string[],
+  role: "member" | "admin",
+  actorId?: string
+): Promise<InviteOutcome> {
   const outcome: InviteOutcome = { added: [], already: [], noAccount: [] };
+  if (role !== "member" && role !== "admin") throw new TacosError("Unknown permission", 400);
   const wanted = [...new Set(entries.flatMap((entry) => entry.split(/[\s,;]+/)).map((entry) => entry.trim().replace(/^@/, "")).filter(Boolean))];
   if (wanted.length === 0) throw new TacosError("Enter an email or a user name");
   if (wanted.length > 50) throw new TacosError("Invite at most 50 people at a time");
   const db = getDb();
+  const [ws] = await db
+    .select({ createdBy: workspaces.createdBy, deletedAt: workspaces.deletedAt })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  if (!ws || ws.deletedAt) throw new TacosError("Workspace not found", 404);
+  if (actorId !== undefined) {
+    const [actorMember] = await db
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, actorId)))
+      .limit(1);
+    if (actorMember?.role !== "admin") {
+      throw new TacosError("Only workspace admins can invite teammates", 403);
+    }
+    if (role === "admin" && ws.createdBy !== actorId) {
+      throw new TacosError("Only the workspace owner can invite co-admins", 403);
+    }
+  } else if (role === "admin") {
+    throw new TacosError("Only the workspace owner can invite co-admins", 403);
+  }
   for (const entry of wanted) {
     const lower = entry.toLowerCase();
     const [user] = await db
@@ -490,7 +516,7 @@ export async function inviteTeammates(workspaceId: string, entries: string[], ro
       outcome.already.push(user.displayName);
       continue;
     }
-    await db.insert(workspaceMembers).values({ workspaceId, userId: user.id, role, createdAt: nowIso() });
+    await db.insert(workspaceMembers).values({ workspaceId, userId: user.id, role, createdAt: nowIso() }).onConflictDoNothing();
     outcome.added.push(user);
   }
   return outcome;
@@ -505,8 +531,18 @@ export async function setWorkspaceName(workspaceId: string, name: string) {
   await getDb().update(workspaces).set({ name }).where(eq(workspaces.id, workspaceId));
 }
 
-export async function listMembers(workspaceId: string): Promise<Member[]> {
-  const rows = await getDb()
+export async function listMembers(workspaceId: string, viewerId?: string): Promise<Member[]> {
+  const db = getDb();
+  let includeAllEmails = true;
+  if (viewerId) {
+    const [membership] = await db
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, viewerId)))
+      .limit(1);
+    includeAllEmails = membership?.role === "admin";
+  }
+  const rows = await db
     .select({
       id: users.id,
       username: users.username,
@@ -521,7 +557,11 @@ export async function listMembers(workspaceId: string): Promise<Member[]> {
     // and @ add shared agents through assigneeCandidates / mentionCandidates.
     .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(users.kind, "person")))
     .orderBy(workspaceMembers.createdAt);
-  return rows.map((row) => ({ ...row, kind: "person" as const }));
+  return rows.map((row) => ({
+    ...row,
+    email: includeAllEmails || row.id === viewerId ? row.email : null,
+    kind: "person" as const,
+  }));
 }
 
 export async function resolveAssigneeId(workspaceId: string, value: string): Promise<string> {
@@ -589,6 +629,35 @@ async function clearAssignmentsInWorkspace(
   );
 }
 
+function cleanupUserWorkspaceDeparture(
+  raw: ReturnType<typeof getDb>["$client"],
+  workspaceId: string,
+  userId: string
+) {
+  const now = nowIso();
+  raw.prepare(`DELETE FROM issue_assignees WHERE user_id = ? AND EXISTS (
+    SELECT 1 FROM issues WHERE issues.id = issue_assignees.issue_id AND issues.workspace_id = ?
+  )`).run(userId, workspaceId);
+  raw.prepare(`UPDATE issues SET claimed_by = NULL, claimed_at = NULL WHERE workspace_id = ? AND claimed_by = ?`).run(workspaceId, userId);
+  raw.prepare(`DELETE FROM project_members WHERE user_id = ? AND project_id IN (SELECT id FROM projects WHERE workspace_id = ?)`).run(userId, workspaceId);
+  raw.prepare(`DELETE FROM project_grants WHERE user_id = ? AND project_id IN (SELECT id FROM projects WHERE workspace_id = ?)`).run(userId, workspaceId);
+  raw.prepare(`DELETE FROM favorites WHERE user_id = ? AND project_id IN (SELECT id FROM projects WHERE workspace_id = ?)`).run(userId, workspaceId);
+  raw.prepare(`DELETE FROM page_access WHERE user_id = ? AND page_id IN (SELECT id FROM pages WHERE workspace_id = ?)`).run(userId, workspaceId);
+  raw.prepare(`DELETE FROM page_favorites WHERE user_id = ? AND page_id IN (SELECT id FROM pages WHERE workspace_id = ?)`).run(userId, workspaceId);
+  raw.prepare(`DELETE FROM watchers WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
+  raw.prepare(`DELETE FROM task_view_subscriptions WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
+  raw.prepare(`DELETE FROM notifications WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
+  raw.prepare(`DELETE FROM notification_mutes WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
+  raw.prepare(`DELETE FROM personal_entity_state WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
+  raw.prepare(`DELETE FROM automation_rules WHERE workspace_id = ? AND owner_user_id = ?`).run(workspaceId, userId);
+  raw.prepare(`DELETE FROM workspace_agents WHERE workspace_id = ? AND personal = 1 AND created_by = ?`).run(workspaceId, userId);
+  raw.prepare(`UPDATE agent_runs SET status = 'cancelled', error = 'Member left workspace', finished_at = ? WHERE workspace_id = ? AND user_id = ? AND status IN ('queued','running')`).run(now, workspaceId, userId);
+  raw.prepare(`DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
+  // Shared agents they managed pause until the owner or a co-admin picks a new manager.
+  pauseAgentsManagedBy(raw, userId, workspaceId);
+  dropFromSquads(raw, workspaceId, userId);
+}
+
 export async function removeMember(workspaceId: string, userId: string, actorId: string) {
   await assertPersonMember(userId);
   const db = getDb();
@@ -611,46 +680,28 @@ export async function removeMember(workspaceId: string, userId: string, actorId:
     if (admins.some((admin) => admin.userId === userId) && workspace.createdBy !== actorId) {
       throw new TacosError("Only the workspace owner can remove a co-admin", 403);
     }
-    tx.delete(issueAssignees).where(and(
-      eq(issueAssignees.userId, userId),
-      sql`EXISTS (SELECT 1 FROM issues WHERE issues.id = ${issueAssignees.issueId} AND issues.workspace_id = ${workspaceId})`
-    )).run();
-    tx.delete(workspaceMembers).where(and(
-      eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)
-    )).run();
-    // Shared agents they managed pause until the owner or a co-admin picks a new manager.
-    pauseAgentsManagedBy(db.$client, userId, workspaceId);
-    dropFromSquads(db.$client, workspaceId, userId);
-  });
+    cleanupUserWorkspaceDeparture(db.$client, workspaceId, userId);
+  }, { behavior: "immediate" });
 }
 
 // Walking away is the member's own decision: it drops their project rows and inbox
 // entries in this workspace but leaves the board and the other members untouched.
 export async function leaveWorkspace(workspaceId: string, userId: string) {
   const db = getDb();
-  await assertNotLastAdmin(db, workspaceId, userId);
-  const workspaceProjects = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(eq(projects.workspaceId, workspaceId));
-  if (workspaceProjects.length > 0) {
-    const ids = workspaceProjects.map((row) => row.id);
-    await db
-      .delete(projectMembers)
-      .where(and(inArray(projectMembers.projectId, ids), eq(projectMembers.userId, userId)));
-    await db
-      .delete(favorites)
-      .where(and(inArray(favorites.projectId, ids), eq(favorites.userId, userId)));
-  }
-  await clearAssignmentsInWorkspace(db, workspaceId, userId);
-  await db
-    .delete(notifications)
-    .where(and(eq(notifications.workspaceId, workspaceId), eq(notifications.userId, userId)));
-  await db
-    .delete(workspaceMembers)
-    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)));
-  pauseAgentsManagedBy(db.$client, userId, workspaceId);
-  dropFromSquads(db.$client, workspaceId, userId);
+  db.transaction((tx) => {
+    const workspace = tx.select({ createdBy: workspaces.createdBy, deletedAt: workspaces.deletedAt })
+      .from(workspaces).where(eq(workspaces.id, workspaceId)).get();
+    if (!workspace || workspace.deletedAt) throw new TacosError("Workspace not found", 404);
+    if (workspace.createdBy === userId) {
+      throw new TacosError("The workspace owner cannot leave — delete it from Settings instead", 400);
+    }
+    const admins = tx.select({ userId: workspaceMembers.userId }).from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.role, "admin"))).all();
+    if (admins.length <= 1 && admins.some((admin) => admin.userId === userId)) {
+      throw new TacosError("A workspace needs at least one admin", 400);
+    }
+    cleanupUserWorkspaceDeparture(db.$client, workspaceId, userId);
+  }, { behavior: "immediate" });
 }
 
 const WORKSPACE_TRASH_DAYS = 30;
@@ -870,7 +921,7 @@ async function workspaceFacts(
   const [ws] = await db
     .select({ ownerId: workspaces.createdBy, seeAll: workspaces.membersSeeAllTasks })
     .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
+    .where(and(eq(workspaces.id, workspaceId), isNull(workspaces.deletedAt)))
     .limit(1);
   if (!ws) throw new TacosError("Workspace not found", 404);
   let role: string | null = null;
@@ -910,7 +961,8 @@ export async function seesAllTasks(
 ): Promise<boolean> {
   if (!viewerId) return true;
   const facts = await workspaceFacts(workspaceId, viewerId);
-  return facts.seeAll || facts.ownerId === viewerId || (facts.role ?? "member") === "admin";
+  if (!facts.role) return false;
+  return facts.seeAll || facts.ownerId === viewerId || facts.role === "admin";
 }
 
 /** Project visibility for a notification recipient; watchers must not leak task titles. */
@@ -919,7 +971,9 @@ async function memberSeesProject(
   projectId: string,
   userId: string
 ): Promise<boolean> {
-  if (await seesAllTasks(workspaceId, userId)) return true;
+  const facts = await workspaceFacts(workspaceId, userId);
+  if (!facts.role) return false;
+  if (facts.seeAll || facts.ownerId === userId || facts.role === "admin") return true;
   return Boolean(await getProject(workspaceId, projectId, userId));
 }
 
@@ -992,13 +1046,7 @@ export async function assertSeesIssue(
   if (await seesAllTasks(workspaceId, viewerId)) return;
   const live = await findIssueRow(workspaceId, idOrIdentifier);
   // Restoring and purging name a task that findIssueRow no longer returns.
-  const [row] = live
-    ? [live]
-    : await getDb()
-        .select({ projectId: issues.projectId })
-        .from(issues)
-        .where(and(eq(issues.workspaceId, workspaceId), eq(issues.id, idOrIdentifier)))
-        .limit(1);
+  const row = live ?? (await findTrashedIssueRow(workspaceId, idOrIdentifier));
   if (row && !(await getProject(workspaceId, row.projectId, viewerId))) {
     throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
   }
@@ -1210,44 +1258,48 @@ export async function createProject(input: {
   const name = input.name.trim();
   if (!name) throw new TacosError("Project name is required");
   const db = getDb();
-  const siblings = await db
-    .select({ key: projects.key, color: projects.color })
-    .from(projects)
-    .where(eq(projects.workspaceId, input.workspaceId));
+  const record = db.transaction((tx) => {
+    const siblings = tx
+      .select({ key: projects.key, color: projects.color })
+      .from(projects)
+      .where(eq(projects.workspaceId, input.workspaceId))
+      .all();
 
-  // Least-used palette entry wins, so a workspace of many projects stays colourful
-  // rather than repeating one hue.
-  let color = PROJECT_COLORS[0];
-  let colorCount = Number.MAX_SAFE_INTEGER;
-  const counts = new Map<string, number>();
-  for (const sibling of siblings) {
-    counts.set(sibling.color, (counts.get(sibling.color) ?? 0) + 1);
-  }
-  for (const option of PROJECT_COLORS) {
-    const used = counts.get(option) ?? 0;
-    if (used < colorCount) {
-      color = option;
-      colorCount = used;
+    // Least-used palette entry wins, so a workspace of many projects stays colourful
+    // rather than repeating one hue.
+    let color = PROJECT_COLORS[0];
+    let colorCount = Number.MAX_SAFE_INTEGER;
+    const counts = new Map<string, number>();
+    for (const sibling of siblings) {
+      counts.set(sibling.color, (counts.get(sibling.color) ?? 0) + 1);
     }
-  }
+    for (const option of PROJECT_COLORS) {
+      const used = counts.get(option) ?? 0;
+      if (used < colorCount) {
+        color = option;
+        colorCount = used;
+      }
+    }
 
-  const record = {
-    id: crypto.randomUUID(),
-    workspaceId: input.workspaceId,
-    name,
-    key: chosenProjectKey(input.key, siblings.map((sibling) => sibling.key)) ?? deriveProjectKey(name, siblings.map((sibling) => sibling.key)),
-    color: setup?.color ?? color,
-    icon: setup?.icon ?? null,
-    description: (input.description ?? "").trim().slice(0, 500),
-    createdBy: input.createdBy,
-    createdAt: nowIso(),
-  };
-  if (setup) {
-    db.transaction((tx) => {
-      tx.insert(projects).values({ ...record, doc: setup.doc }).run();
-      setup.initialize(record.id);
-    });
-  } else await db.insert(projects).values(record);
+    const row = {
+      id: crypto.randomUUID(),
+      workspaceId: input.workspaceId,
+      name,
+      key: chosenProjectKey(input.key, siblings.map((sibling) => sibling.key)) ?? deriveProjectKey(name, siblings.map((sibling) => sibling.key)),
+      color: setup?.color ?? color,
+      icon: setup?.icon ?? null,
+      description: (input.description ?? "").trim().slice(0, 500),
+      createdBy: input.createdBy,
+      createdAt: nowIso(),
+    };
+    if (setup) {
+      tx.insert(projects).values({ ...row, doc: setup.doc }).run();
+      setup.initialize(row.id);
+    } else {
+      tx.insert(projects).values(row).run();
+    }
+    return row;
+  }, { behavior: "immediate" });
   // U-11: the project's creator follows it and its creation lands in Activity.
   if (input.createdBy) {
     await followObjectCreator(input.workspaceId, "project", record.id, input.createdBy);
@@ -1473,6 +1525,7 @@ export async function listOverviewGrants(
       role: projectGrants.role,
     })
     .from(projectGrants)
+    .innerJoin(projects, and(eq(projects.id, projectGrants.projectId), eq(projects.workspaceId, workspaceId), isNull(projects.deletedAt)))
     .innerJoin(users, eq(users.id, projectGrants.userId))
     .where(eq(projectGrants.projectId, projectId))
     .orderBy(projectGrants.createdAt);
@@ -1583,6 +1636,7 @@ export async function listOverviewComments(
       avatar: users.avatar,
     })
     .from(overviewComments)
+    .innerJoin(projects, and(eq(projects.id, overviewComments.projectId), eq(projects.workspaceId, workspaceId), isNull(projects.deletedAt)))
     .leftJoin(users, eq(users.id, overviewComments.authorId))
     .where(eq(overviewComments.projectId, projectId))
     .orderBy(overviewComments.createdAt);
@@ -1700,6 +1754,7 @@ export async function removeOverviewComment(
   commentId: string
 ): Promise<OverviewComment[]> {
   const access = await getOverviewAccess(workspaceId, projectId, viewerId);
+  if (!access.canView) throw new TacosError("You cannot access this overview", 403);
   const [row] = await getDb()
     .select({ projectId: overviewComments.projectId, authorId: overviewComments.authorId })
     .from(overviewComments)
@@ -1845,6 +1900,7 @@ export async function listOverviewDocEdits(
       avatar: users.avatar,
     })
     .from(overviewDocEdits)
+    .innerJoin(projects, and(eq(projects.id, overviewDocEdits.projectId), eq(projects.workspaceId, workspaceId), isNull(projects.deletedAt)))
     .leftJoin(users, eq(users.id, overviewDocEdits.userId))
     .where(eq(overviewDocEdits.projectId, projectId))
     .orderBy(desc(overviewDocEdits.createdAt))
@@ -1872,6 +1928,8 @@ export async function restoreOverviewDocEdit(
   editId: string,
   viewerId: string
 ): Promise<string> {
+  const access = await getOverviewAccess(workspaceId, projectId, viewerId);
+  if (!access.canEdit) throw new TacosError("You cannot edit this overview", 403);
   const [row] = await getDb()
     .select({ docBefore: overviewDocEdits.docBefore })
     .from(overviewDocEdits)
@@ -1886,7 +1944,9 @@ export async function restoreOverviewDocEdit(
   return row.docBefore;
 }
 
-export async function markDocEditsSeen(projectId: string, userId: string): Promise<void> {
+export async function markDocEditsSeen(workspaceId: string, projectId: string, userId: string): Promise<void> {
+  const access = await getOverviewAccess(workspaceId, projectId, userId);
+  if (!access.canView) throw new TacosError("You cannot access this overview", 403);
   const now = nowIso();
   await getDb()
     .insert(overviewDocEditViews)
@@ -1899,7 +1959,9 @@ export async function markDocEditsSeen(projectId: string, userId: string): Promi
 
 // Others' edits made since this viewer last opened History; no row yet means they have
 // never looked, so everything by other people is new to them.
-export async function countUnseenDocEdits(projectId: string, userId: string): Promise<number> {
+export async function countUnseenDocEdits(workspaceId: string, projectId: string, userId: string): Promise<number> {
+  const access = await getOverviewAccess(workspaceId, projectId, userId);
+  if (!access.canView) return 0;
   const db = getDb();
   const [view] = await db
     .select({ seenAt: overviewDocEditViews.seenAt })
@@ -1998,8 +2060,13 @@ export async function removeProjectMember(workspaceId: string, projectId: string
 }
 
 export async function purgeProject(workspaceId: string, projectId: string, userId: string) {
-  await assertProjectOwner(workspaceId,projectId,userId);
-  const {purgeProjectRecords}=await import("./permanent-cleanup");await purgeProjectRecords(workspaceId,projectId);
+  await assertProjectOwner(workspaceId, projectId, userId);
+  const project = await findProjectById(workspaceId, projectId);
+  if (!project || !project.deletedAt) {
+    throw new TacosError("Move the project to Trash before deleting it permanently", 409);
+  }
+  const { purgeProjectRecords } = await import("./permanent-cleanup");
+  await purgeProjectRecords(workspaceId, projectId);
 }
 
 type ProjectRow = typeof projects.$inferSelect;
@@ -2080,24 +2147,29 @@ export async function createLabel(workspaceId: string, input: { name: string; co
     throw new TacosError(`Invalid color "${color}"`, 400, "Use a hex color like #5e6ad2");
   }
   const db = getDb();
-  const existing = await db
-    .select({ id: labels.id, name: labels.name, color: labels.color })
-    .from(labels)
-    .where(and(eq(labels.workspaceId, workspaceId), sql`${labels.name} = ${name} COLLATE NOCASE`))
-    .limit(1);
-  if (existing.length > 0) {
-    throw new TacosError(`Label "${name}" already exists`, 409);
-  }
-  if (!color) {
-    const count = await db
-      .select({ n: sql<number>`COUNT(*)` })
+  return db.transaction((tx) => {
+    const existing = tx
+      .select({ id: labels.id, name: labels.name, color: labels.color })
       .from(labels)
-      .where(eq(labels.workspaceId, workspaceId));
-    color = LABEL_COLORS[(count[0]?.n ?? 0) % LABEL_COLORS.length];
-  }
-  const record = { id: crypto.randomUUID(), workspaceId, name, color, createdAt: nowIso() };
-  await db.insert(labels).values(record);
-  return { id: record.id, name, color };
+      .where(and(eq(labels.workspaceId, workspaceId), sql`${labels.name} = ${name} COLLATE NOCASE`))
+      .limit(1)
+      .all();
+    if (existing.length > 0) {
+      throw new TacosError(`Label "${name}" already exists`, 409);
+    }
+    let chosenColor = color;
+    if (!chosenColor) {
+      const count = tx
+        .select({ n: sql<number>`COUNT(*)` })
+        .from(labels)
+        .where(eq(labels.workspaceId, workspaceId))
+        .all();
+      chosenColor = LABEL_COLORS[(count[0]?.n ?? 0) % LABEL_COLORS.length];
+    }
+    const record = { id: crypto.randomUUID(), workspaceId, name, color: chosenColor, createdAt: nowIso() };
+    tx.insert(labels).values(record).run();
+    return { id: record.id, name, color: chosenColor };
+  }, { behavior: "immediate" });
 }
 
 export async function deleteLabel(workspaceId: string, id: string) {
@@ -2537,19 +2609,21 @@ export async function countOpenTasks(workspaceId: string, viewerId?: string): Pr
 }
 
 /** Sidebar badge for the review queue; same conditions as `listPendingReview`. */
-export async function countPendingReview(workspaceId: string): Promise<number> {
+export async function countPendingReview(workspaceId: string, viewerId?: string): Promise<number> {
+  const conditions = [
+    eq(issues.workspaceId, workspaceId),
+    isNull(issues.deletedAt),
+    isNull(projects.deletedAt),
+    eq(issues.reviewStatus, "pending"),
+  ];
+  if (viewerId && !(await seesAllTasks(workspaceId, viewerId))) {
+    conditions.push(ownIssueProjectCondition(viewerId));
+  }
   const row = getDb()
     .select({ n: sql<number>`count(*)` })
     .from(issues)
     .leftJoin(projects, eq(projects.id, issues.projectId))
-    .where(
-      and(
-        eq(issues.workspaceId, workspaceId),
-        isNull(issues.deletedAt),
-        isNull(projects.deletedAt),
-        eq(issues.reviewStatus, "pending"),
-      ),
-    )
+    .where(and(...conditions))
     .get();
   return Number(row?.n ?? 0);
 }
@@ -2879,6 +2953,16 @@ async function notifyViewSubscribers(
     return row.events.includes(kind);
   });
   if (watchers.length === 0) return;
+  const activeMembers = new Set(
+    db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.workspaceId, workspaceId))
+      .all()
+      .map((entry) => entry.userId)
+  );
+  const liveWatchers = watchers.filter((row) => activeMembers.has(row.userId));
+  if (liveWatchers.length === 0) return;
 
   const fieldRows = db
     .select()
@@ -2915,7 +2999,7 @@ async function notifyViewSubscribers(
         : issue.status === "in_progress"
           ? "In Progress"
           : "Todo";
-  for (const row of watchers) {
+  for (const row of liveWatchers) {
     // Exclude self-triggered actions: the person who moved the task already knows.
     if (row.userId === actorUserId) continue;
     // A workspace view can match a task in a project the subscriber cannot open, so
@@ -3223,8 +3307,17 @@ export async function createIssue(
   }
 
   const status = input.status ?? "todo";
+  if (!(STATUS_ORDER as readonly string[]).includes(status)) {
+    throw new TacosError(`Invalid status "${String(input.status)}"`, 400);
+  }
   const priority = input.priority ?? 0;
+  if (!Number.isInteger(priority) || priority < 0 || priority > 4) {
+    throw new TacosError("Priority must be an integer between 0 and 4", 400);
+  }
   const description = input.description ?? "";
+  if (typeof description !== "string" || description.length > 100_000) {
+    throw new TacosError("Description must be at most 100,000 characters", 400);
+  }
   const dueDate = normalizeDueDate(input.dueDate);
   const estimate = normalizeEstimate(input.estimate);
   const cycleLink = await resolveCycleLink(workspaceId, input.cycleId);
@@ -3263,29 +3356,28 @@ export async function createIssue(
     const value=normalizeFieldValue({...field,type:field.type as TaskField["type"],options:JSON.parse(field.options)},raw);
     if(value!==null)customValues.push({issueId:id,fieldId,value});
   }
-  await db.run(sql`INSERT INTO issues
-    (id, workspace_id, project_id, parent_id, number, identifier, title, description, status, priority, due_date, estimate, cycle_id, milestone_id, reminder, created_by, published_by, review_status, source_thread_id, created_via, created_at, updated_at, position)
-    VALUES (${id}, ${workspaceId}, ${project.id}, ${parentId},
-      (SELECT COALESCE(MAX(number), 0) + 1 FROM issues WHERE project_id = ${project.id}),
-      'pending', ${title}, ${description}, ${status}, ${priority}, ${dueDate}, ${estimate}, ${cycleLink.id}, ${milestoneLink.id}, ${reminder},
-      ${publisherId}, ${publisherId}, ${reviewStatus}, ${sourceThreadId},
-      ${actor.kind === "key" ? actor.via : "web"}, ${now}, ${now},
-      (SELECT COALESCE(MAX(position), 0) + 1 FROM issues WHERE workspace_id = ${workspaceId}))`);
-  await db.run(
-    sql`UPDATE issues SET identifier = ${project.key} || '-' || number WHERE id = ${id}`
-  );
-  if (recurrence) {
-    await db.update(issues).set({ recurrence }).where(eq(issues.id, id));
-  }
-
   const labelRecords = await getOrCreateLabels(workspaceId, input.labelNames ?? []);
-  for (const label of labelRecords) {
-    await db.insert(issueLabels).values({ issueId: id, labelId: label.id });
-  }
-  for (const assigneeId of assigneeIds) {
-    await db.insert(issueAssignees).values({ issueId: id, userId: assigneeId, createdAt: now });
-  }
-  if(customValues.length)await db.insert(taskFieldValues).values(customValues);
+  db.transaction((tx) => {
+    tx.run(sql`INSERT INTO issues
+      (id, workspace_id, project_id, parent_id, number, identifier, title, description, status, priority, due_date, estimate, cycle_id, milestone_id, reminder, created_by, published_by, review_status, source_thread_id, created_via, created_at, updated_at, position)
+      VALUES (${id}, ${workspaceId}, ${project.id}, ${parentId},
+        (SELECT COALESCE(MAX(number), 0) + 1 FROM issues WHERE project_id = ${project.id}),
+        'pending', ${title}, ${description}, ${status}, ${priority}, ${dueDate}, ${estimate}, ${cycleLink.id}, ${milestoneLink.id}, ${reminder},
+        ${publisherId}, ${publisherId}, ${reviewStatus}, ${sourceThreadId},
+        ${actor.kind === "key" ? actor.via : "web"}, ${now}, ${now},
+        (SELECT COALESCE(MAX(position), 0) + 1 FROM issues WHERE workspace_id = ${workspaceId}))`);
+    tx.run(sql`UPDATE issues SET identifier = ${project.key} || '-' || number WHERE id = ${id}`);
+    if (recurrence) {
+      tx.update(issues).set({ recurrence }).where(eq(issues.id, id)).run();
+    }
+    for (const label of labelRecords) {
+      tx.insert(issueLabels).values({ issueId: id, labelId: label.id }).run();
+    }
+    for (const assigneeId of assigneeIds) {
+      tx.insert(issueAssignees).values({ issueId: id, userId: assigneeId, createdAt: now }).run();
+    }
+    if (customValues.length) tx.insert(taskFieldValues).values(customValues).run();
+  }, { behavior: "immediate" });
   await recordEvent(id, "created", { title }, actor);
   // A task planned while it is created still records that placement in its timeline.
   if (cycleLink.id) {
@@ -3322,7 +3414,9 @@ export async function createIssue(
       data: { actorName: actor.label, title, task: detail.issue.identifier },
     });
   }
-  await notifyViewSubscribers(workspaceId, detail, "added", actor);
+  if (reviewStatus === "approved") {
+    await notifyViewSubscribers(workspaceId, detail, "added", actor);
+  }
   // #80: a rule sees the finished task, its labels and its assignees.
   await emitTaskEvent(workspaceId, detail.issue, "task.created", actor);
   if (reviewStatus === "approved") {
@@ -3417,12 +3511,16 @@ export async function updateIssue(
   if (patch.title !== undefined) {
     const title = typeof patch.title === "string" ? patch.title.trim() : "";
     if (!title) throw new TacosError("Title cannot be empty");
+    if (title.length > 500) throw new TacosError("Title must be at most 500 characters");
     if (title !== row.title) {
       sets.title = title;
       changes.push({ type: "title_changed", data: { from: row.title, to: title } });
     }
   }
   if (patch.description !== undefined && patch.description !== row.description) {
+    if (typeof patch.description !== "string" || patch.description.length > 100_000) {
+      throw new TacosError("Description must be at most 100,000 characters", 400);
+    }
     sets.description = patch.description;
     changes.push({ type: "description_changed", data: {} });
   }
@@ -3435,6 +3533,9 @@ export async function updateIssue(
     throw new TacosError("This task is waiting for review", 409);
   }
   if (patch.status !== undefined && patch.status !== row.status) {
+    if (!(STATUS_ORDER as readonly string[]).includes(patch.status)) {
+      throw new TacosError(`Invalid status "${String(patch.status)}"`, 400);
+    }
     await assertCanChangeStatus(row, actor, patch.status);
     sets.status = patch.status;
     changes.push({
@@ -3443,6 +3544,9 @@ export async function updateIssue(
     });
   }
   if (patch.priority !== undefined && patch.priority !== row.priority) {
+    if (!Number.isInteger(patch.priority) || patch.priority < 0 || patch.priority > 4) {
+      throw new TacosError("Priority must be an integer between 0 and 4", 400);
+    }
     sets.priority = patch.priority;
     changes.push({
       type: "priority_changed",
@@ -3663,57 +3767,76 @@ export async function openNextOccurrence(
 ): Promise<{ id: string } | null> {
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row || row.status !== "done" || !row.recurrence) return null;
-  if (row.recurredInto) return { id: row.recurredInto };
+  if (row.recurredInto) {
+    return row.recurredInto.startsWith("pending:") ? null : { id: row.recurredInto };
+  }
   const recurrence = normalizeRecurrence(row.recurrence);
   if (!recurrence) return null;
   const db = getDb();
-  const [project] = await db
-    .select({ key: projects.key })
-    .from(projects)
-    .where(eq(projects.id, row.projectId));
-  if (!project) return null;
-  const assigneeRows = await db
-    .select({ userId: issueAssignees.userId })
-    .from(issueAssignees)
-    .where(eq(issueAssignees.issueId, row.id));
-  const labelRows = await db
-    .select({ name: labels.name })
-    .from(issueLabels)
-    .innerJoin(labels, eq(labels.id, issueLabels.labelId))
-    .where(eq(issueLabels.issueId, row.id));
-  const created = await createIssue(
-    workspaceId,
-    {
-      title: row.title,
-      description: row.description,
-      status: "todo",
-      priority: row.priority as Priority,
-      dueDate: addRecurrence(row.dueDate, recurrence),
-      reminder: (row.reminder as ReminderPreset | null) ?? null,
-      recurrence,
-      project: project.key,
-      parent: row.parentId,
-      assigneeIds: assigneeRows.map((entry) => entry.userId),
-      labelNames: labelRows.map((entry) => entry.name),
-    },
-    actor
-  );
-  const claimed = await db
+  const claimToken = `pending:${crypto.randomUUID()}`;
+  const claimed = db
     .update(issues)
-    .set({ recurredInto: created.issue.id })
+    .set({ recurredInto: claimToken })
     .where(and(eq(issues.id, row.id), isNull(issues.recurredInto)))
-    .returning({ id: issues.id });
-  if (claimed.length > 0) return { id: created.issue.id };
-  await db.delete(issueLabels).where(eq(issueLabels.issueId, created.issue.id));
-  await db.delete(issueAssignees).where(eq(issueAssignees.issueId, created.issue.id));
-  await db.delete(events).where(eq(events.issueId, created.issue.id));
-  await db.delete(notifications).where(eq(notifications.issueId, created.issue.id));
-  await db.delete(issues).where(eq(issues.id, created.issue.id));
-  const [winner] = await db
-    .select({ recurredInto: issues.recurredInto })
-    .from(issues)
-    .where(eq(issues.id, row.id));
-  return winner?.recurredInto ? { id: winner.recurredInto } : null;
+    .returning({ id: issues.id })
+    .all();
+  if (claimed.length === 0) {
+    const [winner] = await db
+      .select({ recurredInto: issues.recurredInto })
+      .from(issues)
+      .where(eq(issues.id, row.id));
+    return winner?.recurredInto && !winner.recurredInto.startsWith("pending:")
+      ? { id: winner.recurredInto }
+      : null;
+  }
+  try {
+    const [project] = await db
+      .select({ key: projects.key })
+      .from(projects)
+      .where(eq(projects.id, row.projectId));
+    if (!project) {
+      await db.update(issues).set({ recurredInto: null }).where(and(eq(issues.id, row.id), eq(issues.recurredInto, claimToken)));
+      return null;
+    }
+    const assigneeRows = await db
+      .select({ userId: issueAssignees.userId })
+      .from(issueAssignees)
+      .where(eq(issueAssignees.issueId, row.id));
+    const labelRows = await db
+      .select({ name: labels.name })
+      .from(issueLabels)
+      .innerJoin(labels, eq(labels.id, issueLabels.labelId))
+      .where(eq(issueLabels.issueId, row.id));
+    const created = await createIssue(
+      workspaceId,
+      {
+        title: row.title,
+        description: row.description,
+        status: "todo",
+        priority: row.priority as Priority,
+        dueDate: addRecurrence(row.dueDate, recurrence),
+        reminder: (row.reminder as ReminderPreset | null) ?? null,
+        recurrence,
+        project: project.key,
+        parent: row.parentId,
+        assigneeIds: assigneeRows.map((entry) => entry.userId),
+        labelNames: labelRows.map((entry) => entry.name),
+      },
+      actor
+    );
+    await db
+      .update(issues)
+      .set({ recurredInto: created.issue.id })
+      .where(and(eq(issues.id, row.id), eq(issues.recurredInto, claimToken)));
+    return { id: created.issue.id };
+  } catch (err) {
+    await db
+      .update(issues)
+      .set({ recurredInto: null })
+      .where(and(eq(issues.id, row.id), eq(issues.recurredInto, claimToken)));
+    console.error("[openNextOccurrence]", err);
+    return null;
+  }
 }
 
 export async function moveIssue(
@@ -3725,17 +3848,29 @@ export async function moveIssue(
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
   if (actor.kind === "user" && !(await findVisibleIssueRow(workspaceId, row.id, actor.userId))) throw new TacosError("Task not found", 404);
+  if (row.reviewStatus === "rejected") {
+    throw new TacosError("This task was rejected and cannot be modified", 409);
+  }
 
   const db = getDb();
   const sets: Record<string, unknown> = {};
   const changes: Array<{ type: string; data: Record<string, unknown> }> = [];
 
-  if (input.status && input.status !== row.status) {
-    await assertCanChangeStatus(row, actor, input.status);
-    sets.status = input.status;
-    changes.push({ type: "status_changed", data: { from: row.status, to: input.status } });
+  if (input.status !== undefined) {
+    if (!(STATUS_ORDER as readonly string[]).includes(input.status)) {
+      throw new TacosError(`Invalid status "${String(input.status)}"`, 400);
+    }
+    if (input.status !== row.status) {
+      if (row.reviewStatus !== "approved") {
+        throw new TacosError("This task is waiting for review", 409);
+      }
+      await assertCanChangeStatus(row, actor, input.status);
+      sets.status = input.status;
+      changes.push({ type: "status_changed", data: { from: row.status, to: input.status } });
+    }
   }
 
+  const targetStatus = input.status ?? (row.status as Status);
   // Positions only matter relative to the two cards the drop landed between, so read
   // just those instead of renumbering the whole column.
   const neighbourIds = [input.beforeId, input.afterId].filter(
@@ -3755,6 +3890,29 @@ export async function moveIssue(
   let position: number;
   if (above !== undefined && below !== undefined) {
     position = (above + below) / 2;
+    const lo = Math.min(above, below);
+    const hi = Math.max(above, below);
+    if (!(position > lo && position < hi)) {
+      // Float64 midpoint collapsed: re-space the target column evenly inside an IMMEDIATE tx.
+      position = db.transaction((tx) => {
+        const column = tx
+          .select({ id: issues.id })
+          .from(issues)
+          .where(and(eq(issues.workspaceId, workspaceId), eq(issues.status, targetStatus), isNull(issues.deletedAt)))
+          .orderBy(asc(issues.position), asc(issues.id))
+          .all();
+        const fresh = new Map<string, number>();
+        column.forEach((entry, idx) => {
+          const p = (idx + 1) * 1024;
+          fresh.set(entry.id, p);
+          tx.update(issues).set({ position: p }).where(eq(issues.id, entry.id)).run();
+        });
+        const a = input.beforeId ? fresh.get(input.beforeId) : undefined;
+        const b = input.afterId ? fresh.get(input.afterId) : undefined;
+        if (a !== undefined && b !== undefined) return (a + b) / 2;
+        return (column.length + 1) * 1024;
+      }, { behavior: "immediate" });
+    }
   } else if (above !== undefined) {
     // Dropped at the bottom of the column.
     position = above - 1;
@@ -3819,6 +3977,9 @@ export async function moveIssueToProject(
   }
   const target = await findProjectRow(workspaceId, projectIdOrKey);
   if (!target) throw new TacosError(`Project "${projectIdOrKey}" not found`, 404);
+  if (actor.kind === "user" && !(await getProject(workspaceId, target.id, actor.userId))) {
+    throw new TacosError(`Project "${projectIdOrKey}" not found`, 404);
+  }
   if (target.id === row.projectId) {
     const unchanged = await getIssueDetail(workspaceId, row.id, actorViewerId(actor));
     if (!unchanged) throw new TacosError("Task not found", 404);
@@ -3834,7 +3995,7 @@ export async function moveIssueToProject(
   const child = db
     .select({ id: issues.id })
     .from(issues)
-    .where(and(eq(issues.parentId, row.id), isNull(issues.deletedAt)))
+    .where(eq(issues.parentId, row.id))
     .limit(1)
     .get();
   if (child) {
@@ -3923,17 +4084,25 @@ export async function bulkUpdateIssues(
   if (patch.projectId !== undefined) {
     const target = await findProjectRow(workspaceId, patch.projectId);
     if (!target) throw new TacosError("Project not found", 404);
+    if (actor.kind === "user" && !(await getProject(workspaceId, target.id, actor.userId))) {
+      throw new TacosError("Project not found", 404);
+    }
   }
   const db = getDb();
+  const resolvedRows = new Map<string, IssueRow | null>();
+  for (const rawId of unique) {
+    resolvedRows.set(rawId, await findIssueRow(workspaceId, rawId));
+  }
+  const canonicalIds = [...new Set([...resolvedRows.values()].filter((r): r is IssueRow => r !== null).map((r) => r.id))];
   const add = [...new Set((patch.labelAdd ?? []).map((name) => name.trim()).filter(Boolean))];
   const remove = new Set((patch.labelRemove ?? []).map((name) => name.trim()).filter(Boolean));
   const labelsByTask = new Map<string, string[]>();
-  if (add.length > 0 || remove.size > 0) {
+  if ((add.length > 0 || remove.size > 0) && canonicalIds.length > 0) {
     const rows = db
       .select({ issueId: issueLabels.issueId, name: labels.name })
       .from(issueLabels)
       .innerJoin(labels, eq(labels.id, issueLabels.labelId))
-      .where(inArray(issueLabels.issueId, unique))
+      .where(inArray(issueLabels.issueId, canonicalIds))
       .all();
     for (const row of rows) {
       const list = labelsByTask.get(row.issueId) ?? [];
@@ -3944,7 +4113,7 @@ export async function bulkUpdateIssues(
   const results: BulkTaskResult[] = [];
   let updated = 0;
   for (const id of unique) {
-    const row = await findIssueRow(workspaceId, id);
+    const row = resolvedRows.get(id) ?? null;
     if (!row) {
       results.push({ id, ok: false, error: "Task not found" });
       continue;
@@ -4018,6 +4187,7 @@ export async function claimIssue(
       and(
         eq(issues.workspaceId, workspaceId),
         eq(issues.id, row.id),
+        isNull(issues.deletedAt),
         isNull(issues.claimedBy),
         eq(issues.reviewStatus, "approved")
       )
@@ -4067,8 +4237,12 @@ export async function transferClaim(
   const [member] = await getDb()
     .select({ userId: workspaceMembers.userId })
     .from(workspaceMembers)
+    .innerJoin(users, and(eq(users.id, workspaceMembers.userId), eq(users.kind, "person")))
     .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, toUserId)));
   if (!member) throw new TacosError("That person is not a member of this workspace", 400);
+  if (!(await memberSeesProject(workspaceId, row.projectId, toUserId))) {
+    throw new TacosError("That member cannot access this project", 403);
+  }
   const now = nowIso();
   const updated = await getDb()
     .update(issues)
@@ -4200,6 +4374,7 @@ export async function reportBlocker(
   }
   const text = typeof body === "string" ? body.trim() : "";
   if (!text) throw new TacosError("Say what is blocking this task", 400);
+  if (text.length > 5_000) throw new TacosError("Blocker description is too long (5k characters max)", 400);
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
   const id = crypto.randomUUID();
@@ -4246,23 +4421,42 @@ export async function addDependency(
 ): Promise<IssueDetail> {
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  await assertSeesIssue(workspaceId, idOrIdentifier, viewerId);
   const blocker = await findIssueRow(workspaceId, blockedBy);
   if (!blocker) throw new TacosError(`Issue "${blockedBy}" not found`, 404);
   await assertSeesIssue(workspaceId, blockedBy, viewerId);
   if (row.id === blocker.id) throw new TacosError("A task cannot depend on itself", 400);
-  if (await dependencyLoops(row.id, blocker.id)) throw new TacosError("That dependency would loop", 400);
   const db = getDb();
-  const [existing] = await db
-    .select({ issueId: issueDependencies.issueId })
-    .from(issueDependencies)
-    .where(and(eq(issueDependencies.issueId, row.id), eq(issueDependencies.blockedById, blocker.id)))
-    .limit(1);
-  if (!existing) {
-    await db.insert(issueDependencies).values({
+  const inserted = db.transaction((tx) => {
+    const seen = new Set<string>();
+    const pending = [blocker.id];
+    while (pending.length > 0) {
+      const current = pending.pop();
+      if (!current || seen.has(current)) continue;
+      if (current === row.id) throw new TacosError("That dependency would loop", 400);
+      seen.add(current);
+      const next = tx
+        .select({ blockedById: issueDependencies.blockedById })
+        .from(issueDependencies)
+        .where(eq(issueDependencies.issueId, current))
+        .all();
+      pending.push(...next.map((entry) => entry.blockedById));
+    }
+    const existing = tx
+      .select({ issueId: issueDependencies.issueId })
+      .from(issueDependencies)
+      .where(and(eq(issueDependencies.issueId, row.id), eq(issueDependencies.blockedById, blocker.id)))
+      .limit(1)
+      .get();
+    if (existing) return false;
+    tx.insert(issueDependencies).values({
       issueId: row.id,
       blockedById: blocker.id,
       createdAt: nowIso(),
-    });
+    }).run();
+    return true;
+  }, { behavior: "immediate" });
+  if (inserted) {
     await recordEvent(row.id, "dependency_added", { task: blocker.identifier }, actor);
   }
   const detail = await getIssueDetail(workspaceId, row.id, viewerId);
@@ -4332,7 +4526,16 @@ export type PendingReviewIssue = {
 };
 
 // Agent-published tasks that wait for a person to approve or reject them (H-COLLAB-03).
-export async function listPendingReview(workspaceId: string): Promise<PendingReviewIssue[]> {
+export async function listPendingReview(workspaceId: string, viewerId?: string): Promise<PendingReviewIssue[]> {
+  const conditions = [
+    eq(issues.workspaceId, workspaceId),
+    isNull(issues.deletedAt),
+    isNull(projects.deletedAt),
+    eq(issues.reviewStatus, "pending"),
+  ];
+  if (viewerId && !(await seesAllTasks(workspaceId, viewerId))) {
+    conditions.push(ownIssueProjectCondition(viewerId));
+  }
   const rows = await getDb()
     .select({
       id: issues.id,
@@ -4352,14 +4555,7 @@ export async function listPendingReview(workspaceId: string): Promise<PendingRev
     .from(issues)
     .leftJoin(projects, eq(projects.id, issues.projectId))
     .leftJoin(users, eq(users.id, issues.publishedBy))
-    .where(
-      and(
-        eq(issues.workspaceId, workspaceId),
-        isNull(issues.deletedAt),
-        isNull(projects.deletedAt),
-        eq(issues.reviewStatus, "pending")
-      )
-    )
+    .where(and(...conditions))
     .orderBy(sql`${issues.createdAt} ASC`);
   const threadRows = rows.length
     ? await getDb()
@@ -4502,19 +4698,30 @@ export async function deleteIssue(
 // these titles to fall back to plain text instead of drawing a dead chip.
 export async function trashedIssueTitles(
   workspaceId: string,
-  ids: string[]
+  ids: string[],
+  viewerId?: string
 ): Promise<Record<string, string>> {
   if (ids.length === 0) return {};
+  const conditions = [
+    eq(issues.workspaceId, workspaceId),
+    inArray(issues.id, ids),
+    isNotNull(issues.deletedAt),
+  ];
+  if (viewerId && !(await seesAllTasks(workspaceId, viewerId))) {
+    conditions.push(sql`EXISTS (
+      SELECT 1 FROM projects trashed_p
+      WHERE trashed_p.id = ${issues.projectId} AND (
+        trashed_p.created_by = ${viewerId} OR EXISTS (
+          SELECT 1 FROM project_members trashed_pm
+          WHERE trashed_pm.project_id = trashed_p.id AND trashed_pm.user_id = ${viewerId}
+        )
+      )
+    )`);
+  }
   const rows = await getDb()
     .select({ id: issues.id, title: issues.title })
     .from(issues)
-    .where(
-      and(
-        eq(issues.workspaceId, workspaceId),
-        inArray(issues.id, ids),
-        isNotNull(issues.deletedAt)
-      )
-    );
+    .where(and(...conditions));
   return Object.fromEntries(rows.map((row) => [row.id, row.title]));
 }
 
@@ -4531,7 +4738,19 @@ export type TrashedIssue = {
   projectIcon: string | null;
 };
 
-export async function listTrashedIssues(workspaceId: string): Promise<TrashedIssue[]> {
+export async function listTrashedIssues(workspaceId: string, viewerId?: string): Promise<TrashedIssue[]> {
+  const conditions = [eq(issues.workspaceId, workspaceId), isNotNull(issues.deletedAt)];
+  if (viewerId && !(await seesAllTasks(workspaceId, viewerId))) {
+    conditions.push(sql`EXISTS (
+      SELECT 1 FROM projects trashed_p
+      WHERE trashed_p.id = ${issues.projectId} AND (
+        trashed_p.created_by = ${viewerId} OR EXISTS (
+          SELECT 1 FROM project_members trashed_pm
+          WHERE trashed_pm.project_id = trashed_p.id AND trashed_pm.user_id = ${viewerId}
+        )
+      )
+    )`);
+  }
   const rows = await getDb()
     .select({
       id: issues.id,
@@ -4547,7 +4766,7 @@ export async function listTrashedIssues(workspaceId: string): Promise<TrashedIss
     })
     .from(issues)
     .leftJoin(projects, eq(projects.id, issues.projectId))
-    .where(and(eq(issues.workspaceId, workspaceId), isNotNull(issues.deletedAt)))
+    .where(and(...conditions))
     .orderBy(sql`${issues.deletedAt} DESC`);
   return rows.map((row) => ({
     id: row.id,
@@ -4646,6 +4865,9 @@ export async function addComment(
   options: CommentOptions = {}
 ): Promise<IssueDetail> {
   const text = typeof body === "string" ? body.trim() : "";
+  if (options.reviewState !== undefined && options.reviewState !== null && options.reviewState !== "approve" && options.reviewState !== "changes_requested") {
+    throw new TacosError("Unknown review state", 400);
+  }
   if (!text && !options.reviewState) throw new TacosError("Comment body is required");
   if (text.length > 5_000) throw new TacosError("Comment is too long (5k characters max)");
   const row = await findIssueRow(workspaceId, idOrIdentifier);
@@ -4753,23 +4975,36 @@ export async function addComment(
     // the publish gate changes that gate; Request changes leaves the gate alone, so a
     // pending task stays in the review queue and a normal task never disappears from
     // the board because someone asked for changes.
-    const resolvesGate = reviewState === "approve" && row.reviewStatus === "pending";
-    await db
-      .update(issues)
-      .set({
-        ...(resolvesGate ? { reviewStatus: "approved" as ReviewStatus } : {}),
-        reviewedBy: actorUserId,
-        reviewedAt: now,
-        updatedAt: now,
-      })
-      .where(and(eq(issues.workspaceId, workspaceId), eq(issues.id, row.id)));
+    let resolvedGate = false;
+    if (reviewState === "approve" && row.reviewStatus === "pending") {
+      const updated = await db
+        .update(issues)
+        .set({
+          reviewStatus: "approved" as ReviewStatus,
+          reviewedBy: actorUserId,
+          reviewedAt: now,
+          updatedAt: now,
+        })
+        .where(and(eq(issues.workspaceId, workspaceId), eq(issues.id, row.id), eq(issues.reviewStatus, "pending")))
+        .returning({ id: issues.id });
+      resolvedGate = updated.length > 0;
+    } else {
+      await db
+        .update(issues)
+        .set({
+          reviewedBy: actorUserId,
+          reviewedAt: now,
+          updatedAt: now,
+        })
+        .where(and(eq(issues.workspaceId, workspaceId), eq(issues.id, row.id)));
+    }
     await recordEvent(
       row.id,
       reviewState === "approve" ? "review_approved" : "review_rejected",
       { commentId: id },
       actor
     );
-    if (resolvesGate) {
+    if (resolvedGate) {
       await resolveReviewRequests(workspaceId, row.id);
       await announceApprovedTask(workspaceId, row, actorUserId, actor);
     }
@@ -4820,10 +5055,13 @@ export async function editComment(
   body: string,
   actor: MutationActor
 ): Promise<IssueDetail> {
+  if (actor.kind !== "user" || !actor.userId) {
+    throw new TacosError("Only the author can edit this comment", 403);
+  }
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
   const comment = await issueComment(workspaceId, row.id, commentId);
-  if (comment.authorId !== (actor.kind === "user" ? actor.userId : null)) {
+  if (comment.authorId !== actor.userId) {
     throw new TacosError("Only the author can edit this comment", 403);
   }
   if (comment.deletedAt) throw new TacosError("Restore the comment before editing", 409);
@@ -4835,7 +5073,7 @@ export async function editComment(
     .set({ body: text, editedAt: nowIso() })
     .where(eq(comments.id, commentId));
   await recordEvent(row.id, "comment_edited", { commentId }, actor);
-  return commentDetail(workspaceId, row.id, actor.kind === "user" ? actor.userId : undefined);
+  return commentDetail(workspaceId, row.id, actor.userId);
 }
 
 /** Soft delete keeps the thread readable; the author or the task creator may do it. */
@@ -4845,10 +5083,13 @@ export async function deleteComment(
   commentId: string,
   actor: MutationActor
 ): Promise<IssueDetail> {
+  if (actor.kind !== "user" || !actor.userId) {
+    throw new TacosError("You cannot delete this comment", 403);
+  }
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
   const comment = await issueComment(workspaceId, row.id, commentId);
-  const actorUserId = actor.kind === "user" ? actor.userId : null;
+  const actorUserId = actor.userId;
   if (comment.authorId !== actorUserId && row.createdBy !== actorUserId) {
     throw new TacosError("You cannot delete this comment", 403);
   }
@@ -4856,7 +5097,7 @@ export async function deleteComment(
     await getDb().update(comments).set({ deletedAt: nowIso() }).where(eq(comments.id, commentId));
     await recordEvent(row.id, "comment_deleted", { commentId }, actor);
   }
-  return commentDetail(workspaceId, row.id, actorUserId ?? undefined);
+  return commentDetail(workspaceId, row.id, actorUserId);
 }
 
 export async function restoreComment(
@@ -4865,16 +5106,19 @@ export async function restoreComment(
   commentId: string,
   actor: MutationActor
 ): Promise<IssueDetail> {
+  if (actor.kind !== "user" || !actor.userId) {
+    throw new TacosError("You cannot restore this comment", 403);
+  }
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
   const comment = await issueComment(workspaceId, row.id, commentId);
-  const actorUserId = actor.kind === "user" ? actor.userId : null;
+  const actorUserId = actor.userId;
   if (comment.authorId !== actorUserId && row.createdBy !== actorUserId) {
     throw new TacosError("You cannot restore this comment", 403);
   }
   await getDb().update(comments).set({ deletedAt: null }).where(eq(comments.id, commentId));
   await recordEvent(row.id, "comment_restored", { commentId }, actor);
-  return commentDetail(workspaceId, row.id, actorUserId ?? undefined);
+  return commentDetail(workspaceId, row.id, actorUserId);
 }
 
 /** Any member who can open the task may close the thread; Reopen clears the flag. */
@@ -5040,7 +5284,39 @@ function notificationScope(workspaceId: string, userId: string) {
               WHERE notice_roster.project_id = notice_project.id AND notice_roster.user_id = ${userId}))
           )
         )
-    )`)
+    )`),
+    // Task notices require a live, non-deleted, visible task.
+    or(
+      eq(notifications.type, "workspace_deleted"),
+      eq(notifications.issueId, ""),
+      sql`EXISTS (
+        SELECT 1 FROM issues ni
+        JOIN projects np ON np.id = ni.project_id
+        JOIN workspaces nw ON nw.id = np.workspace_id
+        JOIN workspace_members nm ON nm.workspace_id = nw.id AND nm.user_id = ${userId}
+        WHERE ni.id = ${notifications.issueId}
+          AND ni.workspace_id = ${workspaceId}
+          AND ni.deleted_at IS NULL AND np.deleted_at IS NULL AND nw.deleted_at IS NULL
+          AND (nw.members_see_all_tasks = 1 OR nw.created_by = ${userId} OR nm.role = 'admin'
+            OR np.created_by = ${userId}
+            OR EXISTS (SELECT 1 FROM project_members npm WHERE npm.project_id = np.id AND npm.user_id = ${userId}))
+      )`
+    ),
+    // Page notices require a live, non-deleted, visible page.
+    or(
+      eq(notifications.type, "workspace_deleted"),
+      isNull(notifications.pageId),
+      sql`EXISTS (
+        SELECT 1 FROM pages pg
+        JOIN workspaces nw ON nw.id = pg.workspace_id
+        JOIN workspace_members nm ON nm.workspace_id = nw.id AND nm.user_id = ${userId}
+        WHERE pg.id = ${notifications.pageId}
+          AND pg.workspace_id = ${workspaceId}
+          AND pg.deleted_at IS NULL AND nw.deleted_at IS NULL
+          AND (pg.created_by = ${userId} OR pg.shared = 1
+            OR EXISTS (SELECT 1 FROM page_access pa WHERE pa.page_id = pg.id AND pa.user_id = ${userId}))
+      )`
+    )
   );
 }
 
@@ -5096,6 +5372,9 @@ function archiveCandidates(
 ) {
   const words = (filter.q ?? "").trim().split(/\s+/).filter(Boolean);
   const tab = filter.tab ?? "unread";
+  if (filter.show && filter.show !== "everything" && !Object.hasOwn(INBOX_SHOW_TYPES, filter.show)) {
+    throw new TacosError("Unknown inbox filter", 400);
+  }
   return db.select({ id: notifications.id, state: notifications.state })
     .from(notifications)
     .leftJoin(issues, eq(issues.id, notifications.issueId))
@@ -5187,7 +5466,12 @@ export async function listNotificationPage(
     const tabWhere = tabCondition(tab);
     if (tabWhere) conditions.push(tabWhere);
   }
-  if (options.show && options.show !== "everything") conditions.push(inArray(notifications.type, INBOX_SHOW_TYPES[options.show]));
+  if (options.show && options.show !== "everything") {
+    if (!Object.hasOwn(INBOX_SHOW_TYPES, options.show)) {
+      throw new TacosError("Unknown inbox filter", 400);
+    }
+    conditions.push(inArray(notifications.type, INBOX_SHOW_TYPES[options.show]));
+  }
   if (options.cursor) {
     const after = decodeNotificationCursor(options.cursor);
     conditions.push(
@@ -5809,8 +6093,9 @@ export async function rotateApiKey(
     .limit(1);
   if (!row || row.revokedAt) throw new TacosError("API key not found", 404);
   const facts = await workspaceFacts(workspaceId, actorId);
-  const allowed = row.createdBy === actorId || facts.ownerId === actorId || facts.role === "admin";
-  if (!allowed) throw new TacosError("Only the key's owner or an admin can rotate it", 403);
+  if (row.createdBy !== actorId) {
+    throw new TacosError("Only the key's owner can rotate it", 403);
+  }
   const [creator] = await db
     .select({ userId: workspaceMembers.userId })
     .from(workspaceMembers)
@@ -5874,10 +6159,10 @@ export async function rotateApiKey(
   return { key, record };
 }
 
-// H-COLLAB-11: the due moment is the end of the due day in server local time.
+// H-COLLAB-11: the due moment is the end of the due day in UTC, matching the SQLite trigger.
 function reminderFireAt(dueDate: string, preset: ReminderPreset): Date {
   const [y, m, d] = dueDate.split("-").map(Number);
-  const end = new Date(y, m - 1, d, 23, 59, 59);
+  const end = new Date(Date.UTC(y, m - 1, d, 23, 59, 59));
   return new Date(end.getTime() - REMINDER_META[preset].hours * 3600_000);
 }
 
@@ -5888,16 +6173,28 @@ export async function sendDueReminders(now: Date = new Date()): Promise<number> 
   // A single transaction owns the claim and every recipient insert. A crash rolls
   // both back, and another process can safely retry the same schedule key.
   return db.transaction(tx=>{
-    const rows=tx.select().from(issues).where(sql`reminder_next_fire IS NOT NULL AND reminder_next_fire <= ${Math.floor(now.getTime()/1000)}`).orderBy(sql`reminder_next_fire`).limit(100).all();
+    const rows=tx.select().from(issues).where(sql`reminder_next_fire IS NOT NULL AND reminder_next_fire <= ${Math.floor(now.getTime()/1000)} AND deleted_at IS NULL AND review_status <> 'rejected'`).orderBy(sql`reminder_next_fire`).limit(100).all();
     const assigned=rows.length?tx.select().from(issueAssignees).where(inArray(issueAssignees.issueId,rows.map(row=>row.id))).all():[];
     const byTask=new Map<string,string[]>();for(const entry of assigned){const list=byTask.get(entry.issueId)??[];list.push(entry.userId);byTask.set(entry.issueId,list);}
     let sent=0;
     for(const row of rows){const preset=row.reminder as ReminderPreset;if(!row.dueDate||!REMINDER_META[preset])continue;
       const key=`${row.dueDate}|${preset}`;
       if(row.reminderSentFor===key||reminderFireAt(row.dueDate,preset)>now)continue;
+      const ws=tx.select({ownerId:workspaces.createdBy,seeAll:workspaces.membersSeeAllTasks,deletedAt:workspaces.deletedAt}).from(workspaces).where(eq(workspaces.id,row.workspaceId)).get();
+      const proj=tx.select({createdBy:projects.createdBy,deletedAt:projects.deletedAt}).from(projects).where(eq(projects.id,row.projectId)).get();
+      if(!ws||ws.deletedAt||!proj||proj.deletedAt)continue;
       tx.update(issues).set({reminderSentFor:key}).where(eq(issues.id,row.id)).run();
       const people=new Set([row.createdBy,row.claimedBy,...(byTask.get(row.id)??[])].filter((id):id is string=>Boolean(id)));
       for(const userId of people){
+        const member=tx.select({role:workspaceMembers.role}).from(workspaceMembers)
+          .innerJoin(users,and(eq(users.id,workspaceMembers.userId),eq(users.kind,"person")))
+          .where(and(eq(workspaceMembers.workspaceId,row.workspaceId),eq(workspaceMembers.userId,userId))).get();
+        if(!member)continue;
+        if(ws.seeAll!==1&&ws.ownerId!==userId&&member.role!=="admin"&&proj.createdBy!==userId){
+          const pm=tx.select({userId:projectMembers.userId}).from(projectMembers)
+            .where(and(eq(projectMembers.projectId,row.projectId),eq(projectMembers.userId,userId))).get();
+          if(!pm)continue;
+        }
         // Due reminders follow the same preferences/mutes as the rest of the Inbox.
         const prefRow=tx.select({prefs:notificationPrefs.prefs}).from(notificationPrefs)
           .where(and(eq(notificationPrefs.workspaceId,row.workspaceId),eq(notificationPrefs.userId,userId))).get();
@@ -5922,14 +6219,15 @@ export async function sendDueReminders(now: Date = new Date()): Promise<number> 
   },{behavior:"immediate"});
 }
 
-let reminderTimer: ReturnType<typeof setInterval> | null = null;
+const globalReminder = globalThis as unknown as { __tacosReminderTimer?: ReturnType<typeof setInterval> | null };
 // Starts the reminder scheduler once per server process (every minute).
 export function startDueReminderScheduler(intervalMs = 60_000) {
-  if (reminderTimer) return;
+  if (globalReminder.__tacosReminderTimer) return;
   const tick = () => void sendDueReminders().catch((err) => console.error("due reminders:", err));
   tick();
-  reminderTimer = setInterval(tick, intervalMs);
-  reminderTimer.unref?.();
+  const timer = setInterval(tick, intervalMs);
+  timer.unref?.();
+  globalReminder.__tacosReminderTimer = timer;
 }
 
 export async function workspaceRevisions(workspaceId:string,userId:string):Promise<Record<string,number>>{
@@ -5954,6 +6252,7 @@ export async function changeIssueCollection(workspaceId: string, id: string, cha
   if (actor.kind !== "user") throw new TacosError("A member is required", 403);
   const visible = await findVisibleIssueRow(workspaceId, id, actor.userId);
   if (!visible) throw new TacosError("Task not found",404);
+  const issueId = visible.id;
   if (change.kind === "assignee" && visible.reviewStatus !== "approved") throw new TacosError("This task is waiting for review", 409);
   const db = getDb();
   const memberMap = await membersById(workspaceId);
@@ -5965,29 +6264,42 @@ export async function changeIssueCollection(workspaceId: string, id: string, cha
     if (change.kind === "assignee") {
       if (!memberMap.has(change.value)) throw new TacosError("Assignee is not a member of this workspace",400);
       if (change.selected) assertAgentAssignees(memberMap, actor, [change.value]);
-      before = tx.select().from(issueAssignees).where(eq(issueAssignees.issueId,id)).all().map((row) => row.userId);
-      if (change.selected) tx.insert(issueAssignees).values({issueId:id,userId:change.value,createdAt:now}).onConflictDoNothing().run();
-      else tx.delete(issueAssignees).where(and(eq(issueAssignees.issueId,id),eq(issueAssignees.userId,change.value))).run();
-      after = tx.select().from(issueAssignees).where(eq(issueAssignees.issueId,id)).all().map((row) => row.userId);
+      before = tx.select().from(issueAssignees).where(eq(issueAssignees.issueId,issueId)).all().map((row) => row.userId);
+      if (change.selected) tx.insert(issueAssignees).values({issueId,userId:change.value,createdAt:now}).onConflictDoNothing().run();
+      else tx.delete(issueAssignees).where(and(eq(issueAssignees.issueId,issueId),eq(issueAssignees.userId,change.value))).run();
+      after = tx.select().from(issueAssignees).where(eq(issueAssignees.issueId,issueId)).all().map((row) => row.userId);
       if (!before.includes(change.value) && change.selected) added = change.value;
       if (before.includes(change.value) && !change.selected) removed = change.value;
     } else {
       const label = tx.select().from(labels).where(and(eq(labels.workspaceId,workspaceId),eq(labels.name,change.value))).get();
       if (!label) throw new TacosError("Label not found",404);
-      const names = () => tx.select({name:labels.name}).from(issueLabels).innerJoin(labels,eq(labels.id,issueLabels.labelId)).where(eq(issueLabels.issueId,id)).all().map((row) => row.name);
+      const names = () => tx.select({name:labels.name}).from(issueLabels).innerJoin(labels,eq(labels.id,issueLabels.labelId)).where(eq(issueLabels.issueId,issueId)).all().map((row) => row.name);
       before = names();
-      if (change.selected) tx.insert(issueLabels).values({issueId:id,labelId:label.id}).onConflictDoNothing().run();
-      else tx.delete(issueLabels).where(and(eq(issueLabels.issueId,id),eq(issueLabels.labelId,label.id))).run();
+      if (change.selected) tx.insert(issueLabels).values({issueId,labelId:label.id}).onConflictDoNothing().run();
+      else tx.delete(issueLabels).where(and(eq(issueLabels.issueId,issueId),eq(issueLabels.labelId,label.id))).run();
       after = names();
     }
     if (JSON.stringify([...before].sort()) === JSON.stringify([...after].sort())) return;
-    tx.update(issues).set({updatedAt:now}).where(eq(issues.id,id)).run();
-    tx.insert(events).values({id:crypto.randomUUID(),issueId:id,type:change.kind === "assignee" ? "assignee_changed" : "labels_changed",data:JSON.stringify({from:before,to:after}),createdAt:now,...actorFields(actor)}).run();
+    tx.update(issues).set({updatedAt:now}).where(eq(issues.id,issueId)).run();
+    tx.insert(events).values({
+      id: crypto.randomUUID(),
+      workspaceId,
+      objectType: "issue",
+      objectId: issueId,
+      projectId: visible.projectId,
+      visibility: "project",
+      issueId,
+      type: change.kind === "assignee" ? "assignee_changed" : "labels_changed",
+      data: JSON.stringify({from:before,to:after}),
+      createdAt: now,
+      ...actorFields(actor),
+    }).run();
   });
-  if (added || removed) await syncAgentRuns({ workspaceId, issueId: id, actorUserId: actor.userId, added: added ? [added] : [], removed: removed ? [removed] : [] });
-  const detail = await getIssueDetail(workspaceId,id,actor.userId);
+  if (added) await followIssueAssigneesByIds(workspaceId, issueId, [added]);
+  if (added || removed) await syncAgentRuns({ workspaceId, issueId, actorUserId: actor.userId, added: added ? [added] : [], removed: removed ? [removed] : [] });
+  const detail = await getIssueDetail(workspaceId,issueId,actor.userId);
   if (!detail) throw new TacosError("Task not found",404);
-  if (added && added !== actor.userId) await notifyAssigned(workspaceId,id,detail.issue.title,added,actor);
+  if (added && added !== actor.userId) await notifyAssigned(workspaceId,issueId,detail.issue.title,added,actor);
   if (added) {
     await emitTaskEvent(workspaceId, detail.issue, "task.assigned", actor, { assigneeId: added });
   }

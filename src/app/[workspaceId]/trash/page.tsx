@@ -29,7 +29,7 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
   await purgeExpiredTrash(workspaceId);
   const [projects, issues, docs, deletedWorkspaces] = await Promise.all([
     listTrashedProjects(workspaceId, user.id),
-    listTrashedIssues(workspaceId),
+    listTrashedIssues(workspaceId, user.id),
     listTrashedPages(workspaceId, user.id),
     listDeletedWorkspaces(user.id),
   ]);

@@ -7,6 +7,9 @@ const dir = path.join(DATA_DIR, "key-usage");
 const journal = path.join(dir, `${process.pid}-${crypto.randomUUID()}.jsonl`);
 let chain = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | null = null;
+const MAX_PENDING_MEMORY = 5_000;
+const pendingMemory = new Map<string, ApiKeyUse>();
+let dirty = false;
 type Use = { id: string; at: string; ip?: string };
 export type ApiKeyUse = { at: string; ip: string | null };
 function decode(text: string): Use[] {
@@ -34,10 +37,21 @@ function apply(rows: Use[]) {
     for (const [id, use] of latest) update.run(use.at, use.ip, use.ip, id, use.at);
   }).immediate();
 }
+function serializePending(): string {
+  const lines: string[] = [];
+  for (const [id, use] of pendingMemory) {
+    lines.push(JSON.stringify({ id, at: use.at, ...(use.ip ? { ip: use.ip } : {}) }));
+  }
+  return lines.length ? lines.join("\n") + "\n" : "";
+}
 export function flushApiKeyUsage(): Promise<void> {
   if (timer) clearTimeout(timer);
   timer = null;
   const operation = chain.then(async () => {
+    const snapshot = [...pendingMemory.entries()].map(([id, use]) => ({ id, at: use.at, ip: use.ip ?? undefined }));
+    pendingMemory.clear();
+    dirty = false;
+    if (snapshot.length) apply(snapshot);
     await fs.mkdir(dir, { recursive: true });
     const ready = `${journal}.${crypto.randomUUID()}.ready`;
     try {
@@ -66,29 +80,53 @@ export function flushApiKeyUsage(): Promise<void> {
   chain = operation.catch(() => {});
   return operation;
 }
-/** Persist each true event before returning; only the folded SQLite write is delayed. */
+/** Coalesce per-key latest use in memory and atomically persist the snapshot to the journal. */
 export async function recordApiKeyUsage(id: string, at: string, ip: string | null = null): Promise<void> {
-  const operation = chain.then(async () => {
-    await fs.mkdir(dir, { recursive: true });
-    await fs.appendFile(journal, JSON.stringify({ id, at, ...(ip ? { ip } : {}) }) + "\n", { mode: 0o600 });
-  });
-  chain = operation.catch(() => {});
-  try {
-    await operation;
-  } catch {
-    apply([{ id, at, ip: ip ?? undefined }]);
+  const safeIp = ip && ip.length <= 45 ? ip : null;
+  const previous = pendingMemory.get(id);
+  if (previous) {
+    if (at > previous.at) {
+      pendingMemory.delete(id);
+      pendingMemory.set(id, { at, ip: safeIp });
+    } else if (at === previous.at && !previous.ip && safeIp) {
+      previous.ip = safeIp;
+    }
+  } else {
+    while (pendingMemory.size >= MAX_PENDING_MEMORY) {
+      const oldest = pendingMemory.keys().next().value;
+      if (oldest === undefined) break;
+      pendingMemory.delete(oldest);
+    }
+    pendingMemory.set(id, { at, ip: safeIp });
   }
+  dirty = true;
   if (!timer) {
     timer = setTimeout(() => {
       void flushApiKeyUsage().catch((error) => console.error("Key usage:", error));
     }, 1000);
     timer.unref?.();
   }
+  const operation = chain.then(async () => {
+    if (!dirty || pendingMemory.size === 0) return;
+    dirty = false;
+    const payload = serializePending();
+    await fs.mkdir(dir, { recursive: true });
+    const tmp = `${journal}.tmp`;
+    await fs.writeFile(tmp, payload, { mode: 0o600 });
+    await fs.rename(tmp, journal);
+  });
+  chain = operation.catch(() => {});
+  try {
+    await operation;
+  } catch {
+    apply([{ id, at, ip: safeIp ?? undefined }]);
+  }
 }
-/** Infrequent settings reads include unflushed journals from every process. */
+/** Infrequent settings reads include unflushed in-memory and journal records from every process. */
 export async function pendingApiKeyUsage(): Promise<Map<string, ApiKeyUse>> {
   await chain;
   const latest = new Map<string, ApiKeyUse>();
+  for (const [id, use] of pendingMemory) latest.set(id, { ...use });
   let names: string[];
   try {
     names = await fs.readdir(dir);

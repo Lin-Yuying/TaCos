@@ -305,7 +305,9 @@ export async function addCommentAction(
   return run<IssueDetail>(async () => {
     const { user } = await requireWorkspace(workspaceId);
     await assertSeesIssue(workspaceId, idOrIdentifier, user.id);
-    const result = await addComment(workspaceId, idOrIdentifier, body, userActor(user), options);
+    // Whitelist client-supplied comment options so callers cannot forge reviewState or exceptUser.
+    const safeOptions: CommentOptions = { parentId: options?.parentId ?? null };
+    const result = await addComment(workspaceId, idOrIdentifier, body, userActor(user), safeOptions);
     refresh(workspaceId);
     return result;
   });
@@ -599,7 +601,7 @@ export async function markDocEditsSeenAction(workspaceId: string, projectId: str
   return run<void>(async () => {
     const { user } = await requireWorkspace(workspaceId);
     await assertSeesProject(workspaceId, projectId, user.id);
-    await markDocEditsSeen(projectId, user.id);
+    await markDocEditsSeen(workspaceId, projectId, user.id);
   });
 }
 

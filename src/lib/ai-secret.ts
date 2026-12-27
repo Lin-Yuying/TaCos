@@ -9,17 +9,34 @@ const SECRET_LABEL = "tacos-ai-v1";
 
 let cachedSecret: Buffer | null = null;
 
+/** Clear the cached master key after a database/data-dir restore. */
+export function resetCachedSecret(): void {
+  cachedSecret = null;
+}
+
 function secret(): Buffer {
   if (cachedSecret) return cachedSecret;
   let raw = process.env.TACOS_AI_SECRET?.trim() ?? "";
   if (!raw) {
     try {
       raw = fs.readFileSync(SECRET_FILE, "utf8").trim();
-    } catch {
-      // First AI save on this machine: create the secret next to the database.
-      raw = crypto.randomBytes(32).toString("hex");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw err;
+      }
+      // First AI save on this machine: atomically create the secret next to the database.
+      const generated = crypto.randomBytes(32).toString("hex");
       fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(SECRET_FILE, `${raw}\n`, { mode: 0o600 });
+      try {
+        fs.writeFileSync(SECRET_FILE, `${generated}\n`, { flag: "wx", mode: 0o600 });
+        raw = generated;
+      } catch (writeErr) {
+        if ((writeErr as NodeJS.ErrnoException).code === "EEXIST") {
+          raw = fs.readFileSync(SECRET_FILE, "utf8").trim();
+        } else {
+          throw writeErr;
+        }
+      }
       try {
         fs.chmodSync(SECRET_FILE, 0o600);
       } catch {
@@ -34,7 +51,7 @@ function secret(): Buffer {
 
 export function encryptKey(plain: string): string {
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", secret(), iv);
+  const cipher = crypto.createCipheriv("aes-256-gcm", secret(), iv, { authTagLength: 16 });
   const body = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   return `v1:${iv.toString("base64url")}:${tag.toString("base64url")}:${body.toString("base64url")}`;
@@ -42,14 +59,15 @@ export function encryptKey(plain: string): string {
 
 export function decryptKey(stored: string): string | null {
   try {
-    const [version, iv, tag, body] = stored.split(":");
+    const parts = stored.split(":");
+    if (parts.length !== 4) return null;
+    const [version, iv, tag, body] = parts;
     if (version !== "v1" || !iv || !tag || !body) return null;
-    const decipher = crypto.createDecipheriv(
-      "aes-256-gcm",
-      secret(),
-      Buffer.from(iv, "base64url")
-    );
-    decipher.setAuthTag(Buffer.from(tag, "base64url"));
+    const ivBuf = Buffer.from(iv, "base64url");
+    const tagBuf = Buffer.from(tag, "base64url");
+    if (ivBuf.length !== 12 || tagBuf.length !== 16) return null;
+    const decipher = crypto.createDecipheriv("aes-256-gcm", secret(), ivBuf, { authTagLength: 16 });
+    decipher.setAuthTag(tagBuf);
     return Buffer.concat([
       decipher.update(Buffer.from(body, "base64url")),
       decipher.final(),

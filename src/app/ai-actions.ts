@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
-import { requireAdmin, requireWorkspace } from "@/lib/auth";
+import { requireAdmin, requireSiteAdmin, requireWorkspace } from "@/lib/auth";
 import { draftTask, generateTasks, saveAgentRuntime } from "@/lib/ai";
 import {
   getModelKeysView,
@@ -76,6 +76,7 @@ export async function listModelEndpointModelsAction(workspaceId: string, id: str
 export async function findModelImportsAction(workspaceId: string): Promise<ActionResult<import("@/lib/model-import").ImportCandidate[]>> {
   return run(async () => {
     await requireWorkspace(workspaceId);
+    await requireSiteAdmin();
     const { findModelImports } = await import("@/lib/model-keys");
     return findModelImports();
   });
@@ -87,6 +88,7 @@ export async function importModelEndpointsAction(
 ): Promise<ActionResult<{ view: ModelKeysView; failed: { ref: string; error: string }[] }>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
+    await requireSiteAdmin();
     const { importModelEndpoints } = await import("@/lib/model-keys");
     const failed = await importModelEndpoints(user.id, refs);
     return { view: await refreshModelViews(workspaceId, user.id), failed };

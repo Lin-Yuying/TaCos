@@ -78,7 +78,7 @@ export async function inboxReviews(workspaceId: string, userId: string): Promise
       since: row.finishedAt ?? row.createdAt,
     });
   }
-  for (const task of await listPendingReview(workspaceId)) {
+  for (const task of await listPendingReview(workspaceId, userId)) {
     const publisher = task.publishedBy ? sqlite().prepare("SELECT avatar FROM users WHERE id = ?").get(task.publishedBy) as { avatar: string | null } | undefined : undefined;
     out.push({
       key: `task:${task.id}`,

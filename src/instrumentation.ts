@@ -10,11 +10,11 @@ export async function register() {
     mode: process.env.TACOS_SERVER_MODE === "1" ? "server" : "desktop",
   });
   const { warmHarnessDetectCache }=await import("./lib/harness/detect-bin");
-  await warmHarnessDetectCache();
+  await warmHarnessDetectCache().catch((err) => console.error("harness detect warmup failed", err));
   const { failInterruptedRuns } = await import("./lib/runner/hub");
-  await failInterruptedRuns();
+  await failInterruptedRuns().catch((err) => console.error("failed to clean interrupted runs", err));
   const { clearChatTurns } = await import("./lib/agent-threads");
-  await clearChatTurns();
+  await clearChatTurns().catch((err) => console.error("failed to clear chat turns", err));
   const { isServerMode } = await import("./lib/server-mode");
   if (isServerMode() && process.env.TACOS_DISABLE_COLLAB !== "1") {
     const { startCollabServer } = await import("./lib/collab/server");

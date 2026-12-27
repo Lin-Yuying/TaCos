@@ -45,20 +45,22 @@ export function ensureRevisions(db: Database.Database) {
   }
   // A workspace-deletion notification is visible in the user's other inboxes too.
   via.notifications = ["notifications", "SELECT '@user:' || ROW.user_id"];
-  // The events trigger changed when U-11 added workspace-owned activity rows; recreate
-  // it so an upgraded database does not keep the tasks-only scope.
-  db.exec("DROP TRIGGER IF EXISTS revision_events_insert; DROP TRIGGER IF EXISTS revision_events_update; DROP TRIGGER IF EXISTS revision_events_delete;");
-  for (const [table, [domain, scope]] of Object.entries(via)) {
-    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) continue;
-    for (const event of ["INSERT", "UPDATE", "DELETE"]) {
-      const row = event === "DELETE" ? "old" : "new";
-      const select = scope.replaceAll("ROW.", `${row}.`).replace(/^SELECT (.+?)( FROM |$)/, "SELECT $1 AS scope$2");
-      db.exec(`CREATE TRIGGER IF NOT EXISTS revision_${table}_${event.toLowerCase()}
-        AFTER ${event} ON ${table} BEGIN
-          INSERT INTO workspace_revisions(workspace_id,domain,revision)
-          SELECT scope, '${domain}', 1 FROM (${select}) AS source WHERE scope IS NOT NULL
-          ON CONFLICT(workspace_id,domain) DO UPDATE SET revision=revision+1;
-        END`);
+  db.transaction(() => {
+    // The events trigger changed when U-11 added workspace-owned activity rows; recreate
+    // it so an upgraded database does not keep the tasks-only scope.
+    db.exec("DROP TRIGGER IF EXISTS revision_events_insert; DROP TRIGGER IF EXISTS revision_events_update; DROP TRIGGER IF EXISTS revision_events_delete;");
+    for (const [table, [domain, scope]] of Object.entries(via)) {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) continue;
+      for (const event of ["INSERT", "UPDATE", "DELETE"]) {
+        const row = event === "DELETE" ? "old" : "new";
+        const select = scope.replaceAll("ROW.", `${row}.`).replace(/^SELECT (.+?)( FROM |$)/, "SELECT $1 AS scope$2");
+        db.exec(`CREATE TRIGGER IF NOT EXISTS revision_${table}_${event.toLowerCase()}
+          AFTER ${event} ON ${table} BEGIN
+            INSERT INTO workspace_revisions(workspace_id,domain,revision)
+            SELECT scope, '${domain}', 1 FROM (${select}) AS source WHERE scope IS NOT NULL
+            ON CONFLICT(workspace_id,domain) DO UPDATE SET revision=revision+1;
+          END`);
+      }
     }
-  }
+  }).immediate();
 }

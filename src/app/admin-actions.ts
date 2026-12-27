@@ -1,6 +1,5 @@
 "use server";
 
-import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import {
   createSiteMember,
@@ -23,7 +22,8 @@ import {
   listUserWorkspaces,
   requireSiteAdmin,
   requireUser,
-  SESSION_COOKIE,
+  revokeCurrentSessionToken,
+  setSessionCookie,
 } from "@/lib/auth";
 import { TacosError } from "@/lib/issues";
 import { accountLanding, rememberAccountLanding } from "@/lib/account-landing-route";
@@ -33,11 +33,11 @@ async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
   try {
     return { ok: true, data: await fn() };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Something went wrong" };
+    if (err instanceof TacosError) return { ok: false, error: err.message };
+    console.error("[admin-action]", err);
+    return { ok: false, error: "Something went wrong" };
   }
 }
-
-const SESSION_MAX_AGE = 60 * 60 * 24 * 30;
 
 export type SwitchUser = Pick<
   SiteMember,
@@ -141,19 +141,14 @@ export async function switchUserAction(userId: string, currentRoute?: string) {
       }
     }
     const target = await requireSiteMember(userId);
-    const store = await cookies();
     await rememberAccountLanding(actor, currentRoute);
     const url = await accountLanding(target);
     const token = actor.siteRole === "admin"
       ? await createSession(target.id)
       : await createVerifiedDeviceSession(target.id);
     if (!token) throw new TacosError("Sign in to that account once before switching to it", 403);
-    store.set(SESSION_COOKIE, token, {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: SESSION_MAX_AGE,
-    });
+    await revokeCurrentSessionToken();
+    await setSessionCookie(token);
     // A site-admin preview must not create a remembered device credential.
     revalidatePath("/", "layout");
     return { url };

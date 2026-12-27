@@ -45,13 +45,13 @@ async function main() {
   assert.equal((await lib.getJoinInvite(ws.id))?.expiresAt, null);
 
   // 3. Invite by email (any case) or user name, with one role.
-  const outcome = await lib.inviteTeammates(ws.id, ["noor@example.org", "leo", "nobody@example.org", "owner"], "admin");
+  const outcome = await lib.inviteTeammates(ws.id, ["noor@example.org", "leo", "nobody@example.org", "owner"], "admin", "owner");
   assert.deepEqual(outcome.added.map((user) => user.id), ["noor", "leo"]);
   assert.deepEqual(outcome.noAccount, ["nobody@example.org"], "no mail is sent: the dialog points to the link");
   assert.deepEqual(outcome.already, ["OWNER"]);
   const role = (id: string) => (db.prepare("SELECT role FROM workspace_members WHERE workspace_id=? AND user_id=?").get(ws.id, id) as { role: string }).role;
   assert.equal(role("noor"), "admin", "Co-admin as chosen");
-  await assert.rejects(lib.inviteTeammates(ws.id, [" , "], "member"), /Enter an email/);
+  await assert.rejects(lib.inviteTeammates(ws.id, [" , "], "member", "owner"), /Enter an email/);
 
   // 4. A person's page: Created lists what they opened; Manages lists their shared agents.
   const project = await lib.createProject({ workspaceId: ws.id, name: "Core", createdBy: "owner" });

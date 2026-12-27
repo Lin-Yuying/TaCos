@@ -1,7 +1,8 @@
+import net from "node:net";
 import {
   TacosError,
   apiKeyHasScope,
-  findIssueRow,
+  findVisibleIssueRow,
   getProject,
   verifyApiKey,
   type ApiKeyRecord,
@@ -10,7 +11,7 @@ import {
   type Project,
 } from "./issues";
 import { ApiKeyRateLimitError, takeApiKeyToken } from "./api-key-rate-limit";
-import { pendingApiKeyUsage } from "./api-key-usage";
+import { pendingApiKeyUsage, recordApiKeyUsage } from "./api-key-usage";
 
 const DOCS_HINT = "Create a key in Settings → Agent access, then send header Authorization: Bearer <key>";
 const SCOPE_HINT = 'Create a key with the "write" scope in Settings → Agent access, or use its read-only key for reads.';
@@ -23,16 +24,17 @@ function extractRawKey(req: Request): string {
   return match?.[1] ?? req.headers.get("x-api-key") ?? "";
 }
 
-/** The first proxy hop is the client; the header is stored for display, not policing. */
+/** The first proxy hop is the client; validated as IP syntax and capped for audit display. */
 export function requestIp(req: Request): string | null {
   const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]?.trim() || null;
-  return req.headers.get("x-real-ip")?.trim() || null;
+  const candidate = (forwarded ? forwarded.split(",")[0] : req.headers.get("x-real-ip"))?.trim() ?? "";
+  if (!candidate || candidate.length > 45) return null;
+  return net.isIP(candidate) ? candidate : null;
 }
 
 export type ApiKeyRequestMode = "read" | "write" | "none";
 
-// Verifies the key, updates lastUsedAt/IP, enforces its scope and per-key rate limit.
+// Verifies the key, enforces scope and per-key rate limit, and only then records usage.
 // `mode: "none"` leaves the scope and rate-limit check to the caller (the MCP endpoint
 // classifies JSON-RPC tool calls itself).
 export async function requireApiKey(
@@ -41,7 +43,8 @@ export async function requireApiKey(
 ): Promise<ApiKeyRecord> {
   const raw = extractRawKey(req);
   if (!raw) throw new TacosError("Missing API key", 401, DOCS_HINT);
-  const record = await verifyApiKey(raw.trim(), { ip: requestIp(req) });
+  const ip = requestIp(req);
+  const record = await verifyApiKey(raw.trim(), { recordUse: false });
   if (!record) {
     throw new TacosError("Invalid, revoked or expired API key", 401, DOCS_HINT);
   }
@@ -53,6 +56,7 @@ export async function requireApiKey(
     const limited = takeApiKeyToken(record.id, mode);
     if (!limited.ok) throw new ApiKeyRateLimitError(limited.retryAfterSeconds);
   }
+  await recordApiKeyUsage(record.id, new Date().toISOString(), ip);
   return record;
 }
 
@@ -88,10 +92,9 @@ export function assertKeyScope(key: ApiKeyRecord, scope: ApiKeyScope): void {
   );
 }
 
-// Resolves a project key or id and rejects one outside the key's allowlist. Returns the
-// project so callers can use its id for filters.
+// Resolves a project key or id visible to the key's owner and rejects one outside the key's allowlist.
 export async function assertKeyProject(key: ApiKeyRecord, idOrKey: string): Promise<Project> {
-  const project = await getProject(key.workspaceId, idOrKey);
+  const project = await getProject(key.workspaceId, idOrKey, key.createdBy);
   if (!project) throw new TacosError(`Project "${idOrKey}" not found`, 404);
   assertKeyProjectId(key, project.id, project.key);
   return project;
@@ -109,12 +112,12 @@ export function apiActor(key: ApiKeyRecord): MutationActor {
 }
 
 // The task routes name a task, not a project, so resolve the task's project first.
-// A missing task is left to the business call, which owns that error message.
+// A missing or invisible task is left to the business call, which owns that 404 message.
 export async function assertKeyIssueProject(key: ApiKeyRecord, idOrIdentifier: string): Promise<void> {
   if (key.projectIds === null) return;
-  const row = await findIssueRow(key.workspaceId, idOrIdentifier);
+  const row = await findVisibleIssueRow(key.workspaceId, idOrIdentifier, key.createdBy);
   if (!row) return;
-  const project = await getProject(key.workspaceId, row.projectId);
+  const project = await getProject(key.workspaceId, row.projectId, key.createdBy);
   assertKeyProjectId(key, row.projectId, project?.key ?? row.projectId);
 }
 

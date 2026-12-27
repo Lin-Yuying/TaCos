@@ -795,6 +795,8 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   payload TEXT NOT NULL,
   status TEXT NOT NULL,
   error TEXT,
+  origin_rule_id TEXT,
+  automation_depth INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   finished_at TEXT
 );
@@ -1016,17 +1018,46 @@ CREATE INDEX IF NOT EXISTS transfer_jobs_workspace_idx ON transfer_jobs (workspa
 CREATE INDEX IF NOT EXISTS transfer_jobs_fingerprint_idx ON transfer_jobs (fingerprint, created_by);
 `;
 
+const MAX_PASSWORD_BYTES = 1024;
+const DUMMY_PASSWORD_HASH = `scrypt:${"0".repeat(32)}:${"0".repeat(128)}`;
+
 export function hashPassword(password: string): string {
+  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
+    throw new TacosError("Password is too long", 400);
+  }
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = crypto.scryptSync(password, salt, 64).toString("hex");
   return `scrypt:${salt}:${hash}`;
 }
 
 export function verifyPassword(password: string, stored: string): boolean {
-  const [scheme, salt, hash] = stored.split(":");
-  if (scheme !== "scrypt" || !salt || !hash) return false;
-  const candidate = crypto.scryptSync(password, salt, 64).toString("hex");
-  return crypto.timingSafeEqual(Buffer.from(candidate, "hex"), Buffer.from(hash, "hex"));
+  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) return false;
+  const parts = stored.split(":");
+  if (parts.length !== 3) return false;
+  const [scheme, salt, hash] = parts;
+  if (scheme !== "scrypt" || !salt || !hash || !/^[0-9a-f]{128}$/i.test(hash)) return false;
+  const candidate = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(hash, "hex");
+  if (candidate.length !== expected.length) return false;
+  return crypto.timingSafeEqual(candidate, expected);
+}
+
+export async function verifyPasswordAsync(password: string, stored: string): Promise<boolean> {
+  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) return false;
+  const parts = stored.split(":");
+  const valid = parts.length === 3 && parts[0] === "scrypt" && Boolean(parts[1]) && /^[0-9a-f]{128}$/i.test(parts[2]);
+  const [salt, hash] = valid ? [parts[1], parts[2]] : ["0".repeat(32), DUMMY_PASSWORD_HASH.split(":")[2]];
+  const candidate = await new Promise<Buffer>((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (err, key) => (err ? reject(err) : resolve(key)));
+  });
+  const expected = Buffer.from(hash, "hex");
+  if (!valid || candidate.length !== expected.length) return false;
+  return crypto.timingSafeEqual(candidate, expected);
+}
+
+export async function dummyPasswordVerify(password: string): Promise<void> {
+  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) return;
+  await verifyPasswordAsync(password, DUMMY_PASSWORD_HASH);
 }
 
 function minutesAgo(min: number) {
@@ -1034,8 +1065,10 @@ function minutesAgo(min: number) {
 }
 
 function seed(sqlite: Database.Database) {
-  // A single-user desktop install wants an empty board, not demo teammates.
-  if (process.env.TACOS_SEED_DEMO === "0") return;
+  // Server mode skips demo teammates unless explicitly opted in; local dev/desktop can opt out with 0.
+  if (process.env.TACOS_SERVER_MODE === "1" ? process.env.TACOS_SEED_DEMO !== "1" : process.env.TACOS_SEED_DEMO === "0") {
+    return;
+  }
   const count = sqlite.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number };
   if (count.n > 0) return;
 
@@ -1360,8 +1393,13 @@ function addColumnIfMissing(
   definition: string
 ): boolean {
   if (hasColumn(sqlite, table, column)) return false;
-  sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-  return true;
+  try {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    return true;
+  } catch (err) {
+    if (err instanceof Error && /duplicate column name/i.test(err.message)) return false;
+    throw err;
+  }
 }
 
 function dropColumnIfPresent(sqlite: Database.Database, table: string, column: string): boolean {
@@ -1388,15 +1426,24 @@ function ensureSuperAdmin(sqlite: Database.Database) {
     sqlite.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(existing.id);
     return;
   }
+  let adminPassword = process.env.TACOS_ADMIN_PASSWORD?.trim() ?? "";
+  if (!adminPassword) {
+    if (process.env.TACOS_SERVER_MODE === "1") {
+      adminPassword = crypto.randomBytes(18).toString("base64url");
+      console.warn(`[tacos] TACOS_ADMIN_PASSWORD is unset in server mode. Generated one-time admin password for "${BUILT_IN_ADMIN}": ${adminPassword}`);
+    } else {
+      adminPassword = "admin123";
+    }
+  }
   sqlite
     .prepare(
-      "INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'admin', ?)"
+      "INSERT OR IGNORE INTO users (id, username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'admin', ?)"
     )
     .run(
       crypto.randomUUID(),
       BUILT_IN_ADMIN,
       "TaCos Admin",
-      hashPassword(process.env.TACOS_ADMIN_PASSWORD || "admin123"),
+      hashPassword(adminPassword),
       new Date().toISOString()
     );
 }
@@ -1545,10 +1592,10 @@ const SEARCH_ENTITY_SOURCES: SearchSource[] = [
     oldWorkspace: "(SELECT workspace_id FROM issues WHERE id=old.issue_id)",
     title: "''",
     body: "new.body",
-    columns: "body, issue_id",
-    changed: "new.body IS NOT old.body OR new.issue_id IS NOT old.issue_id",
-    condition: "1",
-    select: "SELECT 'task_comment' AS kind, c.id AS ref_id, i.workspace_id, '' AS title, c.body AS body FROM comments c JOIN issues i ON i.id=c.issue_id",
+    columns: "body, issue_id, deleted_at",
+    changed: "new.body IS NOT old.body OR new.issue_id IS NOT old.issue_id OR new.deleted_at IS NOT old.deleted_at",
+    condition: "new.deleted_at IS NULL",
+    select: "SELECT 'task_comment' AS kind, c.id AS ref_id, i.workspace_id, '' AS title, c.body AS body FROM comments c JOIN issues i ON i.id=c.issue_id WHERE c.deleted_at IS NULL",
   },
   {
     table: "page_comments",
@@ -1615,10 +1662,10 @@ const SEARCH_ENTITY_SOURCES: SearchSource[] = [
     oldWorkspace: "old.workspace_id",
     title: "new.title",
     body: "(SELECT COALESCE(m.content,'') FROM agent_messages m WHERE m.thread_id=new.id AND m.role='assistant' ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1)",
-    columns: "title, workspace_id",
-    changed: "new.title IS NOT old.title OR new.workspace_id IS NOT old.workspace_id",
-    condition: "1",
-    select: "SELECT 'agent_thread' AS kind, t.id AS ref_id, t.workspace_id, t.title, COALESCE((SELECT m.content FROM agent_messages m WHERE m.thread_id=t.id AND m.role='assistant' ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1),'') AS body FROM agent_threads t",
+    columns: "title, workspace_id, temporary",
+    changed: "new.title IS NOT old.title OR new.workspace_id IS NOT old.workspace_id OR new.temporary IS NOT old.temporary",
+    condition: "new.temporary = 0",
+    select: "SELECT 'agent_thread' AS kind, t.id AS ref_id, t.workspace_id, t.title, COALESCE((SELECT m.content FROM agent_messages m WHERE m.thread_id=t.id AND m.role='assistant' ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1),'') AS body FROM agent_threads t WHERE t.temporary = 0",
   },
   {
     table: "attachments",
@@ -1643,10 +1690,10 @@ const SEARCH_ENTITY_SOURCES: SearchSource[] = [
     oldWorkspace: "old.workspace_id",
     title: "new.name",
     body: "new.trigger",
-    columns: "name, trigger, workspace_id",
-    changed: "new.name IS NOT old.name OR new.trigger IS NOT old.trigger OR new.workspace_id IS NOT old.workspace_id",
-    condition: "1",
-    select: "SELECT 'automation' AS kind, id AS ref_id, workspace_id, name AS title, trigger AS body FROM automation_rules",
+    columns: "name, trigger, workspace_id, owner_user_id",
+    changed: "new.name IS NOT old.name OR new.trigger IS NOT old.trigger OR new.workspace_id IS NOT old.workspace_id OR new.owner_user_id IS NOT old.owner_user_id",
+    condition: "new.owner_user_id IS NULL",
+    select: "SELECT 'automation' AS kind, id AS ref_id, workspace_id, name AS title, trigger AS body FROM automation_rules WHERE owner_user_id IS NULL",
   },
 ];
 
@@ -1723,7 +1770,7 @@ function ensureSearchIndex(sqlite: Database.Database) {
         CREATE INDEX IF NOT EXISTS search_entries_scope ON search_entries(workspace_id,kind,id);`);
     }
 
-    const marker = "search_index_entities_v1";
+    const marker = "search_index_entities_v2";
     const versioned = Boolean(
       sqlite.prepare("SELECT 1 FROM schema_migrations WHERE name = ?").get(marker)
     );
@@ -1760,7 +1807,9 @@ function ensureSearchIndex(sqlite: Database.Database) {
         DELETE FROM search_entries WHERE kind='${source.kind}' AND ref_id=${source.oldRef} AND workspace_id=${source.oldWorkspace};`;
       sqlite.exec(`CREATE TRIGGER search_${source.table}_ai AFTER INSERT ON ${source.table} BEGIN ${insert} END;
         CREATE TRIGGER search_${source.table}_au AFTER UPDATE OF ${source.columns} ON ${source.table} WHEN ${source.changed} BEGIN
-          DELETE FROM search_fts WHERE rowid IN (SELECT id FROM search_entries WHERE kind='${source.kind}' AND ref_id=${source.oldRef} AND workspace_id=${source.oldWorkspace}); ${insert}
+          DELETE FROM search_fts WHERE rowid IN (SELECT id FROM search_entries WHERE kind='${source.kind}' AND ref_id=${source.oldRef} AND workspace_id=${source.oldWorkspace});
+          DELETE FROM search_entries WHERE kind='${source.kind}' AND ref_id=${source.oldRef} AND workspace_id=${source.oldWorkspace} AND NOT (${source.condition});
+          ${insert}
         END;
         CREATE TRIGGER search_${source.table}_ad AFTER DELETE ON ${source.table} BEGIN ${clear} END;`);
     }
@@ -1861,7 +1910,14 @@ function migratePersonalTaskViews(sqlite: Database.Database) {
         ? (stored.layout as (typeof VIEW_LAYOUTS)[number])
         : "list";
       const projectMatch = row.scope.match(/\/projects\/([^/?#]+)/);
-      const projectId = projectMatch ? decodeURIComponent(projectMatch[1]) : null;
+      let projectId: string | null = null;
+      if (projectMatch) {
+        try {
+          projectId = decodeURIComponent(projectMatch[1]);
+        } catch {
+          projectId = projectMatch[1];
+        }
+      }
       const definition = JSON.stringify({
         filters,
         sort,
@@ -2079,6 +2135,8 @@ function bootstrap(sqlite: Database.Database) {
   addColumnIfMissing(sqlite, "agent_runs", "model", "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(sqlite, "agent_runs", "subscription", "TEXT");
   addColumnIfMissing(sqlite, "agent_runs", "runner_user_id", "TEXT");
+  addColumnIfMissing(sqlite, "agent_runs", "origin_rule_id", "TEXT");
+  addColumnIfMissing(sqlite, "agent_runs", "automation_depth", "INTEGER NOT NULL DEFAULT 0");
   if (addColumnIfMissing(sqlite, "agent_runs", "proactive", "TEXT")) {
     sqlite.exec(`UPDATE agent_runs SET proactive = CASE WHEN json_extract(payload, '$.automation') IS NULL THEN 'check' ELSE 'automation' END
       WHERE json_valid(payload) AND json_extract(payload, '$.proactive') = 1`);
@@ -2333,10 +2391,19 @@ export type TacosDb = ReturnType<typeof createDb>;
 function createDb() {
   if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
   const sqlite = new Database(path.join(DATA_DIR, "tacos.db"));
-  sqlite.pragma("journal_mode = WAL");
-  sqlite.pragma("foreign_keys = ON");
-  bootstrap(sqlite);
-  return drizzle(sqlite, { schema });
+  try {
+    sqlite.pragma("journal_mode = WAL");
+    sqlite.pragma("foreign_keys = ON");
+    bootstrap(sqlite);
+    return drizzle(sqlite, { schema });
+  } catch (err) {
+    try {
+      sqlite.close();
+    } catch {
+      /* ignore close errors while reporting bootstrap failure */
+    }
+    throw err;
+  }
 }
 
 const globalDb = globalThis as unknown as {
