@@ -1,18 +1,20 @@
 // #80: the only scheduled trigger. One in-process interval asks for tasks that are
 // exactly N days from their due date; the run's idempotency key keeps a restart or a
 // second process from firing the same rule twice for the same due date.
-import { and, eq, isNull, ne, notInArray, sql } from "drizzle-orm";
+import { and, eq, isNull, notInArray, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { issues, projects } from "@/db/schema";
+import { resolveInsightTimeZone } from "@/lib/insights";
 import type { AutomationEvent } from "./shared";
 import { evaluateAutomationEvent } from "./evaluator";
 import { listDueAutomationRules } from "./store";
 
 function dateAfter(now: Date, days: number): string {
-  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
+  const tz = resolveInsightTimeZone();
+  const base = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  const date = new Date(`${base}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
 }
 
 /**
@@ -45,7 +47,7 @@ export async function runDueAutomationRules(now: Date = new Date()): Promise<num
           eq(issues.workspaceId, group.workspaceId),
           eq(issues.dueDate, dueDate),
           isNull(issues.deletedAt),
-          ne(issues.reviewStatus, "rejected"),
+          eq(issues.reviewStatus, "approved"),
           notInArray(issues.status, ["done", "canceled"]),
           sql`EXISTS (SELECT 1 FROM ${projects} WHERE ${projects.id} = ${issues.projectId} AND ${projects.deletedAt} IS NULL)`
         )
@@ -71,16 +73,22 @@ export async function runDueAutomationRules(now: Date = new Date()): Promise<num
 }
 
 let scheduler: ReturnType<typeof setInterval> | null = null;
+let ticking = false;
 
 /** Starts the single automation interval once per server process. */
 export function startAutomationScheduler(intervalMs = 60_000) {
   if (scheduler) return;
   const tick = () => {
-    void runDueAutomationRules().catch((err) => console.error("automation scheduler:", err));
+    if (ticking) return;
+    ticking = true;
+    const due = runDueAutomationRules().catch((err) => console.error("automation scheduler:", err));
     // Plan item 13: personal automations run at their time of day.
-    void import("@/lib/org/personal-automations")
+    const personal = import("@/lib/org/personal-automations")
       .then(({ runDuePersonalAutomations }) => runDuePersonalAutomations())
       .catch((err) => console.error("personal automations:", err));
+    void Promise.allSettled([due, personal]).finally(() => {
+      ticking = false;
+    });
   };
   tick();
   scheduler = setInterval(tick, intervalMs);

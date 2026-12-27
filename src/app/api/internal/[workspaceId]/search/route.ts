@@ -51,7 +51,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ workspaceId: st
       perKindLimit: Number.isFinite(rawPer) && rawPer > 0 ? rawPer : undefined,
       includeCounts: params.get("counts") !== "0",
     });
-    return Response.json(result);
+    return Response.json(result, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
     return Response.json({ error: "Search failed. Retry." }, { status: 500 });
   }

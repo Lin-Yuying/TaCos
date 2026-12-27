@@ -53,8 +53,9 @@ export async function createTaskField(
   const name = input.name.trim().slice(0, 60);
   if (!name) throw new TacosError("A field needs a name", 400);
   if (!(FIELD_TYPES as readonly string[]).includes(input.type)) throw new TacosError("Unknown field type", 400);
-  const existing = await listTaskFields(workspaceId);
-  if (existing.length >= MAX_FIELDS) throw new TacosError("This workspace has too many fields", 409);
+  const existing = await listTaskFields(workspaceId, true);
+  const activeCount = existing.filter((field) => !field.disabledAt).length;
+  if (activeCount >= MAX_FIELDS) throw new TacosError("This workspace has too many fields", 409);
   if (existing.some((field) => field.name.toLowerCase() === name.toLowerCase())) {
     throw new TacosError("A field with that name already exists", 409);
   }
@@ -210,6 +211,11 @@ export async function restoreTaskField(workspaceId: string, viewerId: string, fi
   const field = await findField(workspaceId,fieldId);
   const member = getDb().select().from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId,workspaceId),eq(workspaceMembers.userId,viewerId))).get();
   if(field.createdBy !== viewerId && member?.role !== "admin") throw new TacosError("Only its creator or an admin can restore a field",403);
+  const active = await listTaskFields(workspaceId);
+  if (field.disabledAt && active.length >= MAX_FIELDS) throw new TacosError("This workspace has too many fields", 409);
+  if (active.some((other) => other.id !== fieldId && other.name.toLowerCase() === field.name.toLowerCase())) {
+    throw new TacosError("A field with that name already exists", 409);
+  }
   await getDb().update(taskFields).set({disabledAt:null}).where(eq(taskFields.id,fieldId));
 }
 

@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db/client";
-import { projectMembers, projects, taskViewPrefs, taskViews, workspaceMembers, workspaces } from "@/db/schema";
+import { projectMembers, projects, taskViewPrefs, taskViewSubscriptions, taskViews, workspaceMembers, workspaces } from "@/db/schema";
 import { TacosError } from "@/lib/tacos-error";
 import {
   DEFAULT_DISPLAY,
@@ -250,7 +250,8 @@ export function canSeeProject(workspaceId: string, userId: string, projectId: st
       and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId))
     )
     .get();
-  if (workspace.seeAll || workspace.ownerId === userId || member?.role === "admin") return true;
+  if (!member) return false;
+  if (workspace.seeAll || workspace.ownerId === userId || member.role === "admin") return true;
   return Boolean(
     db
       .select({ id: projects.id })
@@ -411,6 +412,7 @@ export function defaultTaskView(
     .get();
   if (!row || (row.projectId && !projectIsOpen(workspaceId, row.projectId))) return null;
   if (hasInsightField(row.definition)) return null;
+  if (scope === "project" && projectId && !canSeeProject(workspaceId, userId, projectId)) return null;
   const prefs = prefsFor(workspaceId, userId, [row.id]);
   return summarise(row, prefs.get(row.id), userId, managerOf(workspaceId, userId));
 }
@@ -451,7 +453,7 @@ export function createTaskView(
   if (!scope) throw new TacosError("Choose where this view belongs", 400);
   const projectId = scope === "project" ? (input.projectId ?? null) : null;
   if (scope === "project") {
-    if (!projectId || !projectIsOpen(workspaceId, projectId)) {
+    if (!projectId || !projectIsOpen(workspaceId, projectId) || !canSeeProject(workspaceId, userId, projectId)) {
       throw new TacosError("Project not found", 404);
     }
   }
@@ -554,8 +556,23 @@ export function updateTaskView(
   if (patch.shared !== undefined) {
     const shared = Boolean(patch.shared);
     sets.shared = shared ? 1 : 0;
+    if (!shared) sets.isDefault = 0;
   }
-  getDb().update(taskViews).set(sets).where(eq(taskViews.id, id)).run();
+  const db = getDb();
+  db.transaction((tx) => {
+    tx.update(taskViews).set(sets).where(eq(taskViews.id, id)).run();
+    if (patch.shared === false) {
+      tx.delete(taskViewSubscriptions)
+        .where(
+          and(
+            eq(taskViewSubscriptions.workspaceId, workspaceId),
+            eq(taskViewSubscriptions.viewId, id),
+            sql`${taskViewSubscriptions.userId} <> ${row.ownerId}`
+          )
+        )
+        .run();
+    }
+  });
   return getTaskView(workspaceId, userId, id);
 }
 
@@ -586,8 +603,9 @@ export function saveTaskViewDefinition(
         .set({ definition: JSON.stringify(definition), updatedAt: new Date().toISOString() })
         .where(eq(taskViews.id, id))
         .run();
-      // The new shared definition is now the default look for everyone.
-      tx.delete(taskViewPrefs)
+      // The new shared definition is now the default look for everyone; keep favorites intact.
+      tx.update(taskViewPrefs)
+        .set({ displayOverride: null, updatedAt: new Date().toISOString() })
         .where(
           and(
             eq(taskViewPrefs.workspaceId, workspaceId),
@@ -645,9 +663,10 @@ export function resetTaskViewOverride(workspaceId: string, userId: string, id: s
 export function setDefaultTaskView(workspaceId: string, userId: string, id: string): TaskViewSummary {
   const row = visibleRow(workspaceId, userId, id);
   if (!row.shared) throw new TacosError("Only a shared view can be a default", 400);
+  if (hasInsightField(row.definition)) throw new TacosError("A report cannot be set as the default task view", 400);
   const manager = managerOf(workspaceId, userId);
-  if (!canManage(row, userId, manager)) {
-    throw new TacosError("Only the view owner or a workspace admin can set the default", 403);
+  if (!manager) {
+    throw new TacosError("Only the workspace owner or a workspace admin can set the default", 403);
   }
   const db = getDb();
   db.transaction((tx) => {
@@ -672,10 +691,10 @@ export function setDefaultTaskView(workspaceId: string, userId: string, id: stri
 }
 
 export function clearDefaultTaskView(workspaceId: string, userId: string, id: string) {
-  const row = visibleRow(workspaceId, userId, id);
+  visibleRow(workspaceId, userId, id);
   const manager = managerOf(workspaceId, userId);
-  if (!canManage(row, userId, manager)) {
-    throw new TacosError("Only the view owner or a workspace admin can clear the default", 403);
+  if (!manager) {
+    throw new TacosError("Only the workspace owner or a workspace admin can clear the default", 403);
   }
   getDb()
     .update(taskViews)
@@ -692,6 +711,9 @@ export function deleteTaskView(workspaceId: string, userId: string, id: string) 
     throw new TacosError("Only the view owner or a workspace admin can delete this view", 403);
   }
   getDb().transaction((tx) => {
+    tx.delete(taskViewSubscriptions)
+      .where(and(eq(taskViewSubscriptions.workspaceId, workspaceId), eq(taskViewSubscriptions.viewId, id)))
+      .run();
     tx.delete(taskViewPrefs)
       .where(and(eq(taskViewPrefs.workspaceId, workspaceId), eq(taskViewPrefs.viewId, id)))
       .run();

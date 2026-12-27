@@ -381,29 +381,44 @@ export async function updateAutomationRule(
   if (!before) throw new TacosError("Rule not found", 404);
   const normalized = normalizeAutomationRuleInput(input);
   await assertReferences(workspaceId, normalized.conditions, normalized.actions);
-  await getDb()
-    .update(automationRules)
-    .set({
-      name: normalized.name,
-      trigger: normalized.trigger,
-      conditions: JSON.stringify(normalized.conditions),
-      actions: JSON.stringify(normalized.actions),
-      updatedBy: actor.id,
-      updatedAt: nowIso(),
-      version: before.version + 1,
-    })
-    .where(and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.id, ruleId), isNull(automationRules.ownerUserId)));
+  const now = nowIso();
+  const nextVersion = before.version + 1;
+  getDb().transaction((tx) => {
+    const updated = tx
+      .update(automationRules)
+      .set({
+        name: normalized.name,
+        trigger: normalized.trigger,
+        conditions: JSON.stringify(normalized.conditions),
+        actions: JSON.stringify(normalized.actions),
+        updatedBy: actor.id,
+        updatedAt: now,
+        version: sql`${automationRules.version} + 1`,
+      })
+      .where(and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.id, ruleId), isNull(automationRules.ownerUserId)))
+      .run();
+    if (!updated.changes) throw new TacosError("Rule not found", 404);
+    tx.insert(automationAudit).values({
+      id: crypto.randomUUID(),
+      workspaceId,
+      ruleId,
+      ruleName: normalized.name,
+      action: "updated",
+      actorId: actor.id,
+      before: auditSnapshot(before),
+      after: JSON.stringify({
+        name: normalized.name,
+        enabled: before.enabled,
+        trigger: normalized.trigger,
+        conditions: normalized.conditions,
+        actions: normalized.actions,
+        version: nextVersion,
+      }),
+      createdAt: now,
+    }).run();
+  });
   const after = await getAutomationRule(workspaceId, ruleId);
   if (!after) throw new TacosError("Rule not found", 404);
-  await writeAudit({
-    workspaceId,
-    ruleId,
-    ruleName: after.name,
-    action: "updated",
-    actorId: actor.id,
-    before: auditSnapshot(before),
-    after: auditSnapshot(after),
-  });
   return after;
 }
 
@@ -416,21 +431,36 @@ export async function setAutomationRuleEnabled(
   await assertAutomationManager(workspaceId, actor.id);
   const before = await getAutomationRule(workspaceId, ruleId);
   if (!before) throw new TacosError("Rule not found", 404);
-  await getDb()
-    .update(automationRules)
-    .set({ enabled: enabled ? 1 : 0, updatedBy: actor.id, updatedAt: nowIso(), version: before.version + 1 })
-    .where(and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.id, ruleId), isNull(automationRules.ownerUserId)));
+  const now = nowIso();
+  const nextVersion = before.version + 1;
+  getDb().transaction((tx) => {
+    const updated = tx
+      .update(automationRules)
+      .set({ enabled: enabled ? 1 : 0, updatedBy: actor.id, updatedAt: now, version: sql`${automationRules.version} + 1` })
+      .where(and(eq(automationRules.workspaceId, workspaceId), eq(automationRules.id, ruleId), isNull(automationRules.ownerUserId)))
+      .run();
+    if (!updated.changes) throw new TacosError("Rule not found", 404);
+    tx.insert(automationAudit).values({
+      id: crypto.randomUUID(),
+      workspaceId,
+      ruleId,
+      ruleName: before.name,
+      action: enabled ? "enabled" : "disabled",
+      actorId: actor.id,
+      before: auditSnapshot(before),
+      after: JSON.stringify({
+        name: before.name,
+        enabled,
+        trigger: before.triggerText,
+        conditions: before.conditions,
+        actions: before.actions,
+        version: nextVersion,
+      }),
+      createdAt: now,
+    }).run();
+  });
   const after = await getAutomationRule(workspaceId, ruleId);
   if (!after) throw new TacosError("Rule not found", 404);
-  await writeAudit({
-    workspaceId,
-    ruleId,
-    ruleName: after.name,
-    action: enabled ? "enabled" : "disabled",
-    actorId: actor.id,
-    before: auditSnapshot(before),
-    after: auditSnapshot(after),
-  });
   return after;
 }
 
@@ -510,7 +540,7 @@ export async function listDueAutomationRules(): Promise<AutomationRuleView[]> {
   const rows = await getDb()
     .select()
     .from(automationRules)
-    .where(and(eq(automationRules.enabled, 1), sql`${automationRules.trigger} LIKE 'task.due_soon:%'`));
+    .where(and(eq(automationRules.enabled, 1), isNull(automationRules.ownerUserId), sql`${automationRules.trigger} LIKE 'task.due_soon:%'`));
   const byWorkspace = new Map<string, RuleRow[]>();
   for (const row of rows) {
     const list = byWorkspace.get(row.workspaceId) ?? [];

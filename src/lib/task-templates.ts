@@ -3,8 +3,9 @@
 import crypto from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { taskTemplates, workspaceMembers, workspaces } from "@/db/schema";
+import { taskFields, taskTemplates, workspaceMembers, workspaces } from "@/db/schema";
 import { TacosError } from "@/lib/tacos-error";
+import { normalizeFieldValue, type FieldType } from "@/lib/task-view";
 import type { Priority } from "@/lib/constants";
 
 export type TaskTemplate = {
@@ -86,7 +87,7 @@ function toTemplate(row: typeof taskTemplates.$inferSelect): TaskTemplate {
   };
 }
 
-function cleanInput(input: TaskTemplateInput) {
+function cleanInput(workspaceId: string, input: TaskTemplateInput) {
   const name = typeof input.name === "string" ? input.name.trim() : "";
   const title = typeof input.title === "string" ? input.title.trim() : "";
   if (!name) throw new TacosError("Enter a template name", 400);
@@ -99,9 +100,31 @@ function cleanInput(input: TaskTemplateInput) {
     ? (input.priority as Priority)
     : 0;
   const labelNames = [...new Set((input.labelNames ?? []).map((label) => label.trim()).filter(Boolean))].slice(0, 20);
+  const rawFields = getDb()
+    .select()
+    .from(taskFields)
+    .where(eq(taskFields.workspaceId, workspaceId))
+    .all();
+  const byId = new Map(
+    rawFields.map((row) => [
+      row.id,
+      {
+        id: row.id,
+        name: row.name,
+        type: row.type as FieldType,
+        options: JSON.parse(row.options) as string[],
+        createdBy: row.createdBy,
+        disabledAt: row.disabledAt,
+      },
+    ])
+  );
   const fieldValues: Record<string, string> = {};
-  for (const [fieldId, value] of Object.entries(input.fieldValues ?? {})) {
-    if (typeof value === "string" && fieldId.length <= 100) fieldValues[fieldId] = value.slice(0, 2000);
+  for (const [fieldId, value] of Object.entries(input.fieldValues ?? {}).slice(0, 50)) {
+    if (typeof value !== "string" || fieldId.length > 100) continue;
+    const field = byId.get(fieldId);
+    if (!field || field.disabledAt) continue;
+    const normalized = normalizeFieldValue(field, value);
+    if (normalized !== null) fieldValues[fieldId] = normalized;
   }
   return { name, title, description, priority, labelNames, fieldValues };
 }
@@ -123,7 +146,7 @@ export function createTaskTemplate(
   if (!managerOf(workspaceId, userId)) {
     throw new TacosError("Only the workspace owner or an admin can manage templates", 403);
   }
-  const clean = cleanInput(input);
+  const clean = cleanInput(workspaceId, input);
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   getDb()
@@ -160,7 +183,7 @@ export function updateTaskTemplate(
     .where(and(eq(taskTemplates.id, id), eq(taskTemplates.workspaceId, workspaceId)))
     .get();
   if (!existing) throw new TacosError("Template not found", 404);
-  const clean = cleanInput(input);
+  const clean = cleanInput(workspaceId, input);
   getDb()
     .update(taskTemplates)
     .set({

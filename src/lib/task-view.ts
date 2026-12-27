@@ -1,6 +1,7 @@
 // What a table, board or calendar applies to tasks. No database here: the browser runs it, and
 // the same code checks a value before it is stored.
 import { STATUS_ORDER } from "./constants";
+import { isDay } from "./planning/dates";
 import { TacosError } from "./tacos-error";
 
 export const FIELD_TYPES = ["text", "number", "select", "date", "checkbox"] as const;
@@ -278,7 +279,7 @@ export function normalizeFieldValue(field: TaskField, raw: string | null): strin
       if (!field.options.includes(value)) throw new TacosError("That is not one of this field's options", 400);
       return value;
     case "date":
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value))) {
+      if (!isDay(value)) {
         throw new TacosError("That is not a date", 400);
       }
       return value;

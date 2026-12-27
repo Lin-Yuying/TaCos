@@ -10,9 +10,9 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 | 0 | Worktree & CoW `node_modules` setup | done | — |
 | 1 | Auth, DB, Secrets, Access Control & Core Domain (`issues.ts`, `actions.ts`) | done | `c632d62` |
 | 2 | Agent Runtime, Approval Security, Tools, Delegation & Agent Org | done | `ac420fe` |
-| 3 | Harness Adapters, Desktop Runner, REST/Internal APIs, Uploads & MCP | done | pending |
-| 4 | Docs, Collab (Hocuspocus/Yjs), Markdown & Editor Core | pending | pending |
-| 5 | Automations, Search, Planning, Insights & Task Views/Fields/Templates | pending | pending |
+| 3 | Harness Adapters, Desktop Runner, REST/Internal APIs, Uploads & MCP | done | `2f859de` |
+| 4 | Docs, Collab (Hocuspocus/Yjs), Markdown & Editor Core | done | `3260c5d` |
+| 5 | Automations, Search, Planning, Insights & Task Views/Fields/Templates | done | pending |
 | 6 | Electron Desktop Shell, Deploy Scripts, Ops/Backups & Export/Import/Transfer | pending | pending |
 | 7 | Frontend App Router Pages & Components | pending | pending |
 | 8 | Controlled E2E Experiments (`对照实验`), Regression Suite & Full Verification | pending | pending |
@@ -44,8 +44,8 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 - [ ] H-04 Cross-tenant user/email enumeration & unconsented member addition
 - [x] H-05 `deleteSiteMember` not revoking `runner_tokens` & model keys
 - [ ] H-06 `requireOpsOwner` bypass via throwaway workspace
-- [ ] H-07 Subtree page ACL/share/delete/purge over non-owned private subpages
-- [ ] H-08 Hocuspocus sockets kept open after member removal/workspace deletion
+- [x] H-07 Subtree page ACL/share/delete/purge over non-owned private subpages
+- [x] H-08 Hocuspocus sockets kept open after member removal/workspace deletion
 - [ ] H-09 `membersSeeAllTasks=0` leaks across Trash/Review/Move/REST pages/Templates/page_links/Initiatives/Cycles/Insights/Views/Search/Export/Activity/Automations
 - [x] H-10 Harness child env leaking `TACOS_RUNNER_TOKEN` & `0644` `mcp.json`
 - [x] H-11 Runner Codex ambient MCP isolation fail-open & proactive `workspace-write`
@@ -60,7 +60,7 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 - [ ] H-20 Model endpoint SSRF, missing `redirect: "error"`, unbounded probe body
 - [x] H-21 `ai-secret.ts` catching all errors & overwriting `ai.key` without `wx`
 - [x] H-22 Pre-rate-limit key usage disk log + spoofable IP; TUS zero-byte quota DoS
-- [ ] H-23 ReDoS (`mentions.ts`, `daily-papers.ts`, `markdown.ts`), invalid cycle dates, unbounded Yjs payload
+- [x] H-23 ReDoS (`mentions.ts`, `daily-papers.ts`, `markdown.ts`), invalid cycle dates, unbounded Yjs payload
 - [ ] H-24 Restore atomicity/uploads/lock, deploy script hardening, `storage/logs` & `diagnostics` redaction, `staleCutoff` `Math.max`, CSV formula injection
 - [ ] H-25 Inbox blind approval (`request.params`) & Agent Chat approval queue TOCTOU
 - [ ] H-26 Agent Chat unmount abort + `DelegationRow`/`HandoffRow` polling races/lockouts

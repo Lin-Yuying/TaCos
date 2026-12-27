@@ -42,7 +42,11 @@ async function withRetries<T>(
       return { ok: true, value: await work(), attempts };
     } catch (err) {
       last = err instanceof Error ? err.message : "Action failed";
-      const retryable = !(err instanceof TacosError) || err.status >= 500;
+      const code = (err as { code?: string; cause?: { code?: string } } | null)?.code ?? (err as { cause?: { code?: string } } | null)?.cause?.code;
+      const retryable =
+        code === "SQLITE_BUSY" ||
+        code === "SQLITE_LOCKED" ||
+        (err instanceof Error && /SQLITE_BUSY|SQLITE_LOCKED|database is locked/i.test(err.message));
       if (!retryable || attempts >= ACTION_ATTEMPTS) break;
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS * attempts));
     }
@@ -113,11 +117,14 @@ export async function executeAutomationAction(
             )
           );
         const current = new Set(recipients.map((row) => row.userId));
-        const projectId = context.issue?.projectId ?? null;
+        const issueProjectId = context.issue?.projectId ?? null;
+        const pageId = context.event.pageId ?? null;
+        const { getPage } = await import("@/lib/pages");
         let delivered = 0;
         for (const userId of action.userIds) {
           if (!current.has(userId)) continue;
-          if (projectId && !(await getProject(context.event.workspaceId, projectId, userId))) continue;
+          if (issueProjectId && !(await getProject(context.event.workspaceId, issueProjectId, userId))) continue;
+          if (pageId && !(await getPage(context.event.workspaceId, pageId, userId))) continue;
           await notify({
             workspaceId: context.event.workspaceId,
             userId,
@@ -151,6 +158,10 @@ export async function executeAutomationAction(
       }
       case "create_document": {
         await assertCreatorIsMember(context.event.workspaceId, rule.createdBy);
+        const targetProject = context.issue?.projectId ?? context.pageProjectId ?? null;
+        if (targetProject && !(await getProject(context.event.workspaceId, targetProject, rule.createdBy))) {
+          throw new TacosError("The rule creator no longer has access to that project", 403);
+        }
         // A document does not need a project; it sits in the library when the event has none.
         const page = await createPage(
           context.event.workspaceId,
@@ -158,7 +169,7 @@ export async function executeAutomationAction(
           {
             title: action.title,
             doc: action.doc,
-            projectId: context.issue?.projectId ?? context.pageProjectId ?? null,
+            projectId: targetProject,
           },
           { via: "automation" }
         );
@@ -166,12 +177,16 @@ export async function executeAutomationAction(
       }
       case "create_task": {
         await assertCreatorIsMember(context.event.workspaceId, rule.createdBy);
+        const targetProject = projectId(context);
+        if (!(await getProject(context.event.workspaceId, targetProject, rule.createdBy))) {
+          throw new TacosError("The rule creator no longer has access to that project", 403);
+        }
         const detail = await createIssue(
           context.event.workspaceId,
           {
             title: action.title,
             description: action.description,
-            project: projectId(context),
+            project: targetProject,
           },
           creatorActor(rule)
         );

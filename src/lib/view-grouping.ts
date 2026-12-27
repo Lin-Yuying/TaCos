@@ -111,8 +111,8 @@ export function groupTasks<T extends GroupableTask>(
   } else {
     // Due-date buckets read in the order someone plans a week.
     const today = context.today ?? new Date().toISOString().slice(0, 10);
-    const week = new Date(`${today}T00:00:00`);
-    week.setDate(week.getDate() + 7);
+    const week = new Date(`${today}T00:00:00Z`);
+    week.setUTCDate(week.getUTCDate() + 7);
     const weekEnd = week.toISOString().slice(0, 10);
     const buckets: [string, string][] = [
       ["overdue", "Overdue"],

@@ -18,6 +18,7 @@ import {
 } from "../constants";
 import {
   listIssues,
+  listProjects,
   nowIso,
   recordEvent,
   updateIssue,
@@ -30,6 +31,7 @@ import {
   compareDays,
   daysBetween,
   eachDay,
+  isDay,
   isoWeekday,
   onOrAfterWeekday,
   todayDay,
@@ -392,7 +394,8 @@ async function ensureNextCycle(
   );
   if (existing) return existing;
   const settings = await getCycleSettings(workspaceId);
-  const start = addDays(cycle.endsAt, 1 + settings.cooldownWeeks * 7);
+  const rawStart = addDays(cycle.endsAt, 1 + settings.cooldownWeeks * 7);
+  const start = onOrAfterWeekday(rawStart, settings.startDay);
   const end = addDays(start, settings.durationWeeks * 7 - 1);
   await insertCycle(workspaceId, start, end, statusFor(start, end, today), cycle.createdBy);
   return (await listCycleRows(workspaceId)).find((row) => row.startsAt === start) ?? null;
@@ -413,11 +416,15 @@ async function moveTaskToCycle(
   const result = from
     ? await db.run(
         sql`UPDATE issues SET cycle_id = ${next.id}, updated_at = ${nowIso()}
-          WHERE id = ${issueId} AND cycle_id = ${from.id}`
+          WHERE id = ${issueId} AND cycle_id = ${from.id}
+            AND status IN ('todo', 'in_progress') AND deleted_at IS NULL AND review_status <> 'rejected'
+            AND EXISTS (SELECT 1 FROM projects WHERE projects.id = issues.project_id AND projects.deleted_at IS NULL)`
       )
     : await db.run(
         sql`UPDATE issues SET cycle_id = ${next.id}, updated_at = ${nowIso()}
-          WHERE id = ${issueId} AND cycle_id IS NULL`
+          WHERE id = ${issueId} AND cycle_id IS NULL
+            AND status IN ('todo', 'in_progress') AND deleted_at IS NULL AND review_status <> 'rejected'
+            AND EXISTS (SELECT 1 FROM projects WHERE projects.id = issues.project_id AND projects.deleted_at IS NULL)`
       );
   if (Number(result.changes) === 0) return false;
   await recordEvent(
@@ -436,22 +443,30 @@ async function rolloverUnfinished(
   actor: MutationActor = LIFECYCLE_ACTOR
 ): Promise<number> {
   if (cycle.id === next.id) return 0;
-  const rows = await getDb()
-    .select({ id: issues.id })
-    .from(issues)
-    .where(
-      and(
-        eq(issues.workspaceId, workspaceId),
-        eq(issues.cycleId, cycle.id),
-        inArray(issues.status, ["todo", "in_progress"]),
-        isNull(issues.deletedAt)
-      )
-    )
-    .orderBy(asc(issues.createdAt))
-    .limit(500);
   let moved = 0;
-  for (const row of rows) {
-    if (await moveTaskToCycle(row.id, cycle, next, actor)) moved += 1;
+  while (true) {
+    const rows = await getDb()
+      .select({ id: issues.id })
+      .from(issues)
+      .where(
+        and(
+          eq(issues.workspaceId, workspaceId),
+          eq(issues.cycleId, cycle.id),
+          inArray(issues.status, ["todo", "in_progress"]),
+          isNull(issues.deletedAt),
+          ne(issues.reviewStatus, "rejected"),
+          sql`EXISTS (SELECT 1 FROM projects WHERE projects.id = ${issues.projectId} AND projects.deleted_at IS NULL)`
+        )
+      )
+      .orderBy(asc(issues.createdAt))
+      .limit(500);
+    if (rows.length === 0) break;
+    let batchMoved = 0;
+    for (const row of rows) {
+      if (await moveTaskToCycle(row.id, cycle, next, actor)) batchMoved += 1;
+    }
+    moved += batchMoved;
+    if (batchMoved === 0) break;
   }
   return moved;
 }
@@ -539,7 +554,11 @@ export async function syncCycleLifecycle(
   return result;
 }
 
-async function progressByCycle(workspaceId: string): Promise<Map<string, CycleProgress>> {
+async function progressByCycle(workspaceId: string, viewerId?: string): Promise<Map<string, CycleProgress>> {
+  const allowedProjectIds = viewerId
+    ? (await listProjects(workspaceId, viewerId)).map((project) => project.id)
+    : null;
+  if (allowedProjectIds && allowedProjectIds.length === 0) return new Map();
   const rows = await getDb()
     .select({ cycleId: issues.cycleId, status: issues.status, estimate: issues.estimate })
     .from(issues)
@@ -549,7 +568,9 @@ async function progressByCycle(workspaceId: string): Promise<Map<string, CyclePr
         eq(issues.workspaceId, workspaceId),
         isNotNull(issues.cycleId),
         isNull(issues.deletedAt),
-        isNull(projects.deletedAt)
+        isNull(projects.deletedAt),
+        ne(issues.reviewStatus, "rejected"),
+        allowedProjectIds ? inArray(issues.projectId, allowedProjectIds) : undefined
       )
     );
   const grouped = new Map<string, Array<{ status: string; estimate: number | null }>>();
@@ -562,10 +583,10 @@ async function progressByCycle(workspaceId: string): Promise<Map<string, CyclePr
   return new Map([...grouped].map(([id, list]) => [id, progressOf(list)]));
 }
 
-export async function listCycles(workspaceId: string): Promise<CycleSummary[]> {
+export async function listCycles(workspaceId: string, viewerId?: string): Promise<CycleSummary[]> {
   const [rows, progress] = await Promise.all([
     listCycleRows(workspaceId),
-    progressByCycle(workspaceId),
+    progressByCycle(workspaceId, viewerId),
   ]);
   return rows.map((row) => ({
     id: row.id,
@@ -581,8 +602,8 @@ export async function listCycles(workspaceId: string): Promise<CycleSummary[]> {
   }));
 }
 
-export async function getCycle(workspaceId: string, cycleId: string): Promise<CycleSummary | null> {
-  const rows = await listCycles(workspaceId);
+export async function getCycle(workspaceId: string, cycleId: string, viewerId?: string): Promise<CycleSummary | null> {
+  const rows = await listCycles(workspaceId, viewerId);
   return rows.find((cycle) => cycle.id === cycleId) ?? null;
 }
 
@@ -612,6 +633,7 @@ export async function cycleBurndown(
       try {
         const data = JSON.parse(row.data) as { to?: string };
         if (data.to === "done") doneAt.set(row.issueId, row.createdAt);
+        else if (data.to === "todo" || data.to === "in_progress") doneAt.delete(row.issueId);
       } catch {
         /* a malformed legacy event cannot prove completion */
       }
@@ -651,8 +673,15 @@ export async function cycleBurndown(
  */
 export async function cycleCapacity(
   workspaceId: string,
-  excludeCycleId?: string
+  excludeCycleId?: string,
+  viewerId?: string
 ): Promise<CycleCapacity> {
+  const allowedProjectIds = viewerId
+    ? (await listProjects(workspaceId, viewerId)).map((project) => project.id)
+    : null;
+  if (allowedProjectIds && allowedProjectIds.length === 0) {
+    return { average: null, unit: "points", samples: 0 };
+  }
   const completed = await getDb()
     .select({ id: cycles.id })
     .from(cycles)
@@ -673,7 +702,9 @@ export async function cycleCapacity(
       and(
         inArray(issues.cycleId, ids),
         isNull(issues.deletedAt),
-        isNull(projects.deletedAt)
+        isNull(projects.deletedAt),
+        ne(issues.reviewStatus, "rejected"),
+        allowedProjectIds ? inArray(issues.projectId, allowedProjectIds) : undefined
       )
     )
     .all();
@@ -703,7 +734,7 @@ export async function getCycleDetail(
   viewerId?: string,
   today: string = todayDay()
 ): Promise<CycleDetail | null> {
-  const cycle = await getCycle(workspaceId, cycleId);
+  const cycle = await getCycle(workspaceId, cycleId, viewerId);
   if (!cycle) return null;
   const [tasks, capacity] = await Promise.all([
     listIssues(workspaceId, {
@@ -713,7 +744,7 @@ export async function getCycleDetail(
       summary: true,
       limit: 500,
     }),
-    cycleCapacity(workspaceId, cycleId),
+    cycleCapacity(workspaceId, cycleId, viewerId),
   ]);
   const burndown = await cycleBurndown(cycle, tasks, today);
   return { cycle, tasks, burndown, capacity, members: memberLoad(workspaceId, tasks) };
@@ -755,12 +786,15 @@ export async function createCycle(
 ): Promise<CycleSummary> {
   const startsAt = String(input.startsAt);
   const endsAt = String(input.endsAt);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(startsAt) || !/^\d{4}-\d{2}-\d{2}$/.test(endsAt)) {
-    throw new TacosError("Cycle dates must be calendar dates (YYYY-MM-DD)");
+  if (!isDay(startsAt) || !isDay(endsAt)) {
+    throw new TacosError("Cycle dates must be valid calendar dates (YYYY-MM-DD)");
   }
   if (endsAt < startsAt) throw new TacosError("A cycle must end on or after it starts");
   const days = daysBetween(startsAt, endsAt) + 1;
   if (days > 7 * CYCLE_WEEK_RANGE.max) throw new TacosError("A cycle can be at most 8 weeks");
+  const cleanName = input.name === undefined
+    ? undefined
+    : String(input.name).replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120);
   const today = todayDay();
   const added = await insertCycle(
     workspaceId,
@@ -772,9 +806,9 @@ export async function createCycle(
   if (added === 0) throw new TacosError("A cycle already starts on that day", 409);
   const created = (await listCycles(workspaceId)).find((cycle) => cycle.startsAt === startsAt);
   if (!created) throw new TacosError("Cycle was not created", 500);
-  if (input.name) {
-    await getDb().update(cycles).set({ name: input.name }).where(eq(cycles.id, created.id));
-    created.name = input.name;
+  if (cleanName) {
+    await getDb().update(cycles).set({ name: cleanName }).where(eq(cycles.id, created.id));
+    created.name = cleanName;
   }
   return created;
 }
@@ -862,6 +896,13 @@ export function cycleCalendar(cycle: {
 }): string {
   const stamp = (day: string) => day.replaceAll("-", "");
   const end = addDays(cycle.endsAt, 1).replaceAll("-", "");
+  const summary = cycle.name
+    .replace(/[\x00-\x1f\x7f]+/g, " ")
+    .replace(/\\/g, "\\\\")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,")
+    .trim();
+  const uid = cycle.id.replace(/[^A-Za-z0-9._-]+/g, "");
   return [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -869,10 +910,10 @@ export function cycleCalendar(cycle: {
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
     "BEGIN:VEVENT",
-    `UID:${cycle.id}@tacos`,
+    `UID:${uid}@tacos`,
     `DTSTART;VALUE=DATE:${stamp(cycle.startsAt)}`,
     `DTEND;VALUE=DATE:${end}`,
-    `SUMMARY:${cycle.name}`,
+    `SUMMARY:${summary}`,
     "TRANSP:TRANSPARENT",
     "END:VEVENT",
     "END:VCALENDAR",

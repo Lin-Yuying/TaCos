@@ -10,6 +10,8 @@ function cacheSnapshot(key:string,ids:string[]){viewSnapshots.set(key,ids);let e
 /** Custom field and locale sorting use the same comparator as saved browser views. */
 export async function queryTaskView(ws:string,user:string,query:TaskQuery,view:TaskView=EMPTY_VIEW,page=0,expected?:string,all=false,includeBody=false){
  if(!Number.isSafeInteger(page)||page<0||page>1_000_000||!Array.isArray(view.filters)||!Array.isArray(view.sort)||view.filters.length>100||view.sort.length>30)throw new TacosError("Invalid task view",400);
+ if(view.filters.some(f=>!f||typeof f!=="object"||typeof f.key!=="string"||typeof f.op!=="string"))throw new TacosError("Invalid task view",400);
+ if(view.sort.some(s=>!s||typeof s!=="object"||typeof s.key!=="string"||(s.dir!=="asc"&&s.dir!=="desc")))throw new TacosError("Invalid task view",400);
  const stamp=await revision(ws,user);if(expected&&expected!==stamp)throw new TacosError("Tasks changed. Refresh the view before continuing.",409);
  const filters:ListFilters={status:query.status,q:query.q,label:query.label,projectId:query.projectId,assigneeId:query.assigneeId,agent:query.agent,delegated:query.delegated,delegatedAgentId:query.delegatedAgentId,assignedTo:query.assignedTo?user:undefined,watcherId:query.watcherId?user:undefined,createdByUserId:query.createdByUserId,viewerId:user,summary:!includeBody};
  const fields=await listTaskFields(ws);

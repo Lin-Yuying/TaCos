@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import crypto from "node:crypto";
 import { getDb } from "../../db/client";
 import { issues, projectMilestones, projects } from "../../db/schema";
@@ -123,6 +123,7 @@ export async function listProjectMilestones(
         eq(issues.workspaceId, workspaceId),
         eq(issues.projectId, projectId),
         isNull(issues.deletedAt),
+        ne(issues.reviewStatus, "rejected"),
         sql`${issues.milestoneId} IS NOT NULL`
       )
     )
@@ -244,6 +245,7 @@ export async function deleteMilestone(
     await updateIssue(workspaceId, task.id, { milestoneId: null }, actor);
     detached += 1;
   }
+  await getDb().update(issues).set({ milestoneId: null }).where(and(eq(issues.workspaceId, workspaceId), eq(issues.milestoneId, milestoneId)));
   await getDb().delete(projectMilestones).where(eq(projectMilestones.id, milestoneId));
   return { detached };
 }

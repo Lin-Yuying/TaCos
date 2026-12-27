@@ -107,7 +107,13 @@ export async function evaluateAutomationEvent(event: AutomationEvent): Promise<v
   if (eligible.length === 0) return;
   const context = await loadContext(event);
   for (const rule of eligible) {
-    if (!conditionsMatch(rule.conditions, context)) continue;
+    // Private docs only trigger rules created by the document's own author.
+    const ruleContext: AutomationContext =
+      context.page && !context.page.shared && rule.createdBy !== context.page.createdBy
+        ? { ...context, page: null }
+        : context;
+    if (context.page && !context.page.shared && rule.createdBy !== context.page.createdBy) continue;
+    if (!conditionsMatch(rule.conditions, ruleContext)) continue;
     const idempotencyKey = event.idempotencyKey ?? event.id;
     const runId = await claimAutomationRun({
       workspaceId: event.workspaceId,
@@ -188,7 +194,11 @@ export async function dryRunAutomationRule(
   } else {
     throw new TacosError("Choose a task or the last matching event", 400);
   }
-  const context = await loadContext(event);
+  const rawContext = await loadContext(event);
+  const context: AutomationContext =
+    rawContext.page && !rawContext.page.shared && rule.createdBy !== rawContext.page.createdBy
+      ? { ...rawContext, page: null }
+      : rawContext;
   const names = await automationNameMaps(workspaceId);
   const matchedTrigger = triggerMatches(rule.trigger, event);
   const conditions = rule.conditions.map((condition) => ({

@@ -203,9 +203,9 @@ export async function createInitiativeAction(
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
     const initiative = await createInitiative(workspaceId, input, user.id);
-    if (projectIds.length > 0) await setInitiativeProjects(workspaceId, initiative.id, projectIds);
+    if (projectIds.length > 0) await setInitiativeProjects(workspaceId, initiative.id, projectIds, user.id);
     refresh(workspaceId);
-    return (await getInitiative(workspaceId, initiative.id)) ?? initiative;
+    return (await getInitiative(workspaceId, initiative.id, user.id)) ?? initiative;
   });
 }
 
@@ -216,11 +216,11 @@ export async function updateInitiativeAction(
   projectIds?: string[]
 ): Promise<ActionResult<Awaited<ReturnType<typeof updateInitiative>>>> {
   return run(async () => {
-    await requireWorkspace(workspaceId);
-    const initiative = await updateInitiative(workspaceId, initiativeId, input);
-    if (projectIds !== undefined) await setInitiativeProjects(workspaceId, initiativeId, projectIds);
+    const { user } = await requireWorkspace(workspaceId);
+    const initiative = await updateInitiative(workspaceId, initiativeId, input, user.id);
+    if (projectIds !== undefined) await setInitiativeProjects(workspaceId, initiativeId, projectIds, user.id);
     refresh(workspaceId);
-    return (await getInitiative(workspaceId, initiativeId)) ?? initiative;
+    return (await getInitiative(workspaceId, initiativeId, user.id)) ?? initiative;
   });
 }
 
@@ -230,7 +230,7 @@ export async function deleteInitiativeAction(
 ): Promise<ActionResult<{ deleted: true }>> {
   return run(async () => {
     const { user, role } = await requireWorkspace(workspaceId);
-    const initiative = await getInitiative(workspaceId, initiativeId);
+    const initiative = await getInitiative(workspaceId, initiativeId, user.id);
     if (!initiative) throw new TacosError("Initiative not found", 404);
     if (role !== "admin" && initiative.createdBy !== user.id) {
       throw new TacosError("Only the initiative creator or a workspace admin can delete it", 403);

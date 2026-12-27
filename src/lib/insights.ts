@@ -548,6 +548,9 @@ export async function aggregateInsights(
       if (statusEvent.to === "done" || statusEvent.to === "canceled") {
         lastTerminalAt = statusEvent.at;
         lastTerminalStatus = statusEvent.to;
+      } else if (statusEvent.to === "todo" || statusEvent.to === "in_progress") {
+        lastTerminalAt = null;
+        lastTerminalStatus = null;
       }
     }
     let usedFallback = false;
@@ -565,8 +568,8 @@ export async function aggregateInsights(
     const terminalInRange = Boolean(
       lastTerminalAt && lastTerminalAt >= bounds.startIso && lastTerminalAt < bounds.endIso
     );
-    const completedInRange = Boolean(terminalInRange && lastTerminalStatus === "done");
-    const canceledInRange = Boolean(terminalInRange && lastTerminalStatus === "canceled");
+    const completedInRange = Boolean(terminalInRange && lastTerminalStatus === "done" && statusAtEnd === "done");
+    const canceledInRange = Boolean(terminalInRange && lastTerminalStatus === "canceled" && statusAtEnd === "canceled");
     // WIP at the end of the range: only a task that already existed then. A task
     // created on the next day belongs to the next range.
     const activeAtEnd =
@@ -939,18 +942,17 @@ export async function aggregateInsights(
     };
   });
 
-  // Agent runs and token usage. A task filter scopes both to the same dataset.
+  // Agent runs and token usage. Scope to visible issues and exclude proactive personal runs.
   const runConditions = [
     eq(agentRuns.workspaceId, workspaceId),
     gte(agentRuns.createdAt, bounds.startIso),
     lt(agentRuns.createdAt, bounds.endIso),
+    sql`COALESCE(${agentRuns.proactive}, 0) = 0`,
   ];
-  if (taskFiltersActive) {
-    if (ids.length === 0) runConditions.push(sql`0 = 1`);
-    else runConditions.push(inArray(agentRuns.issueId, ids));
-  }
+  if (ids.length === 0) runConditions.push(sql`0 = 1`);
+  else runConditions.push(inArray(agentRuns.issueId, ids));
   const runRows =
-    taskFiltersActive && ids.length === 0
+    ids.length === 0
       ? []
       : await db
           .select({
@@ -971,12 +973,10 @@ export async function aggregateInsights(
     gte(agentUsage.createdAt, bounds.startIso),
     lt(agentUsage.createdAt, bounds.endIso),
   ];
-  if (taskFiltersActive) {
-    if (ids.length === 0) usageConditions.push(sql`0 = 1`);
-    else usageConditions.push(inArray(agentUsage.issueId, ids));
-  }
+  if (ids.length === 0) usageConditions.push(sql`0 = 1`);
+  else usageConditions.push(inArray(agentUsage.issueId, ids));
   const usageRows =
-    taskFiltersActive && ids.length === 0
+    ids.length === 0
       ? []
       : await db
           .select({
@@ -998,13 +998,20 @@ export async function aggregateInsights(
   const usageAgentIds = [
     ...new Set(usageRows.map((row) => row.agentId).filter((id): id is string => Boolean(id))),
   ];
-  if (usageAgentIds.length) {
+  const personalAgentIds = new Set<string>();
+  if (usageAgentIds.length || runRows.some((row) => row.agentId)) {
+    const allAgentIds = [
+      ...new Set([...runRows, ...usageRows].map((row) => row.agentId).filter((id): id is string => Boolean(id))),
+    ];
     const found = await db
-      .select({ id: workspaceAgents.id, name: workspaceAgents.name })
+      .select({ id: workspaceAgents.id, name: workspaceAgents.name, personal: workspaceAgents.personal })
       .from(workspaceAgents)
-      .where(and(eq(workspaceAgents.workspaceId, workspaceId), inArray(workspaceAgents.id, usageAgentIds)))
+      .where(and(eq(workspaceAgents.workspaceId, workspaceId), inArray(workspaceAgents.id, allAgentIds)))
       .all();
-    for (const row of found) agentNames.set(row.id, row.name);
+    for (const row of found) {
+      if (row.personal === 1) personalAgentIds.add(row.id);
+      else agentNames.set(row.id, row.name);
+    }
   }
 
   const agents = emptyAgentPanel();
@@ -1031,12 +1038,19 @@ export async function aggregateInsights(
 
   const byAgent = new Map<
     string,
-    { agentId: string | null; runs: number; usageRuns: number; totals: number[] }
+    { agentId: string | null; label: string; runs: number; usageRuns: number; totals: number[] }
   >();
   const ensureAgent = (agentId: string | null) => {
-    const key = agentId ?? "";
+    const isPersonal = Boolean(agentId && personalAgentIds.has(agentId));
+    const key = isPersonal ? "__personal__" : (agentId ?? "");
+    const label = isPersonal
+      ? "Personal agents"
+      : agentId
+        ? (agentNames.get(agentId) ?? "Agent")
+        : "Direct chat";
     const current = byAgent.get(key) ?? {
-      agentId,
+      agentId: isPersonal ? null : agentId,
+      label,
       runs: 0,
       usageRuns: 0,
       totals: [0, 0, 0, 0],
@@ -1058,9 +1072,7 @@ export async function aggregateInsights(
       const [inputTokens, outputTokens, cachedTokens, reasoningTokens] = bucket.totals;
       return {
         agentId: bucket.agentId,
-        agentName: bucket.agentId
-          ? (agentNames.get(bucket.agentId) ?? "Agent")
-          : "Direct chat",
+        agentName: bucket.label,
         runs: bucket.runs,
         usageRuns: bucket.usageRuns,
         inputTokens,
@@ -1370,7 +1382,11 @@ export async function resolveInsightRequest(
 // ---------------------------------------------------------------------------
 
 function csvCell(value: string | number | null | undefined): string {
-  const text = value === null || value === undefined ? "" : String(value);
+  const raw = value === null || value === undefined ? "" : String(value);
+  const text =
+    typeof value === "string" && /^[\s]*[=+\-@\t\r]/.test(raw) && !/^-?\d+(?:\.\d+)?$/.test(raw.trim())
+      ? `'${raw}`
+      : raw;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

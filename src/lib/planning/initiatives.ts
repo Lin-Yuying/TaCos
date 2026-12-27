@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import crypto from "node:crypto";
 import { getDb } from "../../db/client";
 import {
@@ -232,7 +232,8 @@ async function projectProgress(
       and(
         eq(issues.workspaceId, workspaceId),
         inArray(issues.projectId, projectIds),
-        isNull(issues.deletedAt)
+        isNull(issues.deletedAt),
+        ne(issues.reviewStatus, "rejected")
       )
     )
     .all();
@@ -260,7 +261,7 @@ export async function listInitiatives(
   if (filters.status && filters.status !== "all") conditions.push(eq(initiatives.status, filters.status));
   if (filters.ownerId) conditions.push(eq(initiatives.ownerId, filters.ownerId));
   if (filters.q?.trim()) {
-    const needle = `%${filters.q.trim().replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
+    const needle = `%${filters.q.trim().replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
     conditions.push(
       sql`(${initiatives.name} LIKE ${needle} ESCAPE '\\' OR ${initiatives.description} LIKE ${needle} ESCAPE '\\')`
     );
@@ -411,7 +412,7 @@ export async function createInitiative(
       tx.insert(initiativeLabels).values({ initiativeId: id, labelId }).run();
     }
   });
-  const created = await getInitiative(workspaceId, id);
+  const created = await getInitiative(workspaceId, id, createdBy);
   if (!created) throw new TacosError("Initiative was not created", 500);
   return created;
 }
@@ -419,7 +420,8 @@ export async function createInitiative(
 export async function updateInitiative(
   workspaceId: string,
   initiativeId: string,
-  input: InitiativeInput
+  input: InitiativeInput,
+  viewerId?: string
 ): Promise<Initiative> {
   const [row] = await getDb()
     .select({ id: initiatives.id })
@@ -447,7 +449,7 @@ export async function updateInitiative(
       }
     }
   });
-  const updated = await getInitiative(workspaceId, initiativeId);
+  const updated = await getInitiative(workspaceId, initiativeId, viewerId);
   if (!updated) throw new TacosError("Initiative not found", 404);
   return updated;
 }
@@ -471,7 +473,8 @@ export async function deleteInitiative(workspaceId: string, initiativeId: string
 export async function setInitiativeProjects(
   workspaceId: string,
   initiativeId: string,
-  projectIds: string[]
+  projectIds: string[],
+  viewerId?: string
 ): Promise<void> {
   const [row] = await getDb()
     .select({ id: initiatives.id })
@@ -480,8 +483,23 @@ export async function setInitiativeProjects(
     .limit(1);
   if (!row) throw new TacosError("Initiative not found", 404);
   const unique = [...new Set(projectIds)];
-  if (unique.length > 0) {
-    const found = await getDb()
+  const db = getDb();
+  let finalIds = unique;
+  if (viewerId) {
+    const visibleIds = new Set((await listProjects(workspaceId, viewerId)).map((p) => p.id));
+    for (const id of unique) {
+      if (!visibleIds.has(id)) throw new TacosError("Project not found", 404);
+    }
+    const existing = db
+      .select({ projectId: initiativeProjects.projectId })
+      .from(initiativeProjects)
+      .where(eq(initiativeProjects.initiativeId, initiativeId))
+      .all()
+      .map((r) => r.projectId);
+    const hiddenExisting = existing.filter((id) => !visibleIds.has(id));
+    finalIds = [...new Set([...hiddenExisting, ...unique])];
+  } else if (unique.length > 0) {
+    const found = await db
       .select({ id: projects.id })
       .from(projects)
       .where(
@@ -493,10 +511,9 @@ export async function setInitiativeProjects(
       );
     if (found.length !== unique.length) throw new TacosError("A project was not found in this workspace");
   }
-  const db = getDb();
   db.transaction((tx) => {
     tx.delete(initiativeProjects).where(eq(initiativeProjects.initiativeId, initiativeId)).run();
-    for (const projectId of unique) {
+    for (const projectId of finalIds) {
       tx.insert(initiativeProjects).values({ initiativeId, projectId }).run();
     }
   });
@@ -535,6 +552,7 @@ export async function listWorkspaceMilestones(
       and(
         eq(issues.workspaceId, workspaceId),
         isNull(issues.deletedAt),
+        ne(issues.reviewStatus, "rejected"),
         sql`${issues.milestoneId} IS NOT NULL`
       )
     )
@@ -626,7 +644,10 @@ export type RoadmapBar = InitiativeProjectView & { startsAt: string; targetDate:
 export async function roadmapBars(workspaceId: string, viewerId?: string): Promise<RoadmapBar[]> {
   const visible = await listProjects(workspaceId, viewerId);
   const ids = visible.map((project) => project.id);
-  const [progress, facts] = [await projectProgress(workspaceId, ids), projectDirectoryFacts(ids)];
+  const [progress, facts] = await Promise.all([
+    projectProgress(workspaceId, ids),
+    projectDirectoryFacts(ids, viewerId ? { workspaceId, viewerId } : undefined),
+  ]);
   const created = new Map(ids.length ? (getDb().$client.prepare(`SELECT id, created_at AS at FROM projects WHERE id IN (${ids.map(() => "?").join(",")})`)
     .all(...ids) as { id: string; at: string }[]).map((row) => [row.id, row.at]) : []);
   return visible.map((project) => ({

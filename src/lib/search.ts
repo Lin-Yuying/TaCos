@@ -108,7 +108,8 @@ const PROJECT_AWARE = new Set<SearchKind>([
 ]);
 
 function terms(query: string): string[] {
-  return query.trim().split(/\s+/).filter(Boolean);
+  const cleaned = query.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 500);
+  return cleaned.trim().split(/\s+/).filter(Boolean).slice(0, 16);
 }
 
 /** The trigram index only answers terms of 3+ characters; shorter ones, such as most Chinese words, scan. */
@@ -303,9 +304,12 @@ function docRows(ctx: Ctx): Row[] {
     ...dateConditions("p.created_at", "p.updated_at", ctx.filters),
   ];
   if (ctx.projectId) conds.push(sql`p.project_id = ${ctx.projectId}`);
+  const contextCol = ctx.seesAll
+    ? sql`pr.name`
+    : sql`CASE WHEN pr.id IS NOT NULL AND (pr.created_by = ${ctx.viewerId} OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = pr.id AND pm.user_id = ${ctx.viewerId})) THEN pr.name ELSE NULL END`;
   return getDb().all<Row>(sql`
     SELECT p.id, p.id AS open_id, p.title, NULL AS ref, p.doc AS body,
-           u.display_name AS byline, pr.name AS context,
+           u.display_name AS byline, ${contextCol} AS context,
            p.created_at, p.updated_at
     FROM search_fts
     JOIN pages p ON p.id = search_fts.ref_id
@@ -336,6 +340,8 @@ function taskRows(ctx: Ctx): Row[] {
     sql`search_fts.kind = 'task'`,
     ctx.match,
     sql`i.deleted_at IS NULL`,
+    sql`i.review_status <> 'rejected'`,
+    ...(ctx.assignee ? [sql`i.review_status = 'approved'`] : []),
     projectVisible("i", ctx),
     ...assigneeConditions("i", ctx),
     ...(ctx.status ? [sql`i.status = ${ctx.status}`] : []),
@@ -365,6 +371,8 @@ function taskCount(ctx: Ctx): number {
     sql`search_fts.kind = 'task'`,
     ctx.match,
     sql`i.deleted_at IS NULL`,
+    sql`i.review_status <> 'rejected'`,
+    ...(ctx.assignee ? [sql`i.review_status = 'approved'`] : []),
     projectVisible("i", ctx),
     ...assigneeConditions("i", ctx),
     ...(ctx.status ? [sql`i.status = ${ctx.status}`] : []),
@@ -379,7 +387,9 @@ function taskCommentRows(ctx: Ctx): Row[] {
     sql`search_fts.workspace_id = ${ctx.workspaceId}`,
     sql`search_fts.kind = 'task_comment'`,
     ctx.match,
+    sql`c.deleted_at IS NULL`,
     sql`i.deleted_at IS NULL`,
+    sql`i.review_status <> 'rejected'`,
     projectVisible("i", ctx),
     ...dateConditions("c.created_at", "c.created_at", ctx.filters),
   ];
@@ -407,7 +417,9 @@ function taskCommentCount(ctx: Ctx): number {
     sql`search_fts.workspace_id = ${ctx.workspaceId}`,
     sql`search_fts.kind = 'task_comment'`,
     ctx.match,
+    sql`c.deleted_at IS NULL`,
     sql`i.deleted_at IS NULL`,
+    sql`i.review_status <> 'rejected'`,
     projectVisible("i", ctx),
     ...dateConditions("c.created_at", "c.created_at", ctx.filters),
   ];
@@ -572,13 +584,17 @@ function threadRows(ctx: Ctx): Row[] {
     sql`search_fts.workspace_id = ${ctx.workspaceId}`,
     sql`search_fts.kind = 'agent_thread'`,
     ctx.match,
+    sql`t.temporary = 0`,
     sql`(t.visibility = 'shared' OR t.created_by = ${ctx.viewerId})`,
     ...dateConditions("t.created_at", "t.updated_at", ctx.filters),
   ];
   if (ctx.projectId) conds.push(sql`t.project_id = ${ctx.projectId}`);
+  const contextCol = ctx.seesAll
+    ? sql`pr.name`
+    : sql`CASE WHEN pr.id IS NOT NULL AND (pr.created_by = ${ctx.viewerId} OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = pr.id AND pm.user_id = ${ctx.viewerId})) THEN pr.name ELSE NULL END`;
   return getDb().all<Row>(sql`
     SELECT t.id, t.id AS open_id, t.title, NULL AS ref, search_fts.body AS body,
-           u.display_name AS byline, pr.name AS context,
+           u.display_name AS byline, ${contextCol} AS context,
            t.created_at, t.updated_at
     FROM search_fts
     JOIN agent_threads t ON t.id = search_fts.ref_id
@@ -599,6 +615,7 @@ function threadCount(ctx: Ctx): number {
     sql`search_fts.workspace_id = ${ctx.workspaceId}`,
     sql`search_fts.kind = 'agent_thread'`,
     ctx.match,
+    sql`t.temporary = 0`,
     sql`(t.visibility = 'shared' OR t.created_by = ${ctx.viewerId})`,
     ...dateConditions("t.created_at", "t.updated_at", ctx.filters),
   ];
@@ -608,7 +625,7 @@ function threadCount(ctx: Ctx): number {
 
 function attachmentRows(ctx: Ctx): Row[] {
   const pageVisible = sql`(p.id IS NOT NULL AND p.deleted_at IS NULL AND (p.shared = 1 OR p.created_by = ${ctx.viewerId}))`;
-  const threadVisible = sql`(t.id IS NOT NULL AND (t.visibility = 'shared' OR t.created_by = ${ctx.viewerId}))`;
+  const threadVisible = sql`(t.id IS NOT NULL AND t.temporary = 0 AND (t.visibility = 'shared' OR t.created_by = ${ctx.viewerId}))`;
   const pageScope = ctx.projectId ? sql`p.project_id = ${ctx.projectId}` : sql`1`;
   const threadScope = ctx.projectId ? sql`t.project_id = ${ctx.projectId}` : sql`1`;
   const conds = [
@@ -655,7 +672,7 @@ function attachmentRows(ctx: Ctx): Row[] {
 
 function attachmentCount(ctx: Ctx): number {
   const pageVisible = sql`(p.id IS NOT NULL AND p.deleted_at IS NULL AND (p.shared = 1 OR p.created_by = ${ctx.viewerId}))`;
-  const threadVisible = sql`(t.id IS NOT NULL AND (t.visibility = 'shared' OR t.created_by = ${ctx.viewerId}))`;
+  const threadVisible = sql`(t.id IS NOT NULL AND t.temporary = 0 AND (t.visibility = 'shared' OR t.created_by = ${ctx.viewerId}))`;
   const pageScope = ctx.projectId ? sql`p.project_id = ${ctx.projectId}` : sql`1`;
   const threadScope = ctx.projectId ? sql`t.project_id = ${ctx.projectId}` : sql`1`;
   const conds = [
@@ -687,6 +704,7 @@ function automationRows(ctx: Ctx): Row[] {
     sql`search_fts.workspace_id = ${ctx.workspaceId}`,
     sql`search_fts.kind = 'automation'`,
     ctx.match,
+    sql`r.owner_user_id IS NULL`,
     ctx.canManageAutomations ? sql`1` : sql`r.enabled = 1`,
     ...dateConditions("r.created_at", "r.updated_at", ctx.filters),
   ];
@@ -710,6 +728,7 @@ function automationCount(ctx: Ctx): number {
     sql`search_fts.workspace_id = ${ctx.workspaceId}`,
     sql`search_fts.kind = 'automation'`,
     ctx.match,
+    sql`r.owner_user_id IS NULL`,
     ctx.canManageAutomations ? sql`1` : sql`r.enabled = 1`,
     ...dateConditions("r.created_at", "r.updated_at", ctx.filters),
   ];
@@ -828,10 +847,9 @@ export async function search(
   const allowed = (kind: SearchKind) =>
     (!taskOnly || kind === "task") && (!projectScoped || PROJECT_AWARE.has(kind));
   const requested = kindsForGroup(group).filter(allowed);
-  const fetchLimit = Math.min(
-    options.perKindLimit ?? Math.max(limit + offset, MIN_FETCH_PER_KIND),
-    MAX_FETCH_PER_KIND
-  );
+  const fetchLimit = options.perKindLimit !== undefined
+    ? clamp(options.perKindLimit, 1, MAX_FETCH_PER_KIND)
+    : MAX_FETCH_PER_KIND;
   const ctx: Ctx = {
     workspaceId,
     viewerId,
@@ -848,8 +866,15 @@ export async function search(
   };
 
   const raw: (Row & { kind: SearchKind })[] = [];
-  for (const kind of requested) {
-    for (const row of ROWS[kind](ctx)) raw.push({ ...row, kind });
+  try {
+    for (const kind of requested) {
+      for (const row of ROWS[kind](ctx)) raw.push({ ...row, kind });
+    }
+  } catch (err) {
+    if (err instanceof Error && /fts5|syntax error/i.test(err.message)) {
+      return { hits: [], total: 0, counts: {}, tookMs: Date.now() - started, group, query: query.trim() };
+    }
+    throw err;
   }
   const hits = raw.map((row) => {
     const hit = toHit(row.kind, row, words);
