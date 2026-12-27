@@ -111,7 +111,7 @@ export function sanitizedHarnessEnv(
   base: NodeJS.ProcessEnv = process.env,
   extra?: Record<string, string>
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
+  const env: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(base)) {
     if (value === undefined) continue;
     if (STRIPPED_ENV_KEYS.has(key)) continue;
@@ -122,7 +122,7 @@ export function sanitizedHarnessEnv(
       env[key] = value;
     }
   }
-  return env;
+  return env as NodeJS.ProcessEnv;
 }
 
 /** Best-effort process termination (process group on POSIX when detached, direct kill otherwise). */

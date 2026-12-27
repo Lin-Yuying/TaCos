@@ -131,7 +131,9 @@ export function DelegationRow({
   onFinished: () => void;
 }) {
   const t = useT();
-  const [panel, setPanel] = useState<DelegationPanel | null>(null);
+  const issueId = detail.id;
+  const [panelState, setPanelState] = useState<{ issueId: string; data: DelegationPanel } | null>(null);
+  const panel = panelState?.issueId === issueId ? panelState.data : null;
   const [form, setForm] = useState(false);
   const [agentId, setAgentId] = useState("");
   const [approval, setApproval] = useState("ask");
@@ -140,22 +142,28 @@ export function DelegationRow({
   const [changesNote, setChangesNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const issueId = detail.id;
   const wasOpen = useRef(false);
+  const busyRef = useRef(false);
+  const generationRef = useRef(0);
+  const openRef = useRef(false);
+  const agentIdRef = useRef(agentId);
+  const onFinishedRef = useRef(onFinished);
+  useEffect(() => {
+    agentIdRef.current = agentId;
+    onFinishedRef.current = onFinished;
+  });
 
-  const take = useCallback(
-    (next: DelegationPanel) => {
-      const open = next.run?.status === "queued" || next.run?.status === "running";
-      if (wasOpen.current && !open) onFinished();
-      wasOpen.current = open;
-      setPanel(next);
-      if (!agentId) {
-        const first = next.agents.find((agent) => agent.available) ?? next.agents[0];
-        if (first) setAgentId(first.id);
-      }
-    },
-    [agentId, onFinished]
-  );
+  const take = useCallback((next: DelegationPanel) => {
+    const isOpen = next.run?.status === "queued" || next.run?.status === "running";
+    openRef.current = isOpen;
+    if (wasOpen.current && !isOpen) onFinishedRef.current();
+    wasOpen.current = isOpen;
+    setPanelState({ issueId, data: next });
+    if (!agentIdRef.current) {
+      const first = next.agents.find((agent) => agent.available) ?? next.agents[0];
+      if (first) setAgentId(first.id);
+    }
+  }, [issueId]);
 
   const state = panel ? shownStateOf(panel) : "idle";
   const open = panel?.run?.status === "queued" || panel?.run?.status === "running";
@@ -180,31 +188,48 @@ export function DelegationRow({
       : t(STATE_PHRASE[state]);
 
   useEffect(() => {
-    let cancelled = false;
-    const load = () =>
-      void getDelegationAction(workspaceId, issueId).then((result) => {
-        if (!cancelled && result.ok) take(result.data);
-      });
-    load();
-    if (!open) return () => void (cancelled = true);
-    const timer = setInterval(load, POLL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
+    wasOpen.current = false;
+    openRef.current = false;
+    const gen = ++generationRef.current;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const poll = async () => {
+      try {
+        const result = await getDelegationAction(workspaceId, issueId);
+        if (generationRef.current !== gen) return;
+        if (result.ok) take(result.data);
+      } catch {
+        // Retry on next cycle if still open.
+      }
+      if (generationRef.current === gen && openRef.current) {
+        timer = setTimeout(() => void poll(), POLL_MS);
+      }
     };
-  }, [workspaceId, issueId, open, take]);
+    void poll();
+    return () => {
+      if (generationRef.current === gen) generationRef.current += 1;
+      if (timer) clearTimeout(timer);
+    };
+  }, [workspaceId, issueId, take]);
 
   async function act(action: () => Promise<Awaited<ReturnType<typeof getDelegationAction>>>) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const gen = ++generationRef.current;
     setBusy(true);
     setError(null);
-    const result = await action();
-    setBusy(false);
-    if (result.ok) {
-      take(result.data);
-      setForm(false);
-      setChanges(false);
-      setChangesNote("");
-    } else setError(result.error);
+    try {
+      const result = await action();
+      if (generationRef.current !== gen) return;
+      if (result.ok) {
+        take(result.data);
+        setForm(false);
+        setChanges(false);
+        setChangesNote("");
+      } else setError(result.error);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   }
 
   const closed = detail.status === "done" || detail.status === "canceled";

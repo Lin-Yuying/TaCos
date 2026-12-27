@@ -103,7 +103,11 @@ export function ProjectWorkspace({
   const params = useSearchParams();
   const router=useRouter();
   const selectedTab = params.get("tab");
-  const routeTab: ProjectTab = !access.canView?"issues":selectedTab === "documents" || selectedTab === "issues" || selectedTab === "overview" || selectedTab === "timeline" ? selectedTab : initialTab;
+  const requestedTab: ProjectTab =
+    selectedTab === "documents" || selectedTab === "issues" || selectedTab === "overview" || selectedTab === "timeline"
+      ? selectedTab
+      : initialTab;
+  const routeTab: ProjectTab = !access.canView && requestedTab === "overview" ? "issues" : requestedTab;
   const [tab, setTab] = useState<ProjectTab>(routeTab);
   const overviewControls = useRef<ProjectOverviewControls>(null);
   const updateControls = useRef<ProjectUpdateControls>(null);

@@ -2,7 +2,7 @@ import { ListSkeleton } from "@/components/ui/skeleton";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import { listIssuesPage, listMembers, listProjects, type ListFilters, type Status } from "@/lib/issues";
 import { TasksActions } from "@/components/list-header";
 import { getDb } from "@/db/client";
@@ -39,6 +39,7 @@ async function IssuesView({
   const { workspaceId } = await params;
   const user = await getSessionUser();
   if (!user) redirect("/login");
+  await requireWorkspace(workspaceId);
 
   const sp = await searchParams;
   const view = typeof sp.view === "string" ? sp.view : "all";
@@ -59,7 +60,7 @@ async function IssuesView({
     : [undefined];
 
   // ?assignee=<user id> comes from the sidebar's member list; me/none are shortcuts.
-  const members = await listMembers(workspaceId);
+  const members = await listMembers(workspaceId, user.id);
   const assigneeMember =
     assigneeParam && assigneeParam !== "me" && assigneeParam !== "none"
       ? members.find((m) => m.id === assigneeParam)

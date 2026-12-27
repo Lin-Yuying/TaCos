@@ -2081,7 +2081,7 @@ export async function removeProjectMember(workspaceId: string, projectId: string
 
 export async function purgeProject(workspaceId: string, projectId: string, userId: string) {
   await assertProjectOwner(workspaceId, projectId, userId);
-  const project = await findProjectById(workspaceId, projectId);
+  const project = await findProjectRow(workspaceId, projectId);
   if (!project || !project.deletedAt) {
     throw new TacosError("Move the project to Trash before deleting it permanently", 409);
   }
@@ -2162,7 +2162,7 @@ export async function createLabel(workspaceId: string, input: { name: string; co
   const name = input.name.trim();
   if (!name) throw new TacosError("Label name is required");
   if (name.length > 50) throw new TacosError("Label name must be at most 50 characters");
-  let color = input.color?.trim();
+  const color = input.color?.trim();
   if (color && !/^#[0-9a-fA-F]{6}$/.test(color)) {
     throw new TacosError(`Invalid color "${color}"`, 400, "Use a hex color like #5e6ad2");
   }
@@ -3368,7 +3368,7 @@ export async function createIssue(
   }
 
   const db = getDb();
-  const customValues=[];
+  const customValues: { issueId: string; fieldId: string; value: string }[] = [];
   for(const [fieldId,raw] of Object.entries(input.fieldValues??{})){
     if(typeof raw!=="string")throw new TacosError("Invalid field value",400);
     const field=db.select().from(taskFields).where(and(eq(taskFields.id,fieldId),eq(taskFields.workspaceId,workspaceId),isNull(taskFields.disabledAt))).get();

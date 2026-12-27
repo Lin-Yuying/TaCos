@@ -49,7 +49,7 @@ export function agentRuleGroups(agentId: string): { id: RuleGroupId; tools: stri
 
 /** Rules by tool name for a run in this thread; falls back to the caller's personal agent rules when thread has no agent or is shared. */
 export function toolRulesForThread(threadId: string, userId?: string): Record<string, ToolRule> {
-  let row = sqlite().prepare(`SELECT a.id, a.personal, t.workspace_id AS workspaceId, t.created_by AS createdBy
+  const row = sqlite().prepare(`SELECT a.id, a.personal, t.workspace_id AS workspaceId, t.created_by AS createdBy
     FROM agent_threads t LEFT JOIN workspace_agents a ON a.id = t.agent_id
     WHERE t.id = ?`).get(threadId) as { id: string | null; personal: number | null; workspaceId: string; createdBy: string } | undefined;
   let agentId: string | null = null;

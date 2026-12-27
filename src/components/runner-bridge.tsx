@@ -45,17 +45,26 @@ export function RunnerBridge({ userId }: { userId: string }) {
   useEffect(() => {
     const runner = desktopRunner();
     if (!runner) return;
+    let cancelled = false;
     const check = async () => {
       const status = await runner.status();
+      if (cancelled) return;
       if (status.running && status.userId === userId) return;
+      if (status.running && status.userId && status.userId !== userId) {
+        await runner.stop().catch(() => {});
+        if (cancelled) return;
+      }
       const response = await fetch("/api/runner/token", { method: "POST" });
-      if (!response.ok) return;
+      if (!response.ok || cancelled) return;
       const { token } = (await response.json()) as { token?: string };
-      if (token) await runner.ensure({ token, userId });
+      if (token && !cancelled) await runner.ensure({ token, userId });
     };
     void check().catch(() => {});
     const timer = setInterval(() => void check().catch(() => {}), CHECK_MS);
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [userId]);
   return null;
 }

@@ -162,8 +162,12 @@ export function DocumentTools({
     clone.querySelectorAll("a[href],img[src]").forEach((element) => {
       const attr = element.tagName === "IMG" ? "src" : "href";
       const value = element.getAttribute(attr);
-      if (value?.startsWith("/"))
+      if (!value) return;
+      if (value.startsWith("/")) {
         element.setAttribute(attr, location.origin + value);
+      } else if (!/^https?:/i.test(value) && !(attr === "src" && /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(value))) {
+        element.removeAttribute(attr);
+      }
     });
     target.body.append(clone);
     await Promise.race([
@@ -179,9 +183,20 @@ export function DocumentTools({
       ),
       new Promise((resolve) => setTimeout(resolve, 4000)),
     ]);
-    frame.contentWindow?.focus();
-    frame.contentWindow?.print();
-    setTimeout(() => frame.remove(), 60000);
+    const cleanup = () => {
+      window.removeEventListener("pagehide", cleanup);
+      frame.remove();
+    };
+    window.addEventListener("pagehide", cleanup, { once: true });
+    const win = frame.contentWindow;
+    if (win) {
+      win.addEventListener("afterprint", cleanup, { once: true });
+      win.focus();
+      win.print();
+    } else {
+      cleanup();
+    }
+    setTimeout(cleanup, 60000);
   }
   const nearest = width === null ? FULL_WIDTH : READING_WIDTHS.reduce((best, option) =>
     Math.abs(option.width - width) < Math.abs(best.width - width) ? option : best);

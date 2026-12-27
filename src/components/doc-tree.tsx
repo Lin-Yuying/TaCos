@@ -231,7 +231,7 @@ export function DocTree({ workspaceId, pages }: { workspaceId: string; pages: Pa
   const [expanded, setExpanded] = useStoredJson(`${EXPANDED_KEY}.${scope}`, NO_EXPANDED);
   const [error, setError] = useState<string | null>(null);
   const root=useRef<HTMLDivElement>(null);
-  const routeActive = pathname.match(new RegExp(`^/${workspaceId}/docs/([^/]+)$`))?.[1] ?? null;
+  const routeActive = pathname.match(new RegExp(`^/${workspaceId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/docs/([^/]+)$`))?.[1] ?? null;
   const active=openPageId??routeActive;
   useEffect(()=>{if(active)root.current?.querySelector(`[data-doc-row="${CSS.escape(active)}"]`)?.scrollIntoView({block:"nearest"});},[active,pages]);
   const { byId, byParent } = useMemo(() => {

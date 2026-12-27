@@ -45,14 +45,15 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
   const ws = await requireWorkspace(workspaceId);
+  const isAdmin = ws.role === "admin" || ws.workspace.createdBy === ws.user.id;
   await syncCycleLifecycle(workspaceId, { actorId: ws.user.id });
   const [members, projects, labels, keys, joinCode, allWorkspaces, seeAll, ai, harness, modelKeys, pageTemplates, agents, usage, automations, cycleSettings, cycles] =
     await Promise.all([
-      listMembers(workspaceId),
+      listMembers(workspaceId, ws.user.id),
       listProjects(workspaceId, user.id),
       listLabelsWithCounts(workspaceId),
       listApiKeys(workspaceId),
-      getJoinCode(workspaceId),
+      isAdmin ? getJoinCode(workspaceId) : Promise.resolve(null),
       listUserWorkspaces(ws.user.id),
       getMembersSeeAllTasks(workspaceId),
       getAiSettingsView(workspaceId),
@@ -60,15 +61,17 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
       getModelKeysView(ws.user.id),
       listPageTemplates(workspaceId),
       listAgents(workspaceId, ws.user.id),
-      agentUsageSummary(workspaceId),
+      agentUsageSummary(workspaceId, 30, ws.user.id),
       getAutomationSettingsView(workspaceId, ws.user.id),
       getCycleSettings(workspaceId),
-      listCycles(workspaceId),
+      listCycles(workspaceId, ws.user.id),
     ]);
   // Where deleting this workspace lands you: the next team you belong to, or the
   // create/join screen when it was your last one.
   const next = allWorkspaces.find((other) => other.id !== workspaceId);
   const mcpServerPath = path.join(process.cwd(), "mcp", "server.ts");
+  const scopedKeys = isAdmin ? keys : keys.filter((key) => key.createdBy === ws.user.id);
+  const scopedAi = isAdmin ? ai : { ...ai, proxy: "", cli: [] };
   return (
     <SettingsView
       workspace={ws.workspace}
@@ -77,24 +80,24 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
       members={members}
       projects={projects}
       labels={labels}
-      keys={keys}
+      keys={scopedKeys}
       now={new Date().toISOString()}
       joinCode={joinCode}
       membersSeeAllTasks={seeAll}
-      ai={ai}
-      mcpServerPath={fs.existsSync(mcpServerPath) ? mcpServerPath : null}
+      ai={scopedAi}
+      mcpServerPath={isAdmin && fs.existsSync(mcpServerPath) ? mcpServerPath : null}
       modelKeys={modelKeys}
       serverMode={isServerMode()}
       harness={harness}
       isOwner={ws.workspace.createdBy === ws.user.id}
-      canTransfer={ws.role === "admin" || ws.workspace.createdBy === ws.user.id}
+      canTransfer={isAdmin}
       isInstanceAdmin={user.siteRole === "admin"}
       plugins={pluginSettingsView(workspaceId, ws.user.id)}
       nextWorkspaceHref={next ? `/${next.id}` : "/onboarding"}
       pageTemplates={pageTemplates}
       canManagePageTemplates={canManagePageTemplates(workspaceId, ws.user.id)}
       agents={agents}
-      teamAgents={teamOverview(workspaceId).agents}
+      teamAgents={teamOverview(workspaceId, new Date(), ws.user.id).agents}
       skills={listSkills(workspaceId).map((skill) => ({ id: skill.id, name: skill.name, agentIds: skill.mounts.filter((mount) => mount.enabled).map((mount) => mount.agentId) }))}
       agentUsage={usage}
       automations={automations}

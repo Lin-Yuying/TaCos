@@ -20,6 +20,7 @@ import { resolveAgentApiEndpoints } from "./agent-api-config";
 import { requireRunnerOnline, runnerViewFor, startRun } from "./runner/hub";
 import { turnEventsToSse } from "./harness/sse";
 import { assertSafeEndpointUrl } from "@/lib/model-endpoint";
+import { isServerMode } from "./server-mode";
 
 const MAX_PROMPT = AI_EDIT_CHAR_LIMIT;
 

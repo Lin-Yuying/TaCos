@@ -48,7 +48,7 @@ async function main() {
     await patchProjectOverview(workspaceId, chosen.id, owner.id, "targetDate", "2027-03-31");
     await publishProjectOverviewUpdate(workspaceId, chosen.id, owner.id, "off_track", "Late");
     await publishProjectOverviewUpdate(workspaceId, chosen.id, owner.id, "at_risk", "Better");
-    const facts = projectDirectoryFacts([chosen.id, derived.id]);
+    const facts = await projectDirectoryFacts([chosen.id, derived.id]);
     assert.deepEqual(facts.get(chosen.id), { status: "active", targetDate: "2027-03-31", health: "at_risk" }, "latest update's health");
     assert.deepEqual(facts.get(derived.id), { status: null, targetDate: null, health: null });
     console.log("check-project-prefix: pass (suggestion, validation, uniqueness, numbering, old key kept, directory facts)");

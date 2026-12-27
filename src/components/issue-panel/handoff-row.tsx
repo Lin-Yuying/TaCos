@@ -33,53 +33,76 @@ export function HandoffRow({
   onFinished: () => void;
 }) {
   const t = useT();
-  const [panel, setPanel] = useState<HandoffPanel | null>(null);
+  const issueId = detail.id;
+  const [panelState, setPanelState] = useState<{ issueId: string; data: HandoffPanel } | null>(null);
+  const panel = panelState?.issueId === issueId ? panelState.data : null;
   const [form, setForm] = useState(false);
   const [harness, setHarness] = useState("");
   const [approval, setApproval] = useState("ask");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const issueId = detail.id;
   const wasOpen = useRef(false);
+  const busyRef = useRef(false);
+  const generationRef = useRef(0);
+  const openRef = useRef(false);
+  const onFinishedRef = useRef(onFinished);
+  useEffect(() => {
+    onFinishedRef.current = onFinished;
+  });
 
-  const take = useCallback(
-    (next: HandoffPanel) => {
-      const open = next.handoff?.status === "queued" || next.handoff?.status === "running";
-      if (wasOpen.current && !open) onFinished();
-      wasOpen.current = open;
-      setPanel(next);
-    },
-    [onFinished]
-  );
+  const take = useCallback((next: HandoffPanel) => {
+    const isOpen = next.handoff?.status === "queued" || next.handoff?.status === "running";
+    openRef.current = isOpen;
+    if (wasOpen.current && !isOpen) onFinishedRef.current();
+    wasOpen.current = isOpen;
+    setPanelState({ issueId, data: next });
+  }, [issueId]);
 
   const status = panel?.handoff?.status;
   const open = status === "queued" || status === "running";
 
   useEffect(() => {
-    let cancelled = false;
-    const load = () =>
-      void getHandoffAction(workspaceId, issueId).then((result) => {
-        if (!cancelled && result.ok) take(result.data);
-      });
-    load();
-    if (!open) return () => void (cancelled = true);
-    const timer = setInterval(load, POLL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
+    wasOpen.current = false;
+    openRef.current = false;
+    const gen = ++generationRef.current;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const poll = async () => {
+      try {
+        const result = await getHandoffAction(workspaceId, issueId);
+        if (generationRef.current !== gen) return;
+        if (result.ok) take(result.data);
+      } catch {
+        // Retry on next cycle if still open.
+      }
+      if (generationRef.current === gen && openRef.current) {
+        timer = setTimeout(() => void poll(), POLL_MS);
+      }
     };
-  }, [workspaceId, issueId, open, take]);
+    void poll();
+    return () => {
+      if (generationRef.current === gen) generationRef.current += 1;
+      if (timer) clearTimeout(timer);
+    };
+  }, [workspaceId, issueId, take]);
 
   async function act(action: () => ReturnType<typeof getHandoffAction>) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const gen = ++generationRef.current;
     setBusy(true);
     setError(null);
-    const result = await action();
-    setBusy(false);
-    if (result.ok) {
-      take(result.data);
-      setForm(false);
-    } else setError(result.error);
+    try {
+      const result = await action();
+      if (generationRef.current !== gen) return;
+      if (result.ok) {
+        take(result.data);
+        setForm(false);
+      } else setError(result.error);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   }
 
   if (!panel?.available) return null;

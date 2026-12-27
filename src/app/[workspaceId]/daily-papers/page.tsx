@@ -4,7 +4,7 @@ import { Archive, ArchiveRestore, ArrowLeft } from "lucide-react";
 import { connection } from "next/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireWorkspace } from "@/lib/auth";
+import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import { getPage, listPageMetadata } from "@/lib/pages";
 import { DAILY_PAPERS_TITLE, paperArticleUrl, paperDocumentId, parseDailyPapers, parsePaperPaste, splitPaperLanguages } from "@/lib/daily-papers";
 import { addDailyPaper, dailyPaperLinkRef, listDailyPapers, paperDay, setDailyPaperArchive } from "@/lib/daily-paper-store";
@@ -19,6 +19,8 @@ const BUTTON = "inline-flex min-h-8 items-center justify-center gap-2 rounded-md
 async function Papers({ params, searchParams }: Props) {
   await connection();
   const { workspaceId } = await params;
+  const sessionUser = await getSessionUser();
+  if (!sessionUser) redirect("/login");
   const { user } = await requireWorkspace(workspaceId);
   if (!personalPluginInstalled(workspaceId, user.id, "daily-papers")) redirect(`/${workspaceId}/settings#plugins`);
   const query = await searchParams;
@@ -35,7 +37,14 @@ async function Papers({ params, searchParams }: Props) {
 
   async function paste(_previous: DailyPaperPasteState, form: FormData): Promise<DailyPaperPasteState> {
     "use server";
-    const { user: viewer } = await requireWorkspace(workspaceId);
+    const active = await getSessionUser();
+    if (!active) redirect("/login");
+    let viewer: typeof active;
+    try {
+      viewer = (await requireWorkspace(workspaceId)).user;
+    } catch {
+      return { error: "You no longer have access to this workspace." };
+    }
     if (!personalPluginInstalled(workspaceId, viewer.id, "daily-papers")) redirect(`/${workspaceId}/settings#plugins`);
     const value = form.get("paste");
     if (typeof value !== "string" || !value.trim() || value.length > 61000) return { error: "Paste one paper or document link." };
@@ -59,7 +68,14 @@ async function Papers({ params, searchParams }: Props) {
 
   async function toggle(date: string, next: boolean) {
     "use server";
-    const { user: viewer } = await requireWorkspace(workspaceId);
+    const active = await getSessionUser();
+    if (!active) redirect("/login");
+    let viewer: typeof active;
+    try {
+      viewer = (await requireWorkspace(workspaceId)).user;
+    } catch {
+      redirect("/login");
+    }
     if (!personalPluginInstalled(workspaceId, viewer.id, "daily-papers")) redirect(`/${workspaceId}/settings#plugins`);
     setDailyPaperArchive({ workspaceId, userId: viewer.id }, date, next);
     revalidatePath(href);
@@ -68,7 +84,14 @@ async function Papers({ params, searchParams }: Props) {
 
   async function copyOriginal() {
     "use server";
-    const { user: viewer } = await requireWorkspace(workspaceId);
+    const active = await getSessionUser();
+    if (!active) redirect("/login");
+    let viewer: typeof active;
+    try {
+      viewer = (await requireWorkspace(workspaceId)).user;
+    } catch {
+      redirect("/login");
+    }
     if (!personalPluginInstalled(workspaceId, viewer.id, "daily-papers")) redirect(`/${workspaceId}/settings#plugins`);
     const original = (await listPageMetadata(workspaceId, viewer.id)).find(page => !page.shared && page.createdBy === viewer.id && !page.parentId && !page.projectId && page.title === DAILY_PAPERS_TITLE);
     const document = original && await getPage(workspaceId, original.id, viewer.id);

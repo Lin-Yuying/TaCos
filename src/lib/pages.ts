@@ -99,7 +99,7 @@ export function listPageEditors(workspaceId: string, pageIds: string[]): Record<
         WHERE p.workspace_id = ? AND p.id IN (${marks})`);
       stmtCache.set(chunk.length, stmt);
     }
-    const rows = stmt.all(workspaceId, ...chunk) as (PageAuthor & { pageId: string; agent: number })[];
+    const rows = (stmt as { all: (...params: unknown[]) => unknown[] }).all(workspaceId, ...chunk) as (PageAuthor & { pageId: string; agent: number })[];
     for (const { pageId, agent, ...author } of rows) out[pageId] = { ...author, agent: agent === 1 };
   }
   return out;
@@ -120,7 +120,7 @@ export function listPageOwners(workspaceId: string, pageIds: string[]): Record<s
         WHERE p.workspace_id = ? AND p.id IN (${marks})`);
       stmtCache.set(chunk.length, stmt);
     }
-    const rows = stmt.all(workspaceId, ...chunk) as (PageAuthor & { pageId: string; agent: number })[];
+    const rows = (stmt as { all: (...params: unknown[]) => unknown[] }).all(workspaceId, ...chunk) as (PageAuthor & { pageId: string; agent: number })[];
     for (const { pageId, agent, ...author } of rows) out[pageId] = { ...author, agent: agent === 1 };
   }
   return out;

@@ -86,8 +86,8 @@ export function DocOutlinePanel({
                   onClick={() => onSelect(heading.id)}
                   style={{ paddingLeft: 8 + Math.max(0, heading.level - 1) * 10 }}
                   title={heading.text}
-                  aria-current={active === index + 1 ? "location" : undefined}
-                  className={`min-w-0 flex-1 truncate rounded-md px-1 py-1.5 text-left text-body transition-colors hover:bg-elevated/60 hover:text-text ${active === index + 1 ? "bg-elevated text-text" : "text-muted"}`}
+                  aria-current={active === index ? "location" : undefined}
+                  className={`min-w-0 flex-1 truncate rounded-md px-1 py-1.5 text-left text-body transition-colors hover:bg-elevated/60 hover:text-text ${active === index ? "bg-elevated text-text" : "text-muted"}`}
                 >
                   {heading.text || t("Untitled")}
                 </button>

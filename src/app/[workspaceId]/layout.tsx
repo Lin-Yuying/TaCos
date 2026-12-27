@@ -66,6 +66,7 @@ export default async function WorkspaceLayout({
     await setLastWorkspace(user.id, active.id);
   }
   // Server-sourced so router.refresh() after create/delete updates the sidebar list.
+  const isWsAdmin = active.role === "admin" || active.createdBy === user.id;
   const [
     projects,
     members,
@@ -84,13 +85,13 @@ export default async function WorkspaceLayout({
     sidebarRows,
   ] = await Promise.all([
     listProjects(workspaceId, user.id),
-    listMembers(workspaceId),
+    listMembers(workspaceId, user.id),
     listFavoriteProjects(workspaceId, user.id),
     listFavoritePages(workspaceId, user.id),
     listPersonalTaskFavorites(workspaceId, user.id),
     listPageTree(workspaceId, user.id),
     aiReady(workspaceId, user.id),
-    getJoinInvite(workspaceId),
+    isWsAdmin ? getJoinInvite(workspaceId) : Promise.resolve(null),
     getPersonalHarnessGate(...(await harnessViewFor(user.id))),
     resolveLocale(user),
     hasAgentThreads(workspaceId, user.id),

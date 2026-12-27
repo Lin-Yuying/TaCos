@@ -10,7 +10,7 @@ import { readJson } from "@/lib/ui/request";
 import { useAgentModelChoices } from "@/lib/ui/agent-model-choices";
 import { LIVE_EVENT } from "@/components/live-refresh";
 
-import { createContext,useContext,useCallback,memo, Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext,useContext,useCallback,memo, Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -320,21 +320,41 @@ function StepLineContent({ step:source }: { step: AgentStepFrame }) {
 
 const StepLine=memo(StepLineContent);
 
+function isDestructiveOrCrossWorkspace(card: AgentApprovalCard): boolean {
+  if (/delete|remove|trash|purge|destroy|drop|revoke|reset|wipe/i.test(card.tool)) return true;
+  if (/cross[-_ ]?workspace|workspaceId/i.test(card.params ?? "") && /other|external|cross/i.test(card.message)) return true;
+  return false;
+}
+
 function ApprovalPanel({
   card,
+  queuedCount = 1,
   busy,
   onAnswer,
 }: {
   card: AgentApprovalCard;
+  queuedCount?: number;
   busy: boolean;
   onAnswer: (requestId: string, decision: "accept" | "decline" | "accept-turn") => void;
 }) {
   const t = useT();
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setArmed(true), 350);
+    return () => clearTimeout(timer);
+  }, []);
+  const locked = busy || !armed;
+  const allowTurn = !isDestructiveOrCrossWorkspace(card);
   return (
-    <div className="rounded-xl border border-border-strong bg-surface p-3">
+    <div className="rounded-xl border border-border-strong bg-surface p-3" data-approval-request={card.requestId}>
       <div className="flex items-center gap-2 text-small font-medium">
         <Lock size={13} />
         {t("Permission needed")}
+        {queuedCount > 1 && (
+          <span className="rounded bg-elevated px-1.5 py-0.5 text-caption tabular-nums text-muted">
+            1 / {queuedCount}
+          </span>
+        )}
         <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap ml-auto border border-border bg-bg font-mono text-caption text-muted">
           {card.tool}
         </span>
@@ -350,24 +370,26 @@ function ApprovalPanel({
         <button
           type="button"
           onClick={() => onAnswer(card.requestId, "accept")}
-          disabled={busy}
+          disabled={locked}
           className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white disabled:opacity-50 hover:bg-accent-hover"
         >
           {t("Allow once")}
         </button>
-        <button
-          type="button"
-          onClick={() => onAnswer(card.requestId, "accept-turn")}
-          disabled={busy}
-          title={t("Stop asking for the rest of this turn")}
-          className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors disabled:opacity-50 bg-bg text-text hover:bg-active"
-        >
-          {t("Allow for this turn")}
-        </button>
+        {allowTurn && (
+          <button
+            type="button"
+            onClick={() => onAnswer(card.requestId, "accept-turn")}
+            disabled={locked}
+            title={t("Stop asking for the rest of this turn")}
+            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors disabled:opacity-50 bg-bg text-text hover:bg-active"
+          >
+            {t("Allow for this turn")}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onAnswer(card.requestId, "decline")}
-          disabled={busy}
+          disabled={locked}
           className="rounded-md px-2.5 py-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-50"
         >
           {t("Deny")}
@@ -847,6 +869,7 @@ function Composer({
   skills,
   queueWhileBusy,
   temporary,
+  uploadsDisabled,
 }: {
   workspaceId: string;
   value: string;
@@ -867,6 +890,7 @@ function Composer({
   queueWhileBusy?: boolean;
   /** design-final p04/05: a temporary chat's card has a dashed border. */
   temporary?: boolean;
+  uploadsDisabled?: boolean;
 }) {
   const router = useRouter();
   const t = useT();
@@ -964,7 +988,7 @@ function Composer({
   }
 
   function addFiles(files: FileList | File[] | null | undefined) {
-    if (!files?.length || busy) return;
+    if (!files?.length || busy || uploadsDisabled) return;
     setAttachError(null);
     const room = AGENT_ATTACHMENT_MAX_COUNT - attachments.length;
     const list = Array.from(files);
@@ -1907,8 +1931,18 @@ function Conversation({
     }
   }
 
-  const [approval, setApproval] = useState<AgentApprovalCard | null>(null);
+  const [approvals, setApprovals] = useState<AgentApprovalCard[]>([]);
   const [approvalBusy, setApprovalBusy] = useState(false);
+  const approvalInFlight = useRef(new Set<string>());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abort.current?.abort();
+    };
+  }, []);
+  const approval = approvals[0] ?? null;
   const [error, setError] = useState<string | null>(null);
   const [forkBusy, setForkBusy] = useState<string | null>(null);
   const turnTaken =
@@ -2017,7 +2051,7 @@ function Conversation({
     // offers "Edit failed message" to bring it back.
     setInput(current=>current.trim()===message?"":current);
     setError(null);
-    setApproval(null);
+    setApprovals([]);
     setBusy(true);
     const startedAt = Date.now();
     setMessages((prev) => [
@@ -2059,9 +2093,17 @@ function Conversation({
               return { ...last, steps };
             });
           } else if (frame.type === "approval") {
-            setApproval(frame.request);
+            if (mountedRef.current) {
+              setApprovals((queue) =>
+                queue.some((item) => item.requestId === frame.request.requestId)
+                  ? queue
+                  : [...queue, frame.request]
+              );
+            }
           } else if (frame.type === "approval_done") {
-            setApproval((current) => (current?.requestId === frame.requestId ? null : current));
+            if (mountedRef.current) {
+              setApprovals((queue) => queue.filter((item) => item.requestId !== frame.requestId));
+            }
           }
         }
       );
@@ -2081,12 +2123,16 @@ function Conversation({
         const settled={...final,steps:final.steps.map(step=>step.status==="running"?{...step,status:turnFailed?"error" as const:"done" as const}:step)};
         if(settled.content.trim()||settled.steps.length)setMessages(previous=>[...previous,settled]);
       }
-      liveMessageRef.current=null;setLiveMessage(null);
+      liveMessageRef.current=null;
       abort.current = null;
-      running.current=false;setBusy(false);
-      setApproval(null);
-      router.refresh();
-      box.current?.focus();
+      running.current=false;
+      if (mountedRef.current) {
+        setLiveMessage(null);
+        setBusy(false);
+        setApprovals([]);
+        router.refresh();
+        box.current?.focus();
+      }
     }
   }
 
@@ -2139,6 +2185,8 @@ function Conversation({
   }, []);
 
   async function answer(requestId: string, decision: "accept" | "decline" | "accept-turn") {
+    if (approvalInFlight.current.has(requestId)) return;
+    approvalInFlight.current.add(requestId);
     setApprovalBusy(true);
     try {
       const response = await fetch("/api/ai/chat/approval", {
@@ -2148,12 +2196,17 @@ function Conversation({
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-        setError(payload?.error ?? "Could not send the answer");
+        if (mountedRef.current) setError(payload?.error ?? "Could not send the answer");
         return;
       }
-      if (response.ok) setApproval((current)=>current?.requestId===requestId?null:current);
-    } catch { setError("Could not send the answer"); } finally {
-      setApprovalBusy(false);
+      if (mountedRef.current) {
+        setApprovals((queue) => queue.filter((item) => item.requestId !== requestId));
+      }
+    } catch {
+      if (mountedRef.current) setError("Could not send the answer");
+    } finally {
+      approvalInFlight.current.delete(requestId);
+      if (mountedRef.current) setApprovalBusy(approvalInFlight.current.size > 0);
     }
   }
 
@@ -2280,7 +2333,9 @@ function Conversation({
           {view?.kind === "proactive" && <SuggestionCards workspaceId={workspaceId} suggestions={view.suggestions} />}
           {approval && (
             <ApprovalPanel
+              key={approval.requestId}
               card={approval}
+              queuedCount={approvals.length}
               busy={approvalBusy}
               onAnswer={(id, decision) => void answer(id, decision)}
             />
@@ -2356,6 +2411,7 @@ function Conversation({
             onNew={onNew}
             skills={skills}
             temporary={active.temporary}
+            uploadsDisabled={steerable}
             actions={steerable ? undefined : (
               <>
                 <div data-agent-composer-project className="min-w-0">
@@ -2418,7 +2474,9 @@ function Conversation({
 const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,workspaceId,threadId,busy,onFork,onEdit,onCopy,system}:{messages:UiMessage[];live:boolean;visibility:string;forkBusy:string|null;workspaceId:string;threadId:string;busy:boolean;onFork:(id:string)=>void;onEdit:(text:string)=>void;onCopy:(text:string)=>void;
  /** design-final p04/02–03: the first message of a task run or a proactive check, as one line. */
  system?:ReactNode}){
- const t=useT();return <>{messages.map((message,index)=>{
+ const t=useT();
+ const stepContext = useMemo(() => ({ workspaceId, threadId }), [workspaceId, threadId]);
+ return <>{messages.map((message,index)=>{
             if (index === 0 && system && message.role === "user")
               return <p key={message.id} data-testid="thread-system-line" className="flex items-center justify-center gap-1.5 text-small text-muted">{system}</p>;
             const forkButton =
@@ -2450,14 +2508,14 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
               </Fragment>
             ) : (
               <div key={message.id} style={{contentVisibility:"auto",containIntrinsicSize:"auto 150px"}} className="min-w-0 text-body leading-relaxed">
-                {message.steps.length > 0 && <StepContext.Provider value={{workspaceId,threadId:threadId}}><StepList steps={message.steps} live={live && index === messages.length - 1} /></StepContext.Provider>}
+                {message.steps.length > 0 && <StepContext.Provider value={stepContext}><StepList steps={message.steps} live={live && index === messages.length - 1} /></StepContext.Provider>}
                 {message.content ? (
                   <Markdown source={message.content} />
                 ) : live && index === messages.length - 1 ? (
                   <TurnStatus />
                 ) : null}
                 {message.steps.some((step) => /(^|\.)remember$/.test(step.title) && step.status === "done") && (
-                  <StepContext.Provider value={{ workspaceId, threadId }}>
+                  <StepContext.Provider value={stepContext}>
                     {message.steps.filter((step) => /(^|\.)remember$/.test(step.title) && step.status === "done").map((step) => <RememberCard key={step.key} step={step} />)}
                   </StepContext.Provider>
                 )}

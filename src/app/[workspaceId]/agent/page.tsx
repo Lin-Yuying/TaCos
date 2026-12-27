@@ -12,7 +12,6 @@ import { runnerViewFor } from "@/lib/runner/hub";
 import { isServerMode } from "@/lib/server-mode";
 import { listProjects } from "@/lib/issues";
 import {
-  AGENT_ENGINE_IDS,
   ENGINE_COOKIE,
   type AgentEngineId,
   type AgentHarnessOption,
@@ -64,7 +63,7 @@ async function AgentContent({
   // Agent reopens on the harness the user picked last. Default to Codex when it is ready.
   const settingsPreferred = ai.engine === "api" ? undefined : usable(ai.engine);
   const defaultEngine: AgentEngineId =
-    usable(myAgent.engine) ?? (saved && (AGENT_ENGINE_IDS as readonly string[]).includes(saved) ? saved as AgentEngineId : undefined) ?? settingsPreferred ?? usable("codex") ?? engines[0]?.id ?? "codex";
+    usable(myAgent.engine) ?? usable(saved) ?? settingsPreferred ?? usable("codex") ?? engines[0]?.id ?? "codex";
 
   // On a server these belong to this person's computer, which reported them.
   const computer = isServerMode() ? (await runnerViewFor(user.id)).capabilities : undefined;

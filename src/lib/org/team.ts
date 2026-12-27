@@ -142,7 +142,7 @@ export type PersonProfile = {
   cycleTasks: number | null;
 };
 
-export function personProfile(workspaceId: string, personId: string, now = new Date()): PersonProfile {
+export function personProfile(workspaceId: string, personId: string, now = new Date(), viewerId?: string): PersonProfile {
   const db = getDb().$client;
   const member = db.prepare(`SELECT m.created_at, p.seen_at FROM workspace_members m
     LEFT JOIN member_presence p ON p.workspace_id = m.workspace_id AND p.user_id = m.user_id
@@ -150,9 +150,21 @@ export function personProfile(workspaceId: string, personId: string, now = new D
   const manages = db.prepare("SELECT id, name FROM workspace_agents WHERE workspace_id = ? AND personal = 0 AND manager_id = ? ORDER BY created_at, rowid")
     .all(workspaceId, personId) as { id: string; name: string }[];
   const cycle = db.prepare("SELECT id FROM cycles WHERE workspace_id = ? AND status = 'active' ORDER BY starts_at DESC LIMIT 1").get(workspaceId) as { id: string } | undefined;
+  let restrictProjects = false;
+  if (viewerId) {
+    const ws = db.prepare("SELECT created_by, members_see_all_tasks FROM workspaces WHERE id = ?").get(workspaceId) as { created_by: string | null; members_see_all_tasks: number } | undefined;
+    const viewer = db.prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?").get(workspaceId, viewerId) as { role: string } | undefined;
+    if (ws && ws.members_see_all_tasks === 0 && ws.created_by !== viewerId && viewer?.role !== "admin") {
+      restrictProjects = true;
+    }
+  }
   const cycleTasks = cycle
-    ? (db.prepare(`SELECT count(*) AS n FROM issues i WHERE i.cycle_id = ? AND i.deleted_at IS NULL AND i.status <> 'canceled'
-        AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.user_id = ?)`).get(cycle.id, personId) as { n: number }).n
+    ? (restrictProjects
+        ? (db.prepare(`SELECT count(*) AS n FROM issues i WHERE i.cycle_id = ? AND i.deleted_at IS NULL AND i.status <> 'canceled'
+            AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.user_id = ?)
+            AND EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = i.project_id AND pm.user_id = ?)`).get(cycle.id, personId, viewerId) as { n: number }).n
+        : (db.prepare(`SELECT count(*) AS n FROM issues i WHERE i.cycle_id = ? AND i.deleted_at IS NULL AND i.status <> 'canceled'
+            AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.user_id = ?)`).get(cycle.id, personId) as { n: number }).n)
     : null;
   return {
     joinedAt: member?.created_at ?? null,

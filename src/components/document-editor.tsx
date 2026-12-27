@@ -44,7 +44,7 @@ import {
   X,
 } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
-import { DocMention, PageEmbed, PageRef, documentExtensions } from "@/lib/editor/extensions";
+import { DocMention, PageEmbed, PageRef, documentExtensions, safeEditorImageSrc } from "@/lib/editor/extensions";
 import { embedPreview } from "@/lib/editor/page-embed";
 import { Markdown, type PageContext, type PageRefEntry } from "@/components/markdown";
 import { documentColor, documentLinkHref, type PassageStyle } from "@/lib/markdown";
@@ -1028,7 +1028,9 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
         const chain=editor.chain().focus().setTextSelection(marker.from);
         if(item.file.type.startsWith("image/"))chain.setImage({src:url,alt:item.file.name});else chain.insertContent({type:"text",text:item.file.name,marks:[{type:"link",attrs:{href:url}}]});
         if(!chain.run())throw new Error("Could not insert attachment. Retry.");
-        editor.view.dispatch(editor.state.tr.setMeta(uploadMarkersKey,{remove:item.id}));update({status:"done",progress:100});
+        editor.view.dispatch(editor.state.tr.setMeta(uploadMarkersKey,{remove:item.id}));
+        uploadsRef.current=uploadsRef.current.filter(row=>row.id!==item.id);
+        setUploads(uploadsRef.current);
       }catch(error){update({status:controller.signal.aborted?"cancelled":"failed",error:error instanceof Error?error.message:"Upload failed. Retry."});}finally{if(uploadRuns.current.get(item.id)===controller)uploadRuns.current.delete(item.id);}
     };
     insertRef.current=(files,at)=>{
@@ -1446,7 +1448,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
             <Context.Content collisionPadding={8} onCloseAutoFocus={(event)=>{event.preventDefault();if(!skipMenuRestore.current)editor.view.focus();skipMenuRestore.current=false;}} className="z-[90] max-h-[80dvh] min-w-52 overflow-y-auto rounded-lg border border-border bg-overlay p-1 text-body shadow-xl" data-testid="doc-context-menu">
               <ContextItem disabled={!contextAt.range} onSelect={()=>{editor.view.focus();document.execCommand("cut");}}>{t("Cut")}<Shortcut keys="⌘X"/></ContextItem>
               <ContextItem disabled={!contextAt.range} onSelect={()=>{editor.view.focus();document.execCommand("copy");}}>{t("Copy")}<Shortcut keys="⌘C"/></ContextItem>
-              <ContextItem onSelect={()=>void navigator.clipboard.readText().then(text=>{if(text)editor.chain().focus().insertContent(text).run();}).catch(()=>undefined)}>{t("Paste as plain text")}<Shortcut keys="⌘⇧V"/></ContextItem>
+              <ContextItem onSelect={()=>void navigator.clipboard.readText().then(text=>{if(text)editor.chain().focus().insertContent({type:"text",text}).run();}).catch(()=>undefined)}>{t("Paste as plain text")}<Shortcut keys="⌘⇧V"/></ContextItem>
               {contextAt.range && !editor.isActive("codeBlock") && !contextAt.image && (
                 <>
                   <Context.Separator className="my-1 h-px bg-border"/>
@@ -1508,10 +1510,10 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
                   </Context.Portal>
                 </Context.Sub>
               )}
-              {contextAt.image&&(
+              {contextAt.image && safeEditorImageSrc(contextAt.image) && (
                 <>
                   <Context.Separator className="my-1 h-px bg-border"/>
-                  <ContextItem onSelect={()=>{const link=document.createElement("a");link.href=contextAt.image!;link.download="";link.click();}}>{t("Download original")}</ContextItem>
+                  <ContextItem onSelect={()=>{const safe=safeEditorImageSrc(contextAt.image!);if(!safe)return;const link=document.createElement("a");link.href=safe;link.download="";link.rel="noopener noreferrer";link.click();}}>{t("Download original")}</ContextItem>
                 </>
               )}
             </Context.Content>

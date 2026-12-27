@@ -44,12 +44,12 @@ export default async function NotificationsPage({
   const ws = await requireWorkspace(workspaceId);
   const tabParam = typeof query.tab === "string" ? query.tab : "";
   const showParam = typeof query.show === "string" ? query.show : "";
-  if (OLD_TABS[tabParam]) {
+  if (Object.hasOwn(OLD_TABS, tabParam)) {
     const next = OLD_TABS[tabParam];
     redirect(`/${workspaceId}/notifications?tab=${next.tab}${next.show ? `&show=${next.show}` : ""}`);
   }
   const view: InboxViewName = tabParam === "review" || tabParam === "all" ? tabParam : "unread";
-  const show: InboxShow = showParam in INBOX_SHOW_TYPES ? (showParam as InboxShow) : "everything";
+  const show: InboxShow = Object.hasOwn(INBOX_SHOW_TYPES, showParam) ? (showParam as InboxShow) : "everything";
   const q = typeof query.q === "string" ? query.q : "";
   const cursor = typeof query.cursor === "string" ? query.cursor : null;
   const [page, counts, prefs, mutes, reviews] = await Promise.all([

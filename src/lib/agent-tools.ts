@@ -763,7 +763,7 @@ async function searchTool(ctx: AgentToolContext, args: ToolArgs) {
         const page = await getPage(target.id, hit.openId, ctx.userId);
         if (!page || !page.shared) continue;
       }
-      if (ctx.allowedProjectIds != null && hit.kind === "issue") {
+      if (ctx.allowedProjectIds != null && hit.kind === "task") {
         const detail = await getIssueDetail(target.id, hit.openId, ctx.userId);
         if (!detail || !ctx.allowedProjectIds.includes(detail.issue.projectId)) continue;
       }

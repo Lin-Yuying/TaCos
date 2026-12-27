@@ -10,10 +10,25 @@ async function inspect(key:string):Promise<CacheInfo>{const db=await openCacheDa
  const cursor=transaction.objectStore("updates").openCursor();cursor.onsuccess=()=>{const row=cursor.result;if(row){bytes+=row.value.byteLength;updates++;row.continue();}};
  const meta=transaction.objectStore("meta").get("state");meta.onsuccess=()=>{metadata=meta.result;};transaction.oncomplete=()=>resolve({key,bytes,updates,synced:metadata?.synced===true,updatedAt:metadata?.updatedAt??null});transaction.onabort=transaction.onerror=()=>reject(transaction.error);
  });}finally{db.close();}}
+export function clearLegacyCollabToken(key: string): void {
+  try { localStorage.removeItem(key); } catch { /* ignore storage restrictions */ }
+}
+
+export function clearAllLegacyCollabTokens(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith("tacos.collab.v1.")) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } catch { /* ignore storage restrictions */ }
+}
+
 export async function listCollabCaches(scope:string){const prefix=`tacos.collab.v1.${scope}.`,keys=new Set<string>();
- if(indexedDB.databases)for(const db of await indexedDB.databases())if(db.name?.startsWith(prefix))keys.add(db.name);
- for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key?.startsWith(prefix))keys.add(key);}
- const rows:CacheInfo[]=[];for(const key of keys)rows.push(await inspect(key));return rows;
+ try{if(indexedDB.databases)for(const db of await indexedDB.databases())if(db.name?.startsWith(prefix))keys.add(db.name);}catch{/* ignore */}
+ try{for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key?.startsWith(prefix))keys.add(key);}}catch{/* ignore */}
+ const rows:CacheInfo[]=[];for(const key of keys){try{rows.push(await inspect(key));}catch{/* skip inaccessible cache */}}return rows;
 }
 export async function exportCollabCache(key:string){const db=await openCacheDatabase(key);try{const updates=await new Promise<Uint8Array[]>((resolve,reject)=>{const request=db.transaction("updates","readonly").objectStore("updates").getAll();request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});const doc=new Y.Doc();try{for(const update of updates)Y.applyUpdate(doc,update);return new Blob([Y.encodeStateAsUpdate(doc) as BlobPart],{type:"application/octet-stream"});}finally{doc.destroy();}}finally{db.close();}}
 /** The exclusive lock fails immediately while any tab is editing this cache. */

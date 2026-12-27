@@ -313,6 +313,8 @@ export function NotificationsView({
   const [undo, setUndo] = useState<Undo | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef(new Set<string>());
+  const loadMoreGen = useRef(0);
+  const selectedKeyRef = useRef<string | null>(null);
   const memory = useRef(memoryFor(workspaceId));
   const composer = useRef<HTMLInputElement | null>(null);
 
@@ -336,6 +338,9 @@ export function NotificationsView({
     : items.map((item) => ({ key: item.id, review: null, item })), [view, reviews, items]);
   const selected = rows.find((row) => row.key === selectedKey) ?? rows[0] ?? null;
   const selectedIndex = selected ? rows.indexOf(selected) : -1;
+  useEffect(() => {
+    selectedKeyRef.current = selected?.key ?? null;
+  }, [selected?.key]);
 
   const targetOf = useCallback((row: InboxRow) => row.review
     ? { issueId: row.review.issueId }
@@ -476,16 +481,25 @@ export function NotificationsView({
 
   async function loadMore() {
     if (!nextCursor || loadingMore) return;
+    const gen = ++loadMoreGen.current;
     setLoadingMore(true);
-    const result = await loadNotificationsAction(workspaceId, { tab: view === "all" ? "all" : "unread", q: initialQuery, cursor: nextCursor, show });
-    setLoadingMore(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
+    try {
+      const result = await loadNotificationsAction(workspaceId, { tab: view === "all" ? "all" : "unread", q: initialQuery, cursor: nextCursor, show });
+      if (loadMoreGen.current !== gen) return;
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setItems((old) => {
+        const known = new Set(old.map((item) => item.id));
+        return [...old, ...result.data.rows.filter((row) => !known.has(row.id))];
+      });
+      setNextCursor(result.data.nextCursor);
+    } catch (err) {
+      if (loadMoreGen.current === gen) setError(err instanceof Error ? err.message : "Failed");
+    } finally {
+      if (loadMoreGen.current === gen) setLoadingMore(false);
     }
-    const known = new Set(items.map((item) => item.id));
-    setItems((old) => [...old, ...result.data.rows.filter((row) => !known.has(row.id))]);
-    setNextCursor(result.data.nextCursor);
   }
 
   /** Picking a row shows it on the right and reads it at once, including the row already shown;
@@ -512,6 +526,8 @@ export function NotificationsView({
   }
 
   function go(next: InboxViewName, nextShow: InboxShow = show) {
+    loadMoreGen.current += 1;
+    setLoadingMore(false);
     memory.current.kept.clear();
     setSelectedKey(null);
     setPane(null);
@@ -561,18 +577,23 @@ export function NotificationsView({
   const data = pane && pane.key === selected?.key ? pane.data : null;
 
   async function afterDecision() {
+    const activeKey = selectedKeyRef.current;
     const next = await inboxReviewsAction(workspaceId);
     if (next.ok) setReviews(next.data);
-    const target = selected ? targetOf(selected) : null;
-    if (selected && target) {
+    const currentRow = latest.current.rows.find((row) => row.key === activeKey) ?? null;
+    const target = currentRow ? targetOf(currentRow) : null;
+    if (activeKey && target) {
       const result = await inboxPaneAction(workspaceId, target);
-      setPane({ key: selected.key, data: result.ok ? result.data : null });
+      if (selectedKeyRef.current === activeKey) {
+        setPane({ key: activeKey, data: result.ok ? result.data : null });
+      }
     }
     setDraft("");
     refreshed();
   }
 
   async function approve() {
+    if (pending.current.has("decide")) return;
     const card = data?.card;
     if (!data || !card) return;
     if (card.kind === "review" && card.canReview) {
@@ -585,12 +606,13 @@ export function NotificationsView({
   // Annotations 2026-12-05 (p05): a box at the left of each review row; ticking it approves
   // the run or the published task without opening it. Request changes still needs the pane.
   async function approveRow(review: InboxReview) {
+    if (pending.current.has(`approve:${review.key}`)) return;
     const done = await perform(`approve:${review.key}`, () => review.kind === "run"
       ? reviewDelegationAction(workspaceId, review.issueId, "approve")
       : reviewIssueAction(workspaceId, review.issueId, "approve"));
     if (!done) return;
     toast(t("Approved {task}", { task: review.identifier }));
-    if (selected?.key === review.key) await afterDecision();
+    if (selectedKeyRef.current === review.key) await afterDecision();
     else {
       const next = await inboxReviewsAction(workspaceId);
       if (next.ok) setReviews(next.data);
@@ -599,6 +621,7 @@ export function NotificationsView({
   }
 
   async function requestChanges() {
+    if (pending.current.has("decide")) return;
     const card = data?.card;
     if (!data || !card) return;
     if (card.kind === "published") {
@@ -615,6 +638,7 @@ export function NotificationsView({
   }
 
   async function answer(requestId: string, allow: boolean) {
+    if (pending.current.has(`answer:${requestId}`)) return;
     const card = data?.card;
     if (!data || card?.kind !== "approval") return;
     if (await perform(`answer:${requestId}`, () => answerDelegationAction(workspaceId, data.issueId, card.runId, requestId, allow))) await afterDecision();
@@ -641,7 +665,18 @@ export function NotificationsView({
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.tagName === "BUTTON" ||
+          target.tagName === "A" ||
+          target.isContentEditable ||
+          target.closest("button, a, input, textarea, select, [role='button'], [contenteditable='true']"))
+      ) {
+        return;
+      }
       if (event.metaKey || event.ctrlKey || document.querySelector("[role=dialog], [role=menu]")) return;
       const now = latest.current;
       if (now.prefsOpen || now.mutedOpen) return;
@@ -655,11 +690,11 @@ export function NotificationsView({
       if (event.altKey && (event.key === "u" || event.key === "U")) { event.preventDefault(); void markAll(); return; }
       if (event.key === "e" || event.key === "E") { event.preventDefault(); openTarget(); return; }
       if (event.key === "Enter") {
-        event.preventDefault();
+        // Never auto-approve tool calls or reviews with a bare Enter keypress.
         const card = now.data?.card;
-        if (card?.kind === "approval" && card.cards[0]) void answer(card.cards[0].requestId, true);
-        else if (card?.kind === "review" || card?.kind === "published") void approve();
-        else composer.current?.focus();
+        if (card?.kind === "approval" || card?.kind === "review" || card?.kind === "published") return;
+        event.preventDefault();
+        composer.current?.focus();
         return;
       }
       if (now.view === "review" && (event.key === "a" || event.key === "A")) { event.preventDefault(); void approve(); return; }
@@ -1078,7 +1113,15 @@ export function NotificationsView({
               {card.cards.length === 0 && <div className="px-4 py-3.5 text-body leading-[1.7] text-faint">{t("Nothing is waiting any more: the request was answered or timed out.")}</div>}
               {card.cards.map((request) => (
                 <div key={request.requestId}>
-                  <div className="px-4 py-3.5 text-body leading-[1.7]">{request.message}{request.description ? <div className="mt-1 text-small text-muted">{request.description}</div> : null}</div>
+                  <div className="px-4 py-3.5 text-body leading-[1.7]">
+                    {request.message}
+                    {request.description ? <div className="mt-1 text-small text-muted">{request.description}</div> : null}
+                    {request.params !== undefined && (
+                      <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-bg p-2 font-mono text-caption text-muted">
+                        {JSON.stringify(request.params, null, 2)}
+                      </pre>
+                    )}
+                  </div>
                   <div className="flex items-center gap-2 border-t border-border bg-surface py-2.5 pr-3 pl-4">
                     <span className="text-small text-faint">{request.tool}</span>
                     <span className="flex-1" />

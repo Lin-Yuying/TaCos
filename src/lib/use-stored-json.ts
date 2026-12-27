@@ -50,8 +50,8 @@ export function writeStoredJson(key:string,value:unknown,removeEmpty=false){
  catch{volatile.add(key);if(Date.now()-lastStorageError>30000){lastStorageError=Date.now();window.dispatchEvent(new Event("tacos:storage-error"));}}
  for(const listener of listeners.get(key)??[])listener();
 }
-export function localDraftEntries(scope:string){const prefix=`tacos.draft.v1.${scope}.`,entries=new Map<string,string>();for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key?.startsWith(prefix)&&!key.endsWith(".journal")){const value=read(key);if(value!==null)entries.set(key,value);}}for(const key of volatile)if(key.startsWith(prefix))entries.set(key,memory.get(key)??"");return [...entries].map(([key,value])=>({key,value,bytes:new Blob([value]).size,volatile:volatile.has(key)}));}
-export function clearLocalDraft(key:string){removeDraft(key);memory.delete(key);volatile.delete(key);for(const listener of listeners.get(key)??[])listener();}
+export function localDraftEntries(scope:string){const prefix=`tacos.draft.v1.${scope}.`,entries=new Map<string,string>();try{for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key?.startsWith(prefix)&&!key.endsWith(".journal")){const value=read(key);if(value!==null)entries.set(key,value);}}}catch{/* storage blocked; return volatile drafts */}for(const key of volatile)if(key.startsWith(prefix))entries.set(key,memory.get(key)??"");return [...entries].map(([key,value])=>({key,value,bytes:new Blob([value]).size,volatile:volatile.has(key)}));}
+export function clearLocalDraft(key:string){try{removeDraft(key);}catch{/* ignore */}memory.delete(key);volatile.delete(key);for(const listener of listeners.get(key)??[])listener();}
 
 export function useStoredJson<T>(key: string, fallback: T): [T, (next: SetStateAction<T>) => void] {
   const fallbackRef = useRef(fallback); useEffect(()=>{fallbackRef.current=fallback;},[fallback]);

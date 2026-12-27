@@ -561,17 +561,33 @@ export function ProjectOverview({
   }, []);
 
   // Leaving the page inside the debounce window must not lose the last edit, so the
-  // unmount path writes whatever is still pending straight through.
-  useEffect(
-    () => () => {
+  // unmount path writes whatever is still pending straight through, and warn on unload.
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (pending.current !== null) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
       const next = pending.current;
       pending.current = null;
       if (next !== null) void updateProjectAction(workspaceId, project.id, { doc: next });
-    },
-    [workspaceId, project.id]
-  );
+    };
+  }, [workspaceId, project.id]);
+
+  // Sync incoming server doc only when there is no unsaved local draft.
+  useEffect(() => {
+    if (pending.current !== null || timer.current !== null) return;
+    if (project.doc === docRef.current) return;
+    docRef.current = project.doc;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync external server refresh when clean
+    setDoc(project.doc);
+  }, [project.doc]);
 
   function closePopovers() {
     setInlineThread(null);
@@ -621,6 +637,10 @@ export function ProjectOverview({
         }));
         // A reader who may not edit still gets the task; the document stays untouched.
         if (!access.canEdit) return;
+        if (docRef.current !== source) {
+          setError(t("Could not find that passage any more — the document may have changed."));
+          return;
+        }
         const replacement = issueReference(issue.identifier, issue.id);
         const next = refId
           ? replaceIssueReference(source, refId, replacement)
@@ -739,6 +759,10 @@ export function ProjectOverview({
       return;
     }
     if (!panel.anchor || !panel.source) return;
+    if (docRef.current !== panel.source) {
+      setError(t("Could not find that passage any more — the document may have changed."));
+      return;
+    }
     const next = replacePassage(panel.source, panel.anchor, text);
     if (next === null) {
       setError(t("Could not find that passage any more — the document may have changed."));
@@ -1380,7 +1404,14 @@ export function ProjectOverview({
       setError(result.error);
       return;
     }
-    editDoc(result.data.doc);
+    // The server already persisted the restored doc; update local state without a redundant save.
+    if (result.data.doc !== docRef.current) {
+      historyPast.current.push(docRef.current);
+      if (historyPast.current.length > 200) historyPast.current.shift();
+      historyFuture.current = [];
+      docRef.current = result.data.doc;
+      setDoc(result.data.doc);
+    }
     router.refresh();
   }
 

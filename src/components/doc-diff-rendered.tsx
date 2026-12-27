@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { VirtualStack } from "@/components/ui/virtual-stack";
 import { useT } from "@/components/i18n-context";
 import { docDiffItems, type DiffSegment, type DocDiffCell, type DocDiffItem } from "@/lib/doc-diff-render";
+import { safeEditorImageSrc } from "@/lib/editor/extensions";
 import { parseInline, type Block, type Inline, type TableAlign } from "@/lib/markdown";
 
 const segmentClass = (kind: DiffSegment["kind"]) =>
@@ -157,8 +158,70 @@ function DiffBlock({ block, tone }: { block: Block; tone: "same" | "add" | "del"
         />
       );
     }
-    default:
-      return null;
+    case "list": {
+      const Tag = block.ordered ? "ol" : "ul";
+      const listStyle = block.ordered ? "list-decimal" : "list-disc";
+      return (
+        <Tag className={`my-1 space-y-0.5 pl-5 text-body leading-relaxed ${listStyle} ${frame}`} data-diff={tone}>
+          {block.items.map((item, i) => (
+            <li key={i} style={{ marginLeft: `${Math.min(6, Math.max(0, item.depth)) * 16}px` }}>
+              <DiffInlines nodes={item.text} />
+            </li>
+          ))}
+        </Tag>
+      );
+    }
+    case "todo":
+      return (
+        <ul className={`my-1 space-y-0.5 text-body leading-relaxed ${frame}`} data-diff={tone}>
+          {block.items.map((item, i) => (
+            <li
+              key={i}
+              className="flex items-start gap-2"
+              style={{ marginLeft: `${Math.min(6, Math.max(0, item.depth)) * 16}px` }}
+            >
+              <input
+                type="checkbox"
+                checked={item.checked}
+                readOnly
+                disabled
+                className="mt-1 shrink-0"
+              />
+              <span className={item.checked ? "line-through text-muted" : ""}>
+                <DiffInlines nodes={item.text} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      );
+    case "image": {
+      const src = safeEditorImageSrc(block.src);
+      return (
+        <figure className={`my-1 text-body ${frame}`} data-diff={tone}>
+          {src ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={src} alt={block.alt} className="max-h-64 max-w-full rounded border border-border object-contain" />
+          ) : (
+            <span className="text-small text-muted">[{block.alt || "image"}]</span>
+          )}
+          {block.alt && <figcaption className="mt-0.5 text-caption text-faint">{block.alt}</figcaption>}
+        </figure>
+      );
+    }
+    case "embed":
+      return (
+        <div
+          className={`my-1 rounded border border-dashed border-border px-2 py-1 text-small ${frame}`}
+          data-diff={tone}
+          data-page-embed={block.pageId ?? ""}
+        >
+          ![[{block.text}]]
+        </div>
+      );
+    default: {
+      const _exhaustive: never = block;
+      return _exhaustive;
+    }
   }
 }
 

@@ -36,7 +36,7 @@ async function Person({
   if (!user) redirect("/login");
   const ctx = await requireWorkspace(workspaceId);
 
-  const members = await listMembers(workspaceId);
+  const members = await listMembers(workspaceId, user.id);
   const person = members.find((member) => member.id === userId);
   if (!person) redirect(`/${workspaceId}/team`);
 
@@ -58,7 +58,7 @@ async function Person({
       projects={personProjects.filter((project) => visible.has(project.id))}
       assigned={assigned}
       created={created}
-      profile={personProfile(workspaceId, person.id)}
+      profile={personProfile(workspaceId, person.id, new Date(), user.id)}
       tab={query.tab === "created" ? "created" : "assigned"}
     />
   );

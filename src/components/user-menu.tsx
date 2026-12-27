@@ -7,6 +7,7 @@ import { Menu, MenuItem } from "@/components/menu";
 import { listSwitchableUsersAction, switchUserAction, type SwitchUser } from "@/app/admin-actions";
 import { beginAddAccountAction, signOutAction } from "@/app/auth-actions";
 import { stopUserRunner } from "@/components/runner-bridge";
+import { clearAllLegacyCollabTokens } from "@/lib/ui/collab-cache-management";
 import { useT } from "@/components/i18n-context";
 
 export type UserInfo = {
@@ -203,6 +204,7 @@ export function UserMenu({
                 try {
                   const { pathname, search } = window.location;
                   await stopUserRunner(user.id);
+                  clearAllLegacyCollabTokens();
                   const result = await signOutAction(pathname + search);
                   window.location.replace(result.next);
                 } catch {
