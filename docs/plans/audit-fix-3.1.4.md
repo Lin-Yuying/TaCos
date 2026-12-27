@@ -14,8 +14,8 @@ Treatment (`Fix`): `/Volumes/Storage/TaCos-audit-fix` (`fix/security-audit-3.1.4
 | 4 | Docs, Collab (Hocuspocus/Yjs), Markdown & Editor Core | done | `3260c5d` |
 | 5 | Automations, Search, Planning, Insights & Task Views/Fields/Templates | done | `56dff97` |
 | 6 | Electron Desktop Shell, Deploy Scripts, Ops/Backups & Export/Import/Transfer | done | `c58b030` |
-| 7 | Frontend App Router Pages & Components | done | pending |
-| 8 | Controlled E2E Experiments (`对照实验`), Regression Suite & Full Verification | pending | pending |
+| 7 | Frontend App Router Pages & Components | done | `c223432` |
+| 8 | Controlled E2E Experiments (`对照实验`), Regression Suite & Full Verification | done | pending |
 
 ## Findings Checklist
 

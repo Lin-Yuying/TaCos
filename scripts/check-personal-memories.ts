@@ -24,7 +24,7 @@ async function statusOf(fn: () => Promise<unknown>): Promise<number> {
 
 async function main() {
   const { getDb } = await import("../src/db/client");
-  const { agentRuns, personalMemories, projects, users, workspaceMembers } = await import("../src/db/schema");
+  const { agentRuns, agentThreads, personalMemories, projects, users, workspaceMembers } = await import("../src/db/schema");
   const { and, eq } = await import("drizzle-orm");
   const { AGENT_TOOLS, executeAgentTool } = await import("../src/lib/agent-tools");
   const { decideToolApproval } = await import("../src/lib/agent-tool-policy");
@@ -46,6 +46,26 @@ async function main() {
   await db.insert(workspaceMembers).values({ workspaceId: ws, userId: otherId, role: "member", createdAt: now });
   const base = { workspaceId: ws, projectId: project.id, projectKey: project.key };
   const mine = { ...base, userId: me, threadId: "t-chat" };
+  // Seed real private thread rows because isOwnAgentThread fails closed on unknown thread IDs.
+  for (const [id, creator] of [
+    ["t-chat", me],
+    ["t-shared", me],
+    ["t-other", me],
+    ["t-mine", me],
+    ["t-sam-chat", otherId],
+  ] as const) {
+    await db.insert(agentThreads).values({
+      id,
+      workspaceId: ws,
+      projectId: project.id,
+      title: id,
+      visibility: "private",
+      temporary: 0,
+      createdBy: creator,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
 
   // 1. The person's own agent (a chat thread) writes and reads without naming a target.
   const added = await executeAgentTool(mine, "remember", {

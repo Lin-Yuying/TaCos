@@ -150,7 +150,35 @@ async function findPage(workspaceId: string, pageId: string): Promise<DocPage | 
   return row ? toPage(row) : null;
 }
 
+function restrictedVisibleProjectIds(workspaceId: string, viewerId: string): Set<string> | null {
+  const sqlite = getDb().$client;
+  const ws = sqlite
+    .prepare("SELECT created_by, members_see_all_tasks FROM workspaces WHERE id = ? AND deleted_at IS NULL")
+    .get(workspaceId) as { created_by: string | null; members_see_all_tasks: number } | undefined;
+  // Missing workspace row (synthetic unit-test fixtures), open workspace, or owner -> unrestricted.
+  if (!ws || ws.members_see_all_tasks !== 0 || ws.created_by === viewerId) return null;
+  const member = sqlite
+    .prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?")
+    .get(workspaceId, viewerId) as { role: string } | undefined;
+  if (member?.role === "admin") return null;
+  const rows = sqlite
+    .prepare(
+      "SELECT pm.project_id AS id FROM project_members pm JOIN projects p ON p.id = pm.project_id WHERE p.workspace_id = ? AND p.deleted_at IS NULL AND pm.user_id = ?"
+    )
+    .all(workspaceId, viewerId) as { id: string }[];
+  return new Set(rows.map((r) => r.id));
+}
+
+function pageAllowedByProject(
+  allowedProjects: Set<string> | null,
+  page: { projectId: string | null; createdBy: string }
+  , viewerId: string
+): boolean {
+  return allowedProjects === null || page.projectId === null || page.createdBy === viewerId || allowedProjects.has(page.projectId);
+}
+
 export async function listPages(workspaceId: string, viewerId: string): Promise<DocPage[]> {
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
   const rows = await getDb()
     .select()
     .from(pages)
@@ -162,11 +190,12 @@ export async function listPages(workspaceId: string, viewerId: string): Promise<
       )
     )
     .orderBy(pages.position, pages.createdAt);
-  return rows.map(toPage);
+  return rows.filter((row) => pageAllowedByProject(allowedProjects, row, viewerId)).map(toPage);
 }
 
 /** Do not reveal private documents even through a project-level count. */
 export async function countVisibleDocumentsByProject(workspaceId: string, viewerId: string) {
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
   const rows = await getDb()
     .select({ projectId: pages.projectId, count: sql<number>`COUNT(*)` })
     .from(pages)
@@ -179,13 +208,16 @@ export async function countVisibleDocumentsByProject(workspaceId: string, viewer
     .groupBy(pages.projectId);
   const counts = new Map<string, number>();
   for (const row of rows) {
-    if (row.projectId !== null) counts.set(row.projectId, Number(row.count));
+    if (row.projectId !== null && (allowedProjects === null || allowedProjects.has(row.projectId))) {
+      counts.set(row.projectId, Number(row.count));
+    }
   }
   return counts;
 }
 
 const { doc: _bodyColumn, ...metadataColumns } = getTableColumns(pages);
 export async function listPageMetadata(workspaceId: string, viewerId: string, filter: {parentId?: string;projectId?: string;id?: string} = {}): Promise<PageMetadata[]> {
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
   const conditions=[eq(pages.workspaceId,workspaceId),isNull(pages.deletedAt),or(eq(pages.shared,1),eq(pages.createdBy,viewerId))];
   if (filter.parentId) conditions.push(eq(pages.parentId,filter.parentId));
   if (filter.projectId) conditions.push(eq(pages.projectId,filter.projectId));
@@ -193,7 +225,9 @@ export async function listPageMetadata(workspaceId: string, viewerId: string, fi
   const rows=await getDb().select({...metadataColumns,override:pageAccess.level}).from(pages)
     .leftJoin(pageAccess,and(eq(pageAccess.pageId,pages.id),eq(pageAccess.userId,viewerId)))
     .where(and(...conditions)).orderBy(pages.position,pages.createdAt);
-  return rows.map(({deletedAt:_deleted,trashRoot:_trash,override,...row})=>({...row,shared:row.shared===1,canEdit:row.createdBy===viewerId||(override??row.shareLevel)==="edit"}));
+  return rows
+    .filter((row) => pageAllowedByProject(allowedProjects, row, viewerId))
+    .map(({deletedAt:_deleted,trashRoot:_trash,override,...row})=>({...row,shared:row.shared===1,canEdit:row.createdBy===viewerId||(override??row.shareLevel)==="edit"}));
 }
 
 // Iterative traversal preserves true hierarchy without quadratic parent searches or stack overflow.
@@ -277,6 +311,8 @@ export async function getPage(
 ): Promise<DocPage | null> {
   const page = await findPage(workspaceId, pageId);
   if (!page || !pageVisible(page, viewerId)) return null;
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
+  if (!pageAllowedByProject(allowedProjects, page, viewerId)) return null;
   return page;
 }
 

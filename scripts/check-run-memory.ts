@@ -15,7 +15,7 @@ function assert(ok: unknown, message: string): asserts ok {
 
 async function main() {
   const { getDb } = await import("../src/db/client");
-  const { agentRuns, projects, users, workspaceMembers, workspaces } = await import("../src/db/schema");
+  const { agentRuns, agentThreads, projects, users, workspaceMembers, workspaces } = await import("../src/db/schema");
   const { and, eq } = await import("drizzle-orm");
   const lib = await import("../src/lib/issues");
   const { agentContext } = await import("../src/lib/ai");
@@ -75,6 +75,21 @@ async function main() {
   const personal = await ensurePersonalAgent(ws, admin.id);
   const chatThread = crypto.randomUUID();
   const runThread = crypto.randomUUID();
+  const sharedThread = crypto.randomUUID();
+  const now = new Date().toISOString();
+  for (const id of [chatThread, runThread, sharedThread]) {
+    await db.insert(agentThreads).values({
+      id,
+      workspaceId: ws,
+      projectId: project.id,
+      title: id,
+      visibility: "private",
+      temporary: 0,
+      createdBy: admin.id,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
   await addRun(runThread, personal.id);
   for (const threadId of [chatThread, runThread]) {
     const text = await brief(threadId);
@@ -88,7 +103,6 @@ async function main() {
 
   // 2. A shared agent's run gets no memory, even though it runs under the person's login.
   const shared = await createAgent({ workspaceId: ws, userId: admin.id, name: "Shared helper", source: "harness", engine: "codex" });
-  const sharedThread = crypto.randomUUID();
   await addRun(sharedThread, shared.id);
   const sharedText = await brief(sharedThread);
   assert(!sharedText.includes("PREF-ONE") && !sharedText.includes("OPEN-COMMIT"), "a shared agent's brief has no memory");
