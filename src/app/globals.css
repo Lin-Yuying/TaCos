@@ -270,8 +270,40 @@ html[data-desktop] .app-windowbar .app-tab {
   animation: app-tab-enter 160ms ease-out;
 }
 
+/* Tactile, fast (<160ms), hardware-accelerated overlay entrances (transform + opacity only). */
+@keyframes tacos-popover-in {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes tacos-dialog-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes tacos-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes tacos-toast-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.tacos-popover-enter {
+  animation: tacos-popover-in 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.tacos-dialog-enter {
+  animation: tacos-dialog-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.tacos-scrim-enter {
+  animation: tacos-scrim-in 120ms ease-out;
+}
+.tacos-toast-enter {
+  animation: tacos-toast-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .app-tab-enter { animation: none; }
+  .app-tab-enter, .tacos-popover-enter, .tacos-dialog-enter, .tacos-scrim-enter, .tacos-toast-enter {
+    animation: none;
+  }
 }
 
 html[data-desktop] .app-topbar {

@@ -49,14 +49,14 @@ export function EditorCommandMenu<T extends EditorCommand>({ items, selected, re
     else if (row.top < bounds.top) panel.scrollTop -= bounds.top - row.top;
   }, [items, selected]);
   return <SuggestionMenu rect={rect} context={context} testId="editor-block-commands">
-    <div className="px-2 pb-1 pt-1 text-caption text-faint">{t("Basic blocks")}</div>
+    <div className="px-2 pb-1 pt-1 text-meta font-medium text-faint">{t("Basic blocks")}</div>
     <div ref={list}>
       {items.map((entry, index) => <button key={entry.id} type="button" role="option"
         data-command-index={index} data-editor-command={entry.id}
         aria-selected={index === selected}
         onMouseDown={(event) => { event.preventDefault(); onPick(entry); }}
         onMouseEnter={() => onHover?.(index)}
-        className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-body ${index === selected ? "bg-elevated text-text" : "text-muted"}`}>
+        className={`flex w-full items-center gap-2 rounded-[6px] px-2 py-1.5 text-left text-body ${index === selected ? "bg-active text-text" : "text-muted hover:bg-surface"}`}>
         <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border text-muted">
           <entry.icon size={14} aria-hidden />
         </span>

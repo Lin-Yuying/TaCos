@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { FAVORITE_COLOR } from "@/lib/page-chrome";
-import { ChevronRight, Link2, MoreHorizontal, Smile, Star } from "lucide-react";
+import { Check, ChevronRight, Link2, MoreHorizontal, Smile, Star } from "lucide-react";
 import { Menu, MenuItem, MenuSub } from "@/components/menu";
 import { ICON_BTN } from "@/components/ui/page-head";
 import { WatchControl } from "@/components/watch-control";
@@ -63,10 +63,13 @@ export function ProjectHeader({
   const t = useT();
   const { toast } = useUIActions();
   const workspaceId = useParams<{ workspaceId: string }>().workspaceId;
+  const [copied, setCopied] = useState(false);
   async function copyProjectLink() {
     try {
       const url = new URL(entityHref(workspaceId, { kind: "project", id: project.id }), shareOrigin ?? location.origin);
       await navigator.clipboard.writeText(url.href);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
       toast(t(/^(localhost|127(?:\.\d+){3}|\[::1\])$/i.test(url.hostname)
         ? "Copied local link. Use your shared TaCos server to share it with others."
         : "Copied"));
@@ -93,7 +96,7 @@ export function ProjectHeader({
             <WatchControl workspaceId={workspaceId} scopeType="project" scopeId={project.id} iconOnly />
           </span>
           <button type="button" aria-label={t("Copy link")} title={t("Copy link")} onClick={() => void copyProjectLink()} className={ICON_BTN}>
-            <Link2 aria-hidden />
+            {copied ? <Check className="text-[#4cb782]" aria-hidden /> : <Link2 aria-hidden />}
           </button>
           <span id="project-header-tools" className="contents" />
           <Menu

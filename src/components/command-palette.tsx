@@ -185,8 +185,8 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-[var(--color-scrim)]" onClick={close} />
-      <div role="dialog" aria-modal="true" aria-label={t("Open something")} className="fixed left-1/2 top-[110px] z-50 w-[640px] max-w-[94vw] -translate-x-1/2">
+      <div className="tacos-scrim-enter fixed inset-0 z-40 bg-[var(--color-scrim)]" onClick={close} />
+      <div role="dialog" aria-modal="true" aria-label={t("Open something")} className="tacos-dialog-enter fixed left-1/2 top-[110px] z-50 w-[640px] max-w-[94vw] -translate-x-1/2">
         <Command
           loop
           shouldFilter={false}

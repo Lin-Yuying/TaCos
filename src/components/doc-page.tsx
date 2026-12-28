@@ -65,6 +65,7 @@ import {
   listPageCommentsAction,
   listPageVersionsAction,
   removePageCommentAction,
+  restorePageAction,
   savePageDocAction,
   setPageCommentResolvedAction,
   setPageCoverAction,
@@ -482,6 +483,14 @@ export function DocPageView({
       setError(result.error);
       return;
     }
+    toast(t("Moved to Trash"), {
+      label: t("Undo"),
+      run: async () => {
+        const restored = await restorePageAction(workspaceId, page.id);
+        if (!restored.ok) toast(t(restored.error));
+        else router.refresh();
+      },
+    });
     if (onDeleted) onDeleted(result.data);
     else announceDocsDeleted(result.data);
   }

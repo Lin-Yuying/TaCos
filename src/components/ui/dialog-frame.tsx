@@ -11,7 +11,7 @@ import { useT } from "@/components/i18n-context";
  */
 export const DIALOG_LABEL = "text-small text-faint";
 export const DIALOG_ROW = "flex h-9 items-center gap-2.5 rounded-[9px] border border-border px-2.5 text-body";
-export const DIALOG_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border-strong bg-bg px-3 text-small font-medium text-text transition-colors hover:bg-active focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30";
+export const DIALOG_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border-strong bg-bg px-3 text-small font-medium text-text transition-[colors,transform] duration-100 hover:bg-active active:scale-[0.98] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30";
 export const DIALOG_TEXT_BTN = "inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5";
 
 export function DialogFrame({ open = true, onClose, from, title, children, footer, width = 520, top = 90 }: {
@@ -30,12 +30,12 @@ export function DialogFrame({ open = true, onClose, from, title, children, foote
   return (
     <Dialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[60] bg-[var(--color-scrim)]" />
+        <Dialog.Overlay className="tacos-scrim-enter fixed inset-0 z-[60] bg-[var(--color-scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
           onEscapeKeyDown={(event) => event.stopPropagation()}
           style={{ width, top }}
-          className="fixed left-1/2 z-[70] flex max-h-[calc(100dvh-120px)] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] bg-bg shadow-[var(--shadow-dialog)]"
+          className="tacos-dialog-enter fixed left-1/2 z-[70] flex max-h-[calc(100dvh-120px)] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] bg-bg shadow-[var(--shadow-dialog)]"
         >
           <div className="flex h-12 shrink-0 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
             {title ? <span>{from}</span> : <Dialog.Title className="m-0 text-small font-normal text-muted">{from}</Dialog.Title>}

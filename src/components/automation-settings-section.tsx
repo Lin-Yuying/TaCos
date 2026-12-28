@@ -300,44 +300,44 @@ export function AutomationSettingsSection({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 basis-64 text-small leading-relaxed text-faint">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <p className="min-w-0 flex-1 text-small leading-relaxed text-faint">
           {t("You see enabled rules and the runs your own actions triggered. The owner or an admin manages rules.")}
         </p>
         {canManage && (
-          <div data-testid="automation-templates">
-            <Menu width={280} align="right" triggerClassName={BUTTON} trigger={t("Start from a template")}>
-              {(close) =>
-                AUTOMATION_TEMPLATES.map((template) => (
-                  <button
-                    key={template.id}
-                    type="button"
-                    onClick={() => {
-                      close();
-                      beginTemplate(template.id);
-                    }}
-                    disabled={busy}
-                    data-testid={`automation-template-${template.id}`}
-                    className="block w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-elevated"
-                  >
-                    <span className="block text-small text-text">{t(template.name)}</span>
-                    <span className="block text-caption text-faint">{t(template.description)}</span>
-                  </button>
-                ))
-              }
-            </Menu>
+          <div className="flex shrink-0 items-center gap-2">
+            <div data-testid="automation-templates">
+              <Menu width={280} align="right" triggerClassName={BUTTON} trigger={t("Start from a template")}>
+                {(close) =>
+                  AUTOMATION_TEMPLATES.map((template) => (
+                    <button
+                      key={template.id}
+                      type="button"
+                      onClick={() => {
+                        close();
+                        beginTemplate(template.id);
+                      }}
+                      disabled={busy}
+                      data-testid={`automation-template-${template.id}`}
+                      className="block w-full rounded-[6px] px-2 py-1.5 text-left transition-colors hover:bg-elevated"
+                    >
+                      <span className="block text-small text-text">{t(template.name)}</span>
+                      <span className="block text-caption text-faint">{t(template.description)}</span>
+                    </button>
+                  ))
+                }
+              </Menu>
+            </div>
+            <button
+              type="button"
+              onClick={beginCreate}
+              disabled={busy}
+              data-testid="automation-create"
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white transition-[colors,transform] duration-100 hover:bg-accent-hover active:scale-[0.98] disabled:opacity-50"
+            >
+              {t("New rule")}
+            </button>
           </div>
-        )}
-        {canManage && (
-          <button
-            type="button"
-            onClick={beginCreate}
-            disabled={busy}
-            data-testid="automation-create"
-            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
-          >
-            {t("New rule")}
-          </button>
         )}
       </div>
 
@@ -353,7 +353,7 @@ export function AutomationSettingsSection({
       )}
 
       <h3 className="text-body font-semibold">{t("{count} rules", { count: String(rules.length) })}</h3>
-      <div className="overflow-hidden rounded-lg border border-border">
+      <div className="overflow-hidden rounded-xl border border-border bg-bg">
         {rules.length === 0 && (
           <p className="px-4 py-3 text-small text-faint">{t("No rules yet.")}</p>
         )}

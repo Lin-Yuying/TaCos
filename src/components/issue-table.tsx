@@ -227,19 +227,31 @@ export function IssueTable({
   const { openIssue, openIssueId, setFocused, pins } = useUI();
   const assigneeHref = useAssigneeHref();
   const visibleWidth = useDetailVisibleWidth();
+  const scroller = useRef<HTMLDivElement>(null);
+  const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    const sync = () => setMeasuredWidth(Math.floor(node.clientWidth));
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const pinnedIds=useMemo(()=>new Set(pins.filter(pin=>pin.kind==="task").map(pin=>pin.id)),[pins]);
   const show = (property: ViewProperty) => properties.includes(property);
   // design-final p02/01, p05/01–02: one grid per list. Optional columns follow the Display menu;
-  // a narrow page (a task panel open) drops the wide ones first.
-  const width = visibleWidth ?? 1200;
+  // a narrow page (a phone viewport or an open task panel) drops the wide ones first.
+  const width = visibleWidth ?? measuredWidth ?? 1200;
+  const twoLine = width > 0 && width < 500 && variant !== "claim";
   const columns = useMemo(() => {
     const out: Column[] = [];
     if (selection?.mode) out.push("select");
     if (show("status")) out.push("status");
-    if (show("id") && width >= 420) out.push("id");
+    if (show("id") && !twoLine) out.push("id");
     out.push("title");
-    // A phone-wide list (p21/05) is the status and a two-line title: the name, then the id.
-    if (width > 0 && width < 420 && variant !== "claim") return out;
+    // A phone-wide list (p21/05) is the status and a two-line title: the name, then metadata.
+    if (twoLine) return out;
     if (variant === "claim") {
       out.push("priority", "project", "dates", "actions");
       return out;
@@ -253,8 +265,7 @@ export function IssueTable({
     if (show("assignee") && variant !== "mine") out.push("assignee");
     if (show("dates")) out.push("dates");
     return out;
-  }, [selection?.mode, properties, width, variant]); // eslint-disable-line react-hooks/exhaustive-deps
-  const twoLine = width > 0 && width < 420 && variant !== "claim";
+  }, [selection?.mode, properties, width, twoLine, variant]); // eslint-disable-line react-hooks/exhaustive-deps
   const [sheetFor, setSheetFor] = useState<IssueWithLabels | null>(null);
   const COLUMN_WIDTH: Record<Column, string> = {
     select: "16px", status: "16px", id: "72px", title: "minmax(0,1fr)", run: variant === "mine" ? "150px" : "112px",
@@ -319,7 +330,7 @@ export function IssueTable({
     const index = typeof next === "function" ? next(found < 0 ? null : found) : next;
     return index === null ? null : visibleIssues[index]?.id ?? null;
   });
-  const scroller=useRef<HTMLDivElement>(null);const path=usePathname();useScrollMemory(scroller,`task-list.${path}`);
+  const path=usePathname();useScrollMemory(scroller,`task-list.${path}`);
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   // Publishing focus changes rerenders the workspace; that can rebuild the list
@@ -353,7 +364,10 @@ export function IssueTable({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || !(document.activeElement as HTMLElement|null)?.closest("[data-task-row]") || !!(e.target as HTMLElement|null)?.closest("button,a,input,textarea,select") || document.querySelector('[role="dialog"], [role="menu"][data-state="open"]') || isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const onRow = Boolean(activeEl?.closest("[data-task-row]"));
+      const onBody = !activeEl || activeEl === document.body || activeEl === document.documentElement;
+      if (e.defaultPrevented || (!onRow && !onBody) || !!(e.target as HTMLElement|null)?.closest("button,a,input,textarea,select") || document.querySelector('[role="dialog"], [role="menu"][data-state="open"]') || isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "ArrowDown" || e.key === "j") {
         e.preventDefault();
         const next = Math.min((focusIndex ?? -1) + 1, visibleIssues.length - 1);
@@ -366,7 +380,7 @@ export function IssueTable({
         if (!visibleIssues.length || next === focusIndex) return;
         keyboardFocus.current = true;
         setFocusIndex(next);
-      } else if (e.key === "Enter") {
+      } else if (e.key === "Enter" && onRow) {
         const issue = focusIndex != null ? visibleIssues[focusIndex] : undefined;
         if (issue) {
           e.preventDefault();
@@ -418,7 +432,13 @@ export function IssueTable({
               id: <span data-task-column="identifier" title={identifier === issue.identifier ? identifier : `${identifier} · ${issue.identifier}`} className="truncate text-meta tabular-nums text-faint">{identifier}</span>,
               title: <span data-task-column="title" className="relative min-w-0">
                 <span title={renameField ? undefined : issue.title} aria-hidden={renameField ? true : undefined} className={`block truncate ${closed ? "text-muted" : ""} ${renameField ? "invisible" : ""}`}>{issue.title}</span>
-                {twoLine && <span className="block truncate text-meta tabular-nums text-faint">{identifier}</span>}
+                {twoLine && (
+                  <span className="mt-0.5 flex items-center gap-2 text-meta tabular-nums text-faint">
+                    <span className="truncate">{identifier}</span>
+                    {show("priority") && issue.priority ? <PriorityIcon priority={issue.priority} size={12} /> : null}
+                    {show("dates") && <span className="ml-auto shrink-0" suppressHydrationWarning>{listTime(issue.updatedAt, locale)}</span>}
+                  </span>
+                )}
                 {renameField}
               </span>,
               run: run ? <span data-task-column="run" className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted"><AgentFace size={18} /><span className="truncate">{t(run)}</span></span> : <span />,

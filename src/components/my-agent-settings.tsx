@@ -95,13 +95,13 @@ export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: s
   return (
     <Dialog.Root open={open} onOpenChange={(next) => { if (!next) go(null); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[60] bg-[var(--color-scrim)]" />
+        <Dialog.Overlay className="tacos-scrim-enter fixed inset-0 z-[60] bg-[var(--color-scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
           data-testid="my-agent-settings"
           onEscapeKeyDown={(event) => event.stopPropagation()}
           onOpenAutoFocus={(event) => event.preventDefault()}
-          className="fixed left-1/2 top-12 z-[70] outline-none flex max-h-[calc(100dvh-72px)] w-[820px] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] bg-bg shadow-[var(--shadow-dialog)]"
+          className="tacos-dialog-enter fixed left-1/2 top-12 z-[70] outline-none flex max-h-[calc(100dvh-72px)] w-[820px] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] bg-bg shadow-[var(--shadow-dialog)]"
         >
           <div className="flex h-12 shrink-0 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
             <span className="grid size-5 place-items-center rounded-[6px] border border-border bg-surface text-muted"><Bot size={12} aria-hidden /></span>

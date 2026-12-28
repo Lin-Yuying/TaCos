@@ -147,8 +147,8 @@ export function SettingsShell({
       title: t("Agent"),
       items: [
         page("shared-agents", t("Shared agents")),
-        away("squads", t("Squads"), `/${workspaceId}/team/squads`),
-        away("skills", t("Skills"), `/${workspaceId}/team/skills`),
+        away("squads", t("Squads"), `/${workspaceId}/team?tab=squads`),
+        away("skills", t("Skills"), `/${workspaceId}/team?tab=skills`),
         page("agent", t("Harness")),
         page("model-api", t("Model API")),
         page("access", t("REST and MCP")),

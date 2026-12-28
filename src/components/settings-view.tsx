@@ -917,14 +917,15 @@ export function SettingsView({
               id="settings-display-name"
               value={displayName}
               maxLength={40}
-              onChange={(e) => setDisplayName(e.target.value)}
+              aria-invalid={Boolean(nameError) || undefined}
+              onChange={(e) => { setDisplayName(e.target.value); if (nameError) setNameError(null); }}
               onBlur={() => void saveDisplayName()}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur();
               }}
-              className={SETTINGS_INPUT}
+              className={`${SETTINGS_INPUT} ${nameError ? "border-danger focus:border-danger" : ""}`}
             />
-            {nameError && <div className="mt-1.5 text-small text-danger">{t(nameError)}</div>}
+            {nameError && <div role="alert" className="mt-1.5 text-small text-danger">{t(nameError)}</div>}
           </SettingsField>
           <SettingsField label={t("Email")} htmlFor="settings-email">
             <input
@@ -933,14 +934,15 @@ export function SettingsView({
               value={email}
               maxLength={254}
               placeholder="you@example.com"
-              onChange={(e) => setEmail(e.target.value)}
+              aria-invalid={Boolean(emailError) || undefined}
+              onChange={(e) => { setEmail(e.target.value); if (emailError) setEmailError(null); }}
               onBlur={() => void saveEmail()}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur();
               }}
-              className={`${SETTINGS_INPUT} text-muted focus:text-text`}
+              className={`${SETTINGS_INPUT} text-muted focus:text-text ${emailError ? "border-danger focus:border-danger" : ""}`}
             />
-            {emailError && <div className="mt-1.5 text-small text-danger">{t(emailError)}</div>}
+            {emailError && <div role="alert" className="mt-1.5 text-small text-danger">{t(emailError)}</div>}
           </SettingsField>
         </div>
         <SettingsGroup title={t("Profile and display")}>

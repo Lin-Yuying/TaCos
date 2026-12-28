@@ -335,9 +335,31 @@ export function UIProvider({
         router.push(`/${workspaceId}/search`);
         return;
       }
-      if (e.key === "c") {
+      if (e.key === "c" && !e.shiftKey) {
         e.preventDefault();
-        setComposerOpen(true);
+        if (e.repeat) return;
+        let opened = false;
+        const open = () => {
+          if (opened) return;
+          opened = true;
+          window.removeEventListener("keyup", onUp);
+          window.removeEventListener("keydown", onRepeat);
+          window.clearTimeout(fallback);
+          setComposerOpen(true);
+        };
+        const onUp = (up: KeyboardEvent) => {
+          if (up.key.toLowerCase() === "c") open();
+        };
+        const onRepeat = (next: KeyboardEvent) => {
+          if (next.key.toLowerCase() === "c" && next.repeat) {
+            next.preventDefault();
+            window.clearTimeout(fallback);
+          }
+        };
+        // Open after keyup so character/IME events from the `c` press finish before the title input focuses.
+        const fallback = window.setTimeout(open, 140);
+        window.addEventListener("keyup", onUp);
+        window.addEventListener("keydown", onRepeat);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -394,11 +416,11 @@ export function UIProvider({
             key={entry.id}
             role="status"
             // design-final p17/03: a white pill with a border, an optional icon and the action as a soft button.
-            className="flex items-center gap-2.5 rounded-[10px] border border-border bg-bg py-1.5 pl-3.5 pr-1.5 text-body text-text shadow-[0_6px_20px_rgba(0,0,0,0.08)] [&>svg]:size-3.5 [&>svg]:text-muted"
+            className={`tacos-toast-enter flex items-center gap-2.5 rounded-[10px] bg-bg py-1.5 text-body text-text shadow-[var(--shadow-popover)] [&>svg]:size-3.5 [&>svg]:text-muted ${entry.action ? "pl-3.5 pr-1.5" : "px-3.5"}`}
           >
             {entry.icon}
             {entry.message}
-            {entry.action && <button className="pointer-events-auto rounded-md bg-elevated px-2 py-0.5 font-medium transition-colors hover:bg-active" onClick={() => { void entry.action!.run(); setToasts((all) => all.filter((item) => item.id !== entry.id)); }}>{entry.action.label}</button>}
+            {entry.action && <button className="pointer-events-auto rounded-md bg-elevated px-2 py-0.5 font-medium transition-colors hover:bg-active active:scale-[0.98]" onClick={() => { void entry.action!.run(); setToasts((all) => all.filter((item) => item.id !== entry.id)); }}>{entry.action.label}</button>}
           </div>
         ))}
       </div>

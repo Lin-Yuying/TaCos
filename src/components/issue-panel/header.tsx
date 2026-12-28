@@ -1,7 +1,7 @@
 "use client";
 
-import { ChevronRight, Ellipsis, History, Link2, Maximize2, Minimize2, Star, Trash2, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { Check, ChevronRight, Ellipsis, History, Link2, Maximize2, Minimize2, Star, Trash2, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { Menu, MenuItem, MenuSeparator } from "@/components/menu";
 import type { FlatDetail } from "./types";
 import { useUI } from "@/components/ui-context";
@@ -51,8 +51,13 @@ export function PanelHeader({
   const t = useT();
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const { toast } = useUI();
+  const [copied, setCopied] = useState(false);
   const copyLink = () => {
-    void navigator.clipboard.writeText(new URL(entityHref(workspaceId, { kind: "task", id: detail.id }), location.origin).href).then(() => toast(t("Copied"))).catch(() => toast(t("Could not copy. Retry.")));
+    void navigator.clipboard.writeText(new URL(entityHref(workspaceId, { kind: "task", id: detail.id }), location.origin).href).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+      toast(t("Copied"));
+    }).catch(() => toast(t("Could not copy. Retry.")));
   };
   return (
     <div className="flex h-11 shrink-0 items-center gap-0.5 pr-2.5 pl-5" data-testid="task-panel-head">
@@ -68,7 +73,7 @@ export function PanelHeader({
         {agent}
         {watch}
         <button type="button" aria-label={t("Copy link")} title={t("Copy link")} onClick={copyLink} className={PANEL_ICON}>
-          <Link2 size={15} aria-hidden />
+          {copied ? <Check size={15} className="text-[#4cb782]" aria-hidden /> : <Link2 size={15} aria-hidden />}
         </button>
         <Menu
           width={200}

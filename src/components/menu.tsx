@@ -111,7 +111,7 @@ export function Menu({ trigger, children, align = "left", side = "bottom", sideO
       }}
       onEscapeKeyDown={(e) => e.stopPropagation()}
       style={{ width, maxWidth: "min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width))", maxHeight: "var(--radix-dropdown-menu-content-available-height)" }}
-      className="z-[80] overflow-y-auto rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
+      className="tacos-popover-enter z-[80] origin-[var(--radix-dropdown-menu-content-transform-origin)] overflow-y-auto rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
       <MenuHoverContext.Provider value={openOnHover ? { enter, leave } : null}>
         {children(() => setOpen(false))}
       </MenuHoverContext.Provider>
@@ -152,7 +152,7 @@ export function MenuSub({ trigger, children, open, onOpenChange, onClick, disabl
       <Dropdown.Portal>
         <Dropdown.SubContent data-menu-subcontent sideOffset={3} alignOffset={-4} collisionPadding={8}
           onPointerEnter={hover?.enter} onPointerLeave={hover?.leave}
-          className="z-[81] min-w-32 max-w-[calc(100vw-16px)] rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
+          className="tacos-popover-enter z-[81] min-w-32 max-w-[calc(100vw-16px)] origin-[var(--radix-dropdown-menu-content-transform-origin)] rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
           {children}
         </Dropdown.SubContent>
       </Dropdown.Portal>

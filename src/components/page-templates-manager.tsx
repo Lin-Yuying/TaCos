@@ -99,15 +99,15 @@ export function PageTemplatesManager({
       )}
       {notice && <div className="text-small text-muted">{t(notice)}</div>}
 
-      <div className="divide-y divide-border rounded-lg border border-border">
+      <div className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
         {templates.length === 0 && (
-          <div className="p-4 text-body text-faint">{t("No page templates yet.")}</div>
+          <div className="p-3 text-body text-faint">{t("No page templates yet.")}</div>
         )}
         {templates.map((template) => (
           <div
             key={template.id}
             data-template-row={template.id}
-            className="flex flex-wrap items-center gap-3 px-4 py-2.5"
+            className="flex flex-wrap items-center gap-3 rounded-[6px] px-3 py-2 transition-colors hover:bg-surface"
           >
             {template.icon && <span className="flex w-6 shrink-0 justify-center text-lead">{template.icon}</span>}
             <span className="min-w-0 flex-1">
@@ -164,9 +164,10 @@ export function PageTemplatesManager({
                 data-template-icon
                 value={draft.icon}
                 onChange={(event) => setDraft({ ...draft, icon: event.target.value })}
+                placeholder="📄"
                 aria-label={t("Template icon")}
                 maxLength={8}
-                className="h-[34px] rounded-lg px-2.5 w-full border border-border-strong bg-bg text-center text-body text-text focus:border-border-strong"
+                className="h-[34px] rounded-lg px-2.5 w-full border border-border-strong bg-bg text-center text-body text-text placeholder:opacity-45 focus:border-border-strong"
               />
             </label>
           </div>
@@ -197,7 +198,7 @@ export function PageTemplatesManager({
               data-template-save
               disabled={busy || !draft.name.trim() || !draft.title.trim()}
               onClick={() => void save()}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white hover:bg-accent-hover disabled:opacity-40"
+              className="inline-flex h-[32px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-small font-medium text-white transition-[colors,transform] duration-100 hover:bg-accent-hover active:scale-[0.98] disabled:border disabled:border-border disabled:bg-surface disabled:text-faint"
             >
               {t("Save template")}
             </button>

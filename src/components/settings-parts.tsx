@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 
 export const SETTINGS_INPUT = "h-9 w-full min-w-0 rounded-[9px] border border-border bg-bg px-3 text-body text-text placeholder:text-faint focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)] focus:outline-none disabled:text-muted";
 export const SETTINGS_SELECT = `${SETTINGS_INPUT} appearance-none cursor-pointer bg-no-repeat pr-8`;
-export const SETTINGS_GHOST_BTN = "inline-flex h-[30px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-2.5 text-small text-text transition-colors hover:bg-active disabled:opacity-40 [&>svg]:size-3.5";
+export const SETTINGS_GHOST_BTN = "inline-flex h-[30px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-2.5 text-small text-text transition-[colors,transform] duration-100 hover:bg-active active:scale-[0.98] disabled:opacity-40 [&>svg]:size-3.5";
 // The snapshot's settings pages draw their main action white with a border, in medium weight.
 export const SETTINGS_PRIMARY_BTN = `${SETTINGS_GHOST_BTN} font-medium`;
 

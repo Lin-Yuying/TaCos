@@ -40,7 +40,8 @@ export function LabelsManager({
       setError(null);
       router.refresh();
     } else {
-      setError(result.error);
+      const dup = /^Label "(.+)" already exists$/.exec(result.error);
+      setError(dup ? t("Label “{name}” already exists.", { name: dup[1] }) : t(result.error));
     }
   }
 
@@ -55,13 +56,14 @@ export function LabelsManager({
           <div className="flex items-center gap-2">
             <input
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => { setName(e.target.value); if (error) setError(null); }}
               onKeyDown={(e) => {
                 if (e.key === "Enter"&&!e.nativeEvent.isComposing) void submit();
               }}
               placeholder={t("Label name")}
               aria-label={t("Label name")}
-              className="h-[34px] rounded-lg px-2.5 w-full border border-border-strong bg-bg text-body text-text placeholder:text-faint focus:border-border-strong focus:outline-none"
+              aria-invalid={Boolean(error) || undefined}
+              className={`h-[34px] rounded-lg px-2.5 w-full border bg-bg text-body text-text placeholder:text-faint focus:outline-none ${error ? "border-danger focus:border-danger" : "border-border-strong focus:border-border-strong"}`}
             />
             <button
               type="button"
@@ -86,7 +88,7 @@ export function LabelsManager({
               />
             ))}
           </div>
-          {error && <div className="text-small text-danger">{t(error)}</div>}
+          {error && <div role="alert" className="text-small text-danger">{error}</div>}
         </div>
 
         <div className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">

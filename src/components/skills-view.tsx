@@ -106,6 +106,16 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
           </>
         )}
       />
+      {data.skills.length === 0 && data.machine.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center px-6 pt-[170px] text-center">
+          <span className="mb-3.5 grid size-7 place-items-center rounded-md bg-surface text-muted shadow-[inset_0_0_0_1px_var(--color-border)]" aria-hidden>
+            <BookOpen size={15} strokeWidth={1.75} />
+          </span>
+          <p className="m-0 mb-1.5 text-lead font-semibold text-text">{t("No skills yet.")}</p>
+          <p className="m-0 mb-4 max-w-[420px] text-balance text-body leading-[1.6] text-muted">{t("A skill is a SKILL.md with steps an agent follows.")}</p>
+          <button type="button" onClick={() => setCreating(true)} className={GHOST_BTN}><Plus />{t("New skill")}</button>
+        </div>
+      ) : (
       <div className="min-h-0 flex-1 overflow-y-auto pb-6">
         <div className="max-w-[1160px] px-2 pt-2">
           <div className={`${GRID} min-h-9 text-meta font-medium text-faint`} aria-hidden>
@@ -155,6 +165,7 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
           <Info size={13} className="shrink-0" aria-hidden />{t("Anyone can add a skill. Only its creator or an admin can change it. Changes apply to runs that start after saving.")}
         </div>
       </div>
+      )}
     </div>
   );
 }
