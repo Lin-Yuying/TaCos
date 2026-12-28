@@ -175,6 +175,7 @@ export async function runHarnessInstallAction(
     const { user } = isServerMode() ? await requireWorkspace(workspaceId) : await requireAdmin(workspaceId);
     const {
       FIRST_CLASS_HARNESS_IDS,
+      getPersonalHarnessPrefs,
       runHarnessInstall,
       runHarnessUpgrade,
       refreshHarnessSettingsView,
@@ -186,7 +187,8 @@ export async function runHarnessInstallAction(
     const result = isServerMode()
       ? await (await import("@/lib/runner/hub")).runHarnessRecipeOnRunner(workspaceId, user.id, harnessId, mode)
       : mode === "upgrade" ? await runHarnessUpgrade(harnessId) : await runHarnessInstall(harnessId);
-    const view = await refreshHarnessSettingsView(workspaceId, ...(await harnessViewFor(user.id)));
+    const prefs = await getPersonalHarnessPrefs(user.id);
+    const view = await refreshHarnessSettingsView(workspaceId, ...(await harnessViewFor(user.id)), prefs);
     revalidatePath(`/${workspaceId}/settings`, "page");
     revalidatePath(`/${workspaceId}/agent`, "page");
     return {
@@ -213,9 +215,11 @@ export async function checkHarnessUpdatesAction(
     const { user } = await requireWorkspace(workspaceId);
     const {
       getHarnessSettingsView,
+      getPersonalHarnessPrefs,
       checkAllHarnessUpdates,
     } = await import("@/lib/harness");
-    const view = await getHarnessSettingsView(workspaceId, ...(await harnessViewFor(user.id)));
+    const prefs = await getPersonalHarnessPrefs(user.id);
+    const view = await getHarnessSettingsView(workspaceId, ...(await harnessViewFor(user.id)), prefs);
     const currentById = Object.fromEntries(view.rows.map((row) => [row.id, row.version])) as Record<
       string,
       string | null
@@ -236,5 +240,315 @@ export async function checkHarnessUpdatesAction(
       };
     });
     return { rows };
+  });
+}
+
+export type HarnessAcpStatusView = {
+  detect: import("@/lib/harness/types").DetectResult | null;
+  enabled: boolean;
+  customBinary: string | null;
+  envSet: boolean;
+};
+
+export type HarnessRunnerStatusView = {
+  online: boolean;
+  lastSeenAt: string | null;
+  platform: string | null;
+};
+
+export type HarnessProbeResult = {
+  ok: boolean;
+  binaryOk: boolean;
+  authOk: boolean;
+  modelCount: number;
+  ms: number;
+  error: string | null;
+};
+
+export type HarnessLoginLaunchResult = {
+  launched: boolean;
+  url: string | null;
+  code: string | null;
+  command: string;
+  authFile: string | null;
+  loginKind: "browser" | "terminal";
+  vendor: string;
+};
+
+async function buildAcpStatusView(
+  userId: string,
+  prefs: import("@/lib/harness").PersonalHarnessPrefs
+): Promise<HarnessAcpStatusView> {
+  const { isServerMode } = await import("@/lib/server-mode");
+  const { getCustomHarnessBins, getHarnessAdapter } = await import("@/lib/harness");
+  const serverMode = isServerMode();
+  if (serverMode) {
+    const { runnerViewFor } = await import("@/lib/runner/hub");
+    const runnerView = await runnerViewFor(userId);
+    return {
+      detect: runnerView.capabilities?.harnesses.find((entry) => entry.id === "acp") ?? null,
+      enabled: prefs.acp?.enabled ?? true,
+      customBinary: null,
+      envSet: false,
+    };
+  }
+  return {
+    detect: getHarnessAdapter("acp")?.detect() ?? null,
+    enabled: prefs.acp?.enabled ?? true,
+    customBinary: getCustomHarnessBins().acp ?? null,
+    envSet: Boolean((process.env.TACOS_ACP_BIN ?? "").trim()),
+  };
+}
+
+export async function refreshHarnessDetectAction(
+  workspaceId: string
+): Promise<
+  ActionResult<{
+    rows: import("@/lib/harness/types").HarnessStatus[];
+    gate: import("@/lib/harness/types").HarnessGate;
+    runner: HarnessRunnerStatusView | null;
+    acp: HarnessAcpStatusView;
+  }>
+> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const { isServerMode } = await import("@/lib/server-mode");
+    const { getPersonalHarnessPrefs, refreshHarnessSettingsView } = await import("@/lib/harness");
+    const prefs = await getPersonalHarnessPrefs(user.id);
+    const view = await refreshHarnessSettingsView(workspaceId, ...(await harnessViewFor(user.id)), prefs);
+    const serverMode = isServerMode();
+    let runner: HarnessRunnerStatusView | null = null;
+    if (serverMode) {
+      const { runnerViewFor } = await import("@/lib/runner/hub");
+      const rv = await runnerViewFor(user.id);
+      runner = {
+        online: rv.online,
+        lastSeenAt: rv.lastSeenAt,
+        platform: rv.capabilities?.platform ?? null,
+      };
+    }
+    const acp = await buildAcpStatusView(user.id, prefs);
+    return { rows: view.rows, gate: view.gate, runner, acp };
+  });
+}
+
+export async function savePersonalHarnessPrefAction(
+  workspaceId: string,
+  id: string,
+  patch: { enabled?: boolean; allowApi?: boolean; customBinary?: string | null }
+): Promise<
+  ActionResult<{
+    rows: import("@/lib/harness/types").HarnessStatus[];
+    gate: import("@/lib/harness/types").HarnessGate;
+    acp: HarnessAcpStatusView;
+  }>
+> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const {
+      clearHarnessModelCache,
+      KNOWN_HARNESS_IDS,
+      getPersonalHarnessPrefs,
+      refreshHarnessSettingsView,
+      savePersonalHarnessPref,
+      setCustomHarnessBin,
+    } = await import("@/lib/harness");
+    const { isServerMode } = await import("@/lib/server-mode");
+
+    if (!(KNOWN_HARNESS_IDS as readonly string[]).includes(id)) {
+      throw new TacosError("Unknown harness", 400);
+    }
+    const harnessId = id as import("@/lib/harness").HarnessId;
+
+    if (patch.customBinary !== undefined) {
+      if (isServerMode()) {
+        throw new TacosError("Custom binary paths stay on each member's computer", 400);
+      }
+      await requireSiteAdmin();
+      try {
+        setCustomHarnessBin(harnessId, patch.customBinary);
+      } catch (err) {
+        throw new TacosError(err instanceof Error ? err.message : "Invalid binary path", 400);
+      }
+    }
+
+    let prefs = await getPersonalHarnessPrefs(user.id);
+    if (patch.enabled !== undefined || patch.allowApi !== undefined) {
+      prefs = await savePersonalHarnessPref(user.id, harnessId, {
+        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+        ...(patch.allowApi !== undefined ? { allowApi: patch.allowApi } : {}),
+      });
+    }
+
+    clearHarnessModelCache();
+    const view = await refreshHarnessSettingsView(workspaceId, ...(await harnessViewFor(user.id)), prefs);
+    const acp = await buildAcpStatusView(user.id, prefs);
+    revalidatePath(`/${workspaceId}/settings`, "page");
+    revalidatePath(`/${workspaceId}/agent`, "page");
+    return { rows: view.rows, gate: view.gate, acp };
+  });
+}
+
+export async function probeHarnessAction(
+  workspaceId: string,
+  id: string
+): Promise<ActionResult<HarnessProbeResult>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const {
+      clearHarnessDetectCache,
+      clearHarnessModelCache,
+      getHarnessAdapter,
+      getPersonalHarnessPrefs,
+      KNOWN_HARNESS_IDS,
+      listComposerModels,
+    } = await import("@/lib/harness");
+    const { readyWithKeys } = await import("@/lib/harness/gate");
+    const { modelAccessFor } = await import("@/lib/model-keys");
+    const { isServerMode } = await import("@/lib/server-mode");
+
+    if (!(KNOWN_HARNESS_IDS as readonly string[]).includes(id)) {
+      throw new TacosError("Unknown harness", 400);
+    }
+    const harnessId = id as import("@/lib/harness").HarnessId;
+    const started = Date.now();
+
+    if (isServerMode()) {
+      const { runnerViewFor } = await import("@/lib/runner/hub");
+      const rv = await runnerViewFor(user.id);
+      if (!rv.online || !rv.capabilities) {
+        return { ok: false, binaryOk: false, authOk: false, modelCount: 0, ms: Date.now() - started, error: "Desktop runner is offline." };
+      }
+      const detect = rv.capabilities.harnesses.find((row) => row.id === harnessId);
+      if (!detect || !detect.installed) {
+        return { ok: false, binaryOk: false, authOk: false, modelCount: 0, ms: Date.now() - started, error: detect?.hint ?? "Not installed" };
+      }
+      const prefs = await getPersonalHarnessPrefs(user.id);
+      const keyed = (rv.capabilities.keyed ?? []).filter((entry) => entry === "pi" || entry === "claude" || prefs[entry]?.allowApi !== false);
+      const status = readyWithKeys(detect, keyed);
+      const modelCount = rv.capabilities.models?.[harnessId]?.length ?? 0;
+      return {
+        ok: status.ready,
+        binaryOk: true,
+        authOk: status.ready,
+        modelCount,
+        ms: Date.now() - started,
+        error: status.ready ? null : (status.hint || status.error || "Not set up"),
+      };
+    }
+
+    clearHarnessDetectCache();
+    clearHarnessModelCache();
+    const adapter = getHarnessAdapter(harnessId);
+    if (!adapter) {
+      return { ok: false, binaryOk: false, authOk: false, modelCount: 0, ms: Date.now() - started, error: "Harness is not available" };
+    }
+    const detect = adapter.detect();
+    const prefs = await getPersonalHarnessPrefs(user.id);
+    const keyed = (await harnessViewFor(user.id))[0];
+    const effectiveKeyed = keyed.filter((entry) => entry === "pi" || entry === "claude" || prefs[entry]?.allowApi !== false);
+    const status = readyWithKeys(detect, effectiveKeyed);
+    let modelCount = 0;
+    if (status.ready && harnessId !== "acp") {
+      try {
+        const models = await listComposerModels([harnessId], await modelAccessFor(user.id, harnessId));
+        modelCount = models[harnessId]?.length ?? 0;
+      } catch {
+        modelCount = 0;
+      }
+    }
+    return {
+      ok: status.ready,
+      binaryOk: status.installed,
+      authOk: status.ready,
+      modelCount,
+      ms: Date.now() - started,
+      error: status.ready ? null : (status.hint || status.error || "Not set up"),
+    };
+  });
+}
+
+export async function startHarnessLoginAction(
+  workspaceId: string,
+  id: string
+): Promise<ActionResult<HarnessLoginLaunchResult>> {
+  return run(async () => {
+    const { user, role } = await requireWorkspace(workspaceId);
+    const { findHarnessBinary, HARNESS_META, KNOWN_HARNESS_IDS } = await import("@/lib/harness");
+    const { isServerMode } = await import("@/lib/server-mode");
+
+    if (!(KNOWN_HARNESS_IDS as readonly string[]).includes(id)) {
+      throw new TacosError("Unknown harness", 400);
+    }
+    const harnessId = id as import("@/lib/harness").HarnessId;
+    const meta = HARNESS_META[harnessId];
+    if (!meta?.loginCommand || !meta.loginArgs || !meta.loginKind) {
+      throw new TacosError("This harness does not support account sign-in", 400);
+    }
+
+    const base: HarnessLoginLaunchResult = {
+      launched: false,
+      url: null,
+      code: null,
+      command: meta.loginCommand,
+      authFile: meta.authFile,
+      loginKind: meta.loginKind,
+      vendor: meta.ownAccount ?? meta.label,
+    };
+
+    const canLaunch = !isServerMode() && meta.loginKind === "browser" && (role === "admin" || user.siteRole === "admin");
+    if (!canLaunch) return base;
+
+    const binary = findHarnessBinary(harnessId);
+    if (!binary) return base;
+
+    const { spawn } = await import("node:child_process");
+    const { getAiSettingsView } = await import("@/lib/ai");
+    const ai = await getAiSettingsView(workspaceId);
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    if (ai.proxy) {
+      for (const k of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) {
+        env[k] = ai.proxy;
+      }
+    }
+
+    const child = spawn(binary, meta.loginArgs, {
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+      env,
+    });
+    let output = "";
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        child.stdout?.removeAllListeners("data");
+        child.stderr?.removeAllListeners("data");
+        child.removeAllListeners("error");
+        child.removeAllListeners("exit");
+        resolve();
+      };
+      const onData = (chunk: Buffer) => {
+        output += chunk.toString("utf8");
+        if (output.length > 4096) output = output.slice(-4096);
+        if (/https?:\/\/\S+/.test(output) && /\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/.test(output)) {
+          done();
+        }
+      };
+      const timer = setTimeout(done, 2_200);
+      child.stdout?.on("data", onData);
+      child.stderr?.on("data", onData);
+      child.once("error", done);
+      child.once("exit", done);
+    });
+    child.unref();
+
+    const urlMatch = output.match(/https?:\/\/[^\s"'<>]+/);
+    const codeMatch = output.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/);
+    return {
+      ...base,
+      launched: true,
+      url: urlMatch ? urlMatch[0] : null,
+      code: codeMatch ? codeMatch[0] : null,
+    };
   });
 }

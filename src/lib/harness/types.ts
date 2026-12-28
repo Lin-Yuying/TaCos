@@ -167,6 +167,9 @@ export type HarnessAdapter = {
 
 export type HarnessStatus = DetectResult & {
   enabled: boolean;
+  allowApi?: boolean;
+  customBinary?: string | null;
+  subSignedIn?: boolean;
   latestVersion?: string | null;
   updateAvailable?: boolean;
   updateCheckFailed?: boolean;

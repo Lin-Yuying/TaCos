@@ -19,7 +19,7 @@ function isReady(_binary: string): { ok: boolean; error: string | null; hint: st
     return {
       ok: false,
       error: "not_signed_in",
-      hint: "Add your own key in Settings → Model API, or run pi in Terminal and /login.",
+      hint: "Add your own API in Settings → Model API.",
     };
   }
   return { ok: true, error: null, hint: null };

@@ -4,20 +4,15 @@
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { HARNESS_META } from "./meta";
 import { FIRST_CLASS_HARNESS_IDS } from "./registry";
 import type { HarnessId } from "./types";
 
 const execFileAsync = promisify(execFile);
 
-const NPM_PACKAGES: Record<HarnessId, string> = {
-  codex: "@openai/codex",
-  pi: "@earendil-works/pi-coding-agent",
-  opencode: "opencode-ai",
-  claude: "@anthropic-ai/claude-code",
-  codebuddy: "@tencent-ai/codebuddy-code",
-  agy: "",
-  acp: "",
-};
+const NPM_PACKAGES: Record<HarnessId, string> = Object.fromEntries(
+  (Object.keys(HARNESS_META) as HarnessId[]).map((id) => [id, HARNESS_META[id].npmPackage])
+) as Record<HarnessId, string>;
 
 export type HarnessUpdateInfo = {
   id: HarnessId;

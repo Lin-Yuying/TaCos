@@ -88,14 +88,15 @@ export async function recordRunnerStatus(userId: string, capabilities: RunnerCap
     .onConflictDoUpdate({ target: runnerStatus.userId, set: { capabilities: value, lastSeenAt } });
 }
 
-export type RunnerView = { online: boolean; capabilities: RunnerCapabilities | null };
+export type RunnerView = { online: boolean; capabilities: RunnerCapabilities | null; lastSeenAt: string | null };
 
 export async function runnerViewFor(userId: string): Promise<RunnerView> {
   const [row] = await getDb().select().from(runnerStatus).where(eq(runnerStatus.userId, userId)).limit(1);
-  if (!row) return { online: false, capabilities: null };
+  if (!row) return { online: false, capabilities: null, lastSeenAt: null };
   return {
     online: Date.now() - new Date(row.lastSeenAt).getTime() < OFFLINE_AFTER_MS,
     capabilities: JSON.parse(row.capabilities) as RunnerCapabilities,
+    lastSeenAt: row.lastSeenAt,
   };
 }
 

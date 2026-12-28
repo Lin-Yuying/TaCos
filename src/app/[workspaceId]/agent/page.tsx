@@ -5,7 +5,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import { getAiSettingsView, listAgentHarnessOptions } from "@/lib/ai";
-import { getPersonalHarnessGate } from "@/lib/harness";
+import { getPersonalHarnessGate, getPersonalHarnessPrefs } from "@/lib/harness";
 import { harnessViewFor } from "@/lib/model-keys";
 import { agentApiModels } from "@/lib/agent-api-config";
 import { runnerViewFor } from "@/lib/runner/hub";
@@ -52,7 +52,7 @@ async function AgentContent({
   if (!user) redirect("/login");
   await requireWorkspace(workspaceId);
   const ai = await getAiSettingsView(workspaceId);
-  const gate = getPersonalHarnessGate(...(await harnessViewFor(user.id)));
+  const gate = getPersonalHarnessGate(...(await harnessViewFor(user.id)), await getPersonalHarnessPrefs(user.id));
 
   const engines: AgentHarnessOption[] = await listAgentHarnessOptions(workspaceId, user.id);
   const usable = (id: string | undefined): AgentEngineId | undefined =>

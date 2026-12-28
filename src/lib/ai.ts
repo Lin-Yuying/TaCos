@@ -118,9 +118,10 @@ export async function agentCliEngineOptions(workspaceId: string, userId: string)
  * agent when this viewer has a model API (#79). The API agent needs no desktop runner.
  */
 export async function listAgentHarnessOptions(workspaceId: string, userId: string): Promise<AgentHarnessOption[]> {
-  // The member's own Agent: workspace switches apply only to shared agents and automations.
-  const { getPersonalHarnessGate } = await import("@/lib/harness");
-  const gate = getPersonalHarnessGate(...(await harnessViewFor(userId)));
+  // The member's own Agent: personal switches and API prefs apply here.
+  const { getCustomHarnessBins, getPersonalHarnessGate, getPersonalHarnessPrefs } = await import("@/lib/harness");
+  const prefs = await getPersonalHarnessPrefs(userId);
+  const gate = getPersonalHarnessGate(...(await harnessViewFor(userId)), prefs);
   const options: AgentHarnessOption[] = gate.enabledReady.map((row) => ({
     id: row.id,
     label: row.label,
@@ -128,27 +129,27 @@ export async function listAgentHarnessOptions(workspaceId: string, userId: strin
     available: true,
     hint: null,
   }));
-  // #79: the generic ACP adapter is opt-in through TACOS_ACP_BIN, so it never appears
-  // on a machine that has not configured an ACP agent. On a server the member's computer
-  // reported it in its capabilities instead.
-  if (isServerMode()) {
-    const { capabilities } = await runnerViewFor(userId);
-    const detect = capabilities?.harnesses.find((entry) => entry.id === "acp");
-    if (detect?.ready && !options.some((option) => option.id === "acp")) {
-      options.push({ id: "acp", label: detect.label, detail: detect.version, available: true, hint: null });
-    }
-  } else if ((process.env.TACOS_ACP_BIN ?? "").trim()) {
-    const { getHarnessAdapter } = await import("@/lib/harness");
-    const acp = getHarnessAdapter("acp");
-    const detect = acp?.detect();
-    if (acp && detect?.ready && !options.some((option) => option.id === "acp")) {
-      options.push({
-        id: "acp",
-        label: acp.label,
-        detail: detect.version,
-        available: true,
-        hint: null,
-      });
+  // #79: the generic ACP adapter is opt-in through TACOS_ACP_BIN or a custom binary path.
+  if (prefs.acp?.enabled !== false) {
+    if (isServerMode()) {
+      const { capabilities } = await runnerViewFor(userId);
+      const detect = capabilities?.harnesses.find((entry) => entry.id === "acp");
+      if (detect?.ready && !options.some((option) => option.id === "acp")) {
+        options.push({ id: "acp", label: detect.label, detail: detect.version, available: true, hint: null });
+      }
+    } else if ((process.env.TACOS_ACP_BIN ?? "").trim() || getCustomHarnessBins().acp) {
+      const { getHarnessAdapter } = await import("@/lib/harness");
+      const acp = getHarnessAdapter("acp");
+      const detect = acp?.detect();
+      if (acp && detect?.ready && !options.some((option) => option.id === "acp")) {
+        options.push({
+          id: "acp",
+          label: acp.label,
+          detail: detect.version,
+          available: true,
+          hint: null,
+        });
+      }
     }
   }
   const endpoints = await resolveAgentApiEndpoints(userId);

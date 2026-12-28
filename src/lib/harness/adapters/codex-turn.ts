@@ -113,7 +113,7 @@ function stderrTail(stderr: string, fallback: string): string {
 
 function connectionHint(message: string): string {
   if (!/Reconnecting|disconnected|reset by peer|timed out/i.test(message)) return message;
-  return `${message} — Codex could not reach its provider from this server. Check the network, or set a proxy under Settings → Advanced.`;
+  return `${message} — Codex could not reach its provider from this server. Check the network, or set a proxy under Settings → Harness.`;
 }
 
 function stepStatus(

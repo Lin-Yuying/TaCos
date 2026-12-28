@@ -471,7 +471,7 @@ export async function POST(request: Request) {
 
       // The viewer's own APIs, for this turn only.
       const keys = await harnessKeysFor(access.user.id, engine);
-      const turnModel = await resolveTurnModel(engine, thread.model, thread.effort, await modelAccessFor(access.user.id));
+      const turnModel = await resolveTurnModel(engine, thread.model, thread.effort, await modelAccessFor(access.user.id, engine));
       timing?.mark("harness_ready");
       const sent = harnessSent();
       await noteSwitch(turnModel.model || thread.model, sent.sent, sent);

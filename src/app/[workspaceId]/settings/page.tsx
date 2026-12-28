@@ -15,8 +15,9 @@ import {
   listProjects,
 } from "@/lib/issues";
 import { getAiSettingsView } from "@/lib/ai";
-import { getHarnessSettingsView } from "@/lib/harness";
+import { getCustomHarnessBins, getHarnessAdapter, getHarnessSettingsView, getPersonalHarnessPrefs } from "@/lib/harness";
 import { getModelKeysView, harnessViewFor } from "@/lib/model-keys";
+import { runnerViewFor } from "@/lib/runner/hub";
 import { canManagePageTemplates, listPageTemplates } from "@/lib/page-templates";
 import { listAgents } from "@/lib/workspace-agents";
 import { agentUsageSummary } from "@/lib/agent-usage";
@@ -47,6 +48,25 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
   const ws = await requireWorkspace(workspaceId);
   const isAdmin = ws.role === "admin" || ws.workspace.createdBy === ws.user.id;
   await syncCycleLifecycle(workspaceId, { actorId: ws.user.id });
+  const serverMode = isServerMode();
+  const prefs = await getPersonalHarnessPrefs(ws.user.id);
+  const runnerView = serverMode ? await runnerViewFor(ws.user.id) : null;
+  const acpDetect = serverMode
+    ? runnerView?.capabilities?.harnesses.find((entry) => entry.id === "acp") ?? null
+    : getHarnessAdapter("acp")?.detect() ?? null;
+  const acpStatus = {
+    detect: acpDetect,
+    enabled: prefs.acp?.enabled ?? true,
+    customBinary: serverMode ? null : getCustomHarnessBins().acp ?? null,
+    envSet: serverMode ? false : Boolean((process.env.TACOS_ACP_BIN ?? "").trim()),
+  };
+  const runnerStatus = serverMode
+    ? {
+        online: Boolean(runnerView?.online),
+        lastSeenAt: runnerView?.lastSeenAt ?? null,
+        platform: runnerView?.capabilities?.platform ?? null,
+      }
+    : null;
   const [members, projects, labels, keys, joinCode, allWorkspaces, seeAll, ai, harness, modelKeys, pageTemplates, agents, usage, automations, cycleSettings, cycles] =
     await Promise.all([
       listMembers(workspaceId, ws.user.id),
@@ -57,7 +77,7 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
       listUserWorkspaces(ws.user.id),
       getMembersSeeAllTasks(workspaceId),
       getAiSettingsView(workspaceId),
-      getHarnessSettingsView(workspaceId, ...(await harnessViewFor(ws.user.id))),
+      getHarnessSettingsView(workspaceId, ...(await harnessViewFor(ws.user.id)), prefs),
       getModelKeysView(ws.user.id),
       listPageTemplates(workspaceId),
       listAgents(workspaceId, ws.user.id),
@@ -87,8 +107,10 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
       ai={scopedAi}
       mcpServerPath={isAdmin && fs.existsSync(mcpServerPath) ? mcpServerPath : null}
       modelKeys={modelKeys}
-      serverMode={isServerMode()}
+      serverMode={serverMode}
       harness={harness}
+      runnerStatus={runnerStatus}
+      acpStatus={acpStatus}
       isOwner={ws.workspace.createdBy === ws.user.id}
       canTransfer={isAdmin}
       isInstanceAdmin={user.siteRole === "admin"}

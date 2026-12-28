@@ -7,13 +7,71 @@ import type { HarnessId } from "./types";
 const HOME = os.homedir();
 const CACHE_MS = 30_000;
 
+function customBinsFile(): string {
+  const dir = process.env.TACOS_DATA_DIR || path.join(os.homedir(), ".tacos");
+  return path.join(dir, "harness-bins.json");
+}
+
+export function getCustomHarnessBins(): Partial<Record<HarnessId, string>> {
+  const file = customBinsFile();
+  try {
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) return {};
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Partial<Record<HarnessId, string>> = {};
+    for (const key of Object.keys(HARNESS_BIN_ENV) as HarnessId[]) {
+      const value = (parsed as Record<string, unknown>)[key];
+      if (typeof value === "string" && value.trim() && path.isAbsolute(value.trim()) && !/[\0\r\n]/.test(value)) {
+        out[key] = value.trim();
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function setCustomHarnessBin(id: HarnessId, customPath: string | null): Partial<Record<HarnessId, string>> {
+  const file = customBinsFile();
+  const dir = path.dirname(file);
+  const existing = getCustomHarnessBins();
+  const trimmed = typeof customPath === "string" ? customPath.trim() : "";
+
+  if (!trimmed) {
+    delete existing[id];
+  } else {
+    if (/[\0\r\n]/.test(trimmed)) {
+      throw new Error("Binary path contains invalid characters.");
+    }
+    if (!path.isAbsolute(trimmed)) {
+      throw new Error("Binary path must be an absolute path.");
+    }
+    if (!executable(trimmed)) {
+      throw new Error("Binary path does not exist or is not executable.");
+    }
+    existing[id] = trimmed;
+  }
+
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (stat?.isSymbolicLink()) {
+    throw new Error("Refusing to write harness binary config through a symlink.");
+  }
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(existing, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+  clearHarnessDetectCache();
+  return existing;
+}
+
 type Cached<T> = { at: number; value: T };
 const binaryCache = new Map<string, Cached<string | null>>();
 const versionCache = new Map<string, Cached<string | null>>();
 const refreshing=new Map<string,Promise<void>>();let generation=0;
 function asyncExec(binary:string,args:string[]):Promise<string|null>{return new Promise(resolve=>execFile(binary,args,{encoding:"utf8",timeout:5000,maxBuffer:1024*1024},(error,stdout)=>resolve(error?null:stdout.trim().split("\n")[0].trim()||null)));}
 async function refreshBinary(id:HarnessId){const key=`binary:${id}`;if(refreshing.has(key))return refreshing.get(key);const current=generation;
- const work=(async()=>{let found:string|null=null;const override=process.env[HARNESS_BIN_ENV[id]]?.trim();for(const candidate of [...(override?[override]:[]),...HARNESS_CANDIDATES[id]])if(executable(candidate)){found=candidate;break;}
+ const work=(async()=>{let found:string|null=null;const override=process.env[HARNESS_BIN_ENV[id]]?.trim();const custom=getCustomHarnessBins()[id];for(const candidate of [...(override?[override]:[]),...(custom?[custom]:[]),...HARNESS_CANDIDATES[id]])if(executable(candidate)){found=candidate;break;}
  if(!found)for(const name of HARNESS_SHELL_NAMES[id]){const value=await asyncExec(process.platform==="win32"?"cmd.exe":"/bin/sh",process.platform==="win32"?["/c",`where ${name}`]:["-lc",`command -v ${name}`]);if(value&&executable(value)){found=value;break;}}
  if(current===generation)binaryCache.set(id,{at:Date.now(),value:found});})();refreshing.set(key,work);try{await work;}finally{if(refreshing.get(key)===work)refreshing.delete(key);}
 }
@@ -131,8 +189,10 @@ export function findHarnessBinary(id: HarnessId): string | null {
   if(cached){if(Date.now()-cached.at>=CACHE_MS)void refreshBinary(id);return cached.value&&executable(cached.value)?cached.value:null;}
 
   const override = process.env[HARNESS_BIN_ENV[id]]?.trim();
+  const custom = getCustomHarnessBins()[id];
   let found: string | null = null;
   if (override && executable(override)) found = override;
+  if (!found && custom && executable(custom)) found = custom;
 
   for (const candidate of HARNESS_CANDIDATES[id]) {
     if (found) break;

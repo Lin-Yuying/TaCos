@@ -776,6 +776,14 @@ CREATE TABLE IF NOT EXISTS user_model_keys (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, provider)
 );
+CREATE TABLE IF NOT EXISTS user_harness_prefs (
+  user_id TEXT NOT NULL,
+  harness_id TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  allow_api INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, harness_id)
+);
 CREATE TABLE IF NOT EXISTS runner_tokens (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -2455,6 +2463,14 @@ export function getDb(): TacosDb {
   // In development the module can refresh while the SQLite handle survives.
   if (!inboxArchiveReady.has(db)) {
     if (cached) addColumnIfMissing(db.$client, "notifications", "archive_receipt", "TEXT");
+    db.$client.exec(`CREATE TABLE IF NOT EXISTS user_harness_prefs (
+      user_id TEXT NOT NULL,
+      harness_id TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      allow_api INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, harness_id)
+    )`);
     inboxArchiveReady.add(db);
   }
   return db;

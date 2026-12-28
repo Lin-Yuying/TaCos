@@ -868,6 +868,19 @@ export const aiSettings = sqliteTable("ai_settings", {
   harnessEnabled: text("harness_enabled").notNull().default("{}"),
 });
 
+// Personal per-user harness preferences (never affects workspace or shared agents).
+export const userHarnessPrefs = sqliteTable(
+  "user_harness_prefs",
+  {
+    userId: text("user_id").notNull(),
+    harnessId: text("harness_id").notNull(),
+    enabled: integer("enabled").notNull().default(1),
+    allowApi: integer("allow_api").notNull().default(1),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.harnessId] })]
+);
+
 // One per member's computer. Only the hash is stored; the runner holds the token.
 export const runnerTokens = sqliteTable("runner_tokens", {
   tokenHash: text("token_hash").primaryKey(),

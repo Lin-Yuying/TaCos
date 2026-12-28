@@ -18,16 +18,26 @@ function resetText(t: ReturnType<typeof useT>, iso: string | null): string {
 
 // #79: plan usage only where the harness reports it. Codex does; the rest say so.
 /**
- * Plan usage of a harness's own subscription. `compact` (Settings › Harness, design-final p15/04)
- * is one inline piece of the version line: " · Plan usage: ▬ 64% left, resets Dec 8", or nothing
- * when the harness reports none.
+ * Plan usage of a harness's own subscription. `compact` (Settings › Harness) shows every reported
+ * window inline with a mini refresh icon, and skips querying when `enabled` is false.
  */
-export function HarnessSubscription({ workspaceId, harnessId, compact = false }: { workspaceId: string; harnessId: string; compact?: boolean }) {
+export function HarnessSubscription({
+  workspaceId,
+  harnessId,
+  compact = false,
+  enabled = true,
+}: {
+  workspaceId: string;
+  harnessId: string;
+  compact?: boolean;
+  enabled?: boolean;
+}) {
   const t = useT();
   const [info, setInfo] = useState<SubscriptionInfo | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function load() {
+    if (!enabled) return;
     setBusy(true);
     const result = await getHarnessSubscriptionAction(workspaceId, harnessId);
     setBusy(false);
@@ -35,20 +45,49 @@ export function HarnessSubscription({ workspaceId, harnessId, compact = false }:
   }
 
   useEffect(() => {
+    if (!enabled) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId, harnessId]);
+  }, [workspaceId, harnessId, enabled]);
+
+  if (!enabled) return null;
 
   if (compact) {
-    const window = info?.windows[0];
-    if (!window) return <span hidden data-testid={`subscription-none-${harnessId}`} />;
-    const left = Math.round(window.remainingPercent);
+    const windows = info?.windows ?? [];
+    if (windows.length === 0) return <span hidden data-testid={`subscription-none-${harnessId}`} />;
+    const primary = windows[0];
+    const primaryLeft = Math.round(primary.remainingPercent);
     return (
-      <span className="inline-flex items-center gap-1.5" data-testid={`subscription-${harnessId}`} title={window.label}>
-        <span aria-hidden>·</span>{t("Plan usage:")}
-        <span className="relative inline-block h-1 w-[120px] rounded-sm bg-elevated" aria-hidden><i className="absolute inset-y-0 left-0 rounded-sm bg-[#8a8f98]" style={{ width: `${100 - left}%` }} /></span>
-        <span className="tabular-nums">{t("{percent}% left", { percent: String(left) })}{window.resetsAt ? `, ${resetText(t, window.resetsAt)}` : ""}</span>
+      <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5" data-testid={`subscription-${harnessId}`}>
+        <span aria-hidden>·</span>
+        <span>{t("Plan usage:")}</span>
+        <span className="inline-flex items-center gap-1" title={primary.label}>
+          <span className="relative inline-block h-1 w-[48px] rounded-sm bg-elevated" aria-hidden>
+            <i className="absolute inset-y-0 left-0 rounded-sm bg-[#8a8f98]" style={{ width: `${Math.max(0, Math.min(100, 100 - primaryLeft))}%` }} />
+          </span>
+          <span className="tabular-nums">
+            {t("{percent}% left", { percent: String(primaryLeft) })}
+            {primary.resetsAt ? `, ${resetText(t, primary.resetsAt)}` : ""}
+          </span>
+        </span>
+        {windows.slice(1).map((win) => (
+          <span key={win.id} className="inline-flex items-center gap-1 tabular-nums" title={win.resetsAt ? resetText(t, win.resetsAt) : win.label}>
+            <span aria-hidden>·</span>
+            <span>{win.label}</span>
+            <span>{t("{percent}% left", { percent: String(Math.round(win.remainingPercent)) })}</span>
+          </span>
+        ))}
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={busy}
+          aria-label={t("Refresh plan usage")}
+          title={t("Refresh plan usage")}
+          className="rounded-md p-0.5 text-faint hover:bg-elevated hover:text-text disabled:opacity-40"
+        >
+          <RefreshCw size={11} className={busy ? "animate-spin" : ""} aria-hidden />
+        </button>
       </span>
     );
   }

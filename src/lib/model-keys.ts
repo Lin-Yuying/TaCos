@@ -10,6 +10,8 @@ import { userModelKeys } from "@/db/schema";
 import type { ModelKeysView } from "./ai-constants";
 import { decryptKey, encryptKey } from "./ai-secret";
 import { signedInHarnesses } from "./harness/gate";
+import { HARNESS_META } from "./harness/meta";
+import { getPersonalHarnessPrefs } from "./harness/prefs";
 import { checkEndpointInput, keysForHarness, LOCAL_KEY, listServiceModels, MAX_ENDPOINTS, parseEndpointTest, speaksAnthropic, testEndpoint, type AnthropicAuth, type OwnApi } from "./model-endpoint";
 import { findImportCandidates, readImportCandidate, type ImportCandidate } from "./model-import";
 import type { ModelAccess } from "./harness/models";
@@ -230,14 +232,20 @@ async function readApis(userId: string): Promise<OwnApi[]> {
 
 /** This person's APIs in the form one harness reads them. Null when it has none it can use. */
 export async function harnessKeysFor(userId: string, harness: HarnessId): Promise<HarnessKeys | null> {
+  if (HARNESS_META[harness]?.authType === "dual") {
+    const prefs = await getPersonalHarnessPrefs(userId);
+    if (prefs[harness]?.allowApi === false) return null;
+  }
   return keysForHarness(await readApis(userId), harness);
 }
 
 /** Harnesses this person can run on their own APIs, whatever this machine is signed in to. */
 export async function harnessesWithKeys(userId: string): Promise<HarnessId[]> {
-  if (isServerMode()) return (await runnerViewFor(userId)).capabilities?.keyed ?? [];
+  const prefs = await getPersonalHarnessPrefs(userId);
+  const allowed = (id: HarnessId) => HARNESS_META[id]?.authType !== "dual" || prefs[id]?.allowApi !== false;
+  if (isServerMode()) return ((await runnerViewFor(userId)).capabilities?.keyed ?? []).filter(allowed);
   const apis = await readApis(userId);
-  return FIRST_CLASS_HARNESS_IDS.filter((id) => keysForHarness(apis, id));
+  return FIRST_CLASS_HARNESS_IDS.filter((id) => allowed(id) && keysForHarness(apis, id));
 }
 
 /**
@@ -252,7 +260,11 @@ export async function harnessViewFor(userId: string): Promise<[HarnessId[], Dete
   return [(capabilities?.keyed ?? []).filter(known), capabilities?.harnesses.filter((detect) => known(detect.id))];
 }
 
-export async function modelAccessFor(userId: string): Promise<ModelAccess> {
+export async function modelAccessFor(userId: string, harness?: HarnessId): Promise<ModelAccess> {
+  if (harness && HARNESS_META[harness]?.authType === "dual") {
+    const prefs = await getPersonalHarnessPrefs(userId);
+    if (prefs[harness]?.allowApi === false) return { endpoints: [], signedIn: signedInHarnesses() };
+  }
   const keys = await harnessKeysFor(userId, "pi");
   return { endpoints: keys?.endpoints ?? [], signedIn: signedInHarnesses() };
 }

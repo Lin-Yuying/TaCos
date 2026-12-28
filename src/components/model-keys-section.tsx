@@ -103,11 +103,18 @@ export function ModelKeysSection({
   workspaceId,
   keys,
   serverMode = false,
+  addIntent = null,
+  onBackToHarness,
+  onChanged,
 }: {
   workspaceId: string;
   /** From useModelKeysView, shared with the Harness page so both show the same APIs. */
   keys: ReturnType<typeof useModelKeysView>;
   serverMode?: boolean;
+  /** When jumped from Harness ("Add API"), opens the preset picker with a contextual hint. */
+  addIntent?: { forLabel: string; nonce: number } | null;
+  onBackToHarness?: () => void;
+  onChanged?: () => void;
 }) {
   const t = useT();
   const { confirm, dialog } = useConfirmation();
@@ -115,6 +122,12 @@ export function ModelKeysSection({
   const { view, setView, onThisComputer } = keys;
   // "list": the APIs. "pick": choosing a service to add. "form": adding or changing one. "import".
   const [mode, setMode] = useState<"list" | "pick" | "form" | "import">("list");
+  useEffect(() => {
+    if (!addIntent) return;
+    setMode("pick");
+    setError(null);
+    setNotice(null);
+  }, [addIntent?.nonce]);
   const [form, setForm] = useState<Form>(EMPTY_FORM);
   // Every model the service offers, read on demand while changing an API.
   const [offered, setOffered] = useState<string[] | null>(null);
@@ -179,6 +192,7 @@ export function ModelKeysSection({
             ? t("Saved, not verified: the API could not be reached from this computer.")
             : t("Saved, not verified: the API could not be reached from this server.")
     );
+    onChanged?.();
     router.refresh();
   }
 
@@ -218,6 +232,7 @@ export function ModelKeysSection({
       return;
     }
     setView(result.data);
+    onChanged?.();
     router.refresh();
   }
 
@@ -274,6 +289,7 @@ export function ModelKeysSection({
       setNotice(t("{count} imported.", { count: picked.length }));
     }
     setMode("list");
+    onChanged?.();
     router.refresh();
   }
 
@@ -293,6 +309,15 @@ export function ModelKeysSection({
 
   const status = error ? <span role="alert" className="text-small text-danger">{t(error)}</span> : notice ? <span className="text-small text-[#17694a]">{notice}</span> : null;
 
+  const returnBanner = addIntent && onBackToHarness ? (
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3.5 py-2 text-small">
+      <span className="text-text">{t("Adding an API for {name}", { name: addIntent.forLabel })}</span>
+      <button type="button" onClick={onBackToHarness} className="font-medium text-muted underline hover:text-text">
+        {t("Back to Harness")}
+      </button>
+    </div>
+  ) : null;
+
   if (mode === "pick") {
     const tile = (preset: ModelPreset | null) => (
       <button key={preset?.id ?? "custom"} type="button" onClick={() => pickPreset(preset)} data-testid={`model-preset-${preset?.id ?? "custom"}`}
@@ -302,7 +327,7 @@ export function ModelKeysSection({
       </button>
     );
     return (
-      <div data-testid="model-keys-settings">{dialog}
+      <div data-testid="model-keys-settings">{dialog}{returnBanner}
         <SettingsGroup title={t("Add API")} padded action={
           store.findImports ? <button type="button" onClick={() => void openImport()} className={SETTINGS_GHOST_BTN} data-testid="model-import-open"><Download />{t("Import from Claude Code or Codex")}</button> : undefined
         }>
@@ -448,7 +473,7 @@ export function ModelKeysSection({
   }
 
   return (
-    <div className="space-y-7" data-testid="model-keys-settings">{dialog}
+    <div className="space-y-7" data-testid="model-keys-settings">{dialog}{returnBanner}
       <SettingsGroup title={t("Your APIs")} action={
         <button type="button" onClick={() => begin("pick")} className={SETTINGS_PRIMARY_BTN} data-testid="model-endpoint-add"><Plus />{t("Add API")}</button>
       }>

@@ -31,7 +31,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ work
       const models = (await runnerViewFor(user.id)).capabilities?.models?.[engine] ?? [];
       return Response.json({ models, stale: models.length === 0 });
     }
-    const models = (await listComposerModels([engine], await modelAccessFor(user.id)))[engine] ?? [];
+    const models = (await listComposerModels([engine], await modelAccessFor(user.id, engine)))[engine] ?? [];
     return Response.json({ models, stale: !models.length || harnessModelListStale(engine) });
   } catch (error) {
     return Response.json({ error: "Could not load Agent options" }, { status: error instanceof TacosError ? error.status : 500 });

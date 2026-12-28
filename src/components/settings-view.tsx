@@ -4,7 +4,7 @@ import { safeAction } from "@/lib/ui/safe-action";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Check, Copy, Ellipsis, Plus, RefreshCw, Terminal, TriangleAlert, Upload, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, Ellipsis, Plus, RefreshCw, Terminal, TriangleAlert, Upload, X } from "lucide-react";
 import {
   createApiKeyAction,
   createProjectAction,
@@ -30,6 +30,14 @@ import {
   saveAgentRuntimeAction,
   runHarnessInstallAction,
   checkHarnessUpdatesAction,
+  refreshHarnessDetectAction,
+  savePersonalHarnessPrefAction,
+  probeHarnessAction,
+  startHarnessLoginAction,
+  type HarnessAcpStatusView,
+  type HarnessLoginLaunchResult,
+  type HarnessProbeResult,
+  type HarnessRunnerStatusView,
 } from "@/app/ai-actions";
 import type { AiSettingsView, ModelKeysView } from "@/lib/ai-constants";
 import { SettingsPanel, useSettingsPage } from "@/components/settings-shell";
@@ -42,7 +50,10 @@ import { harnessesFor, ModelKeysSection, useModelKeysView } from "@/components/m
 import { AgentSettingsSection, type SkillChoice } from "@/components/agent-settings-section";
 import type { TeamAgent } from "@/lib/org/team";
 import { AgentUsageSection } from "@/components/agent-usage-section";
+import { Switch } from "@/components/ui/switch";
 import { HarnessSubscription } from "@/components/harness-subscription";
+import { HarnessAcpDisclosure, HarnessConfigModal, HarnessLoginModal } from "@/components/harness-modals";
+import { HARNESS_META } from "@/lib/harness/meta";
 import type { AgentView } from "@/lib/workspace-agents";
 import type { AgentUsageSummary } from "@/lib/agent-usage";
 import { AssigneeAvatar } from "@/components/issue-table";
@@ -145,32 +156,75 @@ const subscribeNever = () => () => {};
 // What each harness can spend besides your API. A subscription is used only in its own vendor's
 // harness; Pi and Claude Code take only your API (Claude Code, one in Anthropic's format).
 /** The harness's own sign-in, when it has one; Pi and Claude Code run only on your APIs. */
-const HARNESS_OWN_ACCOUNT: Record<string, string | null> = {
-  codex: "ChatGPT",
-  opencode: "OpenCode",
-  codebuddy: "WorkBuddy",
-  agy: "Google",
-  pi: null,
-  claude: null,
-};
+const HARNESS_OWN_ACCOUNT: Record<string, string | null> = Object.fromEntries(
+  Object.entries(HARNESS_META).map(([id, meta]) => [id, meta.ownAccount])
+);
 
-/** One short line under a harness: the accounts it can run on, naming the viewer's APIs. */
-function HarnessAccount({ id, endpoints, known }: { id: string; endpoints: ModelKeysView["endpoints"]; known: boolean }) {
+const HARNESS_LABEL_BY_ID: Record<string, string> = Object.fromEntries(
+  Object.entries(HARNESS_META).map(([id, meta]) => [id, meta.label])
+);
+
+/** One concise line under a harness separating Subscription from Model API. */
+function HarnessAccount({
+  id,
+  endpoints,
+  known,
+  installed,
+  ready,
+  allowApi,
+  subSignedIn,
+}: {
+  id: string;
+  endpoints: ModelKeysView["endpoints"];
+  known: boolean;
+  installed: boolean;
+  ready: boolean;
+  allowApi: boolean;
+  subSignedIn: boolean;
+}) {
   const t = useT();
+  const meta = HARNESS_META[id as keyof typeof HARNESS_META];
   const own = HARNESS_OWN_ACCOUNT[id];
-  // Antigravity signs in with Google only.
   const usable = id === "agy" ? [] : endpoints.filter((endpoint) => harnessesFor(endpoint).includes(HARNESS_LABEL_BY_ID[id])).map((endpoint) => endpoint.label);
-  const parts = [own, ...(id !== "agy" && !known ? [t("your API")] : usable)].filter((part): part is string => Boolean(part));
-  if (parts.length > 0) return <>{t("Account: {accounts}", { accounts: parts.join(" · ") })}</>;
+
+  if (meta?.authType === "sub_only") {
+    return (
+      <span>
+        {t("Subscription only · {account}", { account: own ?? meta.label })}
+        {installed && !ready ? ` · ${t("Not signed in")}` : ""}
+      </span>
+    );
+  }
+
+  if (meta?.authType === "api_only") {
+    if (usable.length > 0) return <span>{t("API only · {apis}", { apis: usable.join(" · ") })}</span>;
+    if (!known) return <span>{t("API only · {apis}", { apis: t("your API") })}</span>;
+    return (
+      <span>
+        {t("API only")} ·{" "}
+        {id === "claude" ? t("Needs an API in Anthropic's format.") : t("Needs an API.")}
+      </span>
+    );
+  }
+
+  // Dual-mode harness (Codex, OpenCode, WorkBuddy)
+  const subLabel = own ? `${t("Subscription")} · ${own}` : t("Subscription");
+  const subStatus = installed && !subSignedIn ? ` (${t("Not signed in")})` : "";
+  const apiPart = allowApi
+    ? usable.length > 0
+      ? ` | ${t("API")} · ${usable.join(" · ")}`
+      : !known
+        ? ` | ${t("API")} · ${t("your API")}`
+        : ""
+    : ` · ${t("Subscription only")}`;
   return (
-    <>
-      {id === "claude" ? t("Needs an API in Anthropic's format.") : t("Needs an API.")}{" "}
-      <a href="#model-api" className="text-muted underline hover:text-text">{t("Add API")}</a>
-    </>
+    <span>
+      {subLabel}
+      {subStatus}
+      {apiPart}
+    </span>
   );
 }
-
-const HARNESS_LABEL_BY_ID: Record<string, string> = { codex: "Codex", claude: "Claude Code", pi: "Pi", opencode: "OpenCode", codebuddy: "WorkBuddy", agy: "Antigravity" };
 
 export function SettingsView({
   workspace,
@@ -188,6 +242,8 @@ export function SettingsView({
   modelKeys,
   serverMode,
   harness,
+  runnerStatus = null,
+  acpStatus = null,
   isOwner,
   canTransfer,
   isInstanceAdmin,
@@ -218,6 +274,8 @@ export function SettingsView({
   modelKeys: ModelKeysView;
   serverMode: boolean;
   harness: HarnessSettingsView;
+  runnerStatus?: HarnessRunnerStatusView | null;
+  acpStatus?: HarnessAcpStatusView | null;
   isOwner: boolean;
   canTransfer: boolean;
   isInstanceAdmin: boolean;
@@ -278,11 +336,24 @@ export function SettingsView({
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [harnessRows, setHarnessRows] = useState(harness.rows);
   const [harnessGateView, setHarnessGateView] = useState(harness.gate);
+  const [runnerInfo, setRunnerInfo] = useState<HarnessRunnerStatusView | null>(runnerStatus);
+  const [acpInfo, setAcpInfo] = useState<HarnessAcpStatusView | null>(acpStatus);
   const [harnessBusy, setHarnessBusy] = useState<string | null>(null);
   const harnessUpdateSeq = useRef(0);
   const [harnessError, setHarnessError] = useState<string | null>(null);
   const [harnessErrorDetail, setHarnessErrorDetail] = useState<string | null>(null);
   const [harnessNotice, setHarnessNotice] = useState<string | null>(null);
+  const [harnessProbes, setHarnessProbes] = useState<Record<string, HarnessProbeResult>>({});
+  const [setupGuideId, setSetupGuideId] = useState<string | null>(null);
+  const [configModalId, setConfigModalId] = useState<string | null>(null);
+  const [configModalError, setConfigModalError] = useState<string | null>(null);
+  const [loginModalId, setLoginModalId] = useState<string | null>(null);
+  const [loginLaunch, setLoginLaunch] = useState<HarnessLoginLaunchResult | null>(null);
+  const [loginWaiting, setLoginWaiting] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [proxyOpen, setProxyOpen] = useState(false);
+  const [modelApiIntent, setModelApiIntent] = useState<{ forLabel: string; nonce: number } | null>(null);
+  const runnerOffline = serverMode && Boolean(runnerInfo) && !runnerInfo?.online;
 
   const origin = useSyncExternalStore(subscribeNever, () => window.location.origin, () => "http://localhost:3000");
 
@@ -350,6 +421,120 @@ export function SettingsView({
     void readHarnessUpdates(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function reDetectHarnesses(silent = false) {
+    if (!silent) {
+      setHarnessBusy("re-detect");
+      setHarnessError(null);
+      setHarnessNotice(null);
+    }
+    const result = await safeAction(async () => refreshHarnessDetectAction(workspace.id));
+    if (!silent) setHarnessBusy(null);
+    if (!result.ok) {
+      if (!silent) setHarnessError(result.error);
+      return null;
+    }
+    setHarnessRows((prev) =>
+      result.data.rows.map((fresh) => {
+        const old = prev.find((item) => item.id === fresh.id);
+        return old
+          ? {
+              ...fresh,
+              latestVersion: old.latestVersion,
+              updateAvailable: old.updateAvailable,
+              updateCheckFailed: old.updateCheckFailed,
+            }
+          : fresh;
+      })
+    );
+    setHarnessGateView(result.data.gate);
+    if (result.data.runner !== undefined) setRunnerInfo(result.data.runner);
+    setAcpInfo(result.data.acp);
+    if (!silent) setHarnessNotice(t("Re-detected local harnesses."));
+    return result.data;
+  }
+
+  async function saveHarnessPref(id: string, patch: { enabled?: boolean; allowApi?: boolean; customBinary?: string | null }, closeConfig = false) {
+    setHarnessBusy(`pref:${id}`);
+    setConfigModalError(null);
+    setHarnessError(null);
+    const result = await safeAction(async () => savePersonalHarnessPrefAction(workspace.id, id, patch));
+    setHarnessBusy(null);
+    if (!result.ok) {
+      if (closeConfig) setConfigModalError(result.error);
+      else setHarnessError(result.error);
+      return;
+    }
+    setHarnessRows((prev) =>
+      result.data.rows.map((fresh) => {
+        const old = prev.find((item) => item.id === fresh.id);
+        return old
+          ? {
+              ...fresh,
+              latestVersion: old.latestVersion,
+              updateAvailable: old.updateAvailable,
+              updateCheckFailed: old.updateCheckFailed,
+            }
+          : fresh;
+      })
+    );
+    setHarnessGateView(result.data.gate);
+    setAcpInfo(result.data.acp);
+    if (closeConfig) {
+      setConfigModalId(null);
+      setConfigModalError(null);
+    }
+    router.refresh();
+  }
+
+  async function runHarnessProbe(id: string) {
+    setHarnessBusy(`probe:${id}`);
+    setHarnessError(null);
+    const result = await safeAction(async () => probeHarnessAction(workspace.id, id));
+    setHarnessBusy(null);
+    if (!result.ok) {
+      setHarnessError(result.error);
+      return;
+    }
+    setHarnessProbes((prev) => ({ ...prev, [id]: result.data }));
+  }
+
+  async function openLogin(id: string) {
+    setLoginModalId(id);
+    setLoginLaunch(null);
+    setLoginWaiting(false);
+    setLoginError(null);
+  }
+
+  async function startLogin(id: string) {
+    setHarnessBusy(`login:${id}`);
+    setLoginError(null);
+    const result = await safeAction(async () => startHarnessLoginAction(workspace.id, id));
+    setHarnessBusy(null);
+    if (!result.ok) {
+      setLoginError(result.error);
+      return;
+    }
+    setLoginLaunch(result.data);
+    setLoginWaiting(true);
+  }
+
+  async function checkLoginNow(id: string) {
+    const data = await reDetectHarnesses(true);
+    const fresh = data?.rows.find((row) => row.id === id);
+    if (fresh?.subSignedIn) {
+      setLoginWaiting(false);
+      setLoginModalId(null);
+      setLoginLaunch(null);
+      setHarnessNotice(t("{name} signed in and ready.", { name: fresh.label }));
+      router.refresh();
+    }
+  }
+
+  function jumpToModelApi(forLabel: string) {
+    setModelApiIntent({ forLabel, nonce: Date.now() });
+    router.push(`/${workspace.id}/settings#model-api`, { scroll: false });
+  }
 
   async function checkHarnessUpdates() {
     setHarnessBusy("check-updates");
@@ -1099,50 +1284,186 @@ export function SettingsView({
         </SettingsPanel>
 
         <SettingsPanel id="agent" title={t("Harness")}>
+        {serverMode && runnerInfo && (
+          runnerInfo.online ? (
+            <div className="inline-flex items-center gap-1.5 text-small text-muted" data-testid="harness-runner-status">
+              <i className="inline-block size-[7px] rounded-full bg-[#4cb782]" aria-hidden />
+              <span>
+                {t("Connected to your computer")}
+                {runnerInfo.platform ? ` · ${runnerInfo.platform}` : ""}
+                {runnerInfo.lastSeenAt ? ` · ${t("synced {time}", { time: timeAgo(runnerInfo.lastSeenAt, locale) })}` : ""}
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f2994a] bg-surface px-3.5 py-2.5 text-small" data-testid="harness-runner-status">
+              <span className="flex items-center gap-2 text-text">
+                <i className="inline-block size-[7px] rounded-full bg-[#8a8f98]" aria-hidden />
+                <span>{t("Desktop runner is offline. Showing last synced snapshot — open TaCos Desktop to reconnect.")}</span>
+              </span>
+              <button type="button" disabled={Boolean(harnessBusy)} onClick={() => void reDetectHarnesses()} className={SETTINGS_GHOST_BTN}>
+                <RefreshCw size={13} aria-hidden />{t("Retry")}
+              </button>
+            </div>
+          )
+        )}
         <div className="space-y-7" data-testid="harness-settings">
         <SettingsGroup
           id="settings-harness"
           title={t("This computer")}
-          action={harnessRows.some((row) => row.installed) && (
-            <button type="button" disabled={Boolean(harnessBusy)} onClick={() => void checkHarnessUpdates()} className="inline-flex h-[26px] items-center gap-1.5 rounded-lg px-2 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40">
-              <RefreshCw size={13} aria-hidden />{harnessBusy === "check-updates" ? t("Checking…") : t("Check for updates")}
-            </button>
+          action={(
+            <span className="inline-flex items-center gap-1.5">
+              <button type="button" disabled={Boolean(harnessBusy) || runnerOffline} onClick={() => void reDetectHarnesses()} className="inline-flex h-[26px] items-center gap-1.5 rounded-lg px-2 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40">
+                <RefreshCw size={13} className={harnessBusy === "re-detect" ? "animate-spin" : ""} aria-hidden />{harnessBusy === "re-detect" ? t("Detecting…") : t("Re-detect")}
+              </button>
+              {harnessRows.some((row) => row.installed) && (
+                <button type="button" disabled={Boolean(harnessBusy) || runnerOffline} onClick={() => void checkHarnessUpdates()} className="inline-flex h-[26px] items-center gap-1.5 rounded-lg px-2 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40">
+                  <RefreshCw size={13} className={harnessBusy === "check-updates" ? "animate-spin" : ""} aria-hidden />{harnessBusy === "check-updates" ? t("Checking…") : t("Check for updates")}
+                </button>
+              )}
+            </span>
           )}
         >
-          {harnessRows.map((row) => (
-            <div key={row.id} className="grid grid-cols-[28px_1fr_auto] items-center gap-3 border-b border-border py-3" data-testid="harness-row">
-              <span className="grid size-7 place-items-center rounded-lg border border-border bg-surface text-muted"><Terminal size={15} aria-hidden /></span>
-              <div className="min-w-0">
-                <div className="text-body font-medium text-text">{row.label}</div>
-                <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-small text-faint" title={[row.binary, row.error ? t(row.error) : null].filter(Boolean).join("\n") || undefined}>
-                  {row.installed && <span>{t("Version {version}", { version: row.version?.match(/\d+\.\d+[\w.+-]*/)?.[0] ?? row.version ?? "—" })}</span>}
-                  {row.updateAvailable ? <span>· {t("Update available")}{row.latestVersion ? ` ${row.latestVersion}` : ""}</span> : null}
-                  {row.updateCheckFailed ? <span>· {t("Could not check for updates")}</span> : null}
-                  {row.hint ? <span className="min-w-0 truncate">· {t(row.hint)}</span> : null}
-                  <HarnessSubscription workspaceId={workspace.id} harnessId={row.id} compact />
+          {harnessRows.map((row) => {
+            const meta = HARNESS_META[row.id];
+            const probe = harnessProbes[row.id];
+            const showSetupGuide = setupGuideId === row.id && !row.installed && meta.installMode === "manual";
+            const canUpgrade = (isAdmin || serverMode) && row.installed && (row.updateAvailable || (row.id === "agy" && meta.installMode === "manual"));
+            return (
+              <div key={row.id} className={`border-b border-border py-3 ${!row.enabled ? "opacity-60" : ""}`} data-testid="harness-row">
+                <div className="grid grid-cols-[28px_1fr_auto] items-center gap-3">
+                  <span className="grid size-7 place-items-center rounded-lg border border-border bg-surface text-muted"><Terminal size={15} aria-hidden /></span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-1.5">
+                      <span className="text-body font-medium text-text">{row.label}</span>
+                      {row.installed && <span className="font-mono text-small text-faint">{t("Version {version}", { version: row.version?.match(/\d+\.\d+[\w.+-]*/)?.[0] ?? row.version ?? "—" })}</span>}
+                      {row.updateAvailable ? <span className="text-small text-muted">· {t("Update available")}{row.latestVersion ? ` ${row.latestVersion}` : ""}</span> : null}
+                      {row.updateCheckFailed ? <span className="text-small text-faint">· {t("Could not check for updates")}</span> : null}
+                    </div>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-small text-faint" data-testid="harness-account-note">
+                      <HarnessAccount
+                        id={row.id}
+                        endpoints={modelKeysState.view.endpoints}
+                        known={modelKeysState.onThisComputer === true}
+                        installed={row.installed}
+                        ready={row.ready}
+                        allowApi={row.allowApi !== false}
+                        subSignedIn={Boolean(row.subSignedIn)}
+                      />
+                      <HarnessSubscription
+                        workspaceId={workspace.id}
+                        harnessId={row.id}
+                        compact
+                        enabled={row.installed && meta.supportsSubscription}
+                      />
+                    </p>
+                  </div>
+                  <span className="flex items-center gap-2.5">
+                    {!row.installed && meta.installMode === "manual" && (
+                      <button type="button" onClick={() => setSetupGuideId((prev) => prev === row.id ? null : row.id)} className={SETTINGS_GHOST_BTN}>
+                        {t("Setup guide")}
+                      </button>
+                    )}
+                    {(isAdmin || serverMode) && !row.installed && meta.installMode === "npm" && (
+                      <button type="button" disabled={Boolean(harnessBusy) || runnerOffline} onClick={() => void runHarnessRecipe(row.id, "install")} className={SETTINGS_GHOST_BTN}>
+                        {harnessBusy === `${row.id}:install` ? t("Installing…") : t("Install")}
+                      </button>
+                    )}
+                    {row.installed && !row.ready && meta.authType === "api_only" && (
+                      <button type="button" onClick={() => jumpToModelApi(row.label)} className={SETTINGS_GHOST_BTN}>
+                        {t("Add API")}
+                      </button>
+                    )}
+                    {row.installed && !row.ready && meta.authType !== "api_only" && meta.loginCommand && (
+                      <button type="button" disabled={runnerOffline} onClick={() => void openLogin(row.id)} className={SETTINGS_GHOST_BTN}>
+                        {t("Sign in")}
+                      </button>
+                    )}
+                    {canUpgrade && !(row.installed && !row.ready) && (
+                      <button type="button" disabled={Boolean(harnessBusy) || runnerOffline} onClick={() => void runHarnessRecipe(row.id, "upgrade")} className={SETTINGS_GHOST_BTN}>
+                        {harnessBusy === `${row.id}:upgrade` ? t("Upgrading…") : t("Upgrade")}
+                      </button>
+                    )}
+                    <span className="inline-flex min-w-[56px] items-center justify-end gap-1.5 whitespace-nowrap text-small text-muted">
+                      <i className={`inline-block size-[7px] rounded-full ${!row.enabled ? "bg-[#8a8f98]" : row.ready ? "bg-[#4cb782]" : row.installed ? "bg-[#f2994a]" : "bg-[#8a8f98]"}`} aria-hidden />
+                      {!row.enabled ? t("Disabled") : row.ready ? t("Ready") : row.installed ? t("Not set up") : t("Not installed")}
+                    </span>
+                    <Switch
+                      checked={row.enabled}
+                      disabled={Boolean(harnessBusy)}
+                      onChange={(checked) => void saveHarnessPref(row.id, { enabled: checked })}
+                      label={t("Enable {name}", { name: row.label })}
+                    />
+                    <Menu
+                      align="right"
+                      width={200}
+                      ariaLabel={t("More for {name}", { name: row.label })}
+                      triggerClassName={`${ICON_BTN} -mr-1.5`}
+                      trigger={<Ellipsis size={16} />}
+                    >
+                      {(close) => (
+                        <>
+                          <MenuItem disabled={Boolean(harnessBusy) || runnerOffline} onSelect={() => { close(); void runHarnessProbe(row.id); }}>
+                            {harnessBusy === `probe:${row.id}` ? t("Testing…") : t("Test connection")}
+                          </MenuItem>
+                          {row.installed && meta.loginCommand && (
+                            <MenuItem disabled={runnerOffline} onSelect={() => { close(); void openLogin(row.id); }}>
+                              {t("Sign in again…")}
+                            </MenuItem>
+                          )}
+                          {meta.authType !== "sub_only" && (
+                            <MenuItem onSelect={() => { close(); jumpToModelApi(row.label); }}>
+                              {t("Manage Model API")}
+                            </MenuItem>
+                          )}
+                          <MenuItem onSelect={() => { close(); setConfigModalError(null); setConfigModalId(row.id); }}>
+                            {t("Path and options…")}
+                          </MenuItem>
+                        </>
+                      )}
+                    </Menu>
+                  </span>
                 </div>
-                <p className="mt-1 text-small text-faint" data-testid="harness-account-note">
-                  <HarnessAccount id={row.id} endpoints={modelKeysState.view.endpoints} known={modelKeysState.onThisComputer === true} />
-                </p>
+
+                {probe && (
+                  <div className="mt-2 flex items-center justify-between gap-2 pl-10 text-small">
+                    <span className={probe.ok ? "text-[#17694a]" : "text-danger"}>
+                      {probe.ok
+                        ? t("Binary · Auth OK · {count} models · {ms} ms", { count: String(probe.modelCount), ms: String(probe.ms) })
+                        : t(probe.error ?? "Not set up")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setHarnessProbes((prev) => { const next = { ...prev }; delete next[row.id]; return next; })}
+                      aria-label={t("Close")}
+                      className="rounded p-0.5 text-faint hover:bg-elevated hover:text-text"
+                    >
+                      <X size={13} aria-hidden />
+                    </button>
+                  </div>
+                )}
+
+                {showSetupGuide && (
+                  <div className="mt-2.5 ml-10 space-y-2 rounded-lg border border-border bg-surface p-3 text-small">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted">{t(meta.setupHint ?? "Install this CLI manually, then click re-detect.")}</span>
+                      <button type="button" onClick={() => setSetupGuideId(null)} className="text-faint hover:text-text">{t("Close")}</button>
+                    </div>
+                    {meta.setupCommand && (
+                      <div className="flex items-center gap-2 rounded-md border border-border bg-bg px-2.5 py-1.5">
+                        <code className="min-w-0 flex-1 font-mono text-small text-text">{meta.setupCommand}</code>
+                        <CopyButton text={meta.setupCommand} />
+                      </div>
+                    )}
+                    <div>
+                      <button type="button" disabled={Boolean(harnessBusy) || runnerOffline} onClick={() => void reDetectHarnesses()} className={SETTINGS_GHOST_BTN}>
+                        <RefreshCw size={13} aria-hidden />{t("I've installed it — re-detect")}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
-              <span className="flex items-center gap-2.5">
-                {(isAdmin || serverMode) && !row.installed && (
-                  <button type="button" disabled={Boolean(harnessBusy)} onClick={() => void runHarnessRecipe(row.id, "install")} className={SETTINGS_GHOST_BTN}>
-                    {harnessBusy === `${row.id}:install` ? t("Installing…") : t("Install")}
-                  </button>
-                )}
-                {(isAdmin || serverMode) && row.installed && row.updateAvailable && (
-                  <button type="button" disabled={Boolean(harnessBusy)} onClick={() => void runHarnessRecipe(row.id, "upgrade")} className={SETTINGS_GHOST_BTN}>
-                    {harnessBusy === `${row.id}:upgrade` ? t("Upgrading…") : t("Upgrade")}
-                  </button>
-                )}
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-small text-muted">
-                  <i className={`inline-block size-[7px] rounded-full ${row.ready ? "bg-[#4cb782]" : "bg-[#8a8f98]"}`} aria-hidden />
-                  {row.ready ? t("Ready") : row.installed ? t("Not set up") : t("Not installed")}
-                </span>
-              </span>
-            </div>
-          ))}
+            );
+          })}
         </SettingsGroup>
         </div>
         {!harnessGateView.agentAllowed && (
@@ -1150,12 +1471,126 @@ export function SettingsView({
             {t("The Agent tab is disabled. Install or set up at least one harness on this computer to use Agent.")}
           </div>
         )}
-        {harnessError && <div className="text-small text-danger" title={harnessErrorDetail ?? undefined} data-testid="harness-error">{t(harnessError)}</div>}
+        {harnessError && (
+          <div className="space-y-2 rounded-xl border border-border bg-surface p-3 text-small" data-testid="harness-error">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-danger">{t(harnessError)}</span>
+              <span className="flex items-center gap-1.5">
+                {harnessErrorDetail && <CopyButton text={harnessErrorDetail} />}
+                <button type="button" onClick={() => { setHarnessError(null); setHarnessErrorDetail(null); }} aria-label={t("Close")} className="rounded p-0.5 text-faint hover:bg-elevated hover:text-text">
+                  <X size={13} aria-hidden />
+                </button>
+              </span>
+            </div>
+            {harnessErrorDetail && (
+              <pre className="max-h-[160px] overflow-y-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-bg p-2.5 font-mono text-small text-muted select-text">
+                {harnessErrorDetail}
+              </pre>
+            )}
+          </div>
+        )}
         {harnessNotice && <div className="text-small text-muted">{t(harnessNotice)}</div>}
+
+        <div className="space-y-2 pt-1">
+          {acpInfo && (
+            <HarnessAcpDisclosure
+              status={acpInfo}
+              canEditBinary={isInstanceAdmin}
+              serverMode={serverMode}
+              offline={runnerOffline}
+              busy={harnessBusy === "pref:acp" || harnessBusy === "probe:acp"}
+              probe={harnessProbes.acp ?? null}
+              error={null}
+              onToggle={(enabled) => void saveHarnessPref("acp", { enabled })}
+              onSaveBinary={(customBinary) => void saveHarnessPref("acp", { customBinary })}
+              onTest={() => void runHarnessProbe("acp")}
+            />
+          )}
+
+          {isAdmin && (
+            <div id="settings-proxy">
+              <button
+                type="button"
+                onClick={() => setProxyOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 py-1 text-small font-medium text-muted hover:text-text"
+              >
+                {proxyOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+                <span>{t("Network proxy")}</span>
+              </button>
+              {proxyOpen && (
+                <section className="mt-1.5 space-y-2.5 rounded-xl border border-border bg-bg p-4">
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={aiProxy}
+                      onChange={(e) => setAiProxy(e.target.value)}
+                      placeholder="http://127.0.0.1:7890"
+                      spellCheck={false}
+                      aria-label={t("Proxy (optional)")}
+                      className="h-[34px] min-w-0 flex-1 rounded-lg border border-border-strong bg-bg px-2.5 text-body text-text placeholder:text-faint"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void saveRuntime()}
+                      disabled={aiBusy}
+                      className={ROW_BUTTON}
+                    >
+                      {aiBusy ? t("Saving…") : t("Save")}
+                    </button>
+                  </div>
+                  <p className="text-small text-faint">
+                    {t("Set a local proxy when this machine needs one to reach model providers. All harnesses use it.")}
+                  </p>
+                  {aiError && <div className="text-small text-danger">{t(aiError)}</div>}
+                  {aiNotice && <div className="text-small text-muted">{t(aiNotice)}</div>}
+                </section>
+              )}
+            </div>
+          )}
+        </div>
+
+        {(() => {
+          const loginRow = loginModalId ? harnessRows.find((r) => r.id === loginModalId) : null;
+          if (!loginRow) return null;
+          return (
+            <HarnessLoginModal
+              row={loginRow}
+              launch={loginLaunch}
+              busy={harnessBusy === `login:${loginRow.id}`}
+              waiting={loginWaiting}
+              error={loginError}
+              onStart={() => void startLogin(loginRow.id)}
+              onCheckNow={() => void checkLoginNow(loginRow.id)}
+              onClose={() => { setLoginModalId(null); setLoginWaiting(false); setLoginLaunch(null); setLoginError(null); }}
+            />
+          );
+        })()}
+
+        {(() => {
+          const configRow = configModalId ? harnessRows.find((r) => r.id === configModalId) : null;
+          if (!configRow) return null;
+          return (
+            <HarnessConfigModal
+              row={configRow}
+              canEditBinary={isInstanceAdmin}
+              serverMode={serverMode}
+              busy={harnessBusy === `pref:${configRow.id}`}
+              error={configModalError}
+              onSave={(patch) => void saveHarnessPref(configRow.id, patch, true)}
+              onClose={() => { setConfigModalId(null); setConfigModalError(null); }}
+            />
+          );
+        })()}
         </SettingsPanel>
 
         <SettingsPanel id="model-api" title={t("Model API")} description={t("Your own APIs. Pi and Claude Code run only on them; Codex, OpenCode and WorkBuddy can use them instead of their own plans. TaCos's inline edits use one too.")}>
-          <ModelKeysSection workspaceId={workspace.id} keys={modelKeysState} serverMode={serverMode} />
+          <ModelKeysSection
+            workspaceId={workspace.id}
+            keys={modelKeysState}
+            serverMode={serverMode}
+            addIntent={modelApiIntent}
+            onBackToHarness={() => router.push(`/${workspace.id}/settings#agent`, { scroll: false })}
+            onChanged={() => void reDetectHarnesses(true)}
+          />
         </SettingsPanel>
 
         <SettingsPanel id="shared-agents" title={t("Shared agents")} bare>
@@ -1319,35 +1754,6 @@ export function SettingsView({
                 </div>
               </details>
             </section>
-
-              {isAdmin && (
-                <section className="space-y-3" id="settings-proxy">
-                  <h2 className="text-body font-semibold">{t("Proxy (optional)")}</h2>
-                  <div className="flex items-center gap-2">
-                    <input
-                      value={aiProxy}
-                      onChange={(e) => setAiProxy(e.target.value)}
-                      placeholder="http://127.0.0.1:7890"
-                      spellCheck={false}
-                      aria-label={t("Proxy (optional)")}
-                      className="h-[34px] rounded-lg px-2.5 min-w-0 flex-1 border border-border-strong bg-bg text-text placeholder:text-faint text-body"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void saveRuntime()}
-                      disabled={aiBusy}
-                      className={ROW_BUTTON}
-                    >
-                      {aiBusy ? t("Saving…") : t("Save")}
-                    </button>
-                  </div>
-                  <p className="text-small text-faint">
-                    {t("Set a local proxy when this machine needs one to reach model providers. All harnesses use it.")}
-                  </p>
-                  {aiError && <div className="text-small text-danger">{t(aiError)}</div>}
-                  {aiNotice && <div className="text-small text-muted">{aiNotice}</div>}
-                </section>
-              )}
 
             {(keyFormOpen || newKey) && (
               <Modal open onClose={() => { setKeyFormOpen(false); setNewKey(null); }} title={newKey ? t("New key · {name}", { name: newKey.name }) : t("New key")} className="!top-[170px] max-w-[520px]" bare>

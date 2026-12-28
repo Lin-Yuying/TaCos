@@ -33,7 +33,7 @@ import { NewProjectDialog } from "@/components/new-project-dialog";
 import { CommandPalette } from "@/components/command-palette";
 import { aiReady } from "@/lib/ai";
 import { hasAgentThreads } from "@/lib/agent-threads";
-import { getPersonalHarnessGate } from "@/lib/harness";
+import { getPersonalHarnessGate, getPersonalHarnessPrefs } from "@/lib/harness";
 import { harnessViewFor } from "@/lib/model-keys";
 import { resolveLocale } from "@/lib/locale";
 import { I18nProvider } from "@/components/i18n-context";
@@ -92,7 +92,7 @@ export default async function WorkspaceLayout({
     listPageTree(workspaceId, user.id),
     aiReady(workspaceId, user.id),
     isWsAdmin ? getJoinInvite(workspaceId) : Promise.resolve(null),
-    getPersonalHarnessGate(...(await harnessViewFor(user.id))),
+    getPersonalHarnessGate(...(await harnessViewFor(user.id)), await getPersonalHarnessPrefs(user.id)),
     resolveLocale(user),
     hasAgentThreads(workspaceId, user.id),
     countOpenTasks(workspaceId, user.id),
