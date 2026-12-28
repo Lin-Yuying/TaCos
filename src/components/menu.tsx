@@ -7,10 +7,10 @@ import { Check } from "lucide-react";
 type MenuHover = { enter: (event: PointerEvent) => void; leave: (event: PointerEvent) => void };
 const MenuHoverContext = createContext<MenuHover | null>(null);
 
-export function Menu({ trigger, children, align = "left", side = "bottom", sideOffset = 6, width = 200, offset = 0, triggerClassName, className, onOpenChange, open: controlledOpen, ariaLabel, triggerRef, openOnHover = false, menuPage }: {
+export function Menu({ trigger, children, align = "left", side = "bottom", sideOffset = 6, width = 200, maxHeight, offset = 0, triggerClassName, className, onOpenChange, open: controlledOpen, ariaLabel, triggerRef, openOnHover = false, menuPage }: {
   trigger: ReactNode | ((open: boolean) => ReactNode);
   children: (close: () => void) => ReactNode;
-  align?: "left" | "right"; width?: number; offset?: number;
+  align?: "left" | "right"; width?: number; maxHeight?: number; offset?: number;
   // Sidebar row menus open to the right of the row (design-final p25/05).
   side?: "bottom" | "right"; sideOffset?: number;
   triggerClassName?: string | ((open: boolean) => string); className?: string; onOpenChange?: (open: boolean) => void;
@@ -110,7 +110,11 @@ export function Menu({ trigger, children, align = "left", side = "bottom", sideO
         }
       }}
       onEscapeKeyDown={(e) => e.stopPropagation()}
-      style={{ width, maxWidth: "min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width))", maxHeight: "var(--radix-dropdown-menu-content-available-height)" }}
+      style={{
+        width,
+        maxWidth: "min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width))",
+        maxHeight: maxHeight ? `min(${maxHeight}px, var(--radix-dropdown-menu-content-available-height))` : "var(--radix-dropdown-menu-content-available-height)",
+      }}
       className="tacos-popover z-[80] origin-[var(--radix-dropdown-menu-content-transform-origin)] overflow-y-auto rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
       <MenuHoverContext.Provider value={openOnHover ? { enter, leave } : null}>
         {children(() => setOpen(false))}

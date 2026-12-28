@@ -346,7 +346,7 @@ function ApprovalPanel({
   const locked = busy || !armed;
   const allowTurn = !isDestructiveOrCrossWorkspace(card);
   return (
-    <div className="rounded-xl border border-border-strong bg-surface p-3" data-approval-request={card.requestId}>
+    <div className="tacos-popover-enter rounded-xl border border-border-strong bg-surface p-3 shadow-[0_1px_3px_rgba(0,0,0,0.04)]" data-approval-request={card.requestId}>
       <div className="flex items-center gap-2 text-small font-medium">
         <Lock size={13} />
         {t("Permission needed")}
@@ -371,7 +371,7 @@ function ApprovalPanel({
           type="button"
           onClick={() => onAnswer(card.requestId, "accept")}
           disabled={locked}
-          className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white disabled:opacity-50 hover:bg-accent-hover"
+          className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white transition-[color,background-color,opacity,scale] duration-120 ease-out active:enabled:scale-[0.98] disabled:opacity-50 hover:bg-accent-hover"
         >
           {t("Allow once")}
         </button>
@@ -381,7 +381,7 @@ function ApprovalPanel({
             onClick={() => onAnswer(card.requestId, "accept-turn")}
             disabled={locked}
             title={t("Stop asking for the rest of this turn")}
-            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors disabled:opacity-50 bg-bg text-text hover:bg-active"
+            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-[color,background-color,border-color,opacity,scale] duration-120 ease-out active:enabled:scale-[0.98] disabled:opacity-50 bg-bg text-text hover:bg-active"
           >
             {t("Allow for this turn")}
           </button>
@@ -390,7 +390,7 @@ function ApprovalPanel({
           type="button"
           onClick={() => onAnswer(card.requestId, "decline")}
           disabled={locked}
-          className="rounded-md px-2.5 py-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-50"
+          className="rounded-md px-2.5 py-1 text-small text-muted transition-[color,background-color,opacity,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:enabled:scale-[0.98] disabled:opacity-50"
         >
           {t("Deny")}
         </button>
@@ -596,10 +596,11 @@ function ChatHarnessChip({
   return (
     <Menu
       width={340}
+      maxHeight={340}
       align="left"
       className="min-w-0"
       onOpenChange={(open) => { if (open) choices.refresh(); }}
-      triggerClassName={`flex h-7 max-w-full items-center gap-1.5 rounded-[7px] px-2 text-small text-muted transition-colors hover:bg-elevated hover:text-text ${disabled ? "pointer-events-none opacity-50" : ""}`}
+      triggerClassName={`flex h-7 max-w-full items-center gap-1.5 rounded-[7px] px-2 text-small text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.98] ${disabled ? "pointer-events-none opacity-50" : ""}`}
       trigger={
         <span data-testid="composer-harness" className="flex min-w-0 items-center gap-1.5">
           <Cpu size={13} className="shrink-0" aria-hidden />
@@ -624,7 +625,7 @@ function ChatHarnessChip({
           <MenuLabel>{t("Model")}</MenuLabel>
           {choices.loading && !list.length && <p role="status" className="px-2 py-1 text-small text-faint">{t("Loading…")}</p>}
           {choices.stale && <p className="px-2 py-1 text-small text-muted">{t("Could not refresh models. Your selection has not changed.")}</p>}
-          <div className="max-h-[220px] overflow-y-auto">
+          <div className="max-h-[144px] overflow-y-auto">
             {list.map((entry) => (
               <MenuItem
                 key={entry.slug}
@@ -1041,7 +1042,7 @@ function Composer({
 
   return (
     <div
-      className={`relative rounded-[12px] border bg-bg p-2 transition-colors focus-within:border-border-strong ${temporary ? "border-dashed border-border-strong" : "border-border"}`}
+      className={`relative rounded-[12px] border bg-bg p-2 transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-border-strong focus-within:shadow-[0_0_0_3px_rgba(13,13,13,0.06)] ${temporary ? "border-dashed border-border-strong" : "border-border"}`}
       onDragOver={(event) => {
         if (busy) return;
         event.preventDefault();
@@ -1054,7 +1055,7 @@ function Composer({
       {mention && matches.length > 0 && (
         <div
           ref={panel}
-          className="absolute inset-x-0 bottom-full z-50 mb-2 overflow-hidden rounded-xl border border-border bg-overlay shadow-xl shadow-black/10"
+          className="tacos-popover-enter origin-bottom absolute inset-x-0 bottom-full z-50 mb-2 overflow-hidden rounded-xl bg-overlay shadow-[var(--shadow-popover)]"
         >
           <div className="flex items-center justify-between px-3 pb-1 pt-2 text-caption text-faint">
             <span className="font-medium uppercase tracking-wide">{t("Skills")}</span>
@@ -1202,7 +1203,8 @@ function Composer({
             <Menu
               width={260}
               align="left"
-              triggerClassName="flex h-7 w-7 items-center justify-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-text"
+              ariaLabel={t("Attach files or skills")}
+              triggerClassName="flex h-7 w-7 items-center justify-center rounded-full text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.94]"
               trigger={<Plus size={15} />}
             >
               {(close) => (
@@ -1277,7 +1279,7 @@ function Composer({
               type="button"
               onClick={() => (stopping && onStop ? onStop() : submitComposer())}
               disabled={!stopping && (!canSend || submitDisabled)}
-              className={`ml-auto flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] border transition-colors disabled:border-transparent disabled:bg-elevated disabled:text-faint ${stopping ? "border-transparent bg-text text-bg" : "border-border bg-bg text-text hover:bg-elevated"}`}
+              className={`ml-auto flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] border transition-[color,background-color,border-color,opacity,scale] duration-120 ease-out active:enabled:scale-[0.95] disabled:border-transparent disabled:bg-elevated disabled:text-faint ${stopping ? "border-transparent bg-text text-bg" : "border-border bg-bg text-text hover:bg-elevated"}`}
               aria-label={t(stopping ? "Stop" : busy ? "Send after this reply" : "Send")}
               title={t(stopping ? "Stop" : busy ? "Send after this reply" : "Send")}
             >
@@ -1387,6 +1389,12 @@ function StartComposer({
 }) {
   const t = useT();
   const [text, setText] = useDraft("agent-new", "new", "");
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const starters = [
+    t("Sort my open tasks for this week"),
+    t("Summarize recent project updates"),
+    t("Draft a new task from my notes"),
+  ];
   const submit = async (message: string, attachments: AgentAttachment[]) => {
     if ((!message.trim() && attachments.length === 0) || busy) return false;
     const accepted = await onStart(message.trim(), attachments);
@@ -1413,6 +1421,7 @@ function StartComposer({
               busy={busy}
               onSubmit={submit}
               placeholder={t("Message My agent")}
+              inputRef={inputRef}
               onNew={() => setText("")}
               skills={skills}
               temporary={temporary}
@@ -1442,6 +1451,23 @@ function StartComposer({
                 disabled={busy}
               />
             </ComposerContext>
+            {!text.trim() && !busy && (
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5" data-testid="agent-starter-prompts">
+                {starters.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => {
+                      setText(prompt);
+                      requestAnimationFrame(() => inputRef.current?.focus());
+                    }}
+                    className="inline-flex h-7 items-center rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-[color,background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-surface hover:text-text active:scale-[0.98]"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           {error && <div className="mt-2 px-2 text-small text-danger">{t(error)}</div>}
         </div>
@@ -1721,7 +1747,7 @@ export function AgentWorkspace({
         </div>
       )}
 
-      <main className="flex min-w-0 flex-1 flex-col">
+      <section className="flex min-w-0 flex-1 flex-col" aria-label={t("My agent")}>
         {sidebarClosed&&<button className="self-start px-3 py-1 text-small text-muted max-[600px]:hidden" onClick={()=>{setSidebarClosed(false);setDrawer(true);}}>{t("Show conversations")}</button>}
         {active ? (
           // Keyed by thread so switching conversations starts from that thread's own state
@@ -1789,7 +1815,7 @@ export function AgentWorkspace({
             />
           </>
         )}
-      </main>
+      </section>
       <MyAgentSettingsDialog workspaceId={workspaceId} engines={engines} />
     </div>
   );

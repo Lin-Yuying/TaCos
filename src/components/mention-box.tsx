@@ -91,7 +91,7 @@ export function MentionBox({
       {matches.length > 0 && (
         <div
           data-testid="mention-menu"
-          className="absolute bottom-full left-2 z-20 mb-1 w-56 overflow-hidden rounded-lg border border-border bg-surface py-1 shadow-lg"
+          className="tacos-popover-enter origin-bottom absolute bottom-full left-2 z-20 mb-1.5 w-60 overflow-hidden rounded-xl bg-overlay p-1.5 shadow-[var(--shadow-popover)]"
         >
           {matches.map((m, i) => (
             <button
@@ -101,8 +101,8 @@ export function MentionBox({
                 e.preventDefault();
                 insert(m);
               }}
-              className={`flex w-full items-center gap-2 px-2 py-1 text-left text-small ${
-                i === pick ? "bg-elevated text-text" : "text-muted"
+              className={`flex h-8 w-full items-center gap-2 rounded-[6px] px-2 text-left text-small transition-colors duration-75 ${
+                i === pick ? "bg-active text-text" : "text-muted hover:bg-active hover:text-text"
               }`}
             >
               <AssigneeAvatar displayName={m.displayName} avatar={m.avatar} size={16} />

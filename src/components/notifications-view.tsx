@@ -729,11 +729,9 @@ export function NotificationsView({
       <button type="button" data-testid="inbox-tab-unread" onClick={() => go("unread")} className={tabClass(view === "unread")}>
         {t("Unread")}{counts.unread > 0 && <span className="font-normal tabular-nums text-faint">{counts.unread}</span>}
       </button>
-      {(reviewCount > 0 || view === "review") && (
-        <button type="button" data-testid="inbox-tab-review" onClick={() => go("review")} className={tabClass(view === "review")}>
-          {t("Review")}{reviewCount > 0 && <span className="font-normal tabular-nums text-faint">{reviewCount}</span>}
-        </button>
-      )}
+      <button type="button" data-testid="inbox-tab-review" onClick={() => go("review")} className={tabClass(view === "review")}>
+        {t("Review")}{reviewCount > 0 && <span className="font-normal tabular-nums text-faint">{reviewCount}</span>}
+      </button>
       <button type="button" data-testid="inbox-tab-all" onClick={() => go("all")} className={tabClass(view === "all")}>{t("All")}</button>
       <span className="flex-1" />
       {!(empty && show === "everything") && (
@@ -839,15 +837,15 @@ export function NotificationsView({
         </div>
       )}
 
-      <Modal open={prefsOpen} onClose={() => setPrefsOpen(false)} title={t("Notification preferences")} className="max-w-[440px]">
-        <div className="rounded-xl border border-border bg-overlay shadow-2xl shadow-black/15" data-inbox-preferences>
+      <Modal open={prefsOpen} onClose={() => setPrefsOpen(false)} title={t("Notification preferences")} bare className="max-w-[440px]">
+        <div data-inbox-preferences>
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <h2 className="m-0 text-lead font-semibold text-text">{t("Notification preferences")}</h2>
             <button type="button" aria-label={t("Close")} onClick={() => setPrefsOpen(false)} className={ICON}><X /></button>
           </div>
-          <div className="flex flex-col gap-2.5 px-4 py-3 text-body">
+          <div className="flex flex-col gap-2.5 px-4 py-3.5 text-body">
             {eventGroups.map((group) => (
-              <label key={group.id} className="flex items-center gap-2 text-text">
+              <label key={group.id} className="flex cursor-pointer items-center gap-2.5 text-text">
                 <input type="checkbox" checked={prefs[group.id] !== false} onChange={(event) => void savePrefs({ ...prefs, [group.id]: event.target.checked })} />
                 {t(group.label)}
               </label>
@@ -856,15 +854,15 @@ export function NotificationsView({
         </div>
       </Modal>
 
-      <Modal open={mutedOpen} onClose={() => setMutedOpen(false)} title={t("Muted tasks and documents")} className="max-w-[440px]">
-        <div className="rounded-xl border border-border bg-overlay shadow-2xl shadow-black/15" data-inbox-muted>
+      <Modal open={mutedOpen} onClose={() => setMutedOpen(false)} title={t("Muted tasks and documents")} bare className="max-w-[440px]">
+        <div data-inbox-muted>
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <h2 className="m-0 text-lead font-semibold text-text">{t("Muted tasks and documents")}</h2>
             <button type="button" aria-label={t("Close")} onClick={() => setMutedOpen(false)} className={ICON}><X /></button>
           </div>
           <div className="max-h-[60dvh] divide-y divide-border overflow-y-auto">
             {mutes.length === 0 ? (
-              <p className="m-0 px-4 py-3 text-body text-faint">{t("Nothing muted.")}</p>
+              <p className="m-0 px-4 py-4 text-body text-faint">{t("Nothing muted.")}</p>
             ) : (
               mutes.map((muteRow) => (
                 <div key={`${muteRow.scopeType}:${muteRow.scopeId}`} className="flex items-center gap-2 px-4 py-2">
@@ -878,7 +876,7 @@ export function NotificationsView({
       </Modal>
 
       {undo && (
-        <div className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-border bg-overlay px-3 py-2 text-small text-text shadow-xl" data-inbox-undo>
+        <div className="tacos-toast-enter fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-[10px] bg-bg py-1.5 pl-3.5 pr-1.5 text-body text-text shadow-[var(--shadow-popover)]" data-inbox-undo>
           <span>{undo.message}</span>
           <button
             type="button"
@@ -892,7 +890,7 @@ export function NotificationsView({
               });
             }}
             disabled={busySet.has("undo")}
-            className="font-medium text-text underline underline-offset-2"
+            className="rounded-md bg-elevated px-2 py-0.5 font-medium text-text transition-[color,background-color,scale] duration-120 ease-out hover:bg-active active:scale-[0.97]"
           >
             {t("Undo")}
           </button>

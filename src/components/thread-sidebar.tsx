@@ -360,6 +360,12 @@ export function ThreadSidebar({
                 {items.map(row)}
               </div>
             ))}
+            {all.length === 0 && !error && (
+              <div className="mt-10 px-3 text-center" data-testid="agent-threads-empty">
+                <p className="m-0 text-small text-muted">{t("No conversations yet")}</p>
+                <p className="mt-1 text-meta leading-relaxed text-faint">{t("Your chats and task runs with My agent show up here.")}</p>
+              </div>
+            )}
             {historyOffset !== null && all.length > 0 && (
               <button
                 disabled={busy}
@@ -379,7 +385,7 @@ export function ThreadSidebar({
           aria-orientation="vertical"
           aria-valuenow={width}
           aria-label={t("Resize conversations")}
-          className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none hover:bg-accent/20"
+          className="group absolute inset-y-0 -right-1 z-10 flex w-2 cursor-col-resize touch-none items-center justify-center focus-visible:outline-none"
           onDoubleClick={() => setWidth(280)}
           onKeyDown={(e) => {
             if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -410,7 +416,9 @@ export function ThreadSidebar({
             target.addEventListener("pointerup", end);
             target.addEventListener("pointercancel", end);
           }}
-        />
+        >
+          <span aria-hidden className="h-10 w-[3px] rounded-full bg-transparent transition-[background-color,height] duration-150 ease-out group-hover:bg-border-strong group-focus-visible:bg-border-strong group-active:h-16 group-active:bg-muted" />
+        </div>
       )}
     </aside>
   );

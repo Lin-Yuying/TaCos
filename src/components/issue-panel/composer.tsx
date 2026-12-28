@@ -107,11 +107,11 @@ export function TaskComposer({
     <div className="relative mt-3 mr-5 mb-4 ml-[60px] shrink-0" data-testid="comment-composer">
       {open && (
         <div data-testid="mention-menu" role="listbox" aria-label={t("Mention")}
-          className="absolute bottom-full left-0 z-30 mb-4 w-[400px] max-w-full rounded-xl border border-border bg-bg p-1.5 text-body shadow-[0_8px_24px_rgba(0,0,0,.08),0_1px_2px_rgba(0,0,0,.04)]">
+          className="tacos-popover-enter origin-bottom absolute bottom-full left-0 z-30 mb-3 w-[400px] max-w-full rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
           {groups.map((group, groupIndex) => (
             <Fragment key={group.title ?? "personal"}>
-              {groupIndex > 0 && <div className="-mx-1.5 my-1.5 h-px bg-border" />}
-              {group.title && <div className="px-2 pt-1.5 pb-1 text-small text-faint">{group.title}</div>}
+              {groupIndex > 0 && <div className="-mx-1.5 my-1.5 h-px bg-border-soft" />}
+              {group.title && <div className="px-2 pt-1.5 pb-1 text-meta font-medium text-faint">{group.title}</div>}
               {group.picks.map((choice) => {
                 index += 1;
                 const at = index;
@@ -120,7 +120,7 @@ export function TaskComposer({
                   <button key={choice.key} type="button" role="option" aria-selected={at === pick} data-mention-kind={choice.dim ? "personal" : candidate.kind}
                     onMouseDown={(event) => { event.preventDefault(); insert(choice); }}
                     onMouseEnter={() => setPick(at)}
-                    className={`flex h-8 w-full items-center gap-2.5 whitespace-nowrap rounded-[7px] px-2 text-left ${at === pick ? "bg-active" : ""} ${choice.dim ? "text-muted" : "text-text"}`}>
+                    className={`flex h-8 w-full items-center gap-2.5 whitespace-nowrap rounded-[6px] px-2 text-left transition-colors duration-75 ${at === pick ? "bg-active" : ""} ${choice.dim ? "text-muted" : "text-text"}`}>
                     {candidate.kind === "squad" ? <SquadFace size={20} /> : candidate.kind === "agent" ? <AgentFace size={20} /> : <AssigneeAvatar displayName={candidate.name} avatar={candidate.avatar} size={20} />}
                     <span className="min-w-0 truncate">{candidate.name}</span>
                     {candidate.note && <span className="ml-auto pl-3 text-small text-faint">{candidate.note}</span>}
@@ -138,7 +138,7 @@ export function TaskComposer({
         </div>
       )}
       {error && <p role="alert" className="mb-1 text-small text-danger">{t(error)}</p>}
-      <div className="flex min-h-11 items-end gap-2 rounded-xl border border-border bg-bg py-[7px] pr-2 pl-3.5 shadow-[0_1px_2px_rgba(0,0,0,.04)] focus-within:border-border-strong">
+      <div className="flex min-h-11 items-end gap-2 rounded-xl border border-border bg-bg py-[7px] pr-2 pl-3.5 shadow-[0_1px_2px_rgba(0,0,0,.04)] transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-border-strong focus-within:shadow-[0_0_0_3px_rgba(13,13,13,0.06)]">
         <textarea
           ref={box}
           value={value}
@@ -178,7 +178,7 @@ export function TaskComposer({
           className="max-h-[180px] min-h-7 flex-1 resize-none self-center bg-transparent py-[3px] text-body leading-[1.55] text-text placeholder:text-faint focus:outline-none"
         />
         <button type="button" aria-label={t("Send comment")} title={t("Send")} disabled={!value.trim() || busy} onClick={onSubmit}
-          className="grid size-7 shrink-0 place-items-center rounded-lg bg-elevated text-muted transition-colors hover:text-text disabled:cursor-default enabled:hover:bg-active">
+          className="grid size-7 shrink-0 place-items-center rounded-lg bg-elevated text-muted transition-[color,background-color,scale] duration-120 ease-out hover:text-text active:enabled:scale-[0.95] disabled:cursor-default disabled:opacity-60 enabled:hover:bg-active">
           <CornerDownLeft size={14} aria-hidden />
         </button>
       </div>

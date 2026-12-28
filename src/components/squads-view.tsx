@@ -25,7 +25,7 @@ import type { Squad } from "@/lib/org/squads";
 type T = ReturnType<typeof useT>;
 
 const GHOST_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5";
-const FIELD = "flex h-9 min-w-0 items-center gap-2 rounded-[9px] border border-border bg-bg px-3 text-body text-text outline-none focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)]";
+const FIELD = "flex h-9 min-w-0 items-center gap-2 rounded-[9px] border border-border bg-bg px-3 text-body text-text outline-none placeholder:text-faint focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)]";
 const LABEL = "text-small font-medium text-muted";
 const HINT = "text-small text-faint";
 const FILTER_BTN = "inline-flex h-[26px] items-center gap-1.5 rounded-md px-2 text-small transition-colors hover:bg-active [&>svg]:size-3.5";

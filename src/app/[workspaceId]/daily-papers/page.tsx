@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { Archive, ArchiveRestore, ArrowLeft } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, FileText } from "lucide-react";
 import { connection } from "next/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -131,7 +131,7 @@ async function Papers({ params, searchParams }: Props) {
           </div>
         }
       />
-      <main data-testid="daily-papers-scroll" className="min-h-0 flex-1 overflow-y-auto" style={{ scrollbarGutter: "stable" }}>
+      <div data-testid="daily-papers-scroll" className="min-h-0 flex-1 overflow-y-auto" style={{ scrollbarGutter: "stable" }}>
         <div className="space-y-3 px-6 pb-8 pt-5" style={READING_PAGE_STYLE}>
           {!archive && original && papers.length === 0 && (
             <form action={copyOriginal}>
@@ -140,9 +140,19 @@ async function Papers({ params, searchParams }: Props) {
           )}
           {query.paper && !linked && <p role="status" className="text-small text-muted">{t("This paper is unavailable to your account.")}</p>}
           {visible.length === 0 && (
-            <p className="py-12 text-center text-body text-faint">
-              {archive ? t("The archive is empty.") : t("No papers in the last seven days.")}
-            </p>
+            <div className="flex flex-col items-center px-6 pt-[140px] text-center">
+              <span className="mb-3.5 grid size-8 place-items-center rounded-lg bg-surface text-muted shadow-[inset_0_0_0_1px_var(--color-border)]" aria-hidden>
+                {archive ? <Archive size={16} strokeWidth={1.75} /> : <FileText size={16} strokeWidth={1.75} />}
+              </span>
+              <p className="m-0 mb-1.5 text-lead font-semibold text-text">
+                {archive ? t("The archive is empty.") : t("No papers in the last seven days.")}
+              </p>
+              {!archive && (
+                <p className="m-0 max-w-[400px] text-balance text-body leading-[1.6] text-muted">
+                  {t("Click + in the top right to paste Markdown notes or a TaCos document link.")}
+                </p>
+              )}
+            </div>
           )}
           {visible.map(paper => {
             const { primary, chinese } = splitPaperLanguages(paper.body);
@@ -153,7 +163,7 @@ async function Papers({ params, searchParams }: Props) {
                 className="flex size-8 items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-text">{archive ? <ArchiveRestore size={16} /> : <Archive size={16} />}</button></form>} />;
           })}
         </div>
-      </main>
+      </div>
     </div>
   );
 }

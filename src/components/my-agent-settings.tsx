@@ -15,7 +15,7 @@ import type { AgentEngineId, AgentHarnessOption, CodexModel } from "@/lib/ai-con
 import { HARNESS_LABEL } from "@/lib/org/harness-labels";
 import { PER_HOUR_CHOICES, type ProactiveSettings } from "@/lib/org/proactive-choices";
 import type { MemoryRowView } from "@/lib/org/my-agent";
-import { automationSchedule, WEEKDAY_NAMES, type PersonalAutomation } from "@/lib/org/personal-automation-text";
+import { formatAutomationSchedule, WEEKDAY_NAMES, type PersonalAutomation } from "@/lib/org/personal-automation-text";
 import {
   addMemoryAction, addPersonalAutomationAction, forgetMemoryAction, removePersonalAutomationAction, setPersonalAutomationAction, myAgentSettingsAction, setMyAgentRuleAction, setMyProactiveAction, updateMemoryAction, updateMyAgentAction,
   type MyAgentSettings, type RuleGroupView,
@@ -239,7 +239,7 @@ function General({ workspaceId, engines, data, onChange }: {
                 aria-checked={on}
                 data-testid={`my-agent-approval-${option.id}`}
                 onClick={() => { if (on) return; onChange({ approval: option.id }); void save({ approval: option.id }); }}
-                className={`grid grid-cols-[18px_1fr] items-start gap-2.5 rounded-[10px] border px-3 py-[9px] text-left ${on ? "border-border-strong shadow-[0_0_0_3px_var(--color-active)]" : "border-border hover:bg-elevated"}`}
+                className={`grid grid-cols-[18px_1fr] items-start gap-2.5 rounded-[10px] border px-3 py-[9px] text-left transition-[border-color,background-color,box-shadow,scale] duration-120 ease-out active:scale-[0.995] ${on ? "border-border-strong shadow-[0_0_0_3px_var(--color-active)]" : "border-border hover:bg-elevated"}`}
               >
                 <i className={`mt-0.5 size-4 rounded-full ${on ? "border-[5px] border-text" : "border-[1.5px] border-border-strong"}`} />
                 <span><b className="text-body font-medium text-text">{t(option.label)}</b><span className="ml-1.5 text-small text-faint">{t(option.note)}</span></span>
@@ -492,7 +492,7 @@ function Rules({ workspaceId, rules, onChange }: { workspaceId: string; rules: R
                   if (!result.ok) toast(t(result.error));
                   else onChange(result.data);
                 }}
-                className={`h-[26px] rounded-[6px] px-2.5 text-small ${on ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,.08)]" : "text-muted hover:text-text"}`}>
+                className={`h-[26px] rounded-[6px] px-2.5 text-small transition-[color,background-color,box-shadow,scale] duration-120 ease-out active:scale-[0.97] ${on ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,.08)]" : "text-muted hover:text-text"}`}>
                 {t(value === "allow" ? "Allow" : value === "ask" ? "Ask" : "Deny")}
               </button>
             );
@@ -610,7 +610,8 @@ function Automations({ workspaceId, list, onChange }: { workspaceId: string; lis
     onChange(result.data);
     return true;
   };
-  const title = (one: PersonalAutomation) => `${t(automationSchedule(one.at, one.days))}, ${one.name}`;
+  const title = (one: PersonalAutomation) => `${formatAutomationSchedule(one.at, one.days, t)} · ${one.template ? t(one.name) : one.name}`;
+  const detailText = (one: PersonalAutomation) => (one.detail ? (one.template ? t(one.detail) : one.detail) : "");
   return (
     <>
       <p className={GROUP_HEAD}>
@@ -655,7 +656,7 @@ function Automations({ workspaceId, list, onChange }: { workspaceId: string; lis
           <div key={one.id} data-testid="personal-automation" className="group grid grid-cols-[1fr_auto] items-center gap-3 rounded-[9px] py-2.5 pl-3 pr-2.5 transition-colors hover:bg-surface">
             <div className="min-w-0">
               <span className="block truncate text-body text-text">{title(one)}</span>
-              <span className="mt-0.5 block text-small text-faint">{one.detail ? `${one.detail} · ` : ""}{t(one.template ? "Template" : "Added by you")}</span>
+              <span className="mt-0.5 block text-small text-faint">{detailText(one) ? `${detailText(one)} · ` : ""}{t(one.template ? "Template" : "Added by you")}</span>
             </div>
             <span className="flex items-center gap-1">
               {!one.template && (

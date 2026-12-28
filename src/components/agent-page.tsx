@@ -482,7 +482,7 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
           <span className="text-small text-faint">{error ? <span className="text-[#d93025]">{error}</span> : creating ? t("Its first run starts when you assign it a task") : t("Changes apply to the next run")}</span>
           <span className="flex-1" />
           <button type="button" onClick={onClose} className={GHOST_BTN}>{t("Cancel")}</button>
-          <button type="button" disabled={busy} onClick={() => void save()} className={`${PRIMARY_BTN} disabled:opacity-50`}>{creating ? t("Create agent") : t("Save")}</button>
+          <button type="button" disabled={busy || !name.trim()} onClick={() => void save()} className={PRIMARY_BTN}>{creating ? t("Create agent") : t("Save")}</button>
         </>
       )}>
       <div className="flex flex-col gap-3.5 pt-1" data-edit-agent>

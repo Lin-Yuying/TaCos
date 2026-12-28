@@ -24,3 +24,15 @@ export function automationSchedule(at: string, days: number[]): string {
   if (sorted.join() === "1,2,3,4,5") return `Weekdays at ${time}`;
   return `${sorted.map((day) => WEEKDAY_NAMES[day]).join(", ")} ${time}`;
 }
+
+export function formatAutomationSchedule(
+  at: string,
+  days: number[],
+  t: (text: string, vars?: Record<string, string | number>) => string
+): string {
+  const time = at.replace(/^0(\d):/, "$1:");
+  const sorted = [...days].sort();
+  if (sorted.length === 7) return t("Every day at {time}", { time });
+  if (sorted.join() === "1,2,3,4,5") return t("Weekdays at {time}", { time });
+  return `${sorted.map((day) => t(WEEKDAY_NAMES[day])).join(", ")} ${time}`;
+}
