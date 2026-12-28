@@ -185,13 +185,13 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-black/20" onClick={close} />
-      <div className="fixed left-1/2 top-[110px] z-50 w-[640px] max-w-[94vw] -translate-x-1/2">
+      <div className="fixed inset-0 z-40 bg-[var(--color-scrim)]" onClick={close} />
+      <div role="dialog" aria-modal="true" aria-label={t("Open something")} className="fixed left-1/2 top-[110px] z-50 w-[640px] max-w-[94vw] -translate-x-1/2">
         <Command
           loop
           shouldFilter={false}
           data-testid="command-palette"
-          className="cmdk-palette overflow-hidden rounded-xl border border-border bg-overlay shadow-2xl shadow-black/15"
+          className="cmdk-palette overflow-hidden rounded-[14px] bg-overlay shadow-[var(--shadow-dialog)]"
           onKeyDown={(event) => {
             if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
             const key = document.querySelector<HTMLElement>('[cmdk-item][data-selected="true"]')?.dataset.hitKey;
@@ -201,7 +201,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
             openInNewTab(hit);
           }}
         >
-          <div className="relative border-b border-border">
+          <div className="relative border-b border-border-soft">
             <Search
               size={16}
               aria-hidden

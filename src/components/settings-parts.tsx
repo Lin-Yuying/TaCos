@@ -36,7 +36,7 @@ export function SettingsGroup({ title, action, id, className, children, padded }
 /** One row of a group: 4px title-to-description proximity, airy padding and soft hover surface. */
 export function SettingsRow({ title, description, children }: { title: ReactNode; description?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="grid grid-cols-[1fr_auto] items-center gap-6 rounded-[9px] px-3 py-2.5 transition-colors hover:bg-surface">
+    <div className="grid grid-cols-[1fr_auto] items-center gap-6 rounded-[6px] px-3 py-2.5 transition-colors hover:bg-surface">
       <div className="min-w-0">
         <div className="text-body text-text">{title}</div>
         {description && <div className="mt-1 max-w-[56ch] text-small leading-relaxed text-faint">{description}</div>}

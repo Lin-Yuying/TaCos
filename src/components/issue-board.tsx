@@ -64,7 +64,7 @@ function BoardCard({
       }}
       onDragEnd={onDragEnd}
       onClick={() => openIssue(issue.id)}
-      className={`@container/card flex shrink-0 flex-col gap-2 rounded-[10px] border bg-bg px-3 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,.03)] transition-colors ${canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${
+      className={`@container/card flex shrink-0 flex-col gap-2 rounded-[8px] border bg-bg px-3 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,.03)] transition-colors ${canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${
         checked || opened ? "border-border-strong shadow-[0_0_0_3px_var(--color-active)]" : "border-border hover:border-border-strong"
       } ${dragging ? "opacity-40" : ""}`}
     >
@@ -276,7 +276,7 @@ export function IssueBoard({
         const status = grouping === "status" && column.value ? (column.value as Status) : null;
         const canDragColumn = grouping === "status" || grouping === "assignee" || grouping === "priority";
         return (
-          <section key={column.key} data-board-group={column.key} className="group/column flex min-h-0 min-w-0 flex-col rounded-xl bg-surface px-2 pt-1 pb-2">
+          <section key={column.key} data-board-group={column.key} className="group/column flex min-h-0 max-h-full min-w-0 self-start flex-col rounded-xl bg-surface px-2 pt-1 pb-2.5">
             <header className="flex h-8 shrink-0 items-center gap-2 px-1 mb-1">
               {status ? <StatusIcon status={status} size={14} /> : null}
               <span className="truncate text-small font-medium text-muted">

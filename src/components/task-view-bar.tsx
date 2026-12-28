@@ -56,7 +56,7 @@ const TYPE_LABEL: Record<FieldType, string> = {
   checkbox: "Checkbox",
 };
 
-const inputClass = "min-w-0 rounded border border-border bg-bg px-1 py-0.5 text-small text-text";
+const inputClass = "h-[28px] min-w-0 rounded-[6px] border border-border bg-bg px-2 text-small text-text focus:border-border-strong focus:outline-none";
 
 /** A fixed list of choices for keys that have one; everything else is typed. */
 function choicesFor(
@@ -225,14 +225,14 @@ function TaskDirectTools({ tools, menu, onMenuChange, compact = false }: {
           setFromKeyboard(event.detail === 0);
           onMenuChange(key);
         }}
-        className={`flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small hover:bg-elevated hover:text-text ${activeKey === key || count ? "bg-elevated text-text" : "text-muted"}`}>
+        className={`flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small outline-none hover:bg-elevated hover:text-text focus-visible:ring-1 focus-visible:ring-border-strong ${activeKey === key || count ? "bg-elevated text-text" : "text-muted"}`}>
         <Icon size={14} aria-hidden /><span className={compact ? "sr-only" : "max-[600px]:sr-only"}>{t(label)}</span>
         {count > 0 && <span className="text-caption tabular-nums text-accent">{count}</span>}
       </button>
     ))}
     {shown && <FloatingPanel key={shown.key} rect={location} context={anchor}
       initialFocus={fromKeyboard ? "select,input,button" : undefined}
-      style={{ width: shown.width }} className="z-[80] overflow-y-auto rounded-lg border border-border bg-overlay p-1 text-body shadow-xl">
+      style={{ width: shown.width }} className="z-[80] overflow-y-auto rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
       <div id={id} ref={panel} role="region" aria-label={t(shown.label)}
         onPointerEnter={cancelClose}
         onBlur={(event) => {
@@ -387,9 +387,9 @@ export function TaskViewBar({
         {(Object.keys(OP_LABEL) as FilterOp[]).map((op) => <option key={op} value={op}>{t(OP_LABEL[op])}</option>)}
       </select>
       {needsValue && (choices
-        ? <select aria-label={t("Value")} value={filter.value ?? ""} className={`${inputClass} flex-1`}
+        ? <select aria-label={t("Value")} value={filter.value ?? ""} className={`${inputClass} flex-1 ${!filter.value ? "text-faint" : ""}`}
             onChange={(event) => patch({ value: event.target.value })}>
-            <option value="" />
+            <option value="" disabled>{t("Choose")}</option>
             {choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
           </select>
         : <DebouncedInput aria-label={t("Value")} type={inputType(filter.key, fields)}

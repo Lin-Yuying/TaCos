@@ -146,13 +146,13 @@ export function TaskGrid({
         id: "title",
         header: t("Title"),
         ...TASK_GRID_COLUMN_SIZES.title,
-        cell: ({ row }) => <EntityRow kind="task" id={row.original.id} title={row.original.title}><input aria-label={t("Title")} key={row.original.title} defaultValue={row.original.title} onClick={e=>e.stopPropagation()} onBlur={e=>{if(e.target.value!==row.original.title)void update(row.original.id,{title:e.target.value});}} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing)e.currentTarget.blur();}} className={CELL_INPUT}/></EntityRow>,
+        cell: ({ row }) => <EntityRow kind="task" id={row.original.id} title={row.original.title}><input aria-label={t("Title")} title={row.original.title} key={row.original.title} defaultValue={row.original.title} onClick={e=>e.stopPropagation()} onBlur={e=>{if(e.target.value!==row.original.title)void update(row.original.id,{title:e.target.value});}} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing)e.currentTarget.blur();}} className={`${CELL_INPUT} truncate`}/></EntityRow>,
       }),
       column.accessor("status", {
         id: "status",
         header: t("Status"),
         ...TASK_GRID_COLUMN_SIZES.status,
-        cell: ({ row }) => <select disabled={!row.original.assignees.some(person=>person.id===currentUserId)} title={row.original.assignees.some(person=>person.id===currentUserId)?undefined:t("Only assignees can change status")} aria-label={t("Status")} value={row.original.status} onClick={e=>e.stopPropagation()} onChange={e=>void update(row.original.id,{status:e.target.value as Status})} className={CELL_INPUT}>{STATUS_ORDER.map(status=><option key={status} value={status}>{t(STATUS_META[status].label)}</option>)}</select>,
+        cell: ({ row }) => <select disabled={!row.original.assignees.some(person=>person.id===currentUserId)} title={row.original.assignees.some(person=>person.id===currentUserId)?undefined:t("Only assignees can change status")} aria-label={t("Status")} value={row.original.status} onClick={e=>e.stopPropagation()} onChange={e=>void update(row.original.id,{status:e.target.value as Status})} className={`${CELL_INPUT} !w-auto max-w-full !pr-6`}>{STATUS_ORDER.map(status=><option key={status} value={status}>{t(STATUS_META[status].label)}</option>)}</select>,
       }),
       column.accessor("priority", {
         id: "priority",
@@ -178,9 +178,9 @@ export function TaskGrid({
           const fullNames=row.original.assignees.map(person=>person.displayName).join(", ");
           return <div className="min-w-0 w-full" onClick={e=>e.stopPropagation()}>
           <Menu className="block" triggerClassName={GRID_TRIGGER + " w-full"}
-            trigger={<span title={fullNames || t("Assignee")} className="flex min-w-0 items-center gap-1">
-              <span className="truncate">{primary?.displayName || t("Assignee")}</span>
-              {others.length>0 && <><span aria-hidden className="shrink-0 text-caption text-faint">+{others.length}</span><span className="sr-only">, {others.map(person=>person.displayName).join(", ")}</span></>}
+            trigger={<span title={fullNames || t("Unassigned")} className="flex min-w-0 items-center gap-1">
+              {primary ? <span className="truncate text-text">{primary.displayName}</span> : <span className="text-faint">—</span>}
+              {others.length>0 && <><span aria-hidden className="shrink-0 text-caption tabular-nums text-faint">+{others.length}</span><span className="sr-only">, {others.map(person=>person.displayName).join(", ")}</span></>}
             </span>}>{()=> <div className="max-h-64 overflow-auto p-2"><OptionSearch value={memberQuery} onChange={setMemberQuery} selected={row.original.assignees.length}/>{members.filter(member=>matchesOption(memberQuery,member.displayName,member.username)).map(member=><label key={member.id} className="flex gap-2 py-1"><input type="checkbox" disabled={memberBusy.includes(`${row.original.id}:${member.id}`)} checked={row.original.assignees.some(person=>person.id===member.id)} onChange={async e=>{const key=`${row.original.id}:${member.id}`;if(memberRunning.current.has(key))return;memberRunning.current.add(key);setMemberBusy(old=>[...old,key]);try{const result=await changeIssueCollectionAction(workspaceId,row.original.id,{kind:"assignee",value:member.id,selected:e.target.checked});if(!result.ok)setError(result.error);else router.refresh();}catch{setError("Could not save. Retry.");}finally{memberRunning.current.delete(key);setMemberBusy(old=>old.filter(value=>value!==key));}}}/>{member.displayName}</label>)}</div>}</Menu></div>;
         },
       }),
@@ -249,7 +249,7 @@ export function TaskGrid({
     <div data-task-grid ref={scroller} className="min-h-0 flex-1 overflow-auto px-3 text-small">
       {columnsSlot&&createPortal(<Menu width={300} triggerClassName="flex items-center gap-1 rounded-md px-2 py-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text" trigger={t("Columns")}>{()=> <div className="max-h-80 overflow-auto p-2 text-small">{columns.map(column=><div key={column.id} className="flex items-center gap-2 py-1"><label className="flex flex-1 gap-2"><input type="checkbox" checked={!settings.hidden.includes(String(column.id))} onChange={e=>setSettings(old=>({...old,hidden:e.target.checked?old.hidden.filter(id=>id!==column.id):[...old.hidden,String(column.id)]}))}/>{String(column.header)}</label><button type="button" className="rounded px-1 text-muted hover:bg-elevated hover:text-text" aria-label={t("Move up")} onClick={()=>reorder(String(column.id),-1)}>↑</button><button type="button" className="rounded px-1 text-muted hover:bg-elevated hover:text-text" aria-label={t("Move down")} onClick={()=>reorder(String(column.id),1)}>↓</button><button type="button" className="rounded px-1 text-muted hover:bg-elevated hover:text-text aria-pressed:bg-elevated aria-pressed:text-text" aria-pressed={settings.frozen.includes(String(column.id))} onClick={()=>setSettings(old=>({...old,frozen:old.frozen.includes(String(column.id))?old.frozen.filter(id=>id!==column.id):[...old.frozen,String(column.id)]}))}>{t("Freeze")}</button></div>)}<button type="button" className="mt-1 w-full rounded border-t border-border px-1 pt-2 text-left text-muted hover:text-text" onClick={()=>setSettings({sizes:{},hidden:[],order:[],frozen:[]})}>{t("Reset columns")}</button></div>}</Menu>,columnsSlot)}
       {error && <div className="sticky left-0 px-4 py-1 text-small text-danger">{t(error)}</div>}
-      <div style={{ width, minWidth: "100%" }}>
+      <div style={availableWidth > 0 && width <= availableWidth ? undefined : { width, minWidth: "100%" }} className={availableWidth > 0 && width <= availableWidth ? "w-full" : undefined}>
         {table.getHeaderGroups().map((group) => (
           <div key={group.id} className="sticky top-0 z-10 flex border-b border-border bg-bg">
             {selectionWidth>0 && <div aria-hidden className="sticky left-0 z-[3] shrink-0 bg-bg" style={{width:selectionWidth}}/>}

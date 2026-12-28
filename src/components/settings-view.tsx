@@ -864,7 +864,7 @@ export function SettingsView({
         <SettingsPanel id="profile" title={t("Your profile")} description={t("Applies to this account on every device.")}>
         <div>
           <SettingsField label={t("Avatar")} align="start">
-            <div role="radiogroup" aria-label={t("Avatar library")} className="flex flex-wrap gap-2">
+            <div role="radiogroup" aria-label={t("Avatar library")} className="grid max-w-[396px] grid-cols-[repeat(auto-fill,36px)] gap-2">
               {avatar && !builtinAvatarId(avatar) && (
                 <span className="rounded-full shadow-[0_0_0_2px_var(--color-bg),0_0_0_3.5px_var(--color-text)]" title={t("Your picture")}>
                   <AssigneeAvatar displayName={currentUser.displayName} avatar={avatar} size={36} />
@@ -1077,7 +1077,7 @@ export function SettingsView({
           </h2>
           <div className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
             {members.map((member) => (
-              <div key={member.id} className="flex flex-wrap items-center gap-3 rounded-[9px] px-3 py-2.5 transition-colors hover:bg-surface">
+              <div key={member.id} className="flex flex-wrap items-center gap-3 rounded-[6px] px-3 py-2.5 transition-colors hover:bg-surface">
                 <AssigneeAvatar displayName={member.displayName} avatar={member.avatar} size={24} />
                 <div className="min-w-0 flex-1">
                   <div className="text-body text-text">
@@ -1178,7 +1178,7 @@ export function SettingsView({
               type="button"
               onClick={() => void addProject()}
               disabled={busy || !projName.trim()}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 bg-accent font-medium text-white hover:bg-accent-hover disabled:opacity-40"
+              className="inline-flex h-[34px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-small font-medium text-white transition-colors hover:bg-accent-hover disabled:border disabled:border-border disabled:bg-surface disabled:text-faint"
             >
               {t("Add")}
             </button>
@@ -1187,7 +1187,7 @@ export function SettingsView({
             {projects.map((project) => {
               const editing = renaming && renaming.id === project.id ? renaming : null;
               return (
-                <div key={project.id} className="flex items-center gap-3 rounded-[9px] px-3 py-2 transition-colors hover:bg-surface">
+                <div key={project.id} className="flex items-center gap-3 rounded-[6px] px-3 py-2 transition-colors hover:bg-surface">
                   <ProjectIcon color={project.color} icon={project.icon} size={15} />
                   {editing ? (
                     <>

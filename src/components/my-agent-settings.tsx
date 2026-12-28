@@ -12,6 +12,7 @@ import { useLocale, useT } from "@/components/i18n-context";
 import { useUI } from "@/components/ui-context";
 import { useAgentModelChoices } from "@/lib/ui/agent-model-choices";
 import type { AgentEngineId, AgentHarnessOption, CodexModel } from "@/lib/ai-constants";
+import { HARNESS_LABEL } from "@/lib/org/harness-labels";
 import { PER_HOUR_CHOICES, type ProactiveSettings } from "@/lib/org/proactive-choices";
 import type { MemoryRowView } from "@/lib/org/my-agent";
 import { automationSchedule, WEEKDAY_NAMES, type PersonalAutomation } from "@/lib/org/personal-automation-text";
@@ -94,13 +95,13 @@ export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: s
   return (
     <Dialog.Root open={open} onOpenChange={(next) => { if (!next) go(null); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[60] bg-[rgba(13,13,13,.18)]" />
+        <Dialog.Overlay className="fixed inset-0 z-[60] bg-[var(--color-scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
           data-testid="my-agent-settings"
           onEscapeKeyDown={(event) => event.stopPropagation()}
           onOpenAutoFocus={(event) => event.preventDefault()}
-          className="fixed left-1/2 top-12 z-[70] outline-none flex max-h-[calc(100dvh-72px)] w-[820px] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] bg-bg shadow-[0_16px_48px_rgba(0,0,0,.16),0_0_0_1px_rgba(0,0,0,.04)]"
+          className="fixed left-1/2 top-12 z-[70] outline-none flex max-h-[calc(100dvh-72px)] w-[820px] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] bg-bg shadow-[var(--shadow-dialog)]"
         >
           <div className="flex h-12 shrink-0 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
             <span className="grid size-5 place-items-center rounded-[6px] border border-border bg-surface text-muted"><Bot size={12} aria-hidden /></span>
@@ -201,7 +202,7 @@ function General({ workspaceId, engines, data, onChange }: {
           <Menu
             width={300}
             triggerClassName={`${INPUT} justify-between`}
-            trigger={<span data-testid="my-agent-harness" className="flex w-full items-center justify-between"><span className="truncate">{harness?.label ?? engine}</span><ChevronDown size={14} className="text-faint" aria-hidden /></span>}
+            trigger={<span data-testid="my-agent-harness" className="flex w-full items-center justify-between"><span className="truncate">{harness?.label ?? HARNESS_LABEL[engine] ?? engine}</span><ChevronDown size={14} className="text-faint" aria-hidden /></span>}
           >
             {(close) => engines.filter((entry) => entry.id !== "api").map((entry) => (
               <MenuItem key={entry.id} active={entry.id === engine} disabled={!entry.available} onSelect={() => {
@@ -218,7 +219,7 @@ function General({ workspaceId, engines, data, onChange }: {
         </div>
         <div>
           <p className={`mb-1.5 ${SECTION_LABEL}`}>{t("Model")}</p>
-          <ModelSelect workspaceId={workspaceId} engine={engine} model={data.model} effort={data.effort} onPick={(model, effort) => {
+          <ModelSelect workspaceId={workspaceId} engine={engine} available={Boolean(harness?.available)} model={data.model} effort={data.effort} onPick={(model, effort) => {
             onChange({ model, effort });
             void save({ model, effort });
           }} />
@@ -251,12 +252,12 @@ function General({ workspaceId, engines, data, onChange }: {
   );
 }
 
-function ModelSelect({ workspaceId, engine, model, effort, onPick }: {
-  workspaceId: string; engine: AgentEngineId; model: string; effort: string; onPick: (model: string, effort: string) => void;
+function ModelSelect({ workspaceId, engine, available, model, effort, onPick }: {
+  workspaceId: string; engine: AgentEngineId; available: boolean; model: string; effort: string; onPick: (model: string, effort: string) => void;
 }) {
   const t = useT();
   const { scope } = useUI();
-  const choices = useAgentModelChoices(workspaceId, scope, engine, true);
+  const choices = useAgentModelChoices(workspaceId, scope, engine, available);
   const list: CodexModel[] = choices.models ?? [];
   const picked = list.find((entry) => entry.slug === model);
   const name = (entry: CodexModel) => !entry.slug ? t(entry.label) : engine === "codex" && !entry.slug.includes("/") ? prettyModel(entry.label) : entry.label;

@@ -125,7 +125,7 @@ export function EntityRow({ kind, id, title, children, placement = "reserve", in
     />
   ) : null;
   return <>{moveOpen&&<MoveDocument workspaceId={workspaceId} id={id} onClose={()=>setMoveOpen(false)}/>}<Context.Root onOpenChange={(open) => { if (open) void inspect(); }}>
-    <Context.Trigger asChild disabled={editing}><div className="density-entity group/entity relative min-w-0" onContextMenuCapture={(e) => { if ((e.target as HTMLElement).closest("input, textarea, [contenteditable=true]")) e.stopPropagation(); }} onKeyDown={(e) => { if (e.key === "F2" && !editing) { e.preventDefault(); e.stopPropagation(); void rename(); } }}>
+    <Context.Trigger asChild disabled={editing}><div className="density-entity group/entity relative min-w-0 w-full flex-1" onContextMenuCapture={(e) => { if ((e.target as HTMLElement).closest("input, textarea, [contenteditable=true]")) e.stopPropagation(); }} onKeyDown={(e) => { if (e.key === "F2" && !editing) { e.preventDefault(); e.stopPropagation(); void rename(); } }}>
       {editing && !renderInline ? <div className="flex min-h-8 items-center gap-2 p-1"><input aria-label={t("Name")} autoFocus value={draft} disabled={busy} onFocus={(e) => e.target.select()} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => {
         e.stopPropagation(); if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
         if (e.key === "Enter") { e.preventDefault(); void save(); }
@@ -141,9 +141,9 @@ export function EntityRow({ kind, id, title, children, placement = "reserve", in
       {pinned && !inlinePin && (!editing || renderInline) && <PinnedIcon label={t("Pinned")} size={10} className="pointer-events-none absolute right-7 top-1" />}
       {error && <p role="alert" className="px-2 text-small text-danger">{t(error)}</p>}
     </div></Context.Trigger>
-    <Context.Portal><Context.Content collisionPadding={8} onEscapeKeyDown={(e) => e.stopPropagation()} className="z-[90] max-h-[80dvh] min-w-52 overflow-y-auto rounded-lg border border-border bg-overlay p-1 shadow-xl">
+    <Context.Portal><Context.Content collisionPadding={8} onEscapeKeyDown={(e) => e.stopPropagation()} className="z-[90] max-h-[80dvh] min-w-52 overflow-y-auto rounded-xl bg-overlay p-1.5 shadow-[var(--shadow-popover)]">
       {!cap && <p className="p-2 text-small text-faint">{t("Loading…")}</p>}
-      {actions.map((action) => <Fragment key={action.label}>{action.danger&&<Context.Separator className="my-1 h-px bg-border"/>}<Context.Item disabled={action.disabled} onSelect={() => void action.run()} className={`cursor-default rounded px-2 py-1.5 text-body outline-none data-[highlighted]:bg-elevated data-[disabled]:text-faint ${action.danger ? "text-danger" : "text-text"}`}>{action.label}</Context.Item></Fragment>)}
+      {actions.map((action) => <Fragment key={action.label}>{action.danger&&<Context.Separator className="-mx-1.5 my-1.5 h-px bg-border-soft"/>}<Context.Item disabled={action.disabled} onSelect={() => void action.run()} className={`cursor-default rounded-[6px] px-2 py-1.5 text-body outline-none data-[highlighted]:bg-active data-[disabled]:text-faint ${action.danger ? "text-danger" : "text-text"}`}>{action.label}</Context.Item></Fragment>)}
     </Context.Content></Context.Portal>
   </Context.Root></>;
 }

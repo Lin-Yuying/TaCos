@@ -23,7 +23,7 @@ export function AgentUsageSection({ usage }: { usage: AgentUsageSummary }) {
           ] as const
         ).map(([label, value]) => (
           <div key={label} className="rounded-xl border border-border bg-bg px-3.5 py-2.5">
-            <div className="text-caption font-medium uppercase tracking-[0.04em] text-faint">{t(label)}</div>
+            <div className="text-meta font-medium text-faint">{t(label)}</div>
             <div className="mt-0.5 text-title font-semibold tabular-nums text-text">{formatTokens(value)}</div>
           </div>
         ))}

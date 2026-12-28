@@ -67,7 +67,7 @@ export function LabelsManager({
               type="button"
               onClick={() => void submit()}
               disabled={!name.trim() || busy}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 bg-accent font-medium text-white hover:bg-accent-hover disabled:opacity-40"
+              className="inline-flex h-[34px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-small font-medium text-white transition-colors hover:bg-accent-hover disabled:border disabled:border-border disabled:bg-surface disabled:text-faint"
             >
               {t("Add")}
             </button>
@@ -89,19 +89,19 @@ export function LabelsManager({
           {error && <div className="text-small text-danger">{t(error)}</div>}
         </div>
 
-        <div className="divide-y divide-border rounded-lg border border-border">
+        <div className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
           {initialLabels.length === 0 && (
             <div className="p-4 text-body text-faint">{t("No labels yet.")}</div>
           )}
           {initialLabels.map((label) => (
-            <div key={label.id} className="flex items-center gap-3 px-4 py-2.5">
+            <div key={label.id} className="flex items-center gap-3 rounded-[6px] px-3 py-2 transition-colors hover:bg-surface">
               <LabelPill name={label.name} color={label.color} />
               <button
                 type="button"
                 onClick={() =>
                   router.push(`/${workspaceId}?label=${encodeURIComponent(label.name)}`)
                 }
-                className="text-small text-faint hover:text-muted"
+                className="text-small tabular-nums text-faint hover:text-muted"
               >
                 {t(label.issueCount === 1 ? "{count} task" : "{count} tasks", { count: label.issueCount })}
               </button>

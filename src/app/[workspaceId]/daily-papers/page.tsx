@@ -11,10 +11,13 @@ import { addDailyPaper, dailyPaperLinkRef, listDailyPapers, paperDay, setDailyPa
 import { personalPluginInstalled } from "@/lib/plugins";
 import { DailyPaperCard } from "@/components/daily-paper-card";
 import { DailyPaperPaste, type DailyPaperPasteState } from "@/components/daily-paper-paste";
+import { PageHead, ICON_BTN } from "@/components/ui/page-head";
+import { translator } from "@/lib/i18n";
+import { resolveLocale } from "@/lib/locale";
 import { READING_PAGE_STYLE } from "@/lib/page-chrome";
 
 type Props = { params: Promise<{ workspaceId: string }>; searchParams: Promise<{ archive?: string; paper?: string }> };
-const BUTTON = "inline-flex min-h-8 items-center justify-center gap-2 rounded-md px-3 py-1 text-small font-medium text-muted hover:bg-elevated hover:text-text focus-visible:outline-2";
+const BUTTON = "inline-flex h-[30px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-small font-medium text-muted transition-colors hover:bg-active hover:text-text focus-visible:outline-2";
 
 async function Papers({ params, searchParams }: Props) {
   await connection();
@@ -23,6 +26,8 @@ async function Papers({ params, searchParams }: Props) {
   if (!sessionUser) redirect("/login");
   const { user } = await requireWorkspace(workspaceId);
   if (!personalPluginInstalled(workspaceId, user.id, "daily-papers")) redirect(`/${workspaceId}/settings#plugins`);
+  const locale = await resolveLocale(user);
+  const t = translator(locale);
   const query = await searchParams;
   const href = `/${workspaceId}/daily-papers`;
   const scope = { workspaceId, userId: user.id };
@@ -106,31 +111,51 @@ async function Papers({ params, searchParams }: Props) {
     redirect(href);
   }
 
-  return <main data-testid="daily-papers-scroll" className="min-h-0 flex-1 overflow-y-auto" style={{ scrollbarGutter: "stable" }}>
-    <div className="space-y-3 px-6 pb-8 pt-5" style={READING_PAGE_STYLE}>
-      <header className="relative flex items-center justify-between gap-2">
-        <h1 className="text-title font-semibold">{archive ? "Daily Papers Archive" : "Daily Papers"}</h1>
-        <div className="flex items-center gap-1">
-          {!archive && <DailyPaperPaste key={papers.length} action={paste} buttonClass={BUTTON} />}
-          <Link href={archive ? href : href + "?archive=1"} className={BUTTON} aria-label={archive ? "Back to recent papers" : "Open archive"} title={archive ? "Back to recent papers" : "Archive"}>
-            {archive ? <ArrowLeft size={16} /> : <Archive size={16} />}
-            {!archive && <span className="tabular-nums">{papers.filter(archived).length || null}</span>}
-          </Link>
+  const archivedCount = papers.filter(archived).length;
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <PageHead
+        title={archive ? t("Daily Papers Archive") : t("Daily Papers")}
+        actions={
+          <div className="flex items-center gap-1">
+            {!archive && <DailyPaperPaste key={papers.length} action={paste} buttonClass={ICON_BTN} />}
+            <Link
+              href={archive ? href : href + "?archive=1"}
+              className={archivedCount && !archive ? BUTTON : ICON_BTN}
+              aria-label={archive ? t("Back to recent papers") : t("Open archive")}
+              title={archive ? t("Back to recent papers") : t("Open archive")}
+            >
+              {archive ? <ArrowLeft size={16} /> : <Archive size={16} />}
+              {!archive && archivedCount > 0 && <span className="tabular-nums">{archivedCount}</span>}
+            </Link>
+          </div>
+        }
+      />
+      <main data-testid="daily-papers-scroll" className="min-h-0 flex-1 overflow-y-auto" style={{ scrollbarGutter: "stable" }}>
+        <div className="space-y-3 px-6 pb-8 pt-5" style={READING_PAGE_STYLE}>
+          {!archive && original && papers.length === 0 && (
+            <form action={copyOriginal}>
+              <button className={BUTTON} type="submit">{t("Copy dated entries from the original document")}</button>
+            </form>
+          )}
+          {query.paper && !linked && <p role="status" className="text-small text-muted">{t("This paper is unavailable to your account.")}</p>}
+          {visible.length === 0 && (
+            <p className="py-12 text-center text-body text-faint">
+              {archive ? t("The archive is empty.") : t("No papers in the last seven days.")}
+            </p>
+          )}
+          {visible.map(paper => {
+            const { primary, chinese } = splitPaperLanguages(paper.body);
+            const isLinked = linked?.date === paper.date;
+            return <DailyPaperCard key={paper.date + (isLinked ? ":linked" : "")} entry={{ date: paper.date, title: paper.title, ...primary }} chinese={chinese}
+              paperHref={href + "?paper=" + dailyPaperLinkRef(scope, paper.date)} linked={isLinked} articleUrl={paperArticleUrl(paper.doi, paper.body)} preprint={paper.source === "preprint"}
+              actions={paper.date >= cutoff && <form action={toggle.bind(null, paper.date, !archive)}><button type="submit" title={archive ? t("Restore") : t("Archive")} aria-label={archive ? t("Restore") : t("Archive")}
+                className="flex size-8 items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-text">{archive ? <ArchiveRestore size={16} /> : <Archive size={16} />}</button></form>} />;
+          })}
         </div>
-      </header>
-      {!archive && original && papers.length === 0 && <form action={copyOriginal}><button className={BUTTON} type="submit">Copy dated entries from the original document</button></form>}
-      {query.paper && !linked && <p role="status" className="text-small text-muted">This paper is unavailable to your account.</p>}
-      {visible.length === 0 && <p className="text-small text-muted">{archive ? "The archive is empty." : "No papers in the last seven days."}</p>}
-      {visible.map(paper => {
-        const { primary, chinese } = splitPaperLanguages(paper.body);
-        const isLinked = linked?.date === paper.date;
-        return <DailyPaperCard key={paper.date + (isLinked ? ":linked" : "")} entry={{ date: paper.date, title: paper.title, ...primary }} chinese={chinese}
-          paperHref={href + "?paper=" + dailyPaperLinkRef(scope, paper.date)} linked={isLinked} articleUrl={paperArticleUrl(paper.doi, paper.body)} preprint={paper.source === "preprint"}
-          actions={paper.date >= cutoff && <form action={toggle.bind(null, paper.date, !archive)}><button type="submit" title={archive ? "Restore" : "Archive"} aria-label={archive ? "Restore" : "Archive"}
-            className="flex size-8 items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-text">{archive ? <ArchiveRestore size={16} /> : <Archive size={16} />}</button></form>} />;
-      })}
+      </main>
     </div>
-  </main>;
+  );
 }
 
 export default function Page(props: Props) {

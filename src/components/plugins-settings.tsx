@@ -45,7 +45,7 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
   const papers = counts.papers === 1 ? t("1 paper") : t("{n} papers", { n: counts.papers });
   const cyclesText = counts.cycles === 1 ? t("1 cycle") : t("{n} cycles", { n: counts.cycles });
   const initiativesText = counts.initiatives === 1 ? t("1 initiative") : t("{n} initiatives", { n: counts.initiatives });
-  const planningData = `${cyclesText}, ${initiativesText}`;
+  const planningData = `${cyclesText} · ${initiativesText}`;
 
   async function confirmAsk() {
     if (!ask || busy) return;
@@ -166,7 +166,15 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
             <div className="flex items-center gap-2 border-t border-border-soft py-3 pl-5 pr-4">
               <span className="flex-1" />
               <button type="button" onClick={() => setAsk(null)} className={TEXT_BTN.replace("text-text", "text-muted")}>{t("Cancel")}</button>
-              <button type="button" onClick={() => void confirmAsk()} disabled={busy} className={SETTINGS_PRIMARY_BTN} data-testid="plugin-confirm">
+              <button
+                type="button"
+                onClick={() => void confirmAsk()}
+                disabled={busy}
+                className={ask.kind === "remove"
+                  ? "inline-flex h-[30px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-danger/35 bg-bg px-2.5 text-small font-medium text-danger transition-colors hover:bg-danger/10 disabled:opacity-40"
+                  : SETTINGS_PRIMARY_BTN}
+                data-testid="plugin-confirm"
+              >
                 {ask.kind === "install" ? t("Install") : ask.kind === "off" ? t("Turn off") : t("Remove")}
               </button>
             </div>
@@ -179,11 +187,11 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
 
 function Card({ icon, name, badges, description, meta, actions, testId }: { icon: ReactNode; name: string; badges: string[]; description: string; meta: string; actions: ReactNode; testId: string }) {
   return (
-    <div className="grid grid-cols-[40px_1fr_auto] items-start gap-3.5 rounded-[9px] px-3 py-3 transition-colors hover:bg-surface" data-testid={testId}>
+    <div className="grid grid-cols-[40px_1fr_auto] items-start gap-3.5 rounded-[6px] px-3 py-3 transition-colors hover:bg-surface" data-testid={testId}>
       <span className="grid size-10 place-items-center rounded-[10px] border border-border-soft bg-surface text-muted [&>svg]:size-[18px]" aria-hidden>{icon}</span>
       <div className="min-w-0">
         <div className="flex items-center gap-2 text-body text-text">{name}{badges.map((badge) => <span key={badge} className={BADGE}>{badge}</span>)}</div>
-        <div className="mt-1 text-small leading-relaxed text-faint">{description}</div>
+        <div className="mt-1 max-w-[54ch] text-pretty text-small leading-relaxed text-faint">{description}</div>
         <div className="mt-1 text-meta tabular-nums text-faint">{meta}</div>
       </div>
       <div className="flex items-center gap-2">{actions}</div>

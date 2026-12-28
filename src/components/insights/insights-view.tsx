@@ -533,8 +533,8 @@ function OverviewTab({ data, empty, previousCompleted, rangeLabel, currentUserId
               </div>
             ))}
           </div>
-          <div className="flex gap-2.5">
-            {weeks.map((week) => <span key={week.weekStart} className="flex-1 text-center text-caption text-faint">{formatDay(week.weekStart, locale)}</span>)}
+          <div className="flex gap-1.5">
+            {weeks.map((week) => <span key={week.weekStart} className="flex-1 whitespace-nowrap text-center text-caption tabular-nums text-faint">{formatDay(week.weekStart, locale)}</span>)}
           </div>
         </section>
         <section className={PANEL} data-testid="insight-workload">

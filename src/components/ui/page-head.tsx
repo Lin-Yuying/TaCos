@@ -17,7 +17,7 @@ export type PageTab = { label: string; count?: number | null; href: string; on: 
 
 const TAB = "inline-flex h-[26px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-small transition-colors";
 // Row padding (20 + 12), the gap before the tabs and the gaps between the parts.
-const ROW_SLACK = 56;
+const ROW_SLACK = 40;
 
 export function PageHead({ title, count, crumbs, actions, tabs, tabsRight }: {
   title?: string;
@@ -49,6 +49,7 @@ export function PageHead({ title, count, crumbs, actions, tabs, tabsRight }: {
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(box);
+    if (head.current) observer.observe(head.current);
     if (right.current) observer.observe(right.current);
     return () => observer.disconnect();
   }, [tabKey, tabs?.length]);

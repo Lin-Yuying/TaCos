@@ -30,12 +30,12 @@ export function DialogFrame({ open = true, onClose, from, title, children, foote
   return (
     <Dialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[60] bg-[rgba(13,13,13,.18)]" />
+        <Dialog.Overlay className="fixed inset-0 z-[60] bg-[var(--color-scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
           onEscapeKeyDown={(event) => event.stopPropagation()}
           style={{ width, top }}
-          className="fixed left-1/2 z-[70] flex max-h-[calc(100dvh-120px)] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] bg-bg shadow-[0_16px_48px_rgba(0,0,0,.16),0_0_0_1px_rgba(0,0,0,.04)]"
+          className="fixed left-1/2 z-[70] flex max-h-[calc(100dvh-120px)] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] bg-bg shadow-[var(--shadow-dialog)]"
         >
           <div className="flex h-12 shrink-0 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
             {title ? <span>{from}</span> : <Dialog.Title className="m-0 text-small font-normal text-muted">{from}</Dialog.Title>}
@@ -48,7 +48,7 @@ export function DialogFrame({ open = true, onClose, from, title, children, foote
             {title && <Dialog.Title className="m-0 text-lead font-semibold text-text">{title}</Dialog.Title>}
             {children}
           </div>
-          {footer && <div className="flex shrink-0 items-center gap-2 border-t border-border py-3 pl-5 pr-4">{footer}</div>}
+          {footer && <div className="flex shrink-0 items-center gap-2 border-t border-border-soft py-3 pl-5 pr-4">{footer}</div>}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

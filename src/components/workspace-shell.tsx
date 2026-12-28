@@ -1047,6 +1047,8 @@ function tabMeta(
     return { label: t("Planning"), icon: <CalendarRange size={13} /> };
   if (pathname.startsWith(`/${workspace.id}/insights`))
     return { label: t("Insights"), icon: <ChartNoAxesColumn size={13} /> };
+  if (pathname.startsWith(`/${workspace.id}/daily-papers`))
+    return { label: t("Daily Papers"), icon: <FileText size={13} /> };
   if (pathname.endsWith("/activity"))
     return { label: t("Activity"), icon: <Activity size={13} /> };
   if (pathname.endsWith("/notifications"))

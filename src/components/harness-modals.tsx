@@ -132,7 +132,7 @@ export function HarnessLoginModal({
       </div>
       <div className={MODAL_FOOT}>
         <button type="button" onClick={onClose} className={SETTINGS_GHOST_BTN}>{t("Cancel")}</button>
-        <button type="button" onClick={onCheckNow} className={SETTINGS_PRIMARY_BTN}>{t("I've signed in — check now")}</button>
+        <button type="button" onClick={onCheckNow} className="inline-flex h-[30px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-small font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-40">{t("I've signed in — check now")}</button>
       </div>
     </Modal>
   );

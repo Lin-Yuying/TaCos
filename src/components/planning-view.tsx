@@ -397,8 +397,8 @@ function CycleDetailPanel({
                   <StatusIcon status={task.status} size={14} />
                   <span className="w-[72px] shrink-0 text-meta tabular-nums tracking-[0.02em] text-faint">{issueRef(task)}</span>
                   <span className={`min-w-0 flex-1 truncate text-body ${task.status === "done" ? "text-muted" : "text-text"}`}>{task.title}</span>
-                  {task.priority > 0 && <PriorityIcon priority={task.priority} size={14} />}
-                  <span className="flex shrink-0 -space-x-1">
+                  <span className="flex w-4 shrink-0 justify-center">{task.priority > 0 ? <PriorityIcon priority={task.priority} size={14} /> : null}</span>
+                  <span className="flex w-[44px] shrink-0 justify-end -space-x-1">
                     {task.assignees.slice(0, 2).map((assignee) => (
                       <AssigneeAvatar key={assignee.id} displayName={assignee.displayName} avatar={assignee.avatar} size={22} />
                     ))}
@@ -521,6 +521,7 @@ function BurndownChart({ points, startsAt, endsAt, total }: { points: CycleDetai
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 block h-[130px] w-full" role="img"
       aria-label={last ? t("Remaining tasks per day: {remaining} now, {total} at the start", { remaining: last.remaining, total: points[0].remaining }) : t("The burndown starts when the cycle starts.")}>
+      <line x1={PAD} y1={PAD} x2={W - PAD} y2={PAD} className="stroke-border-soft" strokeWidth="1" />
       <line x1={PAD} y1={H - PAD} x2={W - PAD} y2={H - PAD} className="stroke-border" strokeWidth="1" />
       <line x1={PAD} y1={y(total)} x2={W - PAD} y2={y(0)} className="stroke-faint" strokeWidth="1" strokeDasharray="3 3" />
       {points.length > 1 && <polyline points={line} fill="none" className="stroke-text" strokeWidth="1.6" strokeLinejoin="round" />}

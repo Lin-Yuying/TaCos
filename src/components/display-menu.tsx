@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronsUpDown } from "lucide-react";
+import { Check } from "lucide-react";
 import { useT } from "@/components/i18n-context";
 import {
   VIEW_GROUPINGS,
@@ -42,7 +42,7 @@ const COLUMNS: { property: ViewProperty; label: string }[] = [
   { property: "project", label: "Project" },
 ];
 
-const SELECT = "h-[30px] w-[178px] appearance-none rounded-lg border border-border bg-bg px-2.5 pr-8 text-body text-text";
+const SELECT = "h-[30px] w-[178px] rounded-lg border border-border bg-bg px-2.5 text-small text-text focus:border-border-strong focus:outline-none";
 
 function Toggle({ on, onChange, label, data }: { on: boolean; onChange: (next: boolean) => void; label: string; data: string }) {
   return (
@@ -92,27 +92,27 @@ export function DisplayOptions({
     });
   const save = activeView ? (activeView.canManage ? onSaveForEveryone : onSavePersonal) : null;
   return (
-    <div data-task-display className="-m-1 text-body">
-      <div className="space-y-2.5 border-b border-border p-3">
+    <div data-task-display className="-m-1.5 text-body">
+      <div className="space-y-2.5 border-b border-border-soft p-3">
         <label className="flex items-center justify-between gap-3">
           <span className="text-small text-muted">{t("Group by")}</span>
-          <span className="relative shrink-0"><select data-display-grouping value={display.grouping} onChange={(event) => onChange({ ...display, grouping: event.target.value as ViewGrouping })} className={SELECT}>
+          <select data-display-grouping value={display.grouping} onChange={(event) => onChange({ ...display, grouping: event.target.value as ViewGrouping })} className={SELECT}>
             {VIEW_GROUPINGS.map((value) => <option key={value} value={value}>{t(GROUPING_LABEL[value])}</option>)}
-          </select><ChevronsUpDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-faint" aria-hidden /></span>
+          </select>
         </label>
         <label className="flex items-center justify-between gap-3">
           <span className="text-small text-muted">{t("Order by")}</span>
-          <span className="relative shrink-0"><select data-display-ordering value={display.ordering} onChange={(event) => onChange({ ...display, ordering: event.target.value as ViewOrdering })} className={SELECT}>
+          <select data-display-ordering value={display.ordering} onChange={(event) => onChange({ ...display, ordering: event.target.value as ViewOrdering })} className={SELECT}>
             {VIEW_ORDERINGS.map((value) => <option key={value} value={value}>{t(ORDERING_LABEL[value])}</option>)}
-          </select><ChevronsUpDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-faint" aria-hidden /></span>
+          </select>
         </label>
       </div>
-      <div className="border-b border-border px-3 py-2">
+      <div className="border-b border-border-soft px-3 py-2">
         <Toggle data="data-display-closed" label={t("Show closed tasks")} on={display.showClosed} onChange={(showClosed) => onChange({ ...display, showClosed })} />
         <Toggle data="data-display-empty" label={t("Show empty groups")} on={display.showEmptyGroups} onChange={(showEmptyGroups) => onChange({ ...display, showEmptyGroups })} />
         <Toggle data="data-display-subissues" label={t("Show sub-issues")} on={display.subIssues} onChange={(subIssues) => onChange({ ...display, subIssues })} />
       </div>
-      <div className="border-b border-border p-3">
+      <div className="border-b border-border-soft p-3">
         <div className="pb-2 text-small text-muted">{t("Columns")}</div>
         <div className="flex flex-wrap gap-1.5">
           {COLUMNS.filter(({ property }) => !hideProject || property !== "project").map(({ property, label }) => {

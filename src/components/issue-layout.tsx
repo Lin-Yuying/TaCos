@@ -49,7 +49,14 @@ export function useTaskResultCount(fallback: number): number {
   return useContext(TaskResultCount) ?? fallback;
 }
 
-const TaskCalendar = dynamic(() => import("@/components/task-calendar"), { ssr: false });
+const TaskCalendar = dynamic(() => import("@/components/task-calendar"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex min-h-[320px] flex-1 items-center justify-center text-small text-faint" role="status">
+      …
+    </div>
+  ),
+});
 
 const NO_FIELDS: TaskField[] = [];
 const NO_VALUES: FieldValues = {};

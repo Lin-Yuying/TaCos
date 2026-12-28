@@ -94,8 +94,8 @@ export function PanelHeader({
                 <MenuItem key={item.label} onSelect={() => { close(); item.onSelect(); }}>{item.icon}{item.label}</MenuItem>
               ))}
               <MenuSeparator />
-              <MenuItem onSelect={() => { close(); onRemove(); }}>
-                <Trash2 size={14} aria-hidden className="text-muted" />{t("Move to Trash")}
+              <MenuItem danger onSelect={() => { close(); onRemove(); }}>
+                <Trash2 size={14} aria-hidden />{t("Move to Trash")}
               </MenuItem>
             </>
           )}

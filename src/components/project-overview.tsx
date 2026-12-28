@@ -95,7 +95,7 @@ type CommentPin = { key: string; anchor: CommentAnchor; top: number; left: numbe
 // Comments are pinned to a passage the way Google Docs pins them: the quote plus which
 // occurrence of it. Offsets would drift on the next edit; text that no longer exists
 // simply stops being highlighted.
-const HEADER_TOOL = "flex h-7 min-w-7 items-center justify-center gap-1 rounded-md px-1 text-muted transition-colors hover:bg-elevated hover:text-text";
+const HEADER_TOOL = "inline-flex size-[30px] shrink-0 items-center justify-center gap-1 rounded-lg text-muted transition-colors hover:bg-active hover:text-text";
 
 function nthIndexOf(text: string, quote: string, occurrence: number): number {
   if (!quote) return -1;

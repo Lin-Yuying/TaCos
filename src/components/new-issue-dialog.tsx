@@ -330,7 +330,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
 
   return (
     <Modal open={composerOpen} onClose={() => {if(!busy)setComposerOpen(false);}} title={t("New task")} bare
-      className="!top-[110px] max-w-[680px] !rounded-[14px] !shadow-[0_16px_48px_rgba(0,0,0,.16),0_0_0_1px_rgba(0,0,0,.04)] max-[600px]:h-dvh max-[600px]:max-h-dvh max-[600px]:w-screen max-[600px]:max-w-none max-[600px]:rounded-none">
+      className="!top-[110px] max-w-[680px] !rounded-[14px] max-[600px]:h-dvh max-[600px]:max-h-dvh max-[600px]:w-screen max-[600px]:max-w-none max-[600px]:rounded-none">
       <fieldset disabled={busy} data-testid="new-task-dialog">
         <div
           onKeyDown={(e) => {
@@ -344,7 +344,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
             <Menu
               width={260}
               ariaLabel={t("Project")}
-              triggerClassName={`${CHIP} !h-6`}
+              triggerClassName={CHIP}
               trigger={project
                 ? <><ProjectIcon color={project.color} icon={project.icon} size={13} /><span className="max-w-52 truncate">{project.name}</span></>
                 : <span className="text-faint">{t("Project")}</span>}
@@ -633,7 +633,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
           )}
           {Object.keys(fieldValues).some(id=>!fields.some(field=>field.id===id))&&<p role="alert" className="mx-5 mb-2 text-small text-danger">{t("Some saved properties are no longer available.")} <button type="button" onClick={()=>setFieldValues(old=>Object.fromEntries(Object.entries(old).filter(([id])=>fields.some(field=>field.id===id))))} className="underline">{t("Remove unavailable properties")}</button></p>}
 
-          <div className="flex items-center gap-2 border-t border-border py-3 pr-4 pl-5">
+          <div className="flex items-center gap-2 border-t border-border-soft py-3 pr-4 pl-5">
             {error && <span role="alert" className="min-w-0 truncate text-small text-danger">{t(error)}</span>}
             <span className="flex-1" />
             <label className="inline-flex cursor-pointer items-center gap-2 text-small text-muted">
@@ -649,9 +649,9 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
               type="button"
               onClick={() => void submit()}
               disabled={!title.trim() || !project || busy}
-              title={`${modifier}↵`}
+              title={title.trim() ? `${modifier}↵` : t("Task title")}
               data-testid="new-task-create"
-              className="inline-flex h-[30px] items-center gap-1.5 rounded-lg border border-border-strong bg-bg px-3 text-small font-medium text-text transition-colors hover:bg-elevated disabled:opacity-40"
+              className="inline-flex h-[30px] items-center gap-1.5 rounded-lg bg-accent px-3 text-small font-medium text-white transition-colors hover:bg-accent-hover disabled:border disabled:border-border disabled:bg-surface disabled:text-faint"
             >
               {busy && <LoaderCircle size={14} className="animate-spin" />}
               {t("Create task")}
