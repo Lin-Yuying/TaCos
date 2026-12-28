@@ -126,6 +126,6 @@ export function PageHead({ title, count, crumbs, actions, tabs, tabsRight }: {
 }
 
 /** The kit `.ib`: a 30 px square icon button. */
-export const ICON_BTN = "grid size-[30px] place-items-center rounded-lg text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-4";
+export const ICON_BTN = "grid size-[30px] place-items-center rounded-lg text-muted transition-[color,background-color,opacity,scale] duration-120 ease-out hover:bg-active hover:text-text active:enabled:scale-[0.96] [&>svg]:size-4";
 /** The kit `.btn.pri`. */
-export const PRIMARY_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border-strong bg-bg px-3 text-small font-medium text-text transition-[colors,transform] duration-100 hover:bg-active active:scale-[0.98] [&>svg]:size-3.5";
+export const PRIMARY_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border-strong bg-bg px-3 text-small font-medium text-text transition-[color,background-color,border-color,opacity,scale] duration-120 ease-out hover:bg-active active:enabled:scale-[0.98] [&>svg]:size-3.5";

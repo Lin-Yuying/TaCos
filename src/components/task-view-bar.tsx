@@ -225,14 +225,14 @@ function TaskDirectTools({ tools, menu, onMenuChange, compact = false }: {
           setFromKeyboard(event.detail === 0);
           onMenuChange(key);
         }}
-        className={`flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small outline-none hover:bg-elevated hover:text-text focus-visible:ring-1 focus-visible:ring-border-strong ${activeKey === key || count ? "bg-elevated text-text" : "text-muted"}`}>
+        className={`flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small outline-none transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.97] focus-visible:ring-1 focus-visible:ring-border-strong ${activeKey === key || count ? "bg-elevated text-text" : "text-muted"}`}>
         <Icon size={14} aria-hidden /><span className={compact ? "sr-only" : "max-[600px]:sr-only"}>{t(label)}</span>
         {count > 0 && <span className="text-caption tabular-nums text-accent">{count}</span>}
       </button>
     ))}
     {shown && <FloatingPanel key={shown.key} rect={location} context={anchor}
       initialFocus={fromKeyboard ? "select,input,button" : undefined}
-      style={{ width: shown.width }} className="z-[80] overflow-y-auto rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
+      style={{ width: shown.width }} className="tacos-popover-enter z-[80] origin-top overflow-y-auto rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
       <div id={id} ref={panel} role="region" aria-label={t(shown.label)}
         onPointerEnter={cancelClose}
         onBlur={(event) => {

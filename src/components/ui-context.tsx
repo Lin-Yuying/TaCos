@@ -280,15 +280,22 @@ export function UIProvider({
   const rememberLayoutDefault = useCallback((next: IssueLayout) => {
     setLayoutState((current) => current ?? next);
   }, [setLayoutState]);
-  const [toasts, setToasts] = useState<{ id: number; message: string; action?: ToastAction; icon?: ReactNode }[]>([]);
+  const [toasts, setToasts] = useState<{ id: number; message: string; action?: ToastAction; icon?: ReactNode; leaving?: boolean }[]>([]);
   const toastSeq = useRef(0);
   const [storageFull, setStorageFull] = useState(false);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.map((entry) => (entry.id === id ? { ...entry, leaving: true } : entry)));
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((entry) => entry.id !== id));
+    }, 135);
+  }, []);
 
   const toast = useCallback((message: string, action?: ToastAction, options?: ToastOptions) => {
     const id = ++toastSeq.current;
     setToasts((prev) => [...prev, { id, message, action, icon: options?.icon }].slice(-3));
-    setTimeout(() => setToasts((prev) => prev.filter((entry) => entry.id !== id)), action ? 12000 : 5000);
-  }, []);
+    window.setTimeout(() => dismissToast(id), action ? 12000 : 5000);
+  }, [dismissToast]);
 
   function setLayout(next: IssueLayout) { setLayoutState(next); }
   const [phoneTaskToolsOpen, setPhoneTaskToolsOpen] = useState(false);
@@ -363,7 +370,18 @@ export function UIProvider({
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const onDesktopAction = (event: Event) => {
+      const detail = (event as CustomEvent<{ action?: string }>).detail;
+      if (detail?.action === "new-task") {
+        event.preventDefault();
+        setComposerOpen(true);
+      }
+    };
+    window.addEventListener("tacos:desktop-action", onDesktopAction);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("tacos:desktop-action", onDesktopAction);
+    };
   }, [paletteOpen, pathname, router, workspaceId, setComposerOpen]);
 
   const actions=useMemo(()=>({scope,entityShareOrigin,confirm,toast,openIssue,closeIssue,openPage,closePage,setFocused,setComposerOpen}),[scope,entityShareOrigin,confirm,toast,openIssue,closeIssue,openPage,closePage,setComposerOpen]);
@@ -416,11 +434,11 @@ export function UIProvider({
             key={entry.id}
             role="status"
             // design-final p17/03: a white pill with a border, an optional icon and the action as a soft button.
-            className={`tacos-toast-enter flex items-center gap-2.5 rounded-[10px] bg-bg py-1.5 text-body text-text shadow-[var(--shadow-popover)] [&>svg]:size-3.5 [&>svg]:text-muted ${entry.action ? "pl-3.5 pr-1.5" : "px-3.5"}`}
+            className={`${entry.leaving ? "tacos-toast-exit" : "tacos-toast-enter"} flex items-center gap-2.5 rounded-[10px] bg-bg py-1.5 text-body text-text shadow-[var(--shadow-popover)] [&>svg]:size-3.5 [&>svg]:text-muted ${entry.action ? "pl-3.5 pr-1.5" : "px-3.5"}`}
           >
             {entry.icon}
             {entry.message}
-            {entry.action && <button className="pointer-events-auto rounded-md bg-elevated px-2 py-0.5 font-medium transition-colors hover:bg-active active:scale-[0.98]" onClick={() => { void entry.action!.run(); setToasts((all) => all.filter((item) => item.id !== entry.id)); }}>{entry.action.label}</button>}
+            {entry.action && <button className="pointer-events-auto rounded-md bg-elevated px-2 py-0.5 font-medium transition-[color,background-color,scale] duration-120 ease-out hover:bg-active active:scale-[0.97]" onClick={() => { void entry.action!.run(); dismissToast(entry.id); }}>{entry.action.label}</button>}
           </div>
         ))}
       </div>

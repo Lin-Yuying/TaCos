@@ -64,9 +64,9 @@ function BoardCard({
       }}
       onDragEnd={onDragEnd}
       onClick={() => openIssue(issue.id)}
-      className={`@container/card flex shrink-0 flex-col gap-2 rounded-[8px] border bg-bg px-3 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,.03)] transition-colors ${canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${
-        checked || opened ? "border-border-strong shadow-[0_0_0_3px_var(--color-active)]" : "border-border hover:border-border-strong"
-      } ${dragging ? "opacity-40" : ""}`}
+      className={`@container/card flex shrink-0 flex-col gap-2 rounded-[8px] border bg-bg px-3 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,.03)] transition-[border-color,box-shadow,transform,opacity] duration-150 ease-out ${canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${
+        checked || opened ? "border-border-strong shadow-[0_0_0_3px_var(--color-active)]" : "border-border hover:border-border-strong hover:shadow-[0_2px_6px_rgba(13,13,13,0.06)]"
+      } ${dragging ? "opacity-45 scale-[0.99]" : ""}`}
     >
       <div className="flex min-h-5 items-center gap-1.5 text-meta text-faint">
         {selection?.mode ? (

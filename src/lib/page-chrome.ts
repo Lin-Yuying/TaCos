@@ -35,18 +35,18 @@ export const BADGE_ORANGE = `${BADGE} !bg-[#fdf1e0] !text-[#955006]`;
 export const PAGE_BOARD = `${PAGE_LEFT} ${PAGE_RIGHT} py-3`;
 
 // One control vocabulary, taken from the design canvas: 8px corners, 30px buttons, 26px chips.
-const CONTROL = "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50";
+const CONTROL = "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap transition-[color,background-color,border-color,opacity,box-shadow,scale] duration-120 ease-out active:enabled:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50";
 export const BTN = `${CONTROL} h-[30px] rounded-lg border border-border bg-bg px-2.5 text-small text-text hover:bg-active`;
 export const BTN_PRIMARY = `${CONTROL} h-[30px] rounded-lg border border-accent bg-accent px-2.5 text-small font-medium text-white hover:border-accent-hover hover:bg-accent-hover`;
 export const BTN_GHOST = `${CONTROL} h-[30px] rounded-lg px-2.5 text-small text-muted hover:bg-elevated hover:text-text`;
-export const ICON_BTN = `${CONTROL} size-[30px] rounded-lg text-muted hover:bg-elevated hover:text-text`;
+export const ICON_BTN = "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap transition-[color,background-color,border-color,opacity,scale] duration-120 ease-out active:enabled:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50 size-[30px] rounded-lg text-muted hover:bg-elevated hover:text-text";
 export const CHIP = `${CONTROL} h-[26px] rounded-[7px] border border-border bg-bg px-2 text-small text-muted hover:bg-active hover:text-text`;
-export const SEARCH_FIELD = "search-field flex h-[30px] min-w-0 items-center gap-[7px] rounded-lg border border-border bg-bg px-2.5 text-small text-muted focus-within:border-text focus-within:shadow-[0_0_0_3px_rgba(13,13,13,0.08)]";
+export const SEARCH_FIELD = "search-field flex h-[30px] min-w-0 items-center gap-[7px] rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-text focus-within:shadow-[0_0_0_3px_rgba(13,13,13,0.08)]";
 // Project task/document tabs keep matching toolbar anchors when switching tabs.
 export const PROJECT_TOOLBAR_TITLE = "mr-1.5 flex min-w-0 shrink-0 items-center gap-2 @min-[860px]:min-w-[120px]";
 export const PROJECT_TOOLBAR_SEARCH = `${SEARCH_FIELD} !h-[34px] w-[clamp(118px,23cqw,240px)] min-w-0`;
 export const SEGMENTED = "inline-flex shrink-0 gap-px rounded-lg bg-elevated p-0.5";
-export const segment = (on: boolean) => `inline-flex h-[26px] items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-[9px] text-small transition-colors ${on ? "bg-bg text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)]" : "text-muted hover:text-text"}`;
+export const segment = (on: boolean) => `inline-flex h-[26px] items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-[9px] text-small transition-[color,background-color,box-shadow,scale] duration-150 ease-out active:enabled:scale-[0.97] ${on ? "bg-bg text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)]" : "text-muted hover:text-text"}`;
 export const vtab = (on: boolean) => `inline-flex h-[26px] items-center gap-[5px] whitespace-nowrap rounded-md px-2 text-small transition-colors ${on ? "bg-elevated font-medium text-text" : "text-muted hover:bg-elevated hover:text-text"}`;
 export const KBD = "rounded border border-border-strong bg-bg px-1 text-caption text-muted";
 
@@ -75,8 +75,8 @@ export const GATE_TITLE = "text-heading font-semibold text-text";
 export const GATE_TEXT = "text-body leading-relaxed text-muted";
 export const GATE_LABEL = "mb-1.5 block text-small text-muted";
 /** The card's main action: full width, white with a border. */
-export const GATE_BTN = "inline-flex h-9 w-full items-center justify-center rounded-[9px] border border-border-strong bg-bg text-body font-medium text-text transition-colors hover:bg-active disabled:opacity-40";
+export const GATE_BTN = "inline-flex h-9 w-full items-center justify-center rounded-[9px] border border-border-strong bg-bg text-body font-medium text-text transition-[color,background-color,border-color,scale] duration-120 ease-out hover:bg-active active:enabled:scale-[0.98] disabled:opacity-40";
 /** A smaller bordered action at the right of the card's last row. */
-export const GATE_SMALL_BTN = "inline-flex h-[30px] shrink-0 items-center justify-center rounded-lg border border-border-strong bg-bg px-3 text-small font-medium text-text transition-colors hover:bg-active disabled:opacity-40";
+export const GATE_SMALL_BTN = "inline-flex h-[30px] shrink-0 items-center justify-center rounded-lg border border-border-strong bg-bg px-3 text-small font-medium text-text transition-[color,background-color,border-color,scale] duration-120 ease-out hover:bg-active active:enabled:scale-[0.98] disabled:opacity-40";
 /** Footer links: dark text over a thin underline. */
 export const GATE_LINK = "border-b border-text/50 font-medium text-text transition-colors hover:border-text";

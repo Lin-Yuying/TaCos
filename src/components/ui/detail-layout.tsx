@@ -107,7 +107,9 @@ export function DetailLayout({ children, detail }: { children: ReactNode; detail
       {split && <Separator onDoubleClick={reset} onKeyDown={(e) => { if (e.key === "Home") reset(); }}
         aria-label={t("Resize detail panel")}
         style={{ width: SEPARATOR_WIDTH }}
-        className="shrink-0 rounded hover:bg-accent/20 focus-visible:bg-accent/20" />}
+        className="group relative flex shrink-0 cursor-col-resize items-center justify-center focus-visible:outline-none">
+        <span aria-hidden className="h-10 w-[3px] rounded-full bg-transparent transition-[background-color,height] duration-150 ease-out group-hover:bg-border-strong group-focus-visible:bg-border-strong group-active:h-16 group-active:bg-muted" />
+      </Separator>}
       {split && <Panel key={balancedProjectSplit ? `balanced-${detailKind}` : detailKind} id="workspace-detail" panelRef={panel}
         defaultSize={half ? "50%" : Math.max(DETAIL_MIN, width)}
         minSize={DETAIL_MIN} maxSize="100%">
@@ -116,6 +118,6 @@ export function DetailLayout({ children, detail }: { children: ReactNode; detail
     </Group>
     {sheet && <div ref={overlaySlot} className="absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col" />}
     {host && createPortal(detail, host)}
-    {split && !defaultHalf && width !== HALF && <button type="button" onClick={reset} aria-label={t("Reset panel width")} title={t("Reset panel width")} className="absolute bottom-1 right-2 z-40 rounded bg-bg px-1 text-small text-faint">↔</button>}
+    {split && !defaultHalf && width !== HALF && <button type="button" onClick={reset} aria-label={t("Reset panel width")} title={t("Reset panel width")} className="absolute bottom-2 right-2.5 z-40 inline-flex h-6 items-center justify-center rounded-md border border-border bg-bg px-1.5 text-caption text-faint shadow-[0_1px_3px_rgba(0,0,0,0.06)] transition-[color,background-color,scale] duration-120 ease-out hover:bg-active hover:text-text active:scale-[0.96]">↔</button>}
   </div>;
 }

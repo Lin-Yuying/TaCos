@@ -110,8 +110,15 @@ export function LayoutToggle() {
       </Menu>
     );
   }
+  const activeIndex = Math.max(0, LAYOUTS.findIndex((item) => item.key === layout));
   return (
-    <div role="group" aria-label={t("Layout")} className={SEGMENTED}>
+    <div role="group" aria-label={t("Layout")} className={`relative ${SEGMENTED}`}>
+      <span
+        aria-hidden="true"
+        data-segmented-pill
+        style={{ transform: `translateX(${activeIndex * 29}px)` }}
+        className="pointer-events-none absolute left-0.5 top-0.5 h-[26px] w-7 rounded-md bg-bg shadow-[0_1px_2px_rgba(0,0,0,0.08)] transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+      />
       {LAYOUTS.map(({ key, label, icon: Icon }) => (
         <button
           key={key}
@@ -120,7 +127,7 @@ export function LayoutToggle() {
           aria-pressed={layout === key}
           aria-label={t(label)}
           title={t(label)}
-          className={`${segment(layout === key)} w-7 px-0 ${layout === key ? "" : "text-faint"}`}
+          className={`relative z-[1] inline-flex h-[26px] w-7 items-center justify-center rounded-md px-0 transition-[color,scale] duration-150 ease-out active:scale-[0.95] ${layout === key ? "text-text" : "text-faint hover:text-text"}`}
         >
           <Icon size={14} />
         </button>

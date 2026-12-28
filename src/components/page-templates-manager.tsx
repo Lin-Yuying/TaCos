@@ -198,7 +198,7 @@ export function PageTemplatesManager({
               data-template-save
               disabled={busy || !draft.name.trim() || !draft.title.trim()}
               onClick={() => void save()}
-              className="inline-flex h-[32px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-small font-medium text-white transition-[colors,transform] duration-100 hover:bg-accent-hover active:scale-[0.98] disabled:border disabled:border-border disabled:bg-surface disabled:text-faint"
+              className="inline-flex h-[32px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-small font-medium text-white transition-[color,background-color,border-color,opacity,scale] duration-120 ease-out hover:bg-accent-hover active:enabled:scale-[0.98] disabled:border disabled:border-border disabled:bg-surface disabled:text-faint"
             >
               {t("Save template")}
             </button>

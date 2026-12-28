@@ -504,7 +504,7 @@ function createWindow() {
       : {}),
     // The default File/Edit/View menu bar is pure chrome on Windows; Alt still opens it.
     autoHideMenuBar: !isMac,
-    backgroundColor: "#ffffff",
+    backgroundColor: "#f9f9f9",
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -646,14 +646,18 @@ ipcMain.handle("tacos:use-local-server", async (event) => {
   }
 });
 
-function dispatchShortcut(key) {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents
-    .executeJavaScript(
-      `window.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true }))`,
-      true
-    )
-    .catch(() => {});
+async function dispatchDesktopAction(action, detail = {}) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  try {
+    return Boolean(
+      await mainWindow.webContents.executeJavaScript(
+        `(() => { const ev = new CustomEvent("tacos:desktop-action", { cancelable: true, detail: ${JSON.stringify({ action, ...detail })} }); return !window.dispatchEvent(ev); })()`,
+        true
+      )
+    );
+  } catch {
+    return false;
+  }
 }
 
 // The Markdown cheat sheet ships next to the app (extraResources) and is also visible
@@ -712,16 +716,55 @@ function buildMenu() {
         {
           label: "New Issue",
           accelerator: "CmdOrCtrl+N",
-          click: () => dispatchShortcut("c"),
+          click: () => void dispatchDesktopAction("new-task"),
+        },
+        {
+          label: "New Tab",
+          accelerator: "CmdOrCtrl+T",
+          click: () => void dispatchDesktopAction("new-tab"),
+        },
+        {
+          label: "Reopen Closed Tab",
+          accelerator: "CmdOrCtrl+Shift+T",
+          click: () => void dispatchDesktopAction("reopen-tab"),
         },
         { type: "separator" },
-        { role: "close" },
+        {
+          label: "Close Tab",
+          accelerator: "CmdOrCtrl+W",
+          click: () => {
+            void dispatchDesktopAction("close-tab").then((handled) => {
+              if (!handled && mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+            });
+          },
+        },
+        {
+          label: "Close Window",
+          accelerator: "CmdOrCtrl+Shift+W",
+          role: "close",
+        },
       ],
     },
     { role: "editMenu" },
     {
       label: "View",
       submenu: [
+        {
+          label: "Toggle Sidebar",
+          accelerator: "CmdOrCtrl+\\",
+          click: () => void dispatchDesktopAction("toggle-sidebar"),
+        },
+        {
+          label: "Previous Tab",
+          accelerator: "CmdOrCtrl+Shift+[",
+          click: () => void dispatchDesktopAction("prev-tab"),
+        },
+        {
+          label: "Next Tab",
+          accelerator: "CmdOrCtrl+Shift+]",
+          click: () => void dispatchDesktopAction("next-tab"),
+        },
+        { type: "separator" },
         { role: "reload" },
         { role: "forceReload" },
         { type: "separator" },

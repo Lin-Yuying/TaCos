@@ -477,7 +477,7 @@ export function IssueTable({
                 }}
                 onMouseEnter={() => setFocusIndex(index)}
                 style={{ gridTemplateColumns: columns.map((column) => COLUMN_WIDTH[column]).join(" ") }}
-                className={`mx-2 grid ${twoLine ? "h-[52px]" : "h-10"} cursor-default items-center gap-3 rounded-lg px-3 text-body transition-colors ${
+                className={`mx-2 grid ${twoLine ? "h-[52px]" : "h-10"} cursor-default items-center gap-3 rounded-lg px-3 text-body transition-colors duration-100 ${
                   checked || opened ? "bg-active" : focused ? "bg-row-active" : ""}`}
               >
                 {(() => { const cell = cellFor(renameField); return columns.map((column) => <Fragment key={column}>{cell[column]}</Fragment>); })()}

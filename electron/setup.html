@@ -45,6 +45,19 @@
         border: 1px solid var(--border);
         border-radius: 14px;
         background: var(--bg);
+        animation: card-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      @keyframes card-in {
+        from { opacity: 0; transform: translateY(6px) scale(0.985); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @keyframes menu-in {
+        from { opacity: 0; transform: translateY(-2px) scale(0.97); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .wrap, .server-menu { animation: none !important; }
+        *, *::before, *::after { transition: none !important; }
       }
       .brand { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
       .brand img { width: 28px; height: 28px; display: block; }
@@ -60,9 +73,10 @@
         color: var(--text);
         font: inherit;
         outline: none;
+        transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
       }
       input:focus { border-color: #b4b4b4; box-shadow: 0 0 0 3px rgba(13, 13, 13, 0.06); }
-      button { font: inherit; cursor: pointer; }
+      button { font: inherit; cursor: pointer; -webkit-user-select: none; user-select: none; }
       .btn {
         display: inline-flex;
         align-items: center;
@@ -76,8 +90,10 @@
         font-size: 13px;
         font-weight: 500;
         white-space: nowrap;
+        transition: background-color 120ms ease-out, border-color 120ms ease-out, transform 100ms ease-out;
       }
       .btn:hover:not(:disabled) { background: var(--elevated); }
+      .btn:active:not(:disabled) { transform: scale(0.98); }
       .btn:disabled { opacity: 0.5; cursor: default; }
       .row { display: flex; gap: 8px; }
       .field { position: relative; flex: 1; min-width: 0; }
@@ -92,6 +108,8 @@
         border-radius: 10px;
         background: var(--bg);
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+        transform-origin: top center;
+        animation: menu-in 120ms cubic-bezier(0.16, 1, 0.3, 1);
       }
       .server-menu .item {
         display: block;
@@ -103,6 +121,7 @@
         color: var(--text);
         font-size: 13px;
         text-align: left;
+        transition: background-color 90ms ease-out;
       }
       .server-menu .item:hover, .server-menu .item[aria-selected="true"] { background: var(--active); }
       .chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -117,8 +136,10 @@
         background: var(--bg);
         color: var(--text);
         font-size: 13px;
+        transition: background-color 120ms ease-out, transform 100ms ease-out;
       }
       .chips button:hover { background: var(--elevated); }
+      .chips button:active { transform: scale(0.97); }
       .chips svg { width: 12px; height: 12px; color: var(--muted); flex: none; }
       .ssh-history-heading { display: flex; align-items: center; justify-content: space-between; }
       .ssh-history-heading .recent-label { margin-bottom: 6px; }

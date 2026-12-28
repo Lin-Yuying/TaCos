@@ -32,7 +32,7 @@ export function DocPanelHost({ workspaceId }: { workspaceId: string }) {
   if (!openPageId) return null;
   return (
     <aside
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-bg"
+      className="tacos-panel-enter flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-bg"
     >
       <DocPanel
         key={openPageId}

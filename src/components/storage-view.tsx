@@ -27,7 +27,7 @@ export function StorageView({workspaceId,admin}:{workspaceId:string;admin:boolea
  useEffect(()=>{void Promise.resolve().then(refresh);},[scope,workspaceId]);
  const row=(label:string,bytes:number)=><div key={label} className="flex items-center justify-between gap-4 border-b border-border-soft px-4 py-2.5 last:border-b-0"><dt>{label}</dt><dd className="text-small tabular-nums text-faint">{size(bytes)}</dd></div>;
  const stat=(label:string,bytes:number)=><div key={label} className="flex flex-col gap-0.5 rounded-xl border border-border px-3.5 py-3"><b className="whitespace-nowrap text-title font-semibold tabular-nums">{size(bytes)}</b><span className="text-meta text-faint">{label}</span></div>;
- const button="inline-flex h-[30px] items-center justify-center rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-[colors,transform] duration-100 hover:bg-active hover:text-text active:scale-[0.98] disabled:opacity-50";
+ const button="inline-flex h-[30px] items-center justify-center rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-[color,background-color,border-color,opacity,scale] duration-120 ease-out hover:bg-active hover:text-text active:enabled:scale-[0.98] disabled:opacity-50";
  const heading="text-small font-semibold text-muted";
  return <div className={SETTINGS_SCROLL}><div className={`max-w-[864px] ${SETTINGS_PAGE}`}>
   <header className="flex flex-wrap items-center justify-between gap-3"><h1 className={SETTINGS_TITLE}>{t("Storage and recovery")}</h1><button className={button} disabled={busy} onClick={()=>void refresh()}>{t("Refresh")}</button></header>

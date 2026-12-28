@@ -94,6 +94,13 @@
           transform: translateX(350%);
         }
       }
+      @media (prefers-reduced-motion: reduce) {
+        .bar::after {
+          animation: none;
+          width: 45%;
+          left: 27.5%;
+        }
+      }
     </style>
   </head>
   <body>

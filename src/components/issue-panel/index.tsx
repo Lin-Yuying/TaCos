@@ -50,7 +50,7 @@ export function IssuePanelHost({
   // The detail shares the workspace with the list on wide screens.
   return (
     <aside
-      className="@container/task-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-bg"
+      className="tacos-panel-enter @container/task-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-bg"
     >
       <IssuePanel
         key={openIssueId}

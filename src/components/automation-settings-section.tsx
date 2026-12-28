@@ -333,7 +333,7 @@ export function AutomationSettingsSection({
               onClick={beginCreate}
               disabled={busy}
               data-testid="automation-create"
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white transition-[colors,transform] duration-100 hover:bg-accent-hover active:scale-[0.98] disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white transition-[color,background-color,opacity,scale] duration-120 ease-out hover:bg-accent-hover active:enabled:scale-[0.98] disabled:opacity-50"
             >
               {t("New rule")}
             </button>

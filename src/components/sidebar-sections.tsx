@@ -45,22 +45,21 @@ export function SectionHead({ label, open, onToggle, action, menu, onDragStart, 
   onDragStart?: (event: DragEvent<HTMLElement>) => void;
   onDragEnd?: () => void;
 }) {
-  const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <div
       data-sidebar-section-head
       draggable={onDragStart ? true : undefined}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className="group/section mt-4 flex h-7 shrink-0 items-center rounded-[7px] pl-2 pr-1 text-meta font-medium text-faint transition-colors hover:bg-elevated hover:text-text"
+      className="group/section mt-4 flex h-7 shrink-0 items-center rounded-[7px] pl-2 pr-1 text-meta font-medium text-faint transition-colors duration-120 hover:bg-elevated hover:text-text"
     >
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-0 items-center gap-1 focus-visible:outline-none">
         <span data-sidebar-label className="truncate">{label}</span>
-        <Chevron size={13} aria-hidden="true" className="shrink-0" />
+        <ChevronRight size={13} aria-hidden="true" className={`shrink-0 transition-transform duration-150 ease-out motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
       </button>
       {/* Kit .plus: 14 px glyphs, 6 px apart; the 22 px buttons overhang by 4 px (-m-1). */}
       <span className="ml-auto flex items-center gap-1.5 text-faint">
-        {menu && <span className="flex opacity-0 group-hover/section:opacity-100 has-[[aria-expanded=true]]:opacity-100 has-[:focus-visible]:opacity-100">{menu}</span>}
+        {menu && <span className="flex opacity-0 transition-opacity duration-120 group-hover/section:opacity-100 has-[[aria-expanded=true]]:opacity-100 has-[:focus-visible]:opacity-100">{menu}</span>}
         {action}
       </span>
     </div>
@@ -133,9 +132,9 @@ export function PinnableRow({ workspaceId, kind, id, href, active, icon, pinned,
       <Link href={href} data-nav-new-tab="" className={`${ROW} ${rowState(active)} group-has-[[aria-expanded=true]]/row:bg-elevated`}>
         <span className="flex w-3.5 shrink-0 items-center justify-center text-muted">{icon}</span>
         <span data-sidebar-label className="min-w-0 truncate">{children}</span>
-        {pinned && <Pin size={12} aria-label={t("Pinned")} className="ml-auto shrink-0 text-faint group-hover/row:opacity-0 group-has-[[aria-expanded=true]]/row:opacity-0" />}
+        {pinned && <Pin size={12} aria-label={t("Pinned")} className="ml-auto shrink-0 text-faint transition-opacity duration-120 group-hover/row:opacity-0 group-has-[[aria-expanded=true]]/row:opacity-0" />}
       </Link>
-      <div className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover/row:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+      <div className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 transition-opacity duration-120 group-hover/row:opacity-100 has-[[aria-expanded=true]]:opacity-100">
         <Menu
           width={200}
           side="right"

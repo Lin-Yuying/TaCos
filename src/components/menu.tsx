@@ -111,7 +111,7 @@ export function Menu({ trigger, children, align = "left", side = "bottom", sideO
       }}
       onEscapeKeyDown={(e) => e.stopPropagation()}
       style={{ width, maxWidth: "min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width))", maxHeight: "var(--radix-dropdown-menu-content-available-height)" }}
-      className="tacos-popover-enter z-[80] origin-[var(--radix-dropdown-menu-content-transform-origin)] overflow-y-auto rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
+      className="tacos-popover z-[80] origin-[var(--radix-dropdown-menu-content-transform-origin)] overflow-y-auto rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
       <MenuHoverContext.Provider value={openOnHover ? { enter, leave } : null}>
         {children(() => setOpen(false))}
       </MenuHoverContext.Provider>
@@ -123,7 +123,7 @@ export function MenuItem({ children, onSelect, active, danger, disabled }: {
   children: ReactNode; onSelect: () => void; active?: boolean; danger?: boolean; disabled?: boolean;
 }) {
   return <Dropdown.Item disabled={disabled} onSelect={(e) => { e.preventDefault(); onSelect(); }}
-    className={`flex min-h-8 w-full cursor-default items-center gap-2.5 whitespace-nowrap rounded-[6px] px-2 py-1 text-left text-body outline-none data-[highlighted]:bg-active data-[disabled]:text-faint ${danger ? "text-danger" : "text-text"}`}>
+    className={`flex min-h-8 w-full cursor-default items-center gap-2.5 whitespace-nowrap rounded-[6px] px-2 py-1 text-left text-body outline-none transition-colors duration-75 data-[highlighted]:bg-active data-[disabled]:text-faint ${danger ? "text-danger" : "text-text"}`}>
     {children}{active && <Check size={16} aria-hidden className="ml-auto shrink-0 text-faint" />}
   </Dropdown.Item>;
 }
@@ -146,13 +146,13 @@ export function MenuSub({ trigger, children, open, onOpenChange, onClick, disabl
   return (
     <Dropdown.Sub open={open} onOpenChange={onOpenChange}>
       <Dropdown.SubTrigger disabled={disabled} onClick={onClick} aria-label={ariaLabel}
-        className="flex min-h-8 w-full cursor-default items-center gap-2.5 rounded-[6px] px-2 py-1 text-left text-body outline-none data-[highlighted]:bg-active data-[state=open]:bg-active data-[disabled]:text-faint">
+        className="flex min-h-8 w-full cursor-default items-center gap-2.5 rounded-[6px] px-2 py-1 text-left text-body outline-none transition-colors duration-75 data-[highlighted]:bg-active data-[state=open]:bg-active data-[disabled]:text-faint">
         {trigger}
       </Dropdown.SubTrigger>
       <Dropdown.Portal>
         <Dropdown.SubContent data-menu-subcontent sideOffset={3} alignOffset={-4} collisionPadding={8}
           onPointerEnter={hover?.enter} onPointerLeave={hover?.leave}
-          className="tacos-popover-enter z-[81] min-w-32 max-w-[calc(100vw-16px)] origin-[var(--radix-dropdown-menu-content-transform-origin)] rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
+          className="tacos-popover z-[81] min-w-32 max-w-[calc(100vw-16px)] origin-[var(--radix-dropdown-menu-content-transform-origin)] rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
           {children}
         </Dropdown.SubContent>
       </Dropdown.Portal>

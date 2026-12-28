@@ -875,6 +875,7 @@ function SidebarResizer({
   resetTo,
   onWidth,
   onDone,
+  onDraggingChange,
 }: {
   width: number;
   min: number;
@@ -882,6 +883,7 @@ function SidebarResizer({
   resetTo: number;
   onWidth: (next: number) => void;
   onDone: (next: number) => void;
+  onDraggingChange?: (dragging: boolean) => void;
 }) {
   const t = useT();
   const [dragging, setDragging] = useState(false);
@@ -889,6 +891,10 @@ function SidebarResizer({
   // The width the pointer last produced: releasing decides what to remember, and a
   // press without a move means "the width it already has".
   const latest = useRef(width);
+
+  useEffect(() => {
+    onDraggingChange?.(dragging);
+  }, [dragging, onDraggingChange]);
 
   useEffect(() => {
     if (!dragging) return;
@@ -1082,6 +1088,7 @@ function TabBar({
   user,
   rail,
   sidebarWidth,
+  sidebarDragging = false,
   onToggleRail,
   narrow = false,
 }: {
@@ -1097,6 +1104,7 @@ function TabBar({
   user: UserInfo;
   rail: boolean;
   sidebarWidth: number;
+  sidebarDragging?: boolean;
   onToggleRail?: () => void;
   /** The sidebar is a drawer (p21/01): the segment folds like the rail and the button opens it. */
   narrow?: boolean;
@@ -1335,6 +1343,73 @@ function TabBar({
     return () => window.removeEventListener(DOCS_DELETED_EVENT, onDocsDeleted);
   }, [tabs, workspace.id, startKey, router, current]);
 
+  // Desktop client tab ergonomics: Cmd+T/W/Shift+T, Cmd+Shift+[/], Cmd+1..9.
+  useEffect(() => {
+    const cycleTab = (delta: -1 | 1) => {
+      if (visible.length < 2) return false;
+      const idx = visible.findIndex((item) => sameTab(item, current));
+      const base = idx < 0 ? 0 : idx;
+      const target = visible[(base + delta + visible.length) % visible.length];
+      if (!target) return false;
+      router.push(tabHref(target));
+      return true;
+    };
+    const reopenLast = () => {
+      const last = recentTabs[0];
+      if (!last) return false;
+      setRecentTabs((previous) => previous.slice(1));
+      openAsNew.current = true;
+      router.push(tabHref(last));
+      return true;
+    };
+    const onDesktopAction = (event: Event) => {
+      const action = (event as CustomEvent<{ action?: string }>).detail?.action;
+      if (action === "new-tab") {
+        event.preventDefault();
+        openAsNew.current = true;
+        setPaletteOpen(true);
+      } else if (action === "reopen-tab") {
+        if (reopenLast()) event.preventDefault();
+      } else if (action === "close-tab") {
+        const activeTab = visible.find((item) => sameTab(item, current));
+        if (activeTab) {
+          event.preventDefault();
+          closeTab(activeTab);
+        }
+      } else if (action === "prev-tab") {
+        if (cycleTab(-1)) event.preventDefault();
+      } else if (action === "next-tab") {
+        if (cycleTab(1)) event.preventDefault();
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      // Cmd/Ctrl+1..9 jumps directly to open tabs (9 = last tab, standard macOS convention).
+      if (!event.shiftKey && event.key >= "1" && event.key <= "9") {
+        if (visible.length === 0) return;
+        const num = Number(event.key);
+        const target = num === 9 ? visible[visible.length - 1] : visible[num - 1];
+        if (!target) return;
+        event.preventDefault();
+        router.push(tabHref(target));
+        return;
+      }
+      if (event.shiftKey && (event.key === "[" || event.key === "{" || event.key === "]" || event.key === "}")) {
+        const el = event.target as HTMLElement | null;
+        if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+        const delta: -1 | 1 = event.key === "[" || event.key === "{" ? -1 : 1;
+        if (cycleTab(delta)) event.preventDefault();
+      }
+    };
+    window.addEventListener("tacos:desktop-action", onDesktopAction);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("tacos:desktop-action", onDesktopAction);
+      window.removeEventListener("keydown", onKey);
+    };
+  });
+
   return (
     <header className="app-windowbar flex h-12 shrink-0 items-center bg-surface pr-2.5">
       {/* The title bar's left segment is as wide as the sidebar: workspace switcher, then the
@@ -1346,7 +1421,7 @@ function TabBar({
         // name stays where it sits above Search, with the toggle that brings the sidebar back.
         style={{ width: narrow ? undefined : rail ? Math.max(sidebarWidth, 100) : sidebarWidth }}
         data-rail={rail ? "true" : undefined}
-        className={`group/winleft app-windowbar-left relative z-10 flex shrink-0 items-center self-stretch pl-4 pr-2.5 ${narrow ? "max-w-[320px]" : ""}`}
+        className={`group/winleft app-windowbar-left relative z-10 flex shrink-0 items-center self-stretch pl-4 pr-2.5 ${narrow ? "max-w-[320px]" : ""} ${!sidebarDragging ? "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" : ""}`}
       >
         {!rail && <WorkspaceSwitcher workspace={workspace} workspaces={workspaces} onInvite={onInvite} />}
         {!rail && <span className="min-w-2 flex-1" />}
@@ -1370,7 +1445,9 @@ function TabBar({
           return (
             <ContextMenu.Root key={tabIdentity(key)}><ContextMenu.Trigger asChild><div
               style={leaving.includes(key) ? { minWidth: 0, maxWidth: 0, paddingLeft: 0, paddingRight: 0, opacity: 0, overflow: "hidden", pointerEvents: "none" } : undefined}
-              className={`app-tab group flex h-[30px] min-w-[64px] max-w-[168px] items-center gap-1.5 rounded-lg px-2.5 text-small transition-[min-width,max-width,padding,opacity,background-color,color] duration-150 ease-out motion-reduce:transition-none ${fresh.includes(key) ? "app-tab-enter" : ""} ${
+              onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
+              onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); closeTab(key); } }}
+              className={`app-tab group flex h-[30px] min-w-[64px] max-w-[168px] items-center gap-1.5 rounded-lg px-2.5 text-small transition-[min-width,max-width,padding,opacity,background-color,color] duration-160 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${fresh.includes(key) ? "app-tab-enter" : ""} ${
                 isActive
                   ? "bg-bg text-text shadow-[0_0_0_1px_var(--color-border)]"
                   : "text-muted hover:bg-elevated"
@@ -1389,17 +1466,18 @@ function TabBar({
                 type="button"
                 onClick={() => closeTab(key)}
                 aria-label={t("Close {label}", { label })}
-                className={`shrink-0 rounded p-0.5 text-faint transition-opacity hover:bg-elevated hover:text-text ${
+                className={`shrink-0 rounded p-0.5 text-faint transition-[opacity,background-color,color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.9] ${
                   isActive ? "text-muted" : "w-0 opacity-0 group-hover:w-auto group-hover:opacity-70"
                 }`}
               >
                 <X size={12} />
               </button>
-            </div></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-[90] rounded-lg border border-border bg-overlay p-1 text-body shadow-lg">
-              <ContextMenu.Item onSelect={()=>setFixedTabs(previous=>previous.includes(key)?previous.filter(item=>item!==key):[...previous,key])} className="rounded px-3 py-1.5 data-[highlighted]:bg-elevated">{t(fixedTabs.includes(key)?"Unpin tab":"Pin tab")}</ContextMenu.Item>
-              <ContextMenu.Item disabled={fixedTabs.includes(key)} onSelect={()=>closeTab(key)} className="rounded px-3 py-1.5 data-[highlighted]:bg-elevated">{t("Close tab")}</ContextMenu.Item>
-              <ContextMenu.Item onSelect={()=>closeMany(key,false)} className="rounded px-3 py-1.5 data-[highlighted]:bg-elevated">{t("Close other tabs")}</ContextMenu.Item>
-              <ContextMenu.Item onSelect={()=>closeMany(key,true)} className="rounded px-3 py-1.5 data-[highlighted]:bg-elevated">{t("Close tabs to the right")}</ContextMenu.Item>
+            </div></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="tacos-popover z-[90] min-w-[168px] origin-[var(--radix-context-menu-content-transform-origin)] rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
+              <ContextMenu.Item onSelect={()=>setFixedTabs(previous=>previous.includes(key)?previous.filter(item=>item!==key):[...previous,key])} className="flex min-h-8 cursor-default items-center rounded-[6px] px-2 py-1 text-body text-text outline-none transition-colors duration-75 data-[highlighted]:bg-active">{t(fixedTabs.includes(key)?"Unpin tab":"Pin tab")}</ContextMenu.Item>
+              <ContextMenu.Item disabled={fixedTabs.includes(key)} onSelect={()=>closeTab(key)} className="flex min-h-8 cursor-default items-center rounded-[6px] px-2 py-1 text-body text-text outline-none transition-colors duration-75 data-[highlighted]:bg-active data-[disabled]:text-faint">{t("Close tab")}</ContextMenu.Item>
+              <ContextMenu.Separator className="-mx-1.5 my-1.5 h-px bg-border-soft" />
+              <ContextMenu.Item onSelect={()=>closeMany(key,false)} className="flex min-h-8 cursor-default items-center rounded-[6px] px-2 py-1 text-body text-text outline-none transition-colors duration-75 data-[highlighted]:bg-active">{t("Close other tabs")}</ContextMenu.Item>
+              <ContextMenu.Item onSelect={()=>closeMany(key,true)} className="flex min-h-8 cursor-default items-center rounded-[6px] px-2 py-1 text-body text-text outline-none transition-colors duration-75 data-[highlighted]:bg-active">{t("Close tabs to the right")}</ContextMenu.Item>
             </ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
           );
         })}
@@ -1523,6 +1601,33 @@ export function WorkspaceShell({
   const [drawerPath, setDrawerPath] = useState(pathname);
   if (drawerPath !== pathname) { setDrawerPath(pathname); if (drawer) setDrawer(false); }
   const drawerOpen = railForced && drawer;
+  const [sidebarDragging, setSidebarDragging] = useState(false);
+
+  // Desktop Cmd+\ (or View -> Toggle Sidebar) collapses/expands the sidebar cleanly.
+  useEffect(() => {
+    const toggle = () => {
+      if (railForced) setDrawer((open) => !open);
+      else toggleRail();
+    };
+    const onDesktopAction = (event: Event) => {
+      if ((event as CustomEvent<{ action?: string }>).detail?.action === "toggle-sidebar") {
+        event.preventDefault();
+        toggle();
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key !== "\\") return;
+      event.preventDefault();
+      toggle();
+    };
+    window.addEventListener("tacos:desktop-action", onDesktopAction);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("tacos:desktop-action", onDesktopAction);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [railForced, toggleRail]);
   const [hiddenSections, setHiddenSections] = useState<string[]>(DEFAULT_HIDDEN);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
@@ -1591,6 +1696,7 @@ export function WorkspaceShell({
           user={user}
           rail={rail}
           sidebarWidth={sidebarWidth}
+          sidebarDragging={sidebarDragging}
           onToggleRail={railForced ? () => setDrawer(true) : toggleRail}
           narrow={railForced}
         />
@@ -1603,7 +1709,7 @@ export function WorkspaceShell({
           icon rail, so the <aside> and its resizer stay mounted while the contents swap
           between the two looks. Unmounting them would drop the pointer mid-drag.
         */}
-        {drawerOpen && <div aria-hidden onClick={() => setDrawer(false)} className="fixed inset-0 z-[64] bg-[rgba(13,13,13,.28)]" />}
+        {drawerOpen && <div aria-hidden onClick={() => setDrawer(false)} className="tacos-scrim-enter fixed inset-0 z-[64] bg-[var(--color-scrim)]" />}
         <aside
           data-sidebar-density={rail ? "rail" : sidebarWidth < 108 ? "narrow" : "normal"}
           data-sidebar-drawer={drawerOpen ? "open" : railForced ? "closed" : undefined}
@@ -1612,7 +1718,7 @@ export function WorkspaceShell({
             width: sidebarWidth,
             "--sidebar-label-opacity": Math.max(0, Math.min(1, (sidebarWidth - SIDEBAR_MIN) / (SIDEBAR_FADE_START - SIDEBAR_MIN))),
           } as CSSProperties}
-          className={`flex shrink-0 flex-col bg-surface max-[600px]:hidden ${drawerOpen ? "fixed inset-y-0 left-0 z-[65] shadow-[0_12px_40px_rgba(0,0,0,.18)]" : railForced ? "hidden" : "relative"}`}
+          className={`flex shrink-0 flex-col bg-surface max-[600px]:hidden ${!sidebarDragging && !drawerOpen ? "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" : ""} ${drawerOpen ? "tacos-drawer-enter fixed inset-y-0 left-0 z-[65] shadow-[var(--shadow-dialog)]" : railForced ? "hidden" : "relative"}`}
         >
           {drawerOpen && (
             <div className="app-windowbar flex h-12 shrink-0 items-center">
@@ -1663,6 +1769,7 @@ export function WorkspaceShell({
             resetTo={rail ? SIDEBAR_RAIL : SIDEBAR_DEFAULT}
             onWidth={resizeSidebar}
             onDone={commitSidebar}
+            onDraggingChange={setSidebarDragging}
           />}
         </aside>
 
