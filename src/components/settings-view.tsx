@@ -1079,7 +1079,7 @@ export function SettingsView({
             {members.map((member) => (
               <div key={member.id} className="flex flex-wrap items-center gap-3 rounded-[9px] px-3 py-2.5 transition-colors hover:bg-surface">
                 <AssigneeAvatar displayName={member.displayName} avatar={member.avatar} size={24} />
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="text-body text-text">
                     {member.displayName}
                     {member.id === currentUser.id && (
@@ -1093,7 +1093,7 @@ export function SettingsView({
                       align="right"
                       width={140}
                       ariaLabel={t("Role")}
-                      triggerClassName={`ml-auto inline-flex h-[28px] min-w-[80px] items-center justify-between gap-1.5 rounded-[7px] border border-border bg-surface px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text ${memberBusy.includes(member.id) ? "pointer-events-none opacity-50" : ""}`}
+                      triggerClassName={`inline-flex h-[28px] min-w-[80px] items-center justify-between gap-1.5 rounded-[7px] border border-border bg-surface px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text ${memberBusy.includes(member.id) ? "pointer-events-none opacity-50" : ""}`}
                       trigger={<><span>{member.role === "admin" ? t("Co-admin") : t("Member")}</span><ChevronDown size={12} className="shrink-0 text-faint" aria-hidden /></>}
                     >
                       {(close) => (
@@ -1108,7 +1108,7 @@ export function SettingsView({
                       )}
                     </Menu>
                 ) : (
-                  <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap ml-auto bg-elevated text-caption text-muted">
+                  <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap bg-elevated text-caption text-muted">
                     {t(ROLE_LABEL[workspaceRole(member.id, member.role, workspace.createdBy)])}
                   </span>
                 )}
@@ -1121,7 +1121,7 @@ export function SettingsView({
                           void memberChange(member.id,()=>removeMemberAction(workspace.id,member.id));
                         }
                       }}
-                      className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors hover:text-danger disabled:opacity-50 bg-bg text-text hover:bg-active"
+                      className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[28px] rounded-[7px] px-2.5 text-small border border-border transition-colors hover:text-danger disabled:opacity-50 bg-bg text-text hover:bg-active"
                       aria-label={t("Remove {name}", { name: member.displayName })}
                     >
                       {t("Remove")}

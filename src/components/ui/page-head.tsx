@@ -59,7 +59,7 @@ export function PageHead({ title, count, crumbs, actions, tabs, tabsRight }: {
   return (
     // Phones (design-final p21/03–08): a large title, or a back arrow and the current page for
     // breadcrumbs, and no rule under the head.
-    <div className="shrink-0 border-b border-border max-[600px]:border-b-0">
+    <div className="@container shrink-0 border-b border-border max-[600px]:border-b-0">
       <div ref={row} className="flex h-[52px] items-center gap-1 pl-5 pr-3 max-[600px]:h-14 max-[600px]:pl-4 max-[600px]:pr-2">
         <div ref={head} className="flex shrink-0 items-center max-w-[45%]">
         {title ? (

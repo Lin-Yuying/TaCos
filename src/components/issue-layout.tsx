@@ -77,7 +77,7 @@ export function LayoutToggle() {
         trigger={
           <>
             <CurrentIcon size={14} aria-hidden />
-            <span aria-hidden="true" className="max-w-[96px] truncate">{t(current.label)}</span>
+            <span aria-hidden="true" className="hidden max-w-[96px] truncate @min-[460px]:inline">{t(current.label)}</span>
             <ChevronDown size={12} aria-hidden />
             <span className="sr-only">{t("Layout")}: {t(current.label)}</span>
           </>

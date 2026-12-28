@@ -188,7 +188,7 @@ export function TasksActions({ q }: { q: string }) {
       {searching ? <TaskSearchField q={q} onClose={() => setSearching(false)} /> : (
         <button type="button" aria-label={t("Search tasks")} title={t("Search tasks")} onClick={() => setSearching(true)} className={ICON_BTN}><Search /></button>
       )}
-      <button type="button" data-testid="tasks-new" onClick={() => setComposerOpen(true)} className={`${PRIMARY_BTN} ml-1`} aria-label={t("New task")}><Plus /><span className="max-[600px]:hidden">{t("New task")}</span></button>
+      <button type="button" data-testid="tasks-new" onClick={() => setComposerOpen(true)} className={`${PRIMARY_BTN} ml-1 px-2 @min-[520px]:px-3`} aria-label={t("New task")} title={t("New task")}><Plus /><span className="hidden @min-[520px]:inline">{t("New task")}</span></button>
     </div>
   );
 }

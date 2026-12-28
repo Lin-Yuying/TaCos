@@ -1500,6 +1500,8 @@ const zh: Record<string, string> = {
   "Agent handoffs": "Agent 交接",
   "Due reminders": "到期提醒",
   Assigned: "指派给我",
+  "Created by me": "我创建的",
+  Subscribed: "已关注",
   All: "全部",
   "No comments yet.": "还没有评论。",
   "Show {count} resolved": "显示 {count} 条已解决的评论",

@@ -154,7 +154,7 @@ async function IssuesView({
 
 const TABS = ["assigned", "created", "subscribed", "unassigned", "all"] as const;
 type Tab = (typeof TABS)[number];
-const TAB_LABEL: Record<Tab, string> = { assigned: "Assigned", created: "Created", subscribed: "Subscribed", unassigned: "Unassigned", all: "All" };
+const TAB_LABEL: Record<Tab, string> = { assigned: "Assigned", created: "Created by me", subscribed: "Subscribed", unassigned: "Unassigned", all: "All" };
 /** What each tab lists. Assigned and Unassigned are open work; Created, Subscribed and All keep
  * finished tasks, which the Display menu can hide. */
 function TAB_QUERY(tab: Tab, userId: string): TaskQuery & Pick<ListFilters, "status"> {
