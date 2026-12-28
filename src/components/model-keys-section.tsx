@@ -319,13 +319,16 @@ export function ModelKeysSection({
   ) : null;
 
   if (mode === "pick") {
-    const tile = (preset: ModelPreset | null) => (
-      <button key={preset?.id ?? "custom"} type="button" onClick={() => pickPreset(preset)} data-testid={`model-preset-${preset?.id ?? "custom"}`}
-        className="flex h-[52px] flex-col items-start justify-center rounded-lg border border-border bg-bg px-3 text-left transition-colors hover:bg-active">
-        <span className="text-body font-medium text-text">{preset ? preset.label : t("Custom")}</span>
-        <span className="truncate text-small text-faint">{preset ? hostOf(preset.baseUrl) : t("Any OpenAI- or Anthropic-format address")}</span>
-      </button>
-    );
+    const tile = (preset: ModelPreset | null) => {
+      const sub = preset ? hostOf(preset.baseUrl) : t("Any OpenAI- or Anthropic-format address");
+      return (
+        <button key={preset?.id ?? "custom"} type="button" onClick={() => pickPreset(preset)} data-testid={`model-preset-${preset?.id ?? "custom"}`}
+          className="flex h-[52px] min-w-0 flex-col items-start justify-center overflow-hidden rounded-lg border border-border bg-bg px-3 text-left transition-[background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-active active:scale-[0.98]">
+          <span className="w-full truncate text-body font-medium text-text">{preset ? preset.label : t("Custom")}</span>
+          <span title={sub} className="w-full truncate text-small text-faint">{sub}</span>
+        </button>
+      );
+    };
     return (
       <div data-testid="model-keys-settings">{dialog}{returnBanner}
         <SettingsGroup title={t("Add API")} padded action={

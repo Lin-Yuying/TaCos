@@ -36,7 +36,7 @@ type Draft = {
 };
 
 const APPROVAL_LABEL = { ask: "Every write asks", auto: "Writes go through", full: "Full access" } as const;
-const ROW_GRID = "grid grid-cols-[28px_minmax(0,1fr)_150px_140px_120px_28px] items-center gap-3";
+const ROW_GRID = "grid grid-cols-[28px_minmax(130px,1fr)_110px_116px_80px_28px] items-center gap-3";
 const LABEL = "mb-1.5 block text-small text-faint";
 
 /**
@@ -157,7 +157,7 @@ export function AgentSettingsSection({ workspaceId, viewerId, agents: initial, t
       </div>
       {isAdmin ? (<>
       <div className={`${ROW_GRID} pb-2 text-small text-faint`}>
-        <span /><span>{t("Agent")}</span><span>{t("Managed by")}</span><span>{t("Approval")}</span><span>{t("Status")}</span><span />
+        <span /><span className="truncate">{t("Agent")}</span><span className="truncate">{t("Managed by")}</span><span className="truncate">{t("Approval")}</span><span className="truncate">{t("Status")}</span><span />
       </div>
       {agents.length === 0 && <p className="border-t border-border py-3 text-body text-faint">{t("No shared agents yet.")}</p>}
       {agents.map((agent) => {

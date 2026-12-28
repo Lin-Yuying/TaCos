@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { SETTINGS_PAGE, SETTINGS_SCROLL, SETTINGS_TITLE } from "@/lib/page-chrome";
+import { SETTINGS_GHOST_BTN, SETTINGS_PRIMARY_BTN } from "./settings-parts";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useT } from "./i18n-context";
@@ -193,14 +195,20 @@ export function ImportView({
       <div className={`max-w-[640px] ${SETTINGS_PAGE}`}>
         {!preview && (
           <>
-            <h1 className={SETTINGS_TITLE}>{t("Import workspace")}</h1>
-            <p className="text-small text-faint">
-              {t("The import always creates a new workspace; nothing in the current workspace changes.")}
-            </p>
+            <div className="space-y-2">
+              <Link href={`/${workspaceId}/settings#advanced`} className="inline-flex items-center gap-1 text-small text-faint transition-colors hover:text-text">
+                <ArrowLeft size={13} aria-hidden />
+                {t("Back to Advanced")}
+              </Link>
+              <h1 className={SETTINGS_TITLE}>{t("Import workspace")}</h1>
+              <p className="text-small text-faint">
+                {t("The import always creates a new workspace; nothing in the current workspace changes.")}
+              </p>
+            </div>
             <section className="space-y-2">
               <h2 className="text-body font-semibold">{t("Choose a source")}</h2>
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-1.5 text-body">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className={SETTINGS_GHOST_BTN}>
               {t("Choose ZIP or CSV")}
               <input
                 type="file"
@@ -214,7 +222,7 @@ export function ImportView({
               type="button"
               onClick={() => folderInput.current?.click()}
               data-testid="import-folder"
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border bg-bg text-text hover:bg-active"
+              className={SETTINGS_GHOST_BTN}
             >
               {t("Choose Markdown folder")}
             </button>
@@ -278,7 +286,7 @@ export function ImportView({
             onClick={() => void previewImport()}
             disabled={busy || (!file && folderFiles.length === 0)}
             data-testid="import-preview-button"
-            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border text-text transition-colors disabled:opacity-40 bg-bg hover:bg-active"
+            className={SETTINGS_PRIMARY_BTN}
           >
             {busy && !job ? t("Reading…") : t("Preview import")}
           </button>

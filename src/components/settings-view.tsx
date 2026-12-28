@@ -100,8 +100,8 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
 
 function Snippet({ code }: { code: string }) {
   return (
-    <div className="flex items-start gap-2 rounded-md border border-border bg-bg px-3 py-2">
-      <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-small leading-relaxed text-muted">
+    <div className="flex items-start gap-2.5 rounded-lg border border-border bg-surface/60 px-3 py-2.5">
+      <pre className="min-w-0 flex-1 overflow-x-auto pb-0.5 font-mono text-small leading-relaxed text-muted">
         {code}
       </pre>
       <CopyButton text={code} />
@@ -1062,7 +1062,7 @@ export function SettingsView({
                   setDeleteOpen(true);
                 }}
                 disabled={busy}
-                className={SETTINGS_GHOST_BTN}
+                className="inline-flex h-[30px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-2.5 text-small font-medium text-danger transition-[color,background-color,border-color,opacity,scale] duration-120 ease-out hover:border-danger/35 hover:bg-danger/[0.06] active:enabled:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
                 data-testid="settings-delete-workspace"
               >
                 {t("Delete workspace")}
@@ -1748,7 +1748,7 @@ export function SettingsView({
                     ),
                     tools: (
                       <code className="font-mono text-small text-text">
-                        list/get/create/update/delete issue, add_comment, list/create label, list projects and members
+                        {t("list/get/create/update/delete issue, add_comment, list/create label, list projects and members")}
                       </code>
                     ),
                   }
@@ -1845,19 +1845,31 @@ export function SettingsView({
                     </p>
                   </fieldset>
 
-                  <label className="space-y-1 text-small text-muted">
+                  <div className="space-y-1 text-small text-muted">
                     <span className="block">{t("Expiry")}</span>
-                    <select
-                      value={newKeyExpiry}
-                      onChange={(e) => setNewKeyExpiry(e.target.value)}
-                      className="h-[26px] rounded-[7px] px-2 border border-border bg-elevated/50 text-small text-text focus:border-border-strong"
+                    <Menu
+                      width={140}
+                      ariaLabel={t("Expiry")}
+                      triggerClassName="inline-flex h-[28px] min-w-[92px] items-center justify-between gap-2 rounded-[7px] border border-border bg-bg px-2.5 text-small text-text transition-[color,background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-surface active:scale-[0.98]"
+                      trigger={
+                        <>
+                          <span>{newKeyExpiry === "30" ? t("30 days") : newKeyExpiry === "90" ? t("90 days") : newKeyExpiry === "365" ? t("365 days") : t("Never expires")}</span>
+                          <ChevronDown size={12} className="shrink-0 text-faint" aria-hidden />
+                        </>
+                      }
                     >
-                      <option value="30">{t("30 days")}</option>
-                      <option value="90">{t("90 days")}</option>
-                      <option value="365">{t("365 days")}</option>
-                      {canCreatePermanentKey && <option value="never">{t("Never expires")}</option>}
-                    </select>
-                  </label>
+                      {(close) => (
+                        <>
+                          <MenuItem active={newKeyExpiry === "30"} onSelect={() => { setNewKeyExpiry("30"); close(); }}>{t("30 days")}</MenuItem>
+                          <MenuItem active={newKeyExpiry === "90"} onSelect={() => { setNewKeyExpiry("90"); close(); }}>{t("90 days")}</MenuItem>
+                          <MenuItem active={newKeyExpiry === "365"} onSelect={() => { setNewKeyExpiry("365"); close(); }}>{t("365 days")}</MenuItem>
+                          {canCreatePermanentKey && (
+                            <MenuItem active={newKeyExpiry === "never"} onSelect={() => { setNewKeyExpiry("never"); close(); }}>{t("Never expires")}</MenuItem>
+                          )}
+                        </>
+                      )}
+                    </Menu>
+                  </div>
                 </div>
 
                 <fieldset className="space-y-1">
@@ -1929,13 +1941,13 @@ export function SettingsView({
 
       {deleteOpen && (
         <>
-          <div className="fixed inset-0 z-40 bg-black/40" onClick={closeDeleteDialog} />
+          <div className="tacos-scrim-enter fixed inset-0 z-40 bg-[var(--color-scrim)]" onClick={closeDeleteDialog} />
           <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
             <div
               role="dialog"
               aria-modal="true"
               aria-labelledby="delete-workspace-title"
-              className="w-[420px] max-w-[94vw] rounded-xl border border-border bg-overlay p-5 shadow-2xl shadow-black/15"
+              className="tacos-dialog-enter w-[420px] max-w-[94vw] rounded-[14px] bg-bg p-5 shadow-[var(--shadow-dialog)]"
             >
               <h2 id="delete-workspace-title" className="text-lead font-semibold">
                 {t("Delete “{name}”?", { name: workspace.name })}
@@ -1962,7 +1974,7 @@ export function SettingsView({
                 }}
                 placeholder="confirmed"
                 aria-label={t('Type "confirmed" to delete this workspace')}
-                className="h-[34px] rounded-lg px-2.5 mt-3 w-full border border-border-strong bg-background text-body outline-none focus:border-danger"
+                className="mt-3 h-9 w-full rounded-[9px] border border-border-strong bg-bg px-3 text-body text-text outline-none placeholder:text-faint focus:border-danger"
               />
               {deleteError && <div className="mt-2 text-small text-danger">{t(deleteError)}</div>}
               <div className="mt-4 flex justify-end gap-2">
@@ -1970,7 +1982,7 @@ export function SettingsView({
                   type="button"
                   onClick={closeDeleteDialog}
                   disabled={busy}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors disabled:opacity-40 bg-bg text-text hover:bg-active"
+                  className={SETTINGS_GHOST_BTN}
                 >
                   {t("Cancel")}
                 </button>
@@ -1978,7 +1990,7 @@ export function SettingsView({
                   type="button"
                   onClick={() => void deleteWorkspaceNow()}
                   disabled={busy || deleteWord.trim() !== "confirmed"}
-                  className="rounded-md border border-danger px-3 py-1.5 text-body font-medium text-danger transition-colors hover:bg-danger hover:text-white disabled:opacity-40"
+                  className="inline-flex h-[30px] items-center justify-center rounded-lg border border-danger px-3 text-small font-medium text-danger transition-[color,background-color,opacity,scale] duration-120 ease-out hover:bg-danger hover:text-white active:enabled:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {busy ? t("Deleting…") : t("Delete workspace")}
                 </button>

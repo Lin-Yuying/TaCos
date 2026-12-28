@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { ChevronDown } from "lucide-react";
 import { useT, useLocale } from "@/components/i18n-context";
+import { Menu, MenuItem } from "@/components/menu";
 import {
   CYCLE_COOLDOWN_RANGE,
   CYCLE_START_DAYS,
@@ -12,7 +14,7 @@ import {
 } from "@/lib/constants";
 import type { CycleSettings, CycleSummary } from "@/lib/planning/cycles";
 import { formatDayRange, todayDay } from "@/lib/planning/dates";
-import { ProgressBar, quietButton, selectClass } from "@/components/planning-ui";
+import { ProgressBar, quietButton } from "@/components/planning-ui";
 import { saveCycleSettingsAction } from "@/app/planning-actions";
 
 /**
@@ -96,79 +98,59 @@ export function CycleSettingsSection({
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <label className="space-y-1">
-          <span className="block text-small font-medium text-muted">{t("Cycle length")}</span>
-          <select
-            value={durationWeeks}
-            disabled={!isAdmin || !enabled}
-            onChange={(event) => setDurationWeeks(Number(event.target.value))}
-            className={`${selectClass} w-full disabled:opacity-50`}
-            data-testid="cycle-duration"
-          >
-            {Array.from(
-              { length: CYCLE_WEEK_RANGE.max - CYCLE_WEEK_RANGE.min + 1 },
-              (_, index) => CYCLE_WEEK_RANGE.min + index
-            ).map((weeks) => (
-              <option key={weeks} value={weeks}>
-                {t("{count} weeks", { count: weeks })}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="space-y-1">
-          <span className="block text-small font-medium text-muted">{t("Start day")}</span>
-          <select
-            value={startDay}
-            disabled={!isAdmin || !enabled}
-            onChange={(event) => setStartDay(Number(event.target.value))}
-            className={`${selectClass} w-full disabled:opacity-50`}
-            data-testid="cycle-start-day"
-          >
-            {CYCLE_START_DAYS.map((day) => (
-              <option key={day.value} value={day.value}>
-                {t(day.label)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="space-y-1">
-          <span className="block text-small font-medium text-muted">{t("Cooldown")}</span>
-          <select
-            value={cooldownWeeks}
-            disabled={!isAdmin || !enabled}
-            onChange={(event) => setCooldownWeeks(Number(event.target.value))}
-            className={`${selectClass} w-full disabled:opacity-50`}
-            data-testid="cycle-cooldown"
-          >
-            {Array.from(
-              { length: CYCLE_COOLDOWN_RANGE.max + 1 },
-              (_, index) => index
-            ).map((weeks) => (
-              <option key={weeks} value={weeks}>
-                {weeks === 0 ? t("None") : t("{count} weeks", { count: weeks })}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="space-y-1">
-          <span className="block text-small font-medium text-muted">{t("Upcoming cycles")}</span>
-          <select
-            value={upcomingCount}
-            disabled={!isAdmin || !enabled}
-            onChange={(event) => setUpcomingCount(Number(event.target.value))}
-            className={`${selectClass} w-full disabled:opacity-50`}
-            data-testid="cycle-upcoming"
-          >
-            {Array.from(
-              { length: CYCLE_UPCOMING_RANGE.max + 1 },
-              (_, index) => index
-            ).map((count) => (
-              <option key={count} value={count}>
-                {count === 1 ? t("1 cycle") : t("{count} cycles", { count })}
-              </option>
-            ))}
-          </select>
-        </label>
+        {(() => {
+          const disabled = !isAdmin || !enabled;
+          const triggerCls = `flex h-[34px] w-full items-center justify-between gap-2 rounded-lg border border-border bg-bg px-2.5 text-left text-small text-text transition-[color,background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-surface active:enabled:scale-[0.98] ${disabled ? "pointer-events-none opacity-50" : ""}`;
+          const startDayLabel = CYCLE_START_DAYS.find((day) => day.value === startDay)?.label ?? "Monday";
+          return (
+            <>
+              <div className="space-y-1">
+                <span className="block text-small font-medium text-muted">{t("Cycle length")}</span>
+                <Menu width={160} ariaLabel={t("Cycle length")} className="block w-full" triggerClassName={triggerCls}
+                  trigger={<span data-testid="cycle-duration" className="flex w-full items-center justify-between"><span className="truncate">{t("{count} weeks", { count: durationWeeks })}</span><ChevronDown size={13} className="shrink-0 text-faint" aria-hidden /></span>}>
+                  {(close) => Array.from({ length: CYCLE_WEEK_RANGE.max - CYCLE_WEEK_RANGE.min + 1 }, (_, index) => CYCLE_WEEK_RANGE.min + index).map((weeks) => (
+                    <MenuItem key={weeks} active={weeks === durationWeeks} onSelect={() => { setDurationWeeks(weeks); close(); }}>
+                      {t("{count} weeks", { count: weeks })}
+                    </MenuItem>
+                  ))}
+                </Menu>
+              </div>
+              <div className="space-y-1">
+                <span className="block text-small font-medium text-muted">{t("Start day")}</span>
+                <Menu width={160} ariaLabel={t("Start day")} className="block w-full" triggerClassName={triggerCls}
+                  trigger={<span data-testid="cycle-start-day" className="flex w-full items-center justify-between"><span className="truncate">{t(startDayLabel)}</span><ChevronDown size={13} className="shrink-0 text-faint" aria-hidden /></span>}>
+                  {(close) => CYCLE_START_DAYS.map((day) => (
+                    <MenuItem key={day.value} active={day.value === startDay} onSelect={() => { setStartDay(day.value); close(); }}>
+                      {t(day.label)}
+                    </MenuItem>
+                  ))}
+                </Menu>
+              </div>
+              <div className="space-y-1">
+                <span className="block text-small font-medium text-muted">{t("Cooldown")}</span>
+                <Menu width={160} ariaLabel={t("Cooldown")} className="block w-full" triggerClassName={triggerCls}
+                  trigger={<span data-testid="cycle-cooldown" className="flex w-full items-center justify-between"><span className="truncate">{cooldownWeeks === 0 ? t("None") : t("{count} weeks", { count: cooldownWeeks })}</span><ChevronDown size={13} className="shrink-0 text-faint" aria-hidden /></span>}>
+                  {(close) => Array.from({ length: CYCLE_COOLDOWN_RANGE.max + 1 }, (_, index) => index).map((weeks) => (
+                    <MenuItem key={weeks} active={weeks === cooldownWeeks} onSelect={() => { setCooldownWeeks(weeks); close(); }}>
+                      {weeks === 0 ? t("None") : t("{count} weeks", { count: weeks })}
+                    </MenuItem>
+                  ))}
+                </Menu>
+              </div>
+              <div className="space-y-1">
+                <span className="block text-small font-medium text-muted">{t("Upcoming cycles")}</span>
+                <Menu width={160} ariaLabel={t("Upcoming cycles")} className="block w-full" triggerClassName={triggerCls}
+                  trigger={<span data-testid="cycle-upcoming" className="flex w-full items-center justify-between"><span className="truncate">{upcomingCount === 1 ? t("1 cycle") : t("{count} cycles", { count: upcomingCount })}</span><ChevronDown size={13} className="shrink-0 text-faint" aria-hidden /></span>}>
+                  {(close) => Array.from({ length: CYCLE_UPCOMING_RANGE.max + 1 }, (_, index) => index).map((count) => (
+                    <MenuItem key={count} active={count === upcomingCount} onSelect={() => { setUpcomingCount(count); close(); }}>
+                      {count === 1 ? t("1 cycle") : t("{count} cycles", { count })}
+                    </MenuItem>
+                  ))}
+                </Menu>
+              </div>
+            </>
+          );
+        })()}
       </div>
 
       <label className="flex items-start gap-2 text-body">
@@ -189,18 +171,22 @@ export function CycleSettingsSection({
       </label>
 
       {preview.length > 0 && (
-        <div className="rounded-md border border-border">
-          <div className="border-b border-border px-3 py-1.5 text-small font-medium text-muted">
+        <div className="overflow-hidden rounded-xl border border-border bg-bg">
+          <div className="border-b border-border px-3.5 py-2 text-small font-medium text-muted">
             {t("Scheduled cycles")}
           </div>
-          <div className="divide-y divide-border">
-            {preview.map((cycle) => (
+          <div className="divide-y divide-border-soft">
+            {preview.map((cycle) => {
+              const displayName = /^Cycle (\d+)$/.test(cycle.name)
+                ? t("Cycle {n}", { n: cycle.name.slice(6) })
+                : cycle.name;
+              return (
               <Link
                 key={cycle.id}
                 href={`/${workspaceId}/planning?tab=cycles&cycle=${cycle.id}`}
-                className="flex items-center gap-2 px-3 py-1.5 text-small hover:bg-elevated/50"
+                className="flex items-center gap-2 px-3.5 py-2 text-small transition-colors hover:bg-surface"
               >
-                <span className="w-20 shrink-0 font-medium">{cycle.name}</span>
+                <span className="w-20 shrink-0 font-medium text-text">{displayName}</span>
                 <span className="shrink-0 text-faint">
                   {formatDayRange(cycle.startsAt, cycle.endsAt, locale)}
                 </span>
@@ -209,7 +195,8 @@ export function CycleSettingsSection({
                   {cycle.progress.done}/{cycle.progress.total - cycle.progress.canceled}
                 </span>
               </Link>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -220,7 +207,7 @@ export function CycleSettingsSection({
             type="button"
             onClick={save}
             disabled={saving}
-            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white transition-[color,background-color,opacity,scale] duration-120 ease-out hover:bg-accent-hover active:enabled:scale-[0.98] disabled:opacity-50"
             data-testid="cycle-save"
           >
             {saving ? t("Saving…") : t("Save cycles")}

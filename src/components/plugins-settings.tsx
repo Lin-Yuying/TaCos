@@ -80,11 +80,11 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
     <div data-testid="plugins-settings">
       <h2 className="mb-2 text-small font-semibold text-muted">{t("For you")}</h2>
       <div className="space-y-1 rounded-xl border border-border bg-bg p-2">
-        <Card icon={<FileText />} name="Daily Papers" badges={[t("Official"), t("Experimental")]} testId="plugin-daily-papers"
+        <Card icon={<FileText />} name={t("Daily Papers")} badges={[t("Official"), t("Experimental")]} testId="plugin-daily-papers"
           description={t("One paper a day. Paste dated notes from a document, or let a script or My agent post them. Only you see your papers.")}
           meta={state["daily-papers"] ? installedLine("daily-papers", papers) : t("Adds a page, search results and tools for My agent")}
           actions={installed(state["daily-papers"], "daily-papers")} />
-        <Card icon={<ChartNoAxesColumn />} name="Insights" badges={[t("Official")]} testId="plugin-insights"
+        <Card icon={<ChartNoAxesColumn />} name={t("Insights")} badges={[t("Official")]} testId="plugin-insights"
           description={t("Charts of task flow, project progress and agent runs. It only reads, and shows only what you can already see.")}
           meta={state.insights ? installedLine("insights") : t("Adds a page")}
           actions={installed(state.insights, "insights")} />
@@ -93,7 +93,7 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
 
       <h2 className="mb-2 mt-8 text-small font-semibold text-muted">{t("For this workspace")}</h2>
       <div className="space-y-1 rounded-xl border border-border bg-bg p-2">
-        <Card icon={<CalendarRange />} name="Planning" badges={[t("Official")]} testId="plugin-planning"
+        <Card icon={<CalendarRange />} name={t("Planning")} badges={[t("Official")]} testId="plugin-planning"
           description={t("Cycles, roadmap and initiatives. Adds cycle, effort and milestone to every task in this workspace.")}
           meta={`${state.planning ? (members === 1 ? t("On for you") : t("On for all {n} members", { n: members })) : t("Off for everyone")} · ${planningData}`}
           actions={!canManage ? (
@@ -145,7 +145,7 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
               )}
               {ask.kind === "remove" && (
                 <>
-                  <h3 className="text-lead font-semibold">{t("Remove {name}?", { name: ask.plugin === "insights" ? "Insights" : "Daily Papers" })}</h3>
+                  <h3 className="text-lead font-semibold">{t("Remove {name}?", { name: ask.plugin === "insights" ? t("Insights") : t("Daily Papers") })}</h3>
                   {ask.plugin === "daily-papers" ? (
                     <>
                       <p className="text-muted">{t("It leaves your sidebar, search and My agent’s tools. Your {papers} are kept; install it again to get them back.", { papers })}</p>

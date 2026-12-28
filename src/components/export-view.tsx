@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { SETTINGS_PAGE, SETTINGS_SCROLL, SETTINGS_TITLE } from "@/lib/page-chrome";
 import { useEffect, useState } from "react";
 import { useT } from "./i18n-context";
@@ -96,7 +98,13 @@ export function ExportView({
   return (
     <div className={SETTINGS_SCROLL} data-testid="export-page">
       <div className={`max-w-[640px] ${SETTINGS_PAGE}`}>
-        <h1 className={SETTINGS_TITLE}>{t("Export workspace")}</h1>
+        <div className="space-y-2">
+          <Link href={`/${workspaceId}/settings#advanced`} className="inline-flex items-center gap-1 text-small text-faint transition-colors hover:text-text">
+            <ArrowLeft size={13} aria-hidden />
+            {t("Back to Advanced")}
+          </Link>
+          <h1 className={SETTINGS_TITLE}>{t("Export workspace")}</h1>
+        </div>
 
         <section className="space-y-3">
           <label className="flex items-center gap-2 text-body">
@@ -118,7 +126,7 @@ export function ExportView({
               disabled={busy || Boolean(job && RUNNING.has(job.status))}
               onClick={() => void start()}
               data-testid="export-start"
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white disabled:opacity-40 hover:bg-accent-hover"
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white transition-[color,background-color,opacity,scale] duration-120 ease-out hover:bg-accent-hover active:enabled:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {job && RUNNING.has(job.status) ? t("Exporting…") : t("Start export")}
             </button>

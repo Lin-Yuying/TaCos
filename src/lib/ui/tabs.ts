@@ -6,6 +6,7 @@ export function tabIdentity(href: string): string {
   if (kind === "docs" && id) return `${workspace}:document:${id}`;
   if (kind === "projects" && id) return `${workspace}:project:${id}`;
   if (kind === "agent") return `${workspace}:agent`;
+  if (kind === "settings") return `${workspace}:settings`;
   const params = new URLSearchParams();
   for (const key of ["view", "project", "assignee", "label"]) {
     const value = url.searchParams.get(key);
