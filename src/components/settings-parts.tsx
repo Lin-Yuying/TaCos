@@ -20,26 +20,26 @@ export function SettingsField({ label, htmlFor, children, align = "center" }: { 
   );
 }
 
-/** A 14px semibold title over a bordered card. */
+/** A 13px muted section title over a bordered card; internal rows breathe via proximity instead of dividers. */
 export function SettingsGroup({ title, action, id, className, children, padded }: { title: string; action?: ReactNode; id?: string; className?: string; children: ReactNode; padded?: boolean }) {
   return (
     <section id={id} className={`scroll-mt-6 ${className ?? ""}`}>
-      <div className="mb-2.5 flex items-center gap-2">
-        <h2 className="m-0 text-body font-semibold">{title}</h2>
+      <div className="mb-2 flex items-center gap-2">
+        <h2 className="m-0 text-small font-semibold text-muted">{title}</h2>
         {action && <span className="ml-auto">{action}</span>}
       </div>
-      <div className={`rounded-xl border border-border bg-bg ${padded ? "p-4" : "px-4 [&>*:last-child]:border-b-0"}`}>{children}</div>
+      <div className={`rounded-xl border border-border bg-bg ${padded ? "p-4" : "space-y-1 p-2"}`}>{children}</div>
     </section>
   );
 }
 
-/** One row of a group: title and a faint line under it, the control on the right. */
+/** One row of a group: 4px title-to-description proximity, airy padding and soft hover surface. */
 export function SettingsRow({ title, description, children }: { title: ReactNode; description?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="grid grid-cols-[1fr_auto] items-center gap-6 border-b border-border py-3.5">
+    <div className="grid grid-cols-[1fr_auto] items-center gap-6 rounded-[9px] px-3 py-2.5 transition-colors hover:bg-surface">
       <div className="min-w-0">
-        <div className="text-body">{title}</div>
-        {description && <div className="mt-0.5 text-small text-faint">{description}</div>}
+        <div className="text-body text-text">{title}</div>
+        {description && <div className="mt-1 max-w-[56ch] text-small leading-relaxed text-faint">{description}</div>}
       </div>
       {children}
     </div>

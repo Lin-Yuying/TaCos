@@ -390,7 +390,7 @@ export function IssueTable({
         const expanded = !collapsedStatuses.includes(group.key);
         return (
           <div data-task-list-group={group.key} data-task-group-status={status ?? undefined}
-            className="group/gh relative mt-2 flex h-9 items-center gap-2 px-5">
+            className="group/gh relative mt-3 flex h-9 items-center gap-2 px-5 first:mt-1">
             <button type="button" aria-expanded={expanded} onClick={() => onToggleStatus(group.key)}
               className={`flex h-full items-center gap-2 rounded-md text-small font-medium text-muted after:absolute after:inset-0 after:cursor-pointer focus-visible:outline-2 focus-visible:outline-accent ${expanded ? "" : "-ml-1.5"}`}>
               {!expanded && <ChevronRight size={14} className="text-faint" aria-hidden />}
@@ -415,23 +415,23 @@ export function IssueTable({
               status: twoLine && workspaceId
                 ? <button type="button" aria-label={t("Change status of {ref}", { ref: identifier })} onClick={(event) => { event.stopPropagation(); setSheetFor(issue); }} className="-m-2 flex p-2"><StatusIcon status={issue.status} size={14} /></button>
                 : <StatusIcon status={issue.status} size={14} />,
-              id: <span data-task-column="identifier" title={identifier === issue.identifier ? identifier : `${identifier} · ${issue.identifier}`} className="truncate text-small tabular-nums text-faint">{identifier}</span>,
+              id: <span data-task-column="identifier" title={identifier === issue.identifier ? identifier : `${identifier} · ${issue.identifier}`} className="truncate text-meta tabular-nums text-faint">{identifier}</span>,
               title: <span data-task-column="title" className="relative min-w-0">
                 <span title={renameField ? undefined : issue.title} aria-hidden={renameField ? true : undefined} className={`block truncate ${closed ? "text-muted" : ""} ${renameField ? "invisible" : ""}`}>{issue.title}</span>
-                {twoLine && <span className="block truncate text-small tabular-nums text-faint">{identifier}</span>}
+                {twoLine && <span className="block truncate text-meta tabular-nums text-faint">{identifier}</span>}
                 {renameField}
               </span>,
               run: run ? <span data-task-column="run" className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted"><AgentFace size={18} /><span className="truncate">{t(run)}</span></span> : <span />,
               labels: <span data-task-column="labels" className="flex min-w-0 items-center gap-1 overflow-hidden">
                 {issue.labels.slice(0, 2).map((label) => <LabelPill key={label.id} name={label.name} color={label.color} small maxWidth={72} />)}
-                {issue.labels.length > 2 && <span className="text-caption text-faint">+{issue.labels.length - 2}</span>}
+                {issue.labels.length > 2 && <span className="text-caption tabular-nums text-faint">+{issue.labels.length - 2}</span>}
               </span>,
-              due: <span data-task-column="due" className="truncate text-small text-muted">{issue.dueDate ?? ""}</span>,
-              estimate: <span data-task-column="estimate" className="text-right text-small tabular-nums text-muted">{issue.estimate ?? ""}</span>,
+              due: <span data-task-column="due" className="truncate text-meta tabular-nums text-muted">{issue.dueDate ?? ""}</span>,
+              estimate: <span data-task-column="estimate" className="text-right text-meta tabular-nums text-muted">{issue.estimate ?? ""}</span>,
               priority: <span data-task-column="priority" title={issue.priority ? t(PRIORITY_NAMES[issue.priority]) : undefined} className="flex items-center justify-center">{issue.priority ? <PriorityIcon priority={issue.priority} size={14} /> : null}</span>,
               project: <span data-task-column="project" title={issue.projectName} className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted"><ProjectIcon color={issue.projectColor} icon={issue.projectIcon} size={13} /><span className="truncate">{issue.projectName}</span></span>,
               assignee: <span data-task-column="assignee" className="flex items-center justify-center"><TaskAssigneeFace issue={issue} hrefFor={assigneeHref} /></span>,
-              dates: <span data-task-column="updated" suppressHydrationWarning className="whitespace-nowrap text-right text-small tabular-nums text-faint">{listTime(issue.updatedAt, locale)}</span>,
+              dates: <span data-task-column="updated" suppressHydrationWarning className="whitespace-nowrap text-right text-meta tabular-nums text-faint">{listTime(issue.updatedAt, locale)}</span>,
               actions: <span data-task-column="claim" className={`mr-6 flex items-center justify-end gap-1.5 ${focused ? "" : "invisible"}`}>
                 <button type="button" onClick={(event) => { event.stopPropagation(); openIssue(issue.id, undefined, { preferDocked: true }); }} className={GHOST_BTN}><Bot />{t("Assign")}</button>
                 <button type="button" onClick={(event) => { event.stopPropagation(); void claimIssueAction(workspaceId ?? "", issue.id); }} className={PRIMARY_BTN}>{t("Claim")}</button>

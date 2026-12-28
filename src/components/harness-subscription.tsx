@@ -59,20 +59,20 @@ export function HarnessSubscription({
     const primary = windows[0];
     const primaryLeft = Math.round(primary.remainingPercent);
     return (
-      <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5" data-testid={`subscription-${harnessId}`}>
+      <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 text-meta tabular-nums" data-testid={`subscription-${harnessId}`}>
         <span aria-hidden>·</span>
         <span>{t("Plan usage:")}</span>
-        <span className="inline-flex items-center gap-1" title={primary.label}>
-          <span className="relative inline-block h-1 w-[48px] rounded-sm bg-elevated" aria-hidden>
-            <i className="absolute inset-y-0 left-0 rounded-sm bg-[#8a8f98]" style={{ width: `${Math.max(0, Math.min(100, 100 - primaryLeft))}%` }} />
+        <span className="inline-flex items-center gap-1.5" title={primary.label}>
+          <span className="relative inline-block h-[5px] w-[52px] overflow-hidden rounded-full bg-elevated" aria-hidden>
+            <i className="absolute inset-y-0 left-0 rounded-full bg-text/80" style={{ width: `${Math.max(0, Math.min(100, 100 - primaryLeft))}%` }} />
           </span>
-          <span className="tabular-nums">
+          <span>
             {t("{percent}% left", { percent: String(primaryLeft) })}
             {primary.resetsAt ? `, ${resetText(t, primary.resetsAt)}` : ""}
           </span>
         </span>
         {windows.slice(1).map((win) => (
-          <span key={win.id} className="inline-flex items-center gap-1 tabular-nums" title={win.resetsAt ? resetText(t, win.resetsAt) : win.label}>
+          <span key={win.id} className="inline-flex items-center gap-1" title={win.resetsAt ? resetText(t, win.resetsAt) : win.label}>
             <span aria-hidden>·</span>
             <span>{win.label}</span>
             <span>{t("{percent}% left", { percent: String(Math.round(win.remainingPercent)) })}</span>

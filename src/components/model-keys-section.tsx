@@ -362,17 +362,17 @@ export function ModelKeysSection({
             ) : candidates.length === 0 ? (
               <p className="text-small text-faint">{t("No APIs found in Claude Code or Codex on this computer.")}</p>
             ) : (
-              <div className="mb-3">
+              <div className="mb-3 space-y-0.5">
                 {candidates.map((candidate) => {
                   const already = added(candidate);
                   const disabled = already || candidate.missingKey;
                   return (
-                    <label key={candidate.ref} className={`flex items-center gap-3 border-b border-border py-2.5 last:border-b-0 ${disabled ? "opacity-60" : "cursor-pointer"}`} data-testid="model-import-row">
+                    <label key={candidate.ref} className={`flex items-center gap-3 rounded-[9px] px-2.5 py-2.5 transition-colors ${disabled ? "opacity-60" : "cursor-pointer hover:bg-surface"}`} data-testid="model-import-row">
                       <input type="checkbox" disabled={disabled} checked={picked.includes(candidate.ref)}
                         onChange={(event) => setPicked((old) => event.target.checked ? [...old, candidate.ref] : old.filter((ref) => ref !== candidate.ref))} />
                       <span className="min-w-0 flex-1">
-                        <span className="block text-body text-text">{candidate.label} <span className="text-small text-faint">· {candidate.source === "claude" ? "Claude Code" : "Codex"}</span></span>
-                        <span className="block truncate text-small text-faint">
+                        <span className="block text-body text-text">{candidate.label} <span className="text-meta text-faint">· {candidate.source === "claude" ? "Claude Code" : "Codex"}</span></span>
+                        <span className="mt-0.5 block truncate text-meta text-faint">
                           {hostOf(candidate.anthropicUrl || candidate.baseUrl)}
                           {candidate.keyHint && <> · <span className="font-mono">{candidate.keyHint}</span></>}
                           {already ? ` · ${t("Already added")}` : candidate.missingKey ? ` · ${t("No key found: Codex reads it from an environment variable. Add this API by hand.")}` : ""}
@@ -473,33 +473,33 @@ export function ModelKeysSection({
   }
 
   return (
-    <div className="space-y-7" data-testid="model-keys-settings">{dialog}{returnBanner}
+    <div className="space-y-8" data-testid="model-keys-settings">{dialog}{returnBanner}
       <SettingsGroup title={t("Your APIs")} action={
         <button type="button" onClick={() => begin("pick")} className={SETTINGS_PRIMARY_BTN} data-testid="model-endpoint-add"><Plus />{t("Add API")}</button>
       }>
         {view.endpoints.length === 0 && (
-          <p className="py-4 text-small text-faint">{t("No APIs yet. Add one to run Pi and Claude Code, or to let other harnesses spend it.")}</p>
+          <p className="px-3 py-3 text-small leading-relaxed text-faint">{t("No APIs yet. Add one to run Pi and Claude Code, or to let other harnesses spend it.")}</p>
         )}
         {view.endpoints.map((endpoint) => {
           const last = endpoint.lastTest;
           return (
-            <div key={endpoint.id} data-testid="model-endpoint" className="grid grid-cols-[1fr_auto] items-center gap-3 border-b border-border py-3">
+            <div key={endpoint.id} data-testid="model-endpoint" className="grid grid-cols-[1fr_auto] items-center gap-4 rounded-[9px] px-3 py-2.5 transition-colors hover:bg-surface">
               <div className="min-w-0">
-                <div className="text-body font-medium text-text">{endpoint.label}</div>
-                <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-small text-faint" title={[endpoint.baseUrl, endpoint.anthropicUrl].filter(Boolean).join("\n")}>
+                <div className="text-body text-text">{endpoint.label}</div>
+                <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 text-meta tabular-nums text-faint" title={[endpoint.baseUrl, endpoint.anthropicUrl].filter(Boolean).join("\n")}>
                   <span>{hostOf(endpoint.baseUrl)}</span>
                   <span>· {endpoint.anthropic ? t("OpenAI and Anthropic format") : t("OpenAI format")}</span>
                   {endpoint.keyHint ? <span>· <span className="font-mono">{endpoint.keyHint}</span></span> : <span>· {t("No key")}</span>}
                   <span>· {endpoint.models.length === 1 ? t("1 model") : t("{count} models", { count: endpoint.models.length })}</span>
                 </div>
-                <div className="text-small text-faint" data-testid="model-endpoint-test">
+                <div className="mt-0.5 text-meta tabular-nums text-faint" data-testid="model-endpoint-test">
                   {last ? (
                     last.ok
                       ? <span><i className="mr-1.5 inline-block size-[7px] rounded-full bg-[#4cb782] align-middle" aria-hidden />{t("Test passed · {ms} ms", { ms: last.ms ?? "—" })} · {new Date(last.at).toLocaleString()}</span>
                       : <span><i className="mr-1.5 inline-block size-[7px] rounded-full bg-danger align-middle" aria-hidden />{t("Test failed: {reason}", { reason: t(last.message) })} · {new Date(last.at).toLocaleString()}</span>
                   ) : t("Not tested yet")}
                 </div>
-                <div className="text-small text-faint" data-testid="model-endpoint-harnesses">{t("Used by: {names}", { names: harnessesFor(endpoint).join(", ") })}</div>
+                <div className="mt-0.5 text-meta text-faint" data-testid="model-endpoint-harnesses">{t("Used by: {names}", { names: harnessesFor(endpoint).join(", ") })}</div>
               </div>
               <span className="flex items-center gap-2">
                 {store.test && (

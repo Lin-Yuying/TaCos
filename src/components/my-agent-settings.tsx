@@ -43,8 +43,8 @@ export function useMyAgentSettingsHref() {
 const prettyModel = (label: string) => label.replace(/-(?=[A-Za-z])/g, " ");
 const SECTION_LABEL = "text-small text-faint";
 const INPUT = "flex h-9 w-full items-center gap-2 rounded-[9px] border border-border bg-bg px-3 text-body text-text outline-none focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)]";
-const LIST = "shrink-0 overflow-hidden rounded-[12px] border border-border";
-const GROUP_HEAD = "-mb-1.5 mt-1 flex shrink-0 items-center gap-2 text-small font-medium text-muted";
+const LIST = "shrink-0 space-y-0.5 rounded-[12px] border border-border p-1.5";
+const GROUP_HEAD = "-mb-1.5 mt-2 flex shrink-0 items-center gap-2 text-small font-semibold text-muted";
 
 const APPROVALS = [
   { id: "ask", label: "Every write asks", note: "You allow each change" },
@@ -152,7 +152,7 @@ function Head({ title, note, action }: { title: string; note: string; action?: R
     <div className="flex items-start gap-3">
       <div className="min-w-0 flex-1">
         <h3 className="m-0 text-lead font-semibold text-text">{title}</h3>
-        <p className="mt-0.5 text-body text-muted">{note}</p>
+        <p className="mt-1 max-w-[54ch] text-body leading-relaxed text-muted">{note}</p>
       </div>
       {action}
     </div>
@@ -422,7 +422,7 @@ function Memory({ workspaceId, memories, onChange }: { workspaceId: string; memo
                 ? one.status === "done" ? { text: t("Done"), soon: false } : one.status === "dropped" ? { text: t("Dropped"), soon: false } : one.dueAt ? dueLabel(one.dueAt, t, locale) : { text: "", soon: false }
                 : { text: dayLabel(one.updatedAt, t, locale), soon: false };
               return (
-                <div key={one.id} data-testid="memory-row" className="grid grid-cols-[1fr_72px_28px] items-start gap-3 border-t border-border py-2.5 pl-4 pr-3 first:border-t-0">
+                <div key={one.id} data-testid="memory-row" className="grid grid-cols-[1fr_72px_28px] items-start gap-3 rounded-[9px] py-2.5 pl-3 pr-2 transition-colors hover:bg-surface">
                   <div className="min-w-0">
                     {editing === one.id ? (
                       <input autoFocus defaultValue={one.body} className={INPUT}
@@ -435,9 +435,9 @@ function Memory({ workspaceId, memories, onChange }: { workspaceId: string; memo
                     ) : (
                       <p className={`text-body leading-[1.6] ${one.status === "done" || one.status === "dropped" ? "text-muted line-through" : "text-text"}`}>{one.body}</p>
                     )}
-                    <p className="mt-0.5 flex items-center gap-1.5 text-small text-faint"><Icon size={12} aria-hidden />{one.source.kind === "you" ? t("Added by you") : one.source.label}</p>
+                    <p className="mt-1 flex items-center gap-1.5 text-meta text-faint"><Icon size={12} aria-hidden />{one.source.kind === "you" ? t("Added by you") : one.source.label}</p>
                   </div>
-                  <span suppressHydrationWarning className={`whitespace-nowrap pt-[3px] text-right text-small ${when.soon ? "text-[#f2994a]" : "text-faint"}`}>{when.text}</span>
+                  <span suppressHydrationWarning className={`whitespace-nowrap pt-[3px] text-right text-meta tabular-nums ${when.soon ? "text-[#f2994a]" : "text-faint"}`}>{when.text}</span>
                   <Menu
                     width={180}
                     align="right"
@@ -526,10 +526,10 @@ function Rules({ workspaceId, rules, onChange }: { workspaceId: string; rules: R
 
 function RuleRow({ title, note, tools, children }: { title: string; note: string; tools: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[1fr_auto] items-center gap-3 border-t border-border py-2.5 pl-4 pr-3 first:border-t-0">
+    <div className="grid grid-cols-[1fr_auto] items-center gap-4 rounded-[9px] py-2.5 pl-3 pr-2.5 transition-colors hover:bg-surface">
       <div className="min-w-0">
-        <b className="block text-body font-medium text-text">{title}</b>
-        <span className="text-small text-faint">{note} · <code className="font-mono text-small text-muted">{tools}</code></span>
+        <span className="block text-body text-text">{title}</span>
+        <span className="mt-0.5 block text-small text-faint">{note} · <code className="font-mono text-meta text-muted">{tools}</code></span>
       </div>
       {children}
     </div>
@@ -563,9 +563,9 @@ function Proactive({ workspaceId, value, onChange }: { workspaceId: string; valu
       <div className="flex flex-col gap-3 rounded-[12px] border border-border px-4 py-3.5" data-testid="proactive-card">
         <div className="flex items-center gap-3 text-body">
           <Switch checked={value.on} onChange={(on) => void set({ on })} label={t("Proactive mode")} />
-          <div><b className="font-medium text-text">{t("Proactive mode")}</b><div className="text-small text-faint">{t("Uses your plan while it runs. Off by default.")}</div></div>
+          <div><div className="text-body text-text">{t("Proactive mode")}</div><div className="mt-0.5 text-small text-faint">{t("Uses your plan while it runs. Off by default.")}</div></div>
         </div>
-        <div className="-mx-4 h-px bg-border" />
+        <div className="-mx-4 h-px bg-border-soft" />
         <p className={SECTION_LABEL}>{t("Wake it when")}</p>
         {box(value.onInbox, t("A new notification lands in your Inbox"), "onInbox")}
         {box(value.onTasks, t("A task assigned to you changes"), "onTasks")}
@@ -651,10 +651,10 @@ function Automations({ workspaceId, list, onChange }: { workspaceId: string; lis
       )}
       <div className={LIST} data-testid="personal-automations">
         {list.map((one) => (
-          <div key={one.id} data-testid="personal-automation" className="group grid grid-cols-[1fr_auto] items-center gap-3 border-t border-border py-2.5 pl-4 pr-3 first:border-t-0">
+          <div key={one.id} data-testid="personal-automation" className="group grid grid-cols-[1fr_auto] items-center gap-3 rounded-[9px] py-2.5 pl-3 pr-2.5 transition-colors hover:bg-surface">
             <div className="min-w-0">
-              <b className="block truncate text-body font-medium text-text">{title(one)}</b>
-              <span className="text-small text-faint">{one.detail ? `${one.detail} · ` : ""}{t(one.template ? "Template" : "Added by you")}</span>
+              <span className="block truncate text-body text-text">{title(one)}</span>
+              <span className="mt-0.5 block text-small text-faint">{one.detail ? `${one.detail} · ` : ""}{t(one.template ? "Template" : "Added by you")}</span>
             </div>
             <span className="flex items-center gap-1">
               {!one.template && (

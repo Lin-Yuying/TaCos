@@ -307,7 +307,7 @@ function IssuePanel({
       <ChangelogButton events={changelog} issueId={id} viewerId={currentUserId} open={historyOpen} onOpenChange={setHistoryOpen} />
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-        <div data-reading-sheet="task" className="flex min-h-full flex-col px-5 pt-2 pb-4">
+        <div data-reading-sheet="task" className="mx-auto flex min-h-full w-full max-w-[680px] flex-col px-5 pt-2 pb-6">
         {error && <div role="alert" className="mb-2 text-small text-danger">{t(error)} <button onClick={()=>setAttempt((n)=>n+1)}>{t("Retry")}</button></div>}
         <div className="mb-4"><EditableTitle id={`task.${id}`} value={detail.title} onSave={(title)=>update({title})} /></div>
         <SourceChatRow workspaceId={workspaceId} threadId={detail.sourceThreadId} />
@@ -415,8 +415,8 @@ function IssuePanel({
           </div>
         )}
 
-        <section aria-label={t("Activity")} className="mt-6 shrink-0 border-t border-border pt-4" data-task-activity>
-          <h3 className="mb-3 text-small font-normal text-faint">{t("Activity")}</h3>
+        <section aria-label={t("Activity")} className="mt-7 shrink-0 border-t border-border-soft pt-5" data-task-activity>
+          <h3 className="mb-3.5 text-caption font-semibold uppercase tracking-[0.04em] text-faint">{t("Activity")}</h3>
           <CommentsSection
             workspaceId={workspaceId}
             issueId={detail.id}

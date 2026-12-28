@@ -1055,22 +1055,22 @@ export function SettingsView({
         </SettingsPanel>
 
         <SettingsPanel id="members" title={t("Members")}>
-        <section className="space-y-3">
-          <h2 className="text-body font-semibold">
+        <section className="space-y-2">
+          <h2 className="text-small font-semibold text-muted">
             {t("Members ({count})", { count: members.length })}
           </h2>
-          <div className="divide-y divide-border rounded-lg border border-border">
+          <div className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
             {members.map((member) => (
-              <div key={member.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+              <div key={member.id} className="flex flex-wrap items-center gap-3 rounded-[9px] px-3 py-2.5 transition-colors hover:bg-surface">
                 <AssigneeAvatar displayName={member.displayName} avatar={member.avatar} size={24} />
                 <div className="min-w-0">
-                  <div className="text-body">
+                  <div className="text-body text-text">
                     {member.displayName}
                     {member.id === currentUser.id && (
                       <span className="ml-1 text-caption text-faint">{t("(you)")}</span>
                     )}
                   </div>
-                  <div className="text-caption text-faint">@{member.username}</div>
+                  <div className="mt-0.5 text-meta text-faint">@{member.username}</div>
                 </div>
                 {isOwner && isAdmin && member.id !== currentUser.id ? (
                     <select
@@ -1107,11 +1107,11 @@ export function SettingsView({
             ))}
           </div>
         </section>
-        <section className="space-y-2.5">
-          <h2 className="text-body font-semibold">{t("Invite teammates")}</h2>
-            <p className="text-small leading-relaxed text-faint">
+        <section className="space-y-2">
+          <h2 className="text-small font-semibold text-muted">{t("Invite teammates")}</h2>
+            <p className="max-w-[56ch] text-small leading-relaxed text-faint">
               {interpolate(t("Share this join code — anyone can register at {url} and join with it."), {
-                url: <code className="font-mono text-caption">{origin}/register</code>,
+                url: <code className="font-mono text-meta">{origin}/register</code>,
               })}
             </p>
             <div className="flex items-center gap-2">
@@ -1159,11 +1159,11 @@ export function SettingsView({
               {t("Add")}
             </button>
           </div>
-          <div className="divide-y divide-border rounded-lg border border-border">
+          <div className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
             {projects.map((project) => {
               const editing = renaming && renaming.id === project.id ? renaming : null;
               return (
-                <div key={project.id} className="flex items-center gap-3 px-4 py-2.5">
+                <div key={project.id} className="flex items-center gap-3 rounded-[9px] px-3 py-2 transition-colors hover:bg-surface">
                   <ProjectIcon color={project.color} icon={project.icon} size={15} />
                   {editing ? (
                     <>
@@ -1329,17 +1329,17 @@ export function SettingsView({
             const showSetupGuide = setupGuideId === row.id && !row.installed && meta.installMode === "manual";
             const canUpgrade = (isAdmin || serverMode) && row.installed && (row.updateAvailable || (row.id === "agy" && meta.installMode === "manual"));
             return (
-              <div key={row.id} className={`border-b border-border py-3 ${!row.enabled ? "opacity-60" : ""}`} data-testid="harness-row">
+              <div key={row.id} className={`rounded-[9px] px-3 py-2.5 transition-colors hover:bg-surface ${!row.enabled ? "opacity-60" : ""}`} data-testid="harness-row">
                 <div className="grid grid-cols-[28px_1fr_auto] items-center gap-3">
                   <span className="grid size-7 place-items-center rounded-lg border border-border bg-surface text-muted"><Terminal size={15} aria-hidden /></span>
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-1.5">
-                      <span className="text-body font-medium text-text">{row.label}</span>
-                      {row.installed && <span className="font-mono text-small text-faint">{t("Version {version}", { version: row.version?.match(/\d+\.\d+[\w.+-]*/)?.[0] ?? row.version ?? "—" })}</span>}
-                      {row.updateAvailable ? <span className="text-small text-muted">· {t("Update available")}{row.latestVersion ? ` ${row.latestVersion}` : ""}</span> : null}
-                      {row.updateCheckFailed ? <span className="text-small text-faint">· {t("Could not check for updates")}</span> : null}
+                    <div className="flex flex-wrap items-center gap-x-2">
+                      <span className="text-body text-text">{row.label}</span>
+                      {row.installed && <span className="font-mono text-meta tabular-nums text-faint">{t("Version {version}", { version: row.version?.match(/\d+\.\d+[\w.+-]*/)?.[0] ?? row.version ?? "—" })}</span>}
+                      {row.updateAvailable ? <span className="text-meta tabular-nums text-muted">· {t("Update available")}{row.latestVersion ? ` ${row.latestVersion}` : ""}</span> : null}
+                      {row.updateCheckFailed ? <span className="text-meta text-faint">· {t("Could not check for updates")}</span> : null}
                     </div>
-                    <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-small text-faint" data-testid="harness-account-note">
+                    <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-small leading-relaxed text-faint" data-testid="harness-account-note">
                       <HarnessAccount
                         id={row.id}
                         endpoints={modelKeysState.view.endpoints}
@@ -1425,7 +1425,7 @@ export function SettingsView({
                 </div>
 
                 {probe && (
-                  <div className="mt-2 flex items-center justify-between gap-2 pl-10 text-small">
+                  <div className="mt-2 flex items-center justify-between gap-2 pl-10 text-small tabular-nums">
                     <span className={probe.ok ? "text-[#17694a]" : "text-danger"}>
                       {probe.ok
                         ? t("Binary · Auth OK · {count} models · {ms} ms", { count: String(probe.modelCount), ms: String(probe.ms) })
@@ -1619,11 +1619,11 @@ export function SettingsView({
           actions={<button type="button" onClick={() => { setKeyError(null); setKeyFormOpen(true); }} className={SETTINGS_PRIMARY_BTN} data-testid="key-new"><Plus />{t("New key")}</button>}>
             <section className="space-y-3">
               {keyError && !keyFormOpen && <div className="text-small text-danger">{t(keyError)}</div>}
-              <table className="w-full border-collapse text-body" data-testid="key-table">
+              <table className="w-full border-collapse text-body tabular-nums" data-testid="key-table">
                 <thead>
-                  <tr className="text-left text-small text-faint">
+                  <tr className="text-left text-meta text-faint">
                     {[t("Name"), t("Scope"), t("Last used"), t("Expiry"), ""].map((head, index) => (
-                      <th key={index} className={`h-9 whitespace-nowrap border-b border-border font-normal ${index ? "px-3" : "pr-3"}`}>{head}</th>
+                      <th key={index} className={`h-9 whitespace-nowrap border-b border-border font-medium ${index ? "px-3" : "pr-3"}`}>{head}</th>
                     ))}
                   </tr>
                 </thead>
@@ -1636,15 +1636,15 @@ export function SettingsView({
                     const scopeLabel = key.scopes === null ? t("Full access (legacy)") : key.scopes.includes("write") ? t("Read and write") : t("Read only");
                     const where = key.projectIds === null ? t("All projects") : key.projectIds.map((id) => projects.find((project) => project.id === id)?.name ?? t("Removed project")).join(", ");
                     return (
-                      <tr key={key.id} className="[&:last-child>td]:border-b-0" data-testid="key-row"
+                      <tr key={key.id} className="transition-colors hover:bg-surface [&:last-child>td]:border-b-0" data-testid="key-row"
                         title={`${key.keyPrefix && key.last4 ? `${key.keyPrefix}…${key.last4}` : "tac_…"} · ${t("created {date}", { date: formatDate(key.createdAt, locale) })}${key.lastUsedIp ? ` · ${t("Last used from {ip}", { ip: key.lastUsedIp })}` : ""}`}>
-                        <td className="h-11 whitespace-nowrap border-b border-border pr-3">{key.name}</td>
-                        <td className="h-11 whitespace-nowrap border-b border-border px-3 text-muted">{scopeLabel} · {where}</td>
-                        <td className="h-11 whitespace-nowrap border-b border-border px-3 text-muted" suppressHydrationWarning>{key.lastUsedAt ? timeAgo(key.lastUsedAt, locale) : t("Never used")}</td>
-                        <td className="h-11 whitespace-nowrap border-b border-border px-3 text-muted" suppressHydrationWarning>
+                        <td className="h-11 whitespace-nowrap border-b border-border-soft pr-3">{key.name}</td>
+                        <td className="h-11 whitespace-nowrap border-b border-border-soft px-3 text-small text-muted">{scopeLabel} · {where}</td>
+                        <td className="h-11 whitespace-nowrap border-b border-border-soft px-3 text-small text-muted" suppressHydrationWarning>{key.lastUsedAt ? timeAgo(key.lastUsedAt, locale) : t("Never used")}</td>
+                        <td className="h-11 whitespace-nowrap border-b border-border-soft px-3 text-small text-muted" suppressHydrationWarning>
                           {key.revokedAt ? t("Revoked") : key.expiresAt === null ? t("Never expires") : expired ? t("Expired {date}", { date: formatDate(key.expiresAt, locale) }) : t("Expires {date}", { date: formatDate(key.expiresAt, locale) })}
                         </td>
-                        <td className="h-11 border-b border-border pl-3 text-right">
+                        <td className="h-11 border-b border-border-soft pl-3 text-right">
                           {!key.revokedAt && (
                             <Menu align="right" width={180} ariaLabel={t("More for {name}", { name: key.name })} triggerClassName={`${ICON_BTN} -mr-1.5`} trigger={<Ellipsis size={16} />}>
                               {(close) => (

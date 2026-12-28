@@ -1,8 +1,8 @@
-// Every font size comes from the seven steps in globals.css, so a new screen cannot drift.
+// Every font size comes from the nine high-density desktop steps in globals.css, so a new screen cannot drift.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
-const STEPS = new Set(["11", "12.5", "14", "16", "18", "23", "29"]);
+const STEPS = new Set(["11", "12", "13", "14", "15", "16", "18", "23", "29"]);
 const bad: string[] = [];
 
 function walk(dir: string) {

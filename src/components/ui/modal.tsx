@@ -2,10 +2,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import type { ReactNode } from "react";
 
-export const MODAL_HEAD = "flex items-center gap-2 px-4 pb-2.5 pt-3.5";
+export const MODAL_HEAD = "flex items-center gap-2 px-5 pb-2 pt-4";
 export const MODAL_TITLE = "min-w-0 flex-1 text-lead font-semibold";
-export const MODAL_BODY = "flex flex-col gap-2.5 px-4 pb-3 text-body";
-export const MODAL_FOOT = "flex justify-end gap-2 border-t border-border px-4 py-2.5";
+export const MODAL_BODY = "flex flex-col gap-3 px-5 pb-4 text-body";
+export const MODAL_FOOT = "flex justify-end gap-2 border-t border-border-soft px-5 py-3";
 
 // Every overlay centers on the window, like the command palette: the scrim dims the whole
 // window, sidebar included, and a dialog opened from the palette lands where the palette was.

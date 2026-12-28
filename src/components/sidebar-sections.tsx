@@ -32,7 +32,7 @@ export type SidebarData = {
   squads: { id: string; name: string }[];
 };
 
-const ROW = "group/row relative flex h-[30px] items-center gap-[9px] rounded-[7px] pl-3.5 pr-2 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30";
+const ROW = "group/row relative flex h-[30px] items-center gap-[9px] rounded-[7px] pl-3.5 pr-2 text-small transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30";
 const rowState = (active: boolean) => (active ? "bg-elevated font-medium text-text" : "text-text hover:bg-active");
 
 export function SectionHead({ label, open, onToggle, action, menu, onDragStart, onDragEnd }: {
@@ -52,7 +52,7 @@ export function SectionHead({ label, open, onToggle, action, menu, onDragStart, 
       draggable={onDragStart ? true : undefined}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className="group/section mt-3.5 flex h-7 shrink-0 items-center rounded-[7px] pl-2 pr-1 text-small font-medium text-faint transition-colors hover:bg-elevated hover:text-text"
+      className="group/section mt-4 flex h-7 shrink-0 items-center rounded-[7px] pl-2 pr-1 text-caption font-medium uppercase tracking-[0.04em] text-faint transition-colors hover:bg-elevated hover:text-text"
     >
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-0 items-center gap-1 focus-visible:outline-none">
         <span data-sidebar-label className="truncate">{label}</span>
@@ -170,7 +170,7 @@ export function AllRow({ href, label, count, active }: { href: string; label: st
     <Link href={href} data-nav-new-tab="" data-sidebar-all className={`${ROW} ${active ? "bg-elevated text-text" : "text-muted hover:bg-active"}`}>
       <span className="flex w-3.5 shrink-0 items-center justify-center text-muted"><Ellipsis size={14} /></span>
       <span data-sidebar-label className="min-w-0 truncate">{label}</span>
-      {count !== undefined && <span className="ml-auto text-small tabular-nums text-faint">{count}</span>}
+      {count !== undefined && <span className="ml-auto text-meta tabular-nums text-faint">{count}</span>}
     </Link>
   );
 }
@@ -223,7 +223,7 @@ export function SidebarFooter({ workspaceId, viewerId, online, trashActive, sett
             </span>
           ))}
         </span>
-        <span className="ml-3 truncate text-small text-faint">{t("{count} online", { count: online.length })}</span>
+        <span className="ml-3 truncate text-meta tabular-nums text-faint">{t("{count} online", { count: online.length })}</span>
       </Link>
       <span className="flex-1" />
       <Link href={`/${workspaceId}/trash`} aria-label={t("Trash")} title={t("Trash")} className={ib(trashActive)}><Trash2 size={16} /></Link>

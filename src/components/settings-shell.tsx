@@ -89,12 +89,12 @@ export function SettingsPanel({ id, title, description, actions, bare, children 
     <div hidden={!active} data-settings-page={id}>
       {!bare && <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
-          <h1 className="mb-1 text-title font-semibold">{title}</h1>
-          {description && <p className="mb-5 text-body text-muted">{description}</p>}
+          <h1 className="mb-1.5 text-title font-semibold">{title}</h1>
+          {description && <p className="mb-7 max-w-[58ch] text-body leading-[1.58] text-muted">{description}</p>}
         </div>
         {actions}
       </div>}
-      <div className="space-y-7">{children}</div>
+      <div className="space-y-8">{children}</div>
     </div>
   );
 }

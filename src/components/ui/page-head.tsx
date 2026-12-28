@@ -63,8 +63,8 @@ export function PageHead({ title, count, crumbs, actions, tabs, tabsRight }: {
       <div ref={row} className="flex h-[52px] items-center gap-1 pl-5 pr-3 max-[600px]:h-14 max-[600px]:pl-4 max-[600px]:pr-2">
         <div ref={head} className="flex min-w-0 shrink items-center">
         {title ? (
-          <h1 className="m-0 flex min-w-0 items-baseline gap-2 text-lead font-semibold text-text max-[600px]:text-heading"><span className="truncate">{title}</span>
-            {count !== undefined && <span className="text-small font-normal tabular-nums text-faint">{count}</span>}</h1>
+          <h1 className="m-0 flex min-w-0 items-baseline gap-2 text-prose font-semibold tracking-[-0.014em] text-text max-[600px]:text-heading"><span className="truncate">{title}</span>
+            {count !== undefined && <span className="text-meta font-normal tabular-nums text-faint">{count}</span>}</h1>
         ) : (
           <nav className="flex min-w-0 items-center gap-1.5 text-body text-faint max-[600px]:text-lead">
             {(() => { const back = (crumbs ?? []).slice(0, -1).reverse().find((crumb) => crumb.href); return back ? (

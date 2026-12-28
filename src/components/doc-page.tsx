@@ -909,7 +909,7 @@ export function DocPageView({
               )}
             </Menu>
             ) : <span className="text-display">{icon}</span>)}
-            <div className={`relative min-w-0 max-w-full shrink rounded-md font-semibold leading-tight tracking-tight text-text ${compact ? "text-heading" : "text-display"}`}>
+            <div className={`relative min-w-0 max-w-full shrink rounded-md font-semibold text-text ${compact ? "text-heading" : "text-display"}`}>
               <span aria-hidden="true" className="invisible block min-w-0 overflow-hidden whitespace-pre">{title || t("Title")}</span>
               <input
                 value={title}
@@ -928,7 +928,7 @@ export function DocPageView({
             </div>
           </div>
           {/* design-final p09/02: who saved it last and when, its project, and what links here. */}
-          <div data-doc-byline className="mb-7 mt-2.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-small text-faint">
+          <div data-doc-byline className="mb-7 mt-2.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-meta tabular-nums text-faint">
             {byline?.editor && <>
               {byline.editor.agent ? <AgentFace size={18} /> : <AssigneeAvatar displayName={byline.editor.displayName} avatar={byline.editor.avatar} size={18} />}
               <span>{byline.editor.id === viewerId ? t("You") : byline.editor.displayName}</span><span aria-hidden>·</span>

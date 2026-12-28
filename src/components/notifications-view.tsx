@@ -814,12 +814,12 @@ export function NotificationsView({
               {empty && <p className="m-0 px-5 py-3 text-body text-faint">{t("Nothing here.")}</p>}
               {view === "review"
                 ? <>
-                  {!empty && <div className="px-5 pt-3 pb-1 text-small text-faint">{t("Waiting longest first")}</div>}
+                  {!empty && <div className="px-5 pt-4 pb-1.5 text-caption font-semibold uppercase tracking-[0.04em] text-faint">{t("Waiting longest first")}</div>}
                   {reviews.map((review) => renderReview(review))}
                 </>
                 : items.map((item, index) => (
                   <div key={item.id}>
-                    {(index === 0 || dayKey(items[index - 1].createdAt) !== dayKey(item.createdAt)) && <div className="px-5 pt-3 pb-1 text-small text-faint" suppressHydrationWarning>{dayLabel(item.createdAt, t)}</div>}
+                    {(index === 0 || dayKey(items[index - 1].createdAt) !== dayKey(item.createdAt)) && <div className="px-5 pt-4 pb-1.5 text-caption font-semibold uppercase tracking-[0.04em] text-faint first:pt-2" suppressHydrationWarning>{dayLabel(item.createdAt, t)}</div>}
                     {renderRow(item)}
                   </div>
                 ))}
@@ -925,13 +925,13 @@ export function NotificationsView({
       >
         <Face face={face} size={32} kind={kindIcon(item.type)} />
         <div className="min-w-0">
-          <div className={`truncate text-body leading-5 ${unread ? "text-text" : "text-muted"}`}>
+          <div className={`truncate text-small leading-5 ${unread ? "text-text" : "text-muted"}`}>
             {head.actor && <span className={unread ? "font-semibold" : "font-medium"}>{head.actor} </span>}{head.rest}
           </div>
-          <div className="truncate text-small leading-[18px] text-faint">{subline(item, t)}{muted ? ` · ${t("Muted")}` : ""}</div>
+          <div className="mt-0.5 truncate text-meta leading-[18px] text-faint">{subline(item, t)}{muted ? ` · ${t("Muted")}` : ""}</div>
         </div>
         <div className="relative flex items-start">
-          <span className="text-small leading-5 tabular-nums text-faint group-hover:invisible" suppressHydrationWarning>{rowTime(item.createdAt, t)}</span>
+          <span className="text-caption leading-5 tabular-nums text-faint group-hover:invisible" suppressHydrationWarning>{rowTime(item.createdAt, t)}</span>
           <div className="absolute top-[-4px] right-[-6px] hidden group-hover:block" onClick={(event) => event.stopPropagation()}>
             <Menu width={200} align="right" ariaLabel={t("Notification options")} triggerClassName="grid size-7 place-items-center rounded-md text-faint hover:bg-elevated hover:text-text [&>svg]:size-4" trigger={<Ellipsis />}>
               {(close) => (
@@ -970,10 +970,10 @@ export function NotificationsView({
         </button>
         <Face face={{ ...review.actor, avatar: review.actor.agent ? null : review.actor.avatar ?? faces[review.actor.name] ?? null }} size={32} kind={<Eye />} />
         <div className="min-w-0">
-          <div className="truncate text-body leading-5 text-text"><span className="font-semibold">{review.actor.name}</span> · {review.title}</div>
-          <div className="truncate text-small leading-[18px] text-faint">{review.identifier} · {reason}</div>
+          <div className="truncate text-small leading-5 text-text"><span className="font-semibold">{review.actor.name}</span> · {review.title}</div>
+          <div className="mt-0.5 truncate text-meta leading-[18px] text-faint">{review.identifier} · {reason}</div>
         </div>
-        <span className="text-small leading-5 tabular-nums text-faint" suppressHydrationWarning>{waited(review.since)}</span>
+        <span className="text-caption leading-5 tabular-nums text-faint" suppressHydrationWarning>{waited(review.since)}</span>
       </div>
     );
   }
@@ -986,7 +986,7 @@ export function NotificationsView({
       if (targetOf(selected) && pane?.key !== selected.key) return <div className="min-w-0" data-inbox-pane="loading" />;
       return (
         <div className="flex min-w-0 flex-col px-10 pt-14" data-inbox-pane="notice">
-          <p className="m-0 max-w-[640px] text-body leading-[1.7] text-text">{item ? sentence(item, t) : ""}</p>
+          <p className="m-0 max-w-[640px] text-prose leading-[1.68] text-text">{item ? sentence(item, t) : ""}</p>
           {item && (item.pageId || item.type === "project_commented") && (
             <div className="mt-4"><button type="button" onClick={openTarget} className={GHOST}>{item.pageId ? t("Open document") : t("Open project")}<ArrowUpRight /></button></div>
           )}
@@ -997,13 +997,13 @@ export function NotificationsView({
     return (
       <div className="flex min-h-0 min-w-0 flex-col" data-inbox-pane={data.card?.kind ?? "events"}>
         <div className="flex h-11 shrink-0 items-center gap-2 pr-4 pl-10">
-          <span className="flex items-center gap-1.5 text-small text-faint">{data.projectName}<ChevronRight size={12} />{data.identifier}</span>
+          <span className="flex items-center gap-1.5 text-meta tabular-nums text-faint">{data.projectName}<ChevronRight size={12} />{data.identifier}</span>
           <span className="flex-1" />
           <button type="button" onClick={openTarget} className={GHOST}>{t("Open task")}<ArrowUpRight /></button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-10 pt-3">
           <div className="flex max-w-[640px] flex-col">
-            <h2 className="m-0 mb-7 text-title font-semibold">{data.title}</h2>
+            <h2 className="m-0 mb-7 text-heading font-semibold">{data.title}</h2>
             <div className="flex flex-col gap-4">
               {data.events.map((event) => renderEvent(event))}
               {data.card && renderCard(data.card)}
@@ -1039,11 +1039,11 @@ export function NotificationsView({
       <div key={event.id} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
         <Face face={event.face} size={28} />
         <div className="min-w-0">
-          <div className="flex h-7 items-center gap-2 text-body">
+          <div className="flex h-7 items-center gap-2 text-small">
             <span><span className="font-semibold">{who}</span>{event.leader && <span className="text-faint"> {t("leader")}</span>} {t(event.verb)}</span>
-            <span className="ml-0.5 text-small text-faint" suppressHydrationWarning>{paneTime(event.at, t)}</span>
+            <span className="ml-0.5 text-meta tabular-nums text-faint" suppressHydrationWarning>{paneTime(event.at, t)}</span>
           </div>
-          <div className="text-body leading-[1.7] text-text [&_p]:m-0"><Markdown source={event.body} /></div>
+          <div className="text-prose leading-[1.68] text-text [&_p]:m-0"><Markdown source={event.body} prose /></div>
         </div>
       </div>
     );
@@ -1073,9 +1073,9 @@ export function NotificationsView({
     if (card.kind === "published") {
       return (
         <div className="ml-10 overflow-hidden rounded-xl border border-border" data-inbox-card="published">
-          <div className="px-4 py-3.5 text-body leading-[1.7] [&_p]:m-0">{card.description.trim() ? <Markdown source={card.description} /> : <span className="text-faint">{t("No description.")}</span>}</div>
-          <div className="flex items-center gap-2 border-t border-border bg-surface py-2.5 pr-3 pl-4">
-            <span className="text-small text-faint">{t("Published by {name} through an agent · approving puts it in the pool", { name: card.publisherName })}</span>
+          <div className="px-4 py-3.5 text-prose leading-[1.68] [&_p]:m-0">{card.description.trim() ? <Markdown source={card.description} prose /> : <span className="text-faint">{t("No description.")}</span>}</div>
+          <div className="flex items-center gap-2 border-t border-border-soft bg-surface py-2.5 pr-3 pl-4">
+            <span className="text-meta text-faint">{t("Published by {name} through an agent · approving puts it in the pool", { name: card.publisherName })}</span>
             <span className="flex-1" />
             <button type="button" onClick={() => void requestChanges()} disabled={busySet.has("decide")} className={GHOST}>{t("Reject")}</button>
             <button type="button" onClick={() => void approve()} disabled={busySet.has("decide")} className={PRIMARY}><Check />{t("Approve")}</button>
@@ -1088,15 +1088,15 @@ export function NotificationsView({
       <div className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
         <Face face={card.face} size={28} />
         <div className="min-w-0">
-          <div className="flex h-7 items-center gap-2 text-body">
+          <div className="flex h-7 items-center gap-2 text-small">
             <span><span className="font-semibold">{card.agentName === "My agent" ? t("My agent") : card.agentName}</span> {head}</span>
-            <span className="ml-0.5 text-small text-faint" suppressHydrationWarning>{paneTime(card.at, t)}</span>
+            <span className="ml-0.5 text-meta tabular-nums text-faint" suppressHydrationWarning>{paneTime(card.at, t)}</span>
           </div>
           {card.kind === "review" ? (
             <div className="mt-2 overflow-hidden rounded-xl border border-border" data-inbox-card="review">
-              <div className="px-4 py-3.5 text-body leading-[1.7] [&_p]:m-0">{card.body.trim() ? <Markdown source={card.body} /> : <span className="text-faint">{t("The run left no reply.")}</span>}</div>
-              <div className="flex items-center gap-2 border-t border-border bg-surface py-2.5 pr-3 pl-4">
-                <span className="text-small text-faint">
+              <div className="px-4 py-3.5 text-prose leading-[1.68] [&_p]:m-0">{card.body.trim() ? <Markdown source={card.body} prose /> : <span className="text-faint">{t("The run left no reply.")}</span>}</div>
+              <div className="flex items-center gap-2 border-t border-border-soft bg-surface py-2.5 pr-3 pl-4">
+                <span className="text-meta tabular-nums text-faint">
                   {[t("Ran {n} min", { n: card.minutes }), card.managerName ? t("managed by {name}", { name: card.managerName === "you" ? t("you") : card.managerName }) : null, t("approving sets Done")].filter(Boolean).join(" · ")}
                 </span>
                 <span className="flex-1" />

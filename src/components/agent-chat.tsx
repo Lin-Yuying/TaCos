@@ -212,7 +212,7 @@ function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boole
         const running = run.some((step) => step.status === "running");
         return (
           <StepGroup key={run[0].key} run={run} live={live && index===runs.length-1}>
-            <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-small text-muted transition-colors hover:bg-elevated hover:text-text">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-meta tabular-nums text-faint transition-colors hover:bg-elevated hover:text-text">
               <ChevronRight size={12} className="shrink-0 text-faint transition-transform group-open/run:rotate-90" />
               <span>{t("{count} steps", { count: String(run.length) })}</span>
               {running && <Loader2 size={11} className="shrink-0 animate-spin text-faint" />}
@@ -243,7 +243,7 @@ function TurnStatus() {
     return () => clearInterval(timer);
   }, []);
   return (
-    <span className="text-faint" data-testid="turn-status">
+    <span className="text-small tabular-nums text-faint" data-testid="turn-status">
       {seconds > 0 ? t("Thinking… {seconds}s", { seconds: String(seconds) }) : t("Thinking…")}
     </span>
   );
@@ -282,12 +282,12 @@ function StepLineContent({ step:source }: { step: AgentStepFrame }) {
   if (step.kind === "thinking") {
     return (
       <details className="group/step" data-testid="thinking-step" onToggle={event=>{setExpanded(event.currentTarget.open);if(event.currentTarget.open)load();}}>
-        <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-small text-muted transition-colors hover:bg-elevated hover:text-text">
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-small leading-[18px] text-muted transition-colors hover:bg-elevated hover:text-text">
           <Sparkles size={12} className="shrink-0 text-faint" />
           <span className="shrink-0">{t("Thinking")}</span>
           <span className="min-w-0 truncate text-faint">{step.title}</span>
         </summary>
-        {expanded&&<div className="mb-1 ml-5 mt-1 border-l border-border pl-3 text-small text-muted">
+        {expanded&&<div className="mb-1 ml-5 mt-1 border-l border-border-soft pl-3 text-small text-muted">
           <Markdown source={step.detail ?? step.title} />
         </div>}
       </details>
@@ -299,10 +299,10 @@ function StepLineContent({ step:source }: { step: AgentStepFrame }) {
   const failed = step.status === "error" || step.status === "denied";
   return (
     <details className="group/step" onToggle={event=>{setExpanded(event.currentTarget.open);if(event.currentTarget.open)load();}}>
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-small text-muted transition-colors hover:bg-elevated [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-small leading-[18px] text-muted transition-colors hover:bg-elevated [&::-webkit-details-marker]:hidden">
         {/* design-final p04/02: the step's icon, or a spinner while it runs; no mark once it is done. */}
         {step.status === "running" ? <LoaderCircle size={13} className="shrink-0 text-muted" /> : <Icon size={13} className="shrink-0 text-muted" />}
-        <span className="min-w-0 truncate text-small">{step.title}</span>
+        <span className="min-w-0 truncate text-small leading-[18px]">{step.title}</span>
         {failed && (
           <span className="shrink-0 text-caption text-danger">
             {t(step.status === "denied" ? "denied" : "failed")}
@@ -310,7 +310,7 @@ function StepLineContent({ step:source }: { step: AgentStepFrame }) {
         )}
       </summary>
       {detail && (
-        <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-surface p-2 font-mono text-caption leading-relaxed text-muted">
+        <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-surface p-2 font-mono text-meta leading-relaxed text-muted">
           {detail}
         </pre>
       )}
@@ -1397,10 +1397,10 @@ function StartComposer({
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className={`flex flex-1 flex-col items-center justify-center pb-[126px] pt-6 ${PAGE_INSET}`}>
         <div className="w-full max-w-[680px]" data-testid="agent-start">
-          <h1 className="text-center text-heading font-semibold leading-tight text-text">
+          <h1 className="text-center text-heading font-semibold text-text">
             {t(temporary ? "Temporary chat" : "What should we work on?")}
           </h1>
-          <p className="mt-3 text-center text-body leading-[22px] text-muted">
+          <p className="mx-auto mt-3 max-w-[52ch] text-center text-body leading-[1.6] text-muted">
             {temporary
               ? <>{t("Still My agent, but it won’t use its memory here")}<br />{t("and won’t remember anything from this chat.")}</>
               : <>{t("Every chat is with My agent and uses what it remembers about you.")}<br />{t("Switching the harness here changes this chat only, not the agent.")}</>}
@@ -2250,7 +2250,7 @@ function Conversation({
             {view?.kind === "task" && view.taskTitle ? view.taskTitle : active.title || t("Untitled conversation")}
           </h1>
           {view?.kind === "task" && view.identifier && (
-            <Link href={`/${workspaceId}/issue/${view.identifier}`} data-testid="run-task-chip" className="ml-1.5 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] border border-border px-2 text-small text-muted hover:bg-elevated max-[600px]:hidden">
+            <Link href={`/${workspaceId}/issue/${view.identifier}`} data-testid="run-task-chip" className="ml-1.5 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] border border-border px-2 text-meta tabular-nums text-muted hover:bg-elevated max-[600px]:hidden">
               {view.taskStatus && <StatusIcon status={view.taskStatus as Status} size={11} />}
               {view.identifier}
               {active.projectName && <span className="text-text">{active.projectName}</span>}
@@ -2299,10 +2299,10 @@ function Conversation({
         <div className="mx-auto flex w-full max-w-[680px] flex-col gap-6 pb-8 pt-9 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
           {messages.length === 0 && (
             <div className="pt-16 text-center">
-              <h1 className="text-display font-normal leading-tight tracking-[-0.015em]">
+              <h1 className="text-display font-semibold text-text">
                 {t("What should we work on?")}
               </h1>
-              <p className="mt-2 text-body text-muted">
+              <p className="mx-auto mt-2.5 max-w-[52ch] text-body leading-relaxed text-muted">
                 {active.projectId
                   ? t("Work in {project} — every change waits for your Allow.", { project: active.projectName })
                   : t("Ask about any project in this workspace, or have the agent draft a task for you.")}
@@ -2451,7 +2451,7 @@ function Conversation({
                 />
               </div>
             )}
-            <span className="ml-auto flex shrink-0 items-center text-small text-muted" data-testid="composer-footer">
+            <span className="ml-auto flex shrink-0 items-center text-meta tabular-nums text-faint" data-testid="composer-footer">
               {steerable ? t("Added to the current turn") : (
                 <>
                   {active.contextChars > 0 && (
@@ -2501,16 +2501,16 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                     {message.author}
                   </span>
                 )}
-                <UserMessageBody content={message.content} bubbleClass={"max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2 text-body leading-relaxed"} />
+                <UserMessageBody content={message.content} bubbleClass={"max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2.5 text-prose leading-[1.62]"} />
                 {forkButton}
-<div className="flex gap-3 text-small text-faint opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100"><button disabled={busy} onClick={()=>{onEdit(message.content);}}>{t("Edit and resend")}</button><button onClick={()=>void navigator.clipboard.writeText(message.content).then(()=>onCopy(t("Copied"))).catch(()=>onCopy(t("Could not copy the link")))}>{t("Copy")}</button></div>
+<div className="flex gap-3 text-meta text-faint opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100"><button disabled={busy} onClick={()=>{onEdit(message.content);}}>{t("Edit and resend")}</button><button onClick={()=>void navigator.clipboard.writeText(message.content).then(()=>onCopy(t("Copied"))).catch(()=>onCopy(t("Could not copy the link")))}>{t("Copy")}</button></div>
               </div>
               </Fragment>
             ) : (
-              <div key={message.id} style={{contentVisibility:"auto",containIntrinsicSize:"auto 150px"}} className="min-w-0 text-body leading-relaxed">
+              <div key={message.id} style={{contentVisibility:"auto",containIntrinsicSize:"auto 150px"}} className="min-w-0 text-prose leading-[1.68]">
                 {message.steps.length > 0 && <StepContext.Provider value={stepContext}><StepList steps={message.steps} live={live && index === messages.length - 1} /></StepContext.Provider>}
                 {message.content ? (
-                  <Markdown source={message.content} />
+                  <Markdown source={message.content} prose />
                 ) : live && index === messages.length - 1 ? (
                   <TurnStatus />
                 ) : null}

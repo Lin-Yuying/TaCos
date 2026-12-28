@@ -10,10 +10,10 @@ export function AgentUsageSection({ usage }: { usage: AgentUsageSummary }) {
   const totals = usage.totals;
   return (
     <section className="space-y-3" data-testid="agent-usage">
-      <p className="text-small leading-relaxed text-faint">
+      <p className="max-w-[58ch] text-small leading-relaxed text-faint">
         {t("Tokens the harnesses and the built-in API agent reported in the last 30 days. Usage never stops a run, and TaCos never shows a price or a budget.")}
       </p>
-      <div className="grid grid-cols-2 gap-2 @md:grid-cols-4" data-testid="agent-usage-totals">
+      <div className="grid grid-cols-2 gap-2.5 @md:grid-cols-4" data-testid="agent-usage-totals">
         {(
           [
             ["Input", totals.inputTokens],
@@ -22,52 +22,56 @@ export function AgentUsageSection({ usage }: { usage: AgentUsageSummary }) {
             ["Reasoning", totals.reasoningTokens],
           ] as const
         ).map(([label, value]) => (
-          <div key={label} className="rounded-lg border border-border px-3 py-2">
-            <div className="text-caption text-faint">{t(label)}</div>
-            <div className="font-variant-numeric tabular-nums text-title">{formatTokens(value)}</div>
+          <div key={label} className="rounded-xl border border-border bg-bg px-3.5 py-2.5">
+            <div className="text-caption font-medium uppercase tracking-[0.04em] text-faint">{t(label)}</div>
+            <div className="mt-0.5 text-title font-semibold tabular-nums text-text">{formatTokens(value)}</div>
           </div>
         ))}
       </div>
-      <div className="overflow-hidden rounded-lg border border-border">
-        <div className="flex items-center gap-2 border-b border-border px-4 py-2 text-small text-muted">
+      <div className="rounded-xl border border-border bg-bg p-1.5">
+        <div className="flex items-center gap-2 border-b border-border-soft px-3 py-2 text-meta font-medium text-faint">
           <span className="flex-1">{t("Agent")}</span>
           <span>{t("Runs")}</span>
           <span className="w-24 text-right">{t("Tokens")}</span>
         </div>
-        {usage.byAgent.length === 0 && <p className="px-4 py-3 text-small text-faint">{t("No usage recorded yet.")}</p>}
+        {usage.byAgent.length === 0 && <p className="px-3 py-3 text-small text-faint">{t("No usage recorded yet.")}</p>}
+        <div className="mt-1 space-y-0.5">
         {usage.byAgent.map((row) => (
-          <div key={row.agentId ?? "direct"} className="flex items-center gap-2 border-t border-border px-4 py-2 text-small">
+          <div key={row.agentId ?? "direct"} className="flex items-center gap-2 rounded-[8px] px-3 py-2 text-small transition-colors hover:bg-surface">
             <span className="min-w-0 flex-1 truncate text-text">{row.agentName}</span>
-            <span className="font-variant-numeric tabular-nums text-muted">{row.runs}</span>
-            <span className="w-24 text-right font-variant-numeric tabular-nums text-text">
+            <span className="tabular-nums text-muted">{row.runs}</span>
+            <span className="w-24 text-right tabular-nums text-text">
               {formatTokens(row.usage.totalTokens)}
             </span>
           </div>
         ))}
+        </div>
       </div>
       {usage.byTask.length > 0 && (
-        <div className="overflow-hidden rounded-lg border border-border" data-testid="agent-usage-tasks">
-          <div className="flex items-center gap-2 border-b border-border px-4 py-2 text-small text-muted">
+        <div className="rounded-xl border border-border bg-bg p-1.5" data-testid="agent-usage-tasks">
+          <div className="flex items-center gap-2 border-b border-border-soft px-3 py-2 text-meta font-medium text-faint">
             <span className="flex-1">{t("Task")}</span>
             <span className="w-24 text-right">{t("Tokens")}</span>
           </div>
+          <div className="mt-1 space-y-0.5">
           {usage.byTask.map((row) => (
-            <div key={row.issueId} className="flex items-center gap-2 border-t border-border px-4 py-2 text-small">
+            <div key={row.issueId} className="flex items-center gap-2 rounded-[8px] px-3 py-2 text-small transition-colors hover:bg-surface">
               <span className="min-w-0 flex-1 truncate text-text">
                 {row.task ? `${row.task} · ` : ""}
                 {row.title}
               </span>
-              <span className="w-24 text-right font-variant-numeric tabular-nums text-text">
+              <span className="w-24 text-right tabular-nums text-text">
                 {formatTokens(row.usage.totalTokens)}
               </span>
             </div>
           ))}
+          </div>
         </div>
       )}
       {usage.byDay.length > 0 && (
         <div className="flex flex-wrap gap-1.5" data-testid="agent-usage-days">
           {usage.byDay.map((row) => (
-            <span key={row.date} className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border border-border text-caption text-muted">
+            <span key={row.date} className="inline-flex h-[19px] items-center rounded-[5px] px-1.5 whitespace-nowrap border border-border text-caption tabular-nums text-muted">
               {row.date} · {formatTokens(row.usage.totalTokens)}
             </span>
           ))}
@@ -78,7 +82,7 @@ export function AgentUsageSection({ usage }: { usage: AgentUsageSummary }) {
           {usage.byModel.map((row) => (
             <span
               key={`${row.engine}|${row.model}`}
-              className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border border-border text-caption text-muted"
+              className="inline-flex h-[19px] items-center rounded-[5px] px-1.5 whitespace-nowrap border border-border text-caption tabular-nums text-muted"
             >
               {row.engine} · {row.model} · {formatTokens(row.usage.totalTokens)}
             </span>

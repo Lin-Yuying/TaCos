@@ -119,10 +119,10 @@ export function HarnessLoginModal({
         )}
 
         {cmd && (
-          <div className="space-y-1.5 border-t border-border pt-3">
+          <div className="space-y-1.5 pt-2">
             <div className="text-small text-faint">{t("Or run directly in Terminal:")}</div>
             <div className="flex items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5">
-              <code className="min-w-0 flex-1 truncate font-mono text-small text-text">{cmd}</code>
+              <code className="min-w-0 flex-1 truncate font-mono text-meta text-text">{cmd}</code>
               <InlineCopyButton text={cmd} />
             </div>
           </div>
@@ -173,7 +173,7 @@ export function HarnessConfigModal({
         <div className="space-y-1.5">
           <div className="text-small text-faint">{t("Detected binary path")}</div>
           <div className="flex items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-2">
-            <code className="min-w-0 flex-1 break-all font-mono text-small text-text">
+            <code className="min-w-0 flex-1 break-all font-mono text-meta text-text">
               {effectivePath || t("Not found on PATH or standard directories")}
             </code>
             {effectivePath && <InlineCopyButton text={effectivePath} />}
@@ -204,10 +204,10 @@ export function HarnessConfigModal({
         )}
 
         {meta.authType === "dual" && (
-          <div className="flex items-start justify-between gap-4 border-t border-border pt-3.5">
+          <div className="flex items-start justify-between gap-4 border-t border-border-soft pt-3.5">
             <div className="min-w-0">
-              <div className="text-small font-medium text-text">{t("Allow my Model API")}</div>
-              <div className="mt-0.5 text-small leading-relaxed text-faint">
+              <div className="text-body text-text">{t("Allow my Model API")}</div>
+              <div className="mt-1 text-small leading-relaxed text-faint">
                 {t("Turn off to keep this engine strictly on its own sign-in.")}
               </div>
             </div>
@@ -221,17 +221,17 @@ export function HarnessConfigModal({
         )}
 
         {meta.id === "claude" && (
-          <p className="border-t border-border pt-3 text-small leading-relaxed text-faint">
+          <p className="border-t border-border-soft pt-3 text-small leading-relaxed text-faint">
             {t("Claude Code runs only with your Anthropic-format API key. TaCos never drives a Claude subscription.")}
           </p>
         )}
         {meta.id === "pi" && (
-          <p className="border-t border-border pt-3 text-small leading-relaxed text-faint">
+          <p className="border-t border-border-soft pt-3 text-small leading-relaxed text-faint">
             {t("Pi runs only with your own API key from Settings → Model API.")}
           </p>
         )}
         {meta.id === "agy" && (
-          <p className="border-t border-border pt-3 text-small leading-relaxed text-faint">
+          <p className="border-t border-border-soft pt-3 text-small leading-relaxed text-faint">
             {t("Antigravity uses its own Google sign-in only and updates with agy update.")}
           </p>
         )}
@@ -361,7 +361,7 @@ export function HarnessAcpDisclosure({
           )}
 
           {probe && (
-            <div className={`text-small ${probe.ok ? "text-[#17694a]" : "text-danger"}`}>
+            <div className={`text-small tabular-nums ${probe.ok ? "text-[#17694a]" : "text-danger"}`}>
               {probe.ok
                 ? t("Binary executable · {ms} ms", { ms: String(probe.ms) })
                 : t(probe.error ?? "Not configured")}

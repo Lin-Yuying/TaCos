@@ -7,6 +7,7 @@
   --color-overlay: #ffffff;
   --color-active: #f3f3f3;
   --color-border: #e5e5e5;
+  --color-border-soft: rgba(13, 13, 13, 0.06);
   --color-border-strong: #d0d0d0;
   --color-text: #0d0d0d;
   --color-muted: #5d5d5d;
@@ -28,21 +29,34 @@
   --color-code-number: #b45309;
   --color-code-comment: #9b9a97;
 
-  --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 
-  /* Type scale: 11, 14, 18, 23, 29 step by the square root of the golden ratio, so every
-     second step is 1.618. small and lead are half steps for dense interface text. */
+  /* High-density desktop type scale (11–16px at 1px granularity, plus 18/23/29 display steps).
+     Each heading step pairs a tighter line-height and inverse tracking. */
   --text-caption: 11px;
-  --text-small: 12.5px;
+  --text-caption--line-height: 1.36;
+  --text-caption--letter-spacing: 0.01em;
+  --text-meta: 12px;
+  --text-meta--line-height: 1.4;
+  --text-small: 13px;
+  --text-small--line-height: 1.45;
   --text-body: 14px;
+  --text-body--line-height: 1.55;
+  --text-prose: 15px;
+  --text-prose--line-height: 1.65;
   --text-lead: 16px;
+  --text-lead--line-height: 1.45;
+  --text-lead--letter-spacing: -0.012em;
   --text-title: 18px;
-  --text-title--line-height: 1.35;
+  --text-title--line-height: 1.32;
+  --text-title--letter-spacing: -0.02em;
   --text-heading: 23px;
-  --text-heading--line-height: 1.25;
+  --text-heading--line-height: 1.24;
+  --text-heading--letter-spacing: -0.024em;
   --text-display: 29px;
-  --text-display--line-height: 1.2;
+  --text-display--line-height: 1.18;
+  --text-display--letter-spacing: -0.028em;
 }
 
 html,
@@ -52,6 +66,7 @@ body {
 
 html {
   color-scheme: light;
+  text-autospace: normal;
 }
 
 body {
@@ -59,8 +74,26 @@ body {
   color: var(--color-text);
   font-family: var(--font-sans);
   font-size: 14px;
-  letter-spacing: -0.005em;
+  line-height: 1.55;
+  letter-spacing: -0.004em;
   overscroll-behavior: none;
+}
+
+/* Keep CJK prose airy on white surfaces: avoid negative tracking on square hanzi. */
+html[lang^="zh"] body {
+  letter-spacing: 0;
+}
+
+@layer base {
+  h1, h2, h3, h4, h5, h6 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  table {
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 ::selection {
@@ -152,9 +185,9 @@ input[type="search"]:focus-visible { outline: none; }
   color: var(--color-faint);
 }
 .cmdk-palette [cmdk-group-heading] {
-  padding: 9px 10px 4px;
-  font-size: 12.5px;
-  font-weight: 400;
+  padding: 10px 10px 4px;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--color-faint);
 }
 .cmdk-palette [cmdk-item] {
@@ -275,23 +308,30 @@ html[data-desktop] .app-auth-menu {
   white-space: pre-wrap;
 }
 .document-editor .ProseMirror > * + * { margin-block-start: var(--markdown-row-gap); }
-/* design-final p09/02: a document page reads at 16px / 1.75 with 12px between blocks; a section
-   heading takes 26px above and 8px below; list items sit line by line. Scoped to the document
-   page so the project overview's editor keeps its own size. */
-.doc-reading .document-editor .ProseMirror { --markdown-row-gap: 12px; --markdown-list-gutter: 22px; padding: 0; font-size: var(--text-lead); line-height: 1.75; }
-.doc-reading .document-editor .ProseMirror > :is(h1, h2, h3):not(:first-child) { margin-block-start: 26px; }
+/* design-final p09/02 + Cuvii typography refinement: a document page reads at 16px / 1.78
+   (680px ≈ 40ic CJK / 65ch EN) with asymmetric heading proximity (loose above, tight below)
+   and optically balanced 14px inline code (0.875x of 16px). */
+.doc-reading .document-editor .ProseMirror { --markdown-row-gap: 12px; --markdown-list-gutter: 22px; padding: 0; font-size: var(--text-lead); line-height: 1.78; letter-spacing: 0; }
+html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.72; letter-spacing: -0.008em; }
+.doc-reading .document-editor .ProseMirror > h1:not(:first-child) { margin-block-start: 34px; }
+.doc-reading .document-editor .ProseMirror > h2:not(:first-child) { margin-block-start: 30px; }
+.doc-reading .document-editor .ProseMirror > h3:not(:first-child) { margin-block-start: 24px; }
+.doc-reading .document-editor .ProseMirror > :is(h4, h5, h6):not(:first-child) { margin-block-start: 22px; }
 .doc-reading .document-editor .ProseMirror > :is(h1, h2, h3) + * { margin-block-start: 8px; }
+.doc-reading .document-editor .ProseMirror > :is(h4, h5, h6) + * { margin-block-start: 5px; }
+.doc-reading .document-editor .ProseMirror :is(h4, h5, h6) { font-size: var(--text-lead); line-height: 1.45; letter-spacing: -0.012em; }
+.doc-reading .document-editor .ProseMirror :not(pre) > code { font-size: 14px; }
 .doc-reading .document-editor .ProseMirror li + li { margin-block-start: 0; }
 .doc-reading .document-editor .ProseMirror li { min-height: 0; }
 /* With the comments panel open the threads are listed there, so the margin counts step aside. */
 .doc-reading[data-comments-open] [data-testid="doc-comment-count"] { display: none; }
 /* The 28px comment gutter sits in the page padding, so the text keeps its full 680px. */
 .doc-reading .document-editor[data-comment-gutter] { margin-right: -28px; }
-.document-editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; letter-spacing: -0.025em; }
-.document-editor .ProseMirror h1 { font-size: var(--text-heading); line-height: var(--text-heading--line-height); }
-.document-editor .ProseMirror h2 { font-size: var(--text-title); line-height: var(--text-title--line-height); }
-.document-editor .ProseMirror h3 { font-size: var(--text-lead); }
-.document-editor .ProseMirror :is(h4, h5, h6) { font-size: var(--text-body); }
+.document-editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; text-wrap: balance; }
+.document-editor .ProseMirror h1 { font-size: var(--text-heading); line-height: var(--text-heading--line-height); letter-spacing: -0.024em; }
+.document-editor .ProseMirror h2 { font-size: var(--text-title); line-height: var(--text-title--line-height); letter-spacing: -0.02em; }
+.document-editor .ProseMirror h3 { font-size: var(--text-lead); line-height: 1.38; letter-spacing: -0.014em; }
+.document-editor .ProseMirror :is(h4, h5, h6) { font-size: var(--text-body); line-height: 1.45; letter-spacing: -0.008em; }
 .document-editor .ProseMirror :is(ul, ol) { padding-inline-start: var(--markdown-list-gutter); }
 .document-editor .ProseMirror ul:not([data-type="taskList"]) { list-style: none; }
 .document-editor .ProseMirror ul:not([data-type="taskList"]) > li { position: relative; }
@@ -350,7 +390,7 @@ html[data-desktop] .app-auth-menu {
 .document-editor .ProseMirror div[data-type="details"] summary { grid-column: 2; grid-row: 1; font-weight: 600; }
 .document-editor .ProseMirror div[data-type="details"] div[data-type="detailsContent"] { grid-column: 1 / -1; grid-row: 2; }
 .document-editor .ProseMirror aside[data-callout] { border-left: 2px solid var(--color-accent); background: var(--color-surface); padding: 8px 12px; }
-.document-editor .ProseMirror pre { border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); padding: 12px; font-family: var(--font-mono); font-size: 12.5px; }
+.document-editor .ProseMirror pre { border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); padding: 12px; font-family: var(--font-mono); font-size: 13px; line-height: 1.6; }
 .document-editor .ProseMirror [data-document-code] pre {
   margin: 0;
   border: 0;
@@ -373,7 +413,7 @@ html[data-desktop] .app-auth-menu {
 .document-editor .ProseMirror pre .hljs-number { color: var(--color-code-number); }
 .document-editor .ProseMirror pre .hljs-comment,
 .document-editor .ProseMirror pre .hljs-doctag { color: var(--color-code-comment); }
-.document-editor .ProseMirror :not(pre) > code { border-radius: 4px; background: var(--color-elevated); padding: 2px 4px; font-family: var(--font-mono); font-size: 12.5px; }
+.document-editor .ProseMirror :not(pre) > code { border-radius: 5px; border: 1px solid var(--color-border-soft); background: var(--color-surface); padding: 1px 5px; font-family: var(--font-mono); font-size: 12px; }
 .document-editor .ProseMirror a { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
 .document-editor .ProseMirror a[data-entity-reference] { color: var(--color-text); text-decoration: none; cursor: pointer; }
 .document-editor .ProseMirror a[data-page-ref],
@@ -390,10 +430,10 @@ html[data-desktop] .app-auth-menu {
   border-color: var(--color-accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 40%, transparent);
 }
-.document-editor .ProseMirror table { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
+.document-editor .ProseMirror table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; table-layout: fixed; }
 .document-editor .ProseMirror th,
-.document-editor .ProseMirror td { border: 1px solid var(--color-border); padding: 4px 8px; text-align: left; vertical-align: top; }
-.document-editor .ProseMirror th { background: var(--color-elevated); font-weight: 600; }
+.document-editor .ProseMirror td { border: 1px solid var(--color-border-soft); border-bottom-color: var(--color-border); padding: 6px 10px; text-align: left; vertical-align: top; }
+.document-editor .ProseMirror th { background: var(--color-surface); font-size: 12px; font-weight: 500; color: var(--color-muted); }
 .document-editor .ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; pointer-events: none; color: var(--color-faint); }
 
 /* Heading targets still scroll into view from the outline and deep links. */

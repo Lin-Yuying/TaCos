@@ -11,7 +11,7 @@ export const HEADER_INSET = "px-6 max-[600px]:px-4";
 export const PAGE_HEADER = `flex min-h-[52px] shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border py-2 ${HEADER_INSET}`;
 
 /** The title inside a PAGE_HEADER. */
-export const PAGE_TITLE = "min-w-0 truncate text-lead font-semibold";
+export const PAGE_TITLE = "min-w-0 truncate text-prose font-semibold tracking-[-0.014em]";
 
 /** Shared by page title bars, filter toolbars, and list/board body rows. */
 export const PAGE_INSET = `${PAGE_LEFT} ${PAGE_RIGHT}`;
@@ -27,7 +27,7 @@ export const READING_PAGE_STYLE = {
 export const FAVORITE_COLOR = "#e89a18";
 
 /** A small neutral tag: role, state, or a short fact about a row. */
-export const BADGE = "inline-flex h-[18px] shrink-0 items-center whitespace-nowrap rounded-[5px] bg-elevated px-1.5 text-caption text-muted";
+export const BADGE = "inline-flex h-[19px] shrink-0 items-center whitespace-nowrap rounded-[5px] bg-elevated px-1.5 text-caption font-medium tabular-nums text-muted";
 
 export const BADGE_GREEN = `${BADGE} !bg-[#e7f4ee] !text-[#17694a]`;
 export const BADGE_ORANGE = `${BADGE} !bg-[#fdf1e0] !text-[#955006]`;
@@ -50,20 +50,20 @@ export const segment = (on: boolean) => `inline-flex h-[26px] items-center justi
 export const vtab = (on: boolean) => `inline-flex h-[26px] items-center gap-[5px] whitespace-nowrap rounded-md px-2 text-small transition-colors ${on ? "bg-elevated font-medium text-text" : "text-muted hover:bg-elevated hover:text-text"}`;
 export const KBD = "rounded border border-border-strong bg-bg px-1 text-caption text-muted";
 
-// List vocabulary from the design canvas: 44px rows, hairline dividers, optional framed box.
-export const LINE_NO_DIVIDER = "flex min-h-11 items-center gap-2.5 px-5 py-2 text-body transition-colors hover:bg-active";
-export const LINE = `${LINE_NO_DIVIDER} border-b border-border`;
-export const LINE_SUB = "text-small text-faint";
-export const BOX = "overflow-hidden rounded-[10px] border border-border bg-bg [&>*:last-child]:border-b-0";
-export const NARROW_PAGE = `mx-auto flex w-full flex-col gap-[22px] pb-10 pt-6 ${PAGE_INSET}`;
-export const SEC = "flex flex-col gap-2.5";
-export const SEC_TITLE = "text-body font-semibold";
+// List vocabulary: proximity-first borderless rounded rows inside a crisp outer card.
+export const LINE_NO_DIVIDER = "flex min-h-10 items-center gap-2.5 rounded-[9px] px-3.5 py-2 text-body transition-colors hover:bg-surface";
+export const LINE = LINE_NO_DIVIDER;
+export const LINE_SUB = "text-meta text-faint";
+export const BOX = "rounded-xl border border-border bg-bg p-1.5 space-y-0.5";
+export const NARROW_PAGE = `mx-auto flex w-full flex-col gap-7 pb-10 pt-6 ${PAGE_INSET}`;
+export const SEC = "flex flex-col gap-2";
+export const SEC_TITLE = "text-small font-semibold text-muted";
 export const FILTER_BAR = `flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border py-1 ${PAGE_INSET}`;
-export const PAGE_HINT = `shrink-0 border-b border-border py-2.5 text-small text-faint ${PAGE_INSET}`;
+export const PAGE_HINT = `shrink-0 border-b border-border-soft py-2.5 text-small text-faint ${PAGE_INSET}`;
 
 // Settings pages sit beside the settings navigation: left-aligned, title in the scroll area.
 export const SETTINGS_SCROLL = "min-h-0 min-w-0 flex-1 overflow-auto";
-export const SETTINGS_PAGE = "space-y-6 px-8 pb-10 pt-6";
+export const SETTINGS_PAGE = "space-y-8 px-8 pb-12 pt-7";
 export const SETTINGS_TITLE = "text-title font-semibold";
 
 // Sign-in, registration, onboarding and invite screens: one card centered on the surface color.
@@ -71,7 +71,7 @@ export const GATE = "flex h-full justify-center overflow-auto bg-surface p-6 [al
 export const GATE_CARD = "flex w-full max-w-[380px] flex-col gap-4 rounded-[14px] border border-border bg-bg p-7";
 export const GATE_INPUT = "h-9 w-full rounded-[9px] border border-border bg-bg px-3 text-body text-text placeholder:text-faint focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)] focus:outline-none aria-[invalid=true]:border-danger aria-[invalid=true]:shadow-[0_0_0_3px_rgba(217,48,37,0.08)]";
 // design-final p18: the sign-in family of cards.
-export const GATE_TITLE = "text-heading font-semibold leading-tight text-text";
+export const GATE_TITLE = "text-heading font-semibold text-text";
 export const GATE_TEXT = "text-body leading-relaxed text-muted";
 export const GATE_LABEL = "mb-1.5 block text-small text-muted";
 /** The card's main action: full width, white with a border. */

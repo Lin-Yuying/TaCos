@@ -133,11 +133,11 @@ export function CommentsSection({
           <AgentFace size={isReply ? 20 : 28} />
         )}
         <div className="min-w-0">
-        <div className={`flex items-center gap-2 text-body ${isReply ? "h-5" : "h-7"}`}>
+        <div className={`flex items-center gap-2 text-small ${isReply ? "h-5" : "h-7"}`}>
           <span className="truncate"><b className="font-semibold">{authorName(item)}</b>
-            {leaderName && !item.author && item.agentAuthor === leaderName && <span className="text-small text-faint"> {t("leader")}</span>}
+            {leaderName && !item.author && item.agentAuthor === leaderName && <span className="text-meta text-faint"> {t("leader")}</span>}
             {" "}{isReply ? t("replied") : t("commented")}</span>
-          <span suppressHydrationWarning className="ml-0.5 shrink-0 text-small text-faint" title={item.createdAt}>
+          <span suppressHydrationWarning className="ml-0.5 shrink-0 text-meta tabular-nums text-faint" title={item.createdAt}>
             {activityTime(item.createdAt, locale)}
           </span>
           {item.editedAt && !item.deletedAt && (
@@ -304,9 +304,9 @@ export function CommentsSection({
             </button>
           </div>
         ) : (
-          <div className="text-body leading-[1.7] text-text" data-testid="comment-body">
+          <div className="text-prose leading-[1.68] text-text" data-testid="comment-body">
             {item.body ? (
-              <Markdown source={item.body} />
+              <Markdown source={item.body} prose />
             ) : item.reviewState ? (
               <span className="text-small italic text-faint">{t("No comment")}</span>
             ) : null}

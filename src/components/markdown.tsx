@@ -391,7 +391,8 @@ function renderInline(
   nodes: Inline[],
   keyPrefix: string,
   pages?: PageContext,
-  issues?: IssueContext
+  issues?: IssueContext,
+  prose?: boolean
 ): ReactNode[] {
   return nodes.map((node, i) => {
     const key = `${keyPrefix}-${i}`;
@@ -422,7 +423,7 @@ function renderInline(
         return (
           <code
             key={key}
-            className="rounded bg-elevated px-1 py-0.5 font-mono text-small text-text"
+            className={`rounded-[5px] border border-border-soft bg-surface px-1.5 py-0.5 font-mono text-text ${prose ? "text-small" : "text-meta"}`}
           >
             {node.text}
           </code>
@@ -430,7 +431,7 @@ function renderInline(
       case "color":
         return (
           <span key={key} style={{ color: node.color }}>
-            {renderInline(node.children, key, pages, issues)}
+            {renderInline(node.children, key, pages, issues, prose)}
           </span>
         );
       case "link": {
@@ -543,6 +544,7 @@ export function MarkdownBlock({
   storageKey,
   listStart,
   leadTitle,
+  prose,
   paragraphSpacing,
   itemSpacing,
   standaloneBulletLevel,
@@ -560,6 +562,8 @@ export function MarkdownBlock({
   /** Number of items before this list's first item, for a list drawn one item at a time. */
   listStart?: number;
   leadTitle?: boolean;
+  /** Reading prose preset (15px / 1.68 airy weight, 13px inline code) for chat & comments. */
+  prose?: boolean;
   paragraphSpacing?: ParagraphSpacing;
   itemSpacing?: Array<ParagraphSpacing | undefined>;
   standaloneBulletLevel?: number;
@@ -568,17 +572,28 @@ export function MarkdownBlock({
   const t = useT();
   const dailyPaperFigure = useContext(DailyPaperFigureContext);
   const inline = (nodes: Inline[], keyPrefix: string) =>
-    renderInline(nodes, keyPrefix, pages, issues);
+    renderInline(nodes, keyPrefix, pages, issues, prose);
+  const bodySize = prose ? "text-prose leading-[1.68]" : "text-body leading-relaxed";
   switch (block.kind) {
     case "heading": {
-      const size = leadTitle && block.level === 1 ? "text-display" : ["text-heading", "text-title", "text-lead", "text-body", "text-body", "text-body"][
-        block.level - 1
-      ];
+      const h4Size = prose ? "text-prose tracking-[-0.012em]" : "text-body tracking-[-0.008em]";
+      const size = leadTitle && block.level === 1
+        ? "text-display"
+        : ["text-heading", "text-title", "text-lead", h4Size, h4Size, h4Size][block.level - 1];
+      // Asymmetric proximity: more space above than below so every level anchors to what follows.
+      const rhythm = [
+        "mt-7 mb-2",
+        "mt-6 mb-2",
+        "mt-5 mb-1.5",
+        prose ? "mt-[22px] mb-1.5" : "mt-5 mb-1",
+        prose ? "mt-[22px] mb-1.5" : "mt-5 mb-1",
+        prose ? "mt-[22px] mb-1.5" : "mt-5 mb-1",
+      ][block.level - 1];
       const Tag = (`h${block.level}` as unknown) as "h1";
       return (
         <Tag
           data-overview-spaced={paragraphSpacing ? "" : undefined}
-          className={`${size} mt-5 mb-1.5 min-h-[1lh] whitespace-pre-wrap font-semibold tracking-tight first:mt-0`}
+          className={`${size} ${rhythm} min-h-[1lh] whitespace-pre-wrap font-semibold first:mt-0`}
           style={{ marginLeft: block.depth * 20, ...paragraphSpacingVariables(paragraphSpacing) }}
         >
           {inline(block.text, "h")}
@@ -588,11 +603,11 @@ export function MarkdownBlock({
     case "toggle":
       return (
         <details className="my-2 rounded-md border border-border px-3 py-2" open={block.open}>
-          <summary className="cursor-pointer text-body font-medium">{inline(block.summary, "sum")}</summary>
+          <summary className={`cursor-pointer font-medium ${prose ? "text-prose" : "text-body"}`}>{inline(block.summary, "sum")}</summary>
           {block.body.length > 0 && (
             <div className="mt-2">
               {block.body.map((child, i) => (
-                <MarkdownBlock key={i} block={child} pages={pages} issues={issues} />
+                <MarkdownBlock key={i} block={child} pages={pages} issues={issues} prose={prose} />
               ))}
             </div>
           )}
@@ -600,9 +615,9 @@ export function MarkdownBlock({
       );
     case "callout":
       return (
-        <aside className="my-2 border-l-2 border-accent bg-surface px-3 py-2 text-body">
+        <aside className={`my-2 border-l-2 border-accent bg-surface px-3 py-2 ${prose ? "text-prose" : "text-body"}`}>
           {block.body.map((child, i) => (
-            <MarkdownBlock key={i} block={child} pages={pages} issues={issues} />
+            <MarkdownBlock key={i} block={child} pages={pages} issues={issues} prose={prose} />
           ))}
         </aside>
       );
@@ -613,7 +628,7 @@ export function MarkdownBlock({
           style={{ marginLeft: block.depth * 20 }}
         >
           {block.lines.map((line, i) => (
-            <p key={i} className="whitespace-pre-wrap text-body leading-relaxed">
+            <p key={i} className={`whitespace-pre-wrap ${bodySize}`}>
               {inline(line, `q${i}`)}
             </p>
           ))}
@@ -637,8 +652,8 @@ export function MarkdownBlock({
             aria-hidden
             data-md-glyph
             data-md-bullet-depth={block.ordered ? undefined : (markerLevels?.[i] ?? (i === 0 ? standaloneBulletLevel : undefined) ?? Math.min(item.depth, 3))}
-            className={`flex min-h-[24px] w-4 shrink-0 select-none text-body leading-relaxed ${
-              block.ordered ? "justify-end text-muted" : "justify-start text-faint"
+            className={`flex min-h-[24px] w-4 shrink-0 select-none ${bodySize} ${
+              block.ordered ? "justify-end tabular-nums text-muted" : "justify-start text-faint"
             }`}
           >
             {block.ordered ? `${(listStart ?? 0) + i + 1}.` : "•"}
@@ -647,9 +662,9 @@ export function MarkdownBlock({
         </li>
       ));
       return block.ordered ? (
-        <ol className="my-1.5 space-y-1 text-body leading-relaxed">{items}</ol>
+        <ol className={`my-1.5 space-y-1 ${bodySize}`}>{items}</ol>
       ) : (
-        <ul data-md-unordered className="my-1.5 space-y-1 text-body leading-relaxed">{items}</ul>
+        <ul data-md-unordered className={`my-1.5 space-y-1 ${bodySize}`}>{items}</ul>
       );
     }
     case "todo":
@@ -658,7 +673,7 @@ export function MarkdownBlock({
           {block.items.map((item, i) => (
             <div
               key={i}
-              className="flex items-start gap-2 text-body leading-relaxed"
+              className={`flex items-start gap-2 ${bodySize}`}
               style={{ marginLeft: item.depth * 20 }}
             >
               <span data-md-glyph className="flex w-4 shrink-0 justify-start pt-[3px]">
@@ -758,13 +773,13 @@ export function MarkdownBlock({
         );
       }
       if (leadTitle && block.lines.length === 1) {
-        return <h1 className="mb-1.5 whitespace-pre-wrap text-display font-semibold tracking-tight">{inline(block.lines[0], "lead")}</h1>;
+        return <h1 className="mb-1.5 whitespace-pre-wrap text-display font-semibold">{inline(block.lines[0], "lead")}</h1>;
       }
       return (
         <p
           data-md-paragraph
           data-overview-spaced={paragraphSpacing ? "" : undefined}
-          className="my-1.5 whitespace-pre-wrap text-body leading-relaxed"
+          className={`${prose ? "my-2" : "my-1.5"} whitespace-pre-wrap ${bodySize}`}
           style={{ marginLeft: block.depth * 20, ...paragraphSpacingVariables(paragraphSpacing) }}
         >
           {block.lines.map((line, i) => (
@@ -1014,7 +1029,7 @@ function TableBlock({
     >
       <table
         ref={tableRef}
-        className="w-full border-collapse text-small leading-relaxed"
+        className="w-full border-collapse text-small tabular-nums leading-relaxed"
         style={widths ? { tableLayout: "fixed" } : undefined}
       >
         {widths && (
@@ -1030,7 +1045,7 @@ function TableBlock({
               <th
                 key={i}
                 style={alignOf(block.align[i] ?? null)}
-                className="border border-border bg-elevated px-2 py-1 text-left align-top font-semibold break-words text-text"
+                className="border border-border-soft border-b-border bg-surface px-2.5 py-1.5 text-left align-top text-meta font-medium break-words text-muted"
               >
                 {cell(text, `th${i}`)}
               </th>
@@ -1044,7 +1059,7 @@ function TableBlock({
                 <td
                   key={c}
                   style={alignOf(block.align[c] ?? null)}
-                  className="border border-border px-2 py-1 text-left align-top break-words text-text"
+                  className="border border-border-soft px-2.5 py-1.5 text-left align-top break-words text-text"
                 >
                   {cell(text, `td${r}-${c}`)}
                 </td>
@@ -1106,12 +1121,14 @@ function MarkdownContent({
   issues,
   storageId,
   titleFirst,
+  prose,
   onSourceChange,
   overviewSpacing,
   preserveStandaloneBulletShape,
 }: {
   source: string;
   titleFirst?: boolean;
+  prose?: boolean;
   pages?: PageContext;
   issues?: IssueContext;
   /** Document id used to remember dragged table layouts; omit for one-off rendering. */
@@ -1151,6 +1168,7 @@ function MarkdownContent({
             key={i}
             block={block}
             leadTitle={titleFirst && i === 0}
+            prose={prose}
             paragraphSpacing={dimensions[i]?.[0]}
             itemSpacing={dimensions[i]}
             preserveStandaloneBulletShape={preserveStandaloneBulletShape}
