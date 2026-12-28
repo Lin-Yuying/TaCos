@@ -52,7 +52,7 @@ export function SectionHead({ label, open, onToggle, action, menu, onDragStart, 
       draggable={onDragStart ? true : undefined}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className="group/section mt-4 flex h-7 shrink-0 items-center rounded-[7px] pl-2 pr-1 text-caption font-medium uppercase tracking-[0.04em] text-faint transition-colors hover:bg-elevated hover:text-text"
+      className="group/section mt-4 flex h-7 shrink-0 items-center rounded-[7px] pl-2 pr-1 text-meta font-medium text-faint transition-colors hover:bg-elevated hover:text-text"
     >
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-0 items-center gap-1 focus-visible:outline-none">
         <span data-sidebar-label className="truncate">{label}</span>

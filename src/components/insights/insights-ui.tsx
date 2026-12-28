@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 
-export const cardClass = "rounded-lg border border-border bg-bg";
+export const cardClass = "rounded-[11px] border border-border-soft bg-bg";
 
 export function Section({
   title,
@@ -19,9 +19,9 @@ export function Section({
 }) {
   return (
     <section className={cardClass} data-testid={testId}>
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-b border-border px-4 py-2.5">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-b border-border-soft px-4 py-2.5">
         <h2 className="text-body font-semibold">{title}</h2>
-        {caption ? <span className="text-caption text-faint">{caption}</span> : null}
+        {caption ? <span className="text-meta text-faint">{caption}</span> : null}
         {action ? <div className="ml-auto flex items-center gap-1.5">{action}</div> : null}
       </div>
       <div className="p-4">{children}</div>
@@ -41,9 +41,9 @@ export function MetricCard({
   testId: string;
 }) {
   return (
-    <div className="flex flex-col gap-0.5 rounded-[10px] border border-border px-3.5 py-3" data-testid={testId}>
+    <div className="flex flex-col gap-0.5 rounded-[10px] border border-border-soft px-3.5 py-3" data-testid={testId}>
       <b className="text-heading font-semibold tabular-nums">{value}</b>
-      <span className="text-small text-faint">{caption ? `${label} · ${caption}` : label}</span>
+      <span className="text-meta text-faint">{caption ? `${label} · ${caption}` : label}</span>
     </div>
   );
 }

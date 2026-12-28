@@ -78,22 +78,21 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
 
   return (
     <div data-testid="plugins-settings">
-      <h2 className="mb-2.5 text-body font-semibold">{t("For you")}</h2>
-      <div className="rounded-xl border border-border bg-bg px-4">
+      <h2 className="mb-2 text-small font-semibold text-muted">{t("For you")}</h2>
+      <div className="space-y-1 rounded-xl border border-border bg-bg p-2">
         <Card icon={<FileText />} name="Daily Papers" badges={[t("Official"), t("Experimental")]} testId="plugin-daily-papers"
           description={t("One paper a day. Paste dated notes from a document, or let a script or My agent post them. Only you see your papers.")}
           meta={state["daily-papers"] ? installedLine("daily-papers", papers) : t("Adds a page, search results and tools for My agent")}
           actions={installed(state["daily-papers"], "daily-papers")} />
-        <div className="h-px bg-border" />
         <Card icon={<ChartNoAxesColumn />} name="Insights" badges={[t("Official")]} testId="plugin-insights"
           description={t("Charts of task flow, project progress and agent runs. It only reads, and shows only what you can already see.")}
           meta={state.insights ? installedLine("insights") : t("Adds a page")}
           actions={installed(state.insights, "insights")} />
       </div>
-      <p className="mt-3.5 flex items-center gap-2 text-small text-faint"><User size={14} aria-hidden />{t("Only you see a plugin you install here. It doesn’t change shared tasks or documents.")}</p>
+      <p className="mt-3 flex items-center gap-2 text-small text-faint"><User size={14} aria-hidden />{t("Only you see a plugin you install here. It doesn’t change shared tasks or documents.")}</p>
 
-      <h2 className="mb-2.5 mt-7 text-body font-semibold">{t("For this workspace")}</h2>
-      <div className="rounded-xl border border-border bg-bg px-4">
+      <h2 className="mb-2 mt-8 text-small font-semibold text-muted">{t("For this workspace")}</h2>
+      <div className="space-y-1 rounded-xl border border-border bg-bg p-2">
         <Card icon={<CalendarRange />} name="Planning" badges={[t("Official")]} testId="plugin-planning"
           description={t("Cycles, roadmap and initiatives. Adds cycle, effort and milestone to every task in this workspace.")}
           meta={`${state.planning ? (members === 1 ? t("On for you") : t("On for all {n} members", { n: members })) : t("Off for everyone")} · ${planningData}`}
@@ -164,7 +163,7 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
               )}
               {error && <p className="text-small text-danger">{t(error)}</p>}
             </div>
-            <div className="flex items-center gap-2 border-t border-border py-3 pl-5 pr-4">
+            <div className="flex items-center gap-2 border-t border-border-soft py-3 pl-5 pr-4">
               <span className="flex-1" />
               <button type="button" onClick={() => setAsk(null)} className={TEXT_BTN.replace("text-text", "text-muted")}>{t("Cancel")}</button>
               <button type="button" onClick={() => void confirmAsk()} disabled={busy} className={SETTINGS_PRIMARY_BTN} data-testid="plugin-confirm">
@@ -180,12 +179,12 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
 
 function Card({ icon, name, badges, description, meta, actions, testId }: { icon: ReactNode; name: string; badges: string[]; description: string; meta: string; actions: ReactNode; testId: string }) {
   return (
-    <div className="grid grid-cols-[40px_1fr_auto] items-start gap-3.5 py-4" data-testid={testId}>
-      <span className="grid size-10 place-items-center rounded-[10px] border border-border bg-surface text-muted [&>svg]:size-[18px]" aria-hidden>{icon}</span>
+    <div className="grid grid-cols-[40px_1fr_auto] items-start gap-3.5 rounded-[9px] px-3 py-3 transition-colors hover:bg-surface" data-testid={testId}>
+      <span className="grid size-10 place-items-center rounded-[10px] border border-border-soft bg-surface text-muted [&>svg]:size-[18px]" aria-hidden>{icon}</span>
       <div className="min-w-0">
-        <div className="flex items-center gap-2 text-body font-semibold">{name}{badges.map((badge) => <span key={badge} className={BADGE}>{badge}</span>)}</div>
-        <div className="mt-1 text-body leading-relaxed text-muted">{description}</div>
-        <div className="mt-1.5 text-small text-faint">{meta}</div>
+        <div className="flex items-center gap-2 text-body text-text">{name}{badges.map((badge) => <span key={badge} className={BADGE}>{badge}</span>)}</div>
+        <div className="mt-1 text-small leading-relaxed text-faint">{description}</div>
+        <div className="mt-1 text-meta tabular-nums text-faint">{meta}</div>
       </div>
       <div className="flex items-center gap-2">{actions}</div>
     </div>

@@ -311,10 +311,10 @@ export function DocsIndex({
         {error && <div className="pb-3 text-small text-danger">{t(error)}</div>}
         {!error && note && <div className="pb-3 text-small text-muted">{note}</div>}
         {empty ? (
-          <div data-testid="docs-empty" className="mx-auto mt-[146px] flex max-w-[360px] flex-col items-center text-center">
+          <div data-testid="docs-empty" className="mx-auto mt-[146px] flex max-w-[420px] flex-col items-center text-center">
             <OtterMark className="mb-4 size-[72px] opacity-90" />
             <h2 className="m-0 mb-1.5 text-lead font-semibold text-text">{t("No documents yet")}</h2>
-            <p className="m-0 mb-4 text-body leading-[1.6] text-muted">{t("Write a plan, a protocol or meeting notes. Agents can read them when they work on tasks.")}</p>
+            <p className="m-0 mb-5 text-balance text-body leading-[1.65] text-muted">{t("Write a plan, a protocol or meeting notes. Agents can read them when they work on tasks.")}</p>
             <div className="flex gap-2">
               {importMenu(<><Upload aria-hidden />{t("Import Markdown")}</>, GHOST_BTN)}
               <NewPageMenu workspaceId={workspaceId} className={PRIMARY_BTN} />
@@ -322,14 +322,14 @@ export function DocsIndex({
           </div>
         ) : <>
           {!needle && <>
-            <h2 className="m-0 text-small font-normal text-faint">{t("Recent documents")}</h2>
+            <h2 className="m-0 text-meta font-medium text-faint">{t("Recent documents")}</h2>
             <div data-testid="docs-recent" className="mb-8 mt-2.5 grid grid-cols-4 gap-3 @max-[760px]:grid-cols-2">
               {recent.map((page) => (
                 <Link key={page.id} href={`/${workspaceId}/docs/${page.id}`} data-doc-recent={page.id}
-                  className="flex min-h-[120px] min-w-0 flex-col gap-2 rounded-xl border border-border p-3.5 transition-colors hover:bg-active">
+                  className="flex min-h-[120px] min-w-0 flex-col gap-2 rounded-xl border border-border p-3.5 transition-colors hover:bg-surface">
                   <span className="grid size-7 place-items-center rounded-lg bg-surface text-muted [&>svg]:size-[15px]">{page.icon ? <span className="text-body leading-none">{page.icon}</span> : <FileText aria-hidden />}</span>
-                  <b className="line-clamp-2 text-body font-medium leading-[1.4] text-text">{page.title}</b>
-                  <span className="mt-auto flex min-w-0 items-center gap-1.5 text-small text-faint">
+                  <span className="line-clamp-2 text-body leading-[1.45] text-text">{page.title}</span>
+                  <span className="mt-auto flex min-w-0 items-center gap-1.5 text-meta tabular-nums text-faint">
                     {editor(page, 18)}<span className="shrink-0">· {editedWords(page.updatedAt, locale, t)}</span>
                   </span>
                 </Link>
@@ -337,14 +337,14 @@ export function DocsIndex({
             </div>
           </>}
           <div className="mb-1 flex items-center">
-            <h2 className="m-0 text-small font-normal text-faint">{t(needle ? "Matching documents" : "All documents")}</h2>
+            <h2 className="m-0 text-meta font-medium text-faint">{t(needle ? "Matching documents" : "All documents")}</h2>
             <span className="flex-1" />
             <Menu ariaLabel={t("Sort")} width={200} align="right" triggerClassName={TOOL}
               trigger={<><ArrowDownUp aria-hidden />{t(SORTS.find(([value]) => value === sort)![1])}</>}>
               {(close) => SORTS.map(([value, label]) => <MenuItem key={value} active={sort === value} onSelect={() => { setSort(value); close(); }}>{t(label)}</MenuItem>)}
             </Menu>
           </div>
-          <div aria-hidden className={`${GRID} h-8 text-small text-faint`}>
+          <div aria-hidden className={`${GRID} h-8 text-meta font-medium text-faint`}>
             <span /><span>{t("Title")}</span><span className={WIDE}>{t("Project")}</span><span className={WIDE}>{t("Owner")}</span><span className="text-right">{t("Edited")}</span>
           </div>
           {rows.length === 0

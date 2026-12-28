@@ -95,13 +95,13 @@ export function TrashView({
   const row = (key: string, icon: ReactNode, title: ReactNode, meta: ReactNode, deletedAt: string, restore: () => void, purge: (() => void) | null, label: string) => {
     const days = trashDaysLeft(deletedAt);
     return (
-      <div key={key} className="flex min-h-14 items-center gap-3 px-5 py-1.5" data-trash-row>
+      <div key={key} className="mx-2 flex min-h-14 items-center gap-3 rounded-[9px] px-3 py-1.5 transition-colors hover:bg-surface" data-trash-row>
         <span className="flex w-5 shrink-0 justify-center text-muted [&>svg]:size-3.5">{icon}</span>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-baseline gap-2 text-body text-text">{title}</div>
-          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-small text-muted">{meta}</div>
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-small text-faint">{meta}</div>
         </div>
-        <span className={`shrink-0 pr-2 text-small tabular-nums ${days === 0 ? "text-[#f2994a]" : "text-faint"}`}>
+        <span className={`shrink-0 pr-2 text-meta tabular-nums ${days === 0 ? "text-[#f2994a]" : "text-faint"}`}>
           {days === 0 ? t("Expires today") : days === 1 ? t("1 day left") : t("{n} days left", { n: days })}
         </span>
         <button type="button" disabled={busy.includes(key)} onClick={restore} aria-label={t("Restore {name}", { name: label })} className={ROW_BTN}><Undo2 />{t("Restore")}</button>
@@ -112,8 +112,8 @@ export function TrashView({
     );
   };
   const section = (title: string, count: number, children: ReactNode) => (
-    <section className="pt-6">
-      <h2 className="mb-1.5 flex items-baseline gap-2 px-5 text-small font-medium text-text">{title}<span className="font-normal tabular-nums text-faint">{count}</span></h2>
+    <section className="max-w-[1160px] pt-6">
+      <h2 className="mb-1.5 flex items-baseline gap-2 px-5 text-small font-semibold text-muted">{title}<span className="text-meta font-normal tabular-nums text-faint">{count}</span></h2>
       {children}
     </section>
   );
@@ -130,12 +130,12 @@ export function TrashView({
         {Object.entries(errors).filter(([, message]) => message).map(([id, message]) => <p role="alert" key={id} className="px-5 pt-3 text-small text-danger">{t(message)}</p>)}
         {listed === 0 && (
           <EmptyState className="pt-[172px]" icon={<Trash2 size={18} />} title={t("Trash is empty.")}
-            hint={<span className="block max-w-[350px] text-body">{t("Deleted tasks, documents and projects stay here for {n} days.", { n: TRASH_DAYS })}</span>} />
+            hint={<span className="block max-w-[420px] text-balance text-body">{t("Deleted tasks, documents and projects stay here for {n} days.", { n: TRASH_DAYS })}</span>} />
         )}
         {issues.length > 0 && shown("tasks") && section(t("Tasks"), issues.length, byExpiry(issues).map((issue) => row(
           issue.id,
           <StatusIcon status={issue.status} size={14} />,
-          <><span className="shrink-0 text-small text-faint">{issueRef(issue)}</span><span className="truncate">{issue.title}</span></>,
+          <><span className="shrink-0 text-meta tabular-nums text-faint">{issueRef(issue)}</span><span className="truncate">{issue.title}</span></>,
           <><ProjectIcon color={issue.projectColor} icon={issue.projectIcon} size={12} /><span className="truncate">{issue.projectName} · {deleted(issue.deletedAt)}</span></>,
           issue.deletedAt,
           () => void perform(issue.id, () => restoreIssueAction(workspaceId, issue.id), { name: issue.title, href: entityHref(workspaceId, { kind: "task", id: issue.id }) }),

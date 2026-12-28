@@ -1527,7 +1527,7 @@ export function ProjectOverview({
         {/* design-final p03/01: one 760 px column, every block on the same left edge, 28 px apart;
             "On this page" sits in the 160 px beside it. */}
         <div data-reading-sheet="overview" className="relative pb-12 pl-14 pr-8 pt-7 @min-[1100px]:pr-[216px]" style={{ minHeight: descriptionFolded ? foldedScrollFloor : undefined }}>
-          <div className="flex max-w-[760px] flex-col gap-7">
+          <div className="flex max-w-[760px] flex-col gap-8">
           {cover}
           <header className="min-w-0">
             <h1 data-testid="project-overview-title" className="m-0 flex min-w-0 items-center gap-2.5 break-words text-heading font-semibold text-text">
@@ -1539,7 +1539,7 @@ export function ProjectOverview({
           {resources}
           <div data-testid="project-description-heading" className="relative">
             {descriptionFolded && <div aria-hidden className="pointer-events-none absolute -inset-x-1 -top-1 bottom-0 rounded-lg bg-elevated/60" />}
-            <h2 className="relative m-0 mb-2.5 text-body font-semibold text-text">
+            <h2 className="relative m-0 mb-2 text-small font-semibold text-muted">
               <button type="button" data-testid="project-description-toggle" aria-controls={descriptionId}
                 aria-expanded={!descriptionFolded} className="group/fold inline-flex items-center gap-1.5 rounded"
                 onClick={() => {
@@ -1591,7 +1591,7 @@ export function ProjectOverview({
                           onBlockSelection={setRangeSelection}
                           onUndo={undoDoc}
                           onRedo={redoDoc}
-                          placeholder=""
+                          placeholder={t("Add a description…")}
                           inputLabel={t("Description")}
                           issues={issueContext}
                           pages={pageContext}

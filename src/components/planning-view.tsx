@@ -194,9 +194,9 @@ function CyclesTab({
     return (
       <>
         <PageHead title={t("Planning")} tabs={tabs} />
-        <div className="mx-auto mt-[154px] flex max-w-[370px] flex-col items-center text-center" data-testid="planning-empty-cycles">
+        <div className="mx-auto mt-[154px] flex max-w-[420px] flex-col items-center px-6 text-center" data-testid="planning-empty-cycles">
           <h2 className="text-lead font-semibold text-text">{t("Plan work in cycles")}</h2>
-          <p className="mt-2 text-body leading-[1.6] text-muted">
+          <p className="mt-2 text-balance text-body leading-[1.6] text-muted">
             {t("A cycle is a fixed run of one or two weeks. Unfinished tasks move to the next one, and the burndown shows whether you will make it.")}
           </p>
           <span className="mt-4 flex items-center gap-2">
@@ -385,17 +385,17 @@ function CycleDetailPanel({
             {t("No tasks in this cycle yet. Add active tasks the team will finish in this period.")}
           </p>
         ) : groups.map(({ status, rows }) => (
-          <section key={status} className="mb-2">
-            <h2 className="flex h-[34px] items-center gap-2 px-1 text-small font-medium text-text">
+          <section key={status} className="mb-3 max-w-[1160px]">
+            <h2 className="flex h-[34px] items-center gap-2 px-1 text-small font-semibold text-muted">
               <StatusIcon status={status} size={13} />{t(STATUS_META[status].label)}
-              <span className="font-normal tabular-nums text-faint">{rows.length}</span>
+              <span className="text-meta font-normal tabular-nums text-faint">{rows.length}</span>
             </h2>
             {rows.map((task) => (
               <div key={task.id} className="group/row -mx-1 flex h-10 items-center rounded-lg px-2 hover:bg-active">
                 <button type="button" onClick={() => openIssue(task.id)} data-testid="cycle-task-row"
                   className="flex min-w-0 flex-1 items-center gap-3 text-left">
                   <StatusIcon status={task.status} size={14} />
-                  <span className="w-[72px] shrink-0 text-small tracking-[0.02em] text-faint">{issueRef(task)}</span>
+                  <span className="w-[72px] shrink-0 text-meta tabular-nums tracking-[0.02em] text-faint">{issueRef(task)}</span>
                   <span className={`min-w-0 flex-1 truncate text-body ${task.status === "done" ? "text-muted" : "text-text"}`}>{task.title}</span>
                   {task.priority > 0 && <PriorityIcon priority={task.priority} size={14} />}
                   <span className="flex shrink-0 -space-x-1">
@@ -415,28 +415,28 @@ function CycleDetailPanel({
         ))}
       </div>
 
-      <aside className="w-[340px] shrink-0 overflow-y-auto border-l border-border px-5 pb-8 pt-[18px]" data-testid="cycle-side">
+      <aside className="w-[340px] shrink-0 overflow-y-auto border-l border-border-soft px-5 pb-8 pt-[18px]" data-testid="cycle-side">
         <div className="flex items-baseline gap-2.5">
           <h2 className="text-title font-semibold text-text">{cycle.name}</h2>
-          {cycle.status === "active" && <span className="text-small text-faint">{t("Day {day} of {days}", { day: dayOf, days })}</span>}
+          {cycle.status === "active" && <span className="text-meta tabular-nums text-faint">{t("Day {day} of {days}", { day: dayOf, days })}</span>}
         </div>
-        <div className="mt-4 grid grid-cols-3 overflow-hidden rounded-[10px] border border-border" data-testid="cycle-progress">
+        <div className="mt-4 grid grid-cols-3 overflow-hidden rounded-[10px] border border-border-soft" data-testid="cycle-progress">
           {[[committed, t("Committed")], [cycle.progress.done, t("Done")], [cycle.progress.open, t("Remaining")]].map(([value, label], index) => (
-            <div key={String(label)} className={`px-3.5 py-2.5 ${index > 0 ? "border-l border-border" : ""}`}>
+            <div key={String(label)} className={`px-3.5 py-2.5 ${index > 0 ? "border-l border-border-soft" : ""}`}>
               <div className="text-heading font-semibold tabular-nums leading-tight text-text">{value}</div>
-              <div className="mt-0.5 text-small text-muted">{label}</div>
+              <div className="mt-0.5 text-meta text-muted">{label}</div>
             </div>
           ))}
         </div>
         <section className="mt-6" data-testid="cycle-burndown">
-          <h3 className="text-small text-muted">{t("Burndown")}</h3>
+          <h3 className="text-meta font-medium text-faint">{t("Burndown")}</h3>
           <BurndownChart points={detail.burndown} startsAt={cycle.startsAt} endsAt={cycle.endsAt} total={committed} />
-          <div className="mt-2 flex justify-between text-small text-muted">
+          <div className="mt-2 flex justify-between text-meta tabular-nums text-muted">
             <span>{formatDay(cycle.startsAt, locale)}</span><span>{formatDay(cycle.endsAt, locale)}</span>
           </div>
         </section>
         <section className="mt-6" data-testid="cycle-capacity">
-          <h3 className="text-small text-muted">{t("Capacity")}</h3>
+          <h3 className="text-meta font-medium text-faint">{t("Capacity")}</h3>
           {members.length === 0 ? (
             <p className="mt-2 text-small text-faint">{t("No one has tasks in this cycle yet.")}</p>
           ) : (
@@ -469,14 +469,14 @@ function CycleDetailPanel({
         <div className="space-y-3 p-4">
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("Search tasks")} aria-label={t("Search tasks")}
             className="h-[34px] w-full rounded-lg border border-border-strong bg-bg px-2.5 text-body" data-testid="cycle-add-search" />
-          <div className="max-h-[46vh] divide-y divide-border overflow-y-auto rounded-lg border border-border" data-testid="cycle-candidates">
+          <div className="max-h-[46vh] space-y-0.5 overflow-y-auto rounded-lg border border-border-soft p-1" data-testid="cycle-candidates">
             {candidatesShown.length === 0 ? (
               <p className="px-3 py-4 text-small text-faint">{t("Every active task is already in a cycle.")}</p>
             ) : (
               candidatesShown.map((task) => {
                 const checked = picked.has(task.id);
                 return (
-                  <label key={task.id} data-testid="cycle-candidate" className="flex cursor-pointer items-center gap-2 px-3 py-2 hover:bg-elevated/50">
+                  <label key={task.id} data-testid="cycle-candidate" className="flex cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-2 hover:bg-surface">
                     <input type="checkbox" checked={checked} onChange={() => {
                       setPicked((prev) => {
                         const nextSet = new Set(prev);

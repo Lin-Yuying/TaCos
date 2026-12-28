@@ -156,7 +156,7 @@ function SidebarSearchButton({ compact = false }: { compact?: boolean }) {
       onClick={() => setPaletteOpen(true)}
       className={compact
         ? "flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-elevated/60 hover:text-text"
-        : `mb-2 flex h-[30px] w-full shrink-0 items-center gap-2 rounded-lg border bg-bg px-2 text-left text-body transition-colors ${paletteOpen ? "border-muted text-text" : "border-border text-faint hover:border-border-strong"}`}
+        : `mb-2 flex h-[30px] w-full shrink-0 items-center gap-2 rounded-lg border bg-bg px-2 text-left text-small transition-colors ${paletteOpen ? "border-muted text-text" : "border-border text-faint hover:border-border-strong"}`}
     >
       <Search size={compact ? 16 : 14} aria-hidden className="shrink-0" />
       {!compact && <>
@@ -390,13 +390,13 @@ function SidebarNav({
   };
 
   return (
-    <nav data-sidebar-nav className="flex min-h-0 flex-1 flex-col gap-px px-2 pt-1 text-body">
+    <nav data-sidebar-nav className="flex min-h-0 flex-1 flex-col gap-px px-2 pt-1 text-small">
       <SidebarSearchButton />
       <NavItem
         href={`/${workspaceId}/notifications`}
         active={onInbox && !onReview}
-        icon={<Inbox size={16} />}
-        tag={inboxCount ? <span className="text-small font-medium tabular-nums text-text">{inboxCount}</span> : undefined}
+        icon={<Inbox size={15} />}
+        tag={inboxCount ? <span className="text-meta font-medium tabular-nums text-text">{inboxCount}</span> : undefined}
       >
         {t("Inbox")}
       </NavItem>
@@ -407,23 +407,23 @@ function SidebarNav({
         active={onReview}
         testId="sidebar-inbox-review"
         icon={<CornerDownRight size={13} className="text-faint" aria-hidden />}
-        tag={reviewTasks ? <span className="text-small tabular-nums text-muted">{reviewTasks}</span> : undefined}
+        tag={reviewTasks ? <span className="text-meta tabular-nums text-muted">{reviewTasks}</span> : undefined}
       >
         {t("Review")}
       </NavItem>}
-      <NavItem href={`/${workspaceId}`} active={pathname === `/${workspaceId}`} icon={<List size={16} />}>
+      <NavItem href={`/${workspaceId}`} active={pathname === `/${workspaceId}`} icon={<List size={15} />}>
         {t("Tasks")}
       </NavItem>
       <NavItem
         href={`/${workspaceId}/agent`}
         active={pathname.endsWith("/agent")}
-        icon={<Bot size={16} />}
+        icon={<Bot size={15} />}
         disabled={!agentAllowed}
         title={agentAllowed ? undefined : "Agent is disabled. Install or set up a harness in Settings."}
         tag={agentState.needsYou
-          ? <span className="text-small font-medium text-[#f2994a]">{t("{count} needs you", { count: agentState.needsYou })}</span>
+          ? <span className="text-meta font-medium tabular-nums text-[#f2994a]">{t("{count} needs you", { count: agentState.needsYou })}</span>
           : agentState.running
-            ? <span className="inline-flex items-center gap-[5px] text-small tabular-nums text-muted"><LoaderCircle size={12} className="animate-spin text-[#f2c94c]" />{agentState.running}</span>
+            ? <span className="inline-flex items-center gap-[5px] text-meta tabular-nums text-muted"><LoaderCircle size={12} className="animate-spin text-[#f2c94c]" />{agentState.running}</span>
             : undefined}
       >
         {t("My agent")}
@@ -431,7 +431,7 @@ function SidebarNav({
       {showTeam && <NavItem
         href={`/${workspaceId}/team`}
         active={pathname.startsWith(`/${workspaceId}/team`) || pathname.startsWith(`/${workspaceId}/people`)}
-        icon={<Users size={16} />}
+        icon={<Users size={15} />}
       >
         {t("Team")}
       </NavItem>}

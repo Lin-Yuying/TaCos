@@ -95,8 +95,8 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
                 <span className="shrink-0"><ProjectIcon color={project.color} icon={project.icon} size={16} /></span>
                 {renameField ? <span className="relative h-6 min-w-0 flex-1">{renameField}</span> : (
                   <Link href={link} className="flex min-w-0 flex-1 flex-col py-1.5" title={project.name}>
-                    <span className="truncate text-body font-medium text-text">{project.name}</span>
-                    {project.summary && <span className="truncate text-small text-muted">{project.summary}</span>}
+                    <span className="truncate text-body text-text">{project.name}</span>
+                    {project.summary && <span className="mt-0.5 truncate text-small text-faint">{project.summary}</span>}
                   </Link>
                 )}
               </div>
@@ -106,14 +106,14 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
               <span className={`flex items-center gap-1.5 text-small ${WIDE} ${project.health ? HEALTH_TEXT[project.health] : "text-faint"}`}>
                 {project.health ? <><i aria-hidden className="inline-block size-1.5 rounded-full" style={{ background: HEALTH_DOT[project.health] }} />{t(PROJECT_HEALTH[project.health])}</> : t("No update")}
               </span>
-              <span className={`flex items-center gap-2 text-small tabular-nums text-faint ${WIDE}`} data-project-progress>
+              <span className={`flex items-center gap-2 text-meta tabular-nums text-faint ${WIDE}`} data-project-progress>
                 <span className="relative inline-block h-1 w-16 rounded-sm bg-elevated"><i className="absolute inset-y-0 left-0 rounded-sm bg-[#4cb782]" style={{ width: `${percent}%` }} /></span>
                 {t("{done} of {total}", { done: String(project.done), total: String(project.total) })}
               </span>
               <span className={`flex min-w-0 items-center gap-1.5 text-small text-text ${WIDE}`}>
                 {project.lead ? <><AssigneeAvatar displayName={project.lead.displayName} avatar={project.lead.avatar} size={18} /><span className="truncate">{project.lead.displayName.split(" ")[0]}</span></> : <span className="text-faint">—</span>}
               </span>
-              <span className={`text-small tabular-nums ${project.targetDate ? "text-muted" : "text-faint"}`}>{date(project.targetDate)}</span>
+              <span className={`text-meta tabular-nums ${project.targetDate ? "text-muted" : "text-faint"}`}>{date(project.targetDate)}</span>
             </div>
           )}
         </EntityRow>
@@ -163,7 +163,8 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
           </Menu>
         </>} />
       <div className="min-h-0 flex-1 overflow-auto px-2 pb-6 pt-1">
-        <div aria-hidden className={`${GRID} h-9 px-3 text-small text-faint`}>
+        <div className="max-w-[1160px]">
+        <div aria-hidden className={`${GRID} h-9 px-3 text-meta font-medium text-faint`}>
           <span>{t("Name")}</span><span>{t("Status")}</span><span className={WIDE}>{t("Health")}</span>
           <span className={WIDE}>{t("Progress")}</span><span className={WIDE}>{t("Lead")}</span><span>{t("Target")}</span>
         </div>
@@ -181,6 +182,7 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
             {completedOpen && <ul aria-label={t("Completed")} className="flex flex-col">{done.map(row)}</ul>}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

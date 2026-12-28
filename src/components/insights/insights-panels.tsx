@@ -36,7 +36,7 @@ export function ProjectPanel({
     <div className="overflow-x-auto" data-testid="insight-project-panel">
       <table className="w-full min-w-[520px] text-small">
         <thead>
-          <tr className="text-left text-caption uppercase tracking-[0.06em] text-faint">
+          <tr className="text-left text-meta font-medium text-faint">
             <th className="pb-1.5 pr-2 font-medium">{t("Project")}</th>
             <th className="pb-1.5 pr-2 text-right font-medium">{t("Created")}</th>
             <th className="pb-1.5 pr-2 text-right font-medium">{t("Completed")}</th>
@@ -49,7 +49,7 @@ export function ProjectPanel({
           {rows.map((row) => (
             <tr
               key={row.projectId}
-              className="border-t border-border"
+              className="border-t border-border-soft"
               data-testid={`insight-project-${row.projectId}`}
             >
               <td className="py-1.5 pr-2">
@@ -138,7 +138,7 @@ export function MilestonePanel({ rows }: { rows: InsightMilestoneRow[] }) {
     <div className="overflow-x-auto" data-testid="insight-milestone-panel">
       <table className="w-full min-w-[480px] text-small">
         <thead>
-          <tr className="text-left text-caption uppercase tracking-[0.06em] text-faint">
+          <tr className="text-left text-meta font-medium text-faint">
             <th className="pb-1.5 pr-2 font-medium">{t("Milestone")}</th>
             <th className="pb-1.5 pr-2 font-medium">{t("Target")}</th>
             <th className="pb-1.5 pr-2 text-right font-medium">{t("Done")}</th>
@@ -148,7 +148,7 @@ export function MilestonePanel({ rows }: { rows: InsightMilestoneRow[] }) {
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.id} className="border-t border-border" data-testid={`insight-milestone-${row.id}`}>
+            <tr key={row.id} className="border-t border-border-soft" data-testid={`insight-milestone-${row.id}`}>
               <td className="py-1.5 pr-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <ProjectIcon color={row.projectColor} icon={row.projectIcon} size={12} />
@@ -223,7 +223,7 @@ export function AgentPanel({ panel }: { panel: InsightAgentPanel }) {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[440px] text-small" data-testid="insight-agent-table">
             <thead>
-              <tr className="text-left text-caption uppercase tracking-[0.06em] text-faint">
+              <tr className="text-left text-meta font-medium text-faint">
                 <th className="pb-1.5 pr-2 font-medium">{t("Agent")}</th>
                 <th className="pb-1.5 pr-2 text-right font-medium">{t("Runs")}</th>
                 <th className="pb-1.5 pr-2 text-right font-medium">{t("Input")}</th>
@@ -233,7 +233,7 @@ export function AgentPanel({ panel }: { panel: InsightAgentPanel }) {
             </thead>
             <tbody>
               {panel.byAgent.map((row) => (
-                <tr key={row.agentId ?? "direct"} className="border-t border-border" data-testid={`insight-agent-${row.agentId ?? "direct"}`}>
+                <tr key={row.agentId ?? "direct"} className="border-t border-border-soft" data-testid={`insight-agent-${row.agentId ?? "direct"}`}>
                   <td className="py-1.5 pr-2 text-text">{row.agentName}</td>
                   <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">{row.runs}</td>
                   <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">{formatTokens(row.inputTokens)}</td>

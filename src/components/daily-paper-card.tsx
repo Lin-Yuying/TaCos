@@ -52,11 +52,11 @@ export function DailyPaperCard({ entry, actions, preprint, articleUrl, paperHref
   const hasBody = !!section.body.trim();
   const height = !hasBody ? 0 : open ? sizes.full : sizes.preview;
   return <article ref={card} data-testid="daily-paper-card" data-paper-date={entry.date}
-    className="min-w-0 rounded-lg border border-border bg-surface px-4 py-3">
+    className="min-w-0 rounded-xl border border-border bg-surface px-5 py-4">
     <div className="mb-2 flex items-center justify-between gap-2">
     <div className="flex min-w-0 flex-wrap items-center gap-x-3">
     <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(value => !value)}
-      className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-small font-medium text-muted hover:bg-elevated hover:text-text focus-visible:outline-2">
+      className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-meta font-medium tabular-nums text-muted hover:bg-elevated hover:text-text focus-visible:outline-2">
       <time dateTime={entry.date}>{entry.date}</time>
       <ChevronRight size={12} aria-hidden="true" className={`transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
     </button>
@@ -77,18 +77,18 @@ export function DailyPaperCard({ entry, actions, preprint, articleUrl, paperHref
       </button>
     </div>
     </div>
-    <h2 className="min-w-0 break-words text-body font-semibold">{entry.title}{preprint && <span className="ml-2 rounded border border-border px-1.5 py-0.5 text-caption font-normal text-muted">Preprint</span>}</h2>
+    <h2 className="min-w-0 break-words text-lead font-semibold text-text">{entry.title}{preprint && <span className="ml-2 rounded border border-border px-1.5 py-0.5 text-caption font-normal text-muted">Preprint</span>}</h2>
     <div className="relative overflow-hidden transition-[height] duration-200 ease-out motion-reduce:transition-none" style={{ height }}>
       <div id={bodyId} ref={details} aria-hidden={!open || undefined} inert={!open || undefined}
-        className={`flow-root pt-2 transition-opacity duration-150 motion-reduce:transition-none ${open ? "opacity-100" : "opacity-0"}`}>
+        className={`flow-root max-w-[680px] pt-2 transition-opacity duration-150 motion-reduce:transition-none ${open ? "opacity-100" : "opacity-0"}`}>
         {articleUrl && <a className="text-small text-accent hover:underline" href={articleUrl} target="_blank" rel="noreferrer">
           {articleUrl.startsWith("https://doi.org/") ? "DOI" : "Original paper"}
         </a>}
-        <DailyPaperFigureContext.Provider value><Markdown source={section.body} /></DailyPaperFigureContext.Provider>
+        <DailyPaperFigureContext.Provider value><Markdown source={section.body} prose /></DailyPaperFigureContext.Provider>
       </div>
-      <div aria-hidden="true" inert className={`pointer-events-none absolute inset-x-0 top-0 overflow-hidden text-muted transition-opacity duration-150 motion-reduce:transition-none ${open ? "opacity-0" : "opacity-100"}`}
+      <div aria-hidden="true" inert className={`pointer-events-none absolute inset-x-0 top-0 max-w-[680px] overflow-hidden text-muted transition-opacity duration-150 motion-reduce:transition-none ${open ? "opacity-0" : "opacity-100"}`}
         style={{ maxHeight: MAX_PREVIEW, maskImage: sizes.fading ? "linear-gradient(to bottom, black 30%, transparent 100%)" : undefined }}>
-        <div ref={preview} className="flow-root pt-2"><Markdown source={section.preview} /></div>
+        <div ref={preview} className="flow-root pt-2"><Markdown source={section.preview} prose /></div>
       </div>
     </div>
   </article>;

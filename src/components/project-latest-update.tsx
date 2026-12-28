@@ -137,7 +137,7 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
   }
 
   if (!current && !canEdit) return null;
-  const heading = "mb-2.5 flex min-w-0 items-center gap-2 text-body font-semibold text-text";
+  const heading = "mb-2 flex min-w-0 items-center gap-2 text-small font-semibold text-muted";
   const commenting = mode === "comment";
 
   const composer = writing && (
@@ -208,7 +208,7 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
     <section data-testid="project-latest-update" data-folded={folded ? "" : undefined} aria-label={t("Latest update")} className="flex min-w-0 flex-col gap-3">
       <div>
       <div className={heading}>
-        <h2 className="m-0 shrink-0 text-body font-semibold">
+        <h2 className="m-0 shrink-0 text-small font-semibold text-muted">
           <button type="button" data-testid="project-update-toggle" aria-expanded={!folded} aria-controls={id} onClick={() => setFolded(!folded)}
             className="group/fold inline-flex items-center gap-1.5 rounded">
             {t("Latest update")}{folded ? <ChevronRight size={12} aria-hidden className="text-faint" /> : <ChevronDown size={12} aria-hidden className="text-faint" />}
@@ -231,9 +231,9 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
         </button>
       </div>
       {/* Folded, a click on the preview opens it; the preview itself is inert until then. */}
-      <div id={id} data-overview-typography className={`text-body ${folded ? "cursor-pointer" : ""}`}
+      <div id={id} className={`text-prose ${folded ? "cursor-pointer" : ""}`}
         onClick={folded ? () => setFolded(false) : undefined}>
-        <FadedPreview folded={folded} height={FOLDED_HEIGHT}><Markdown source={current.body} /></FadedPreview>
+        <FadedPreview folded={folded} height={FOLDED_HEIGHT}><Markdown source={current.body} prose /></FadedPreview>
       </div>
       </div>
       {composer}
@@ -241,9 +241,9 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
       {all && <DialogFrame onClose={() => setAll(null)} from={t("Project")} title={t("All updates")} width={640}>
         <ol data-testid="project-updates-list" className="flex flex-col">
           {all.map((update) => (
-            <li key={update.id} className="flex flex-col gap-1.5 border-t border-border py-3 first:border-t-0 first:pt-0">
+            <li key={update.id} className="flex flex-col gap-1.5 border-t border-border-soft py-3.5 first:border-t-0 first:pt-0">
               <div className="flex min-w-0 items-center gap-2"><HealthLabel health={update.health} /><Byline update={update} /></div>
-              <div data-overview-typography className="text-body"><Markdown source={update.body} /></div>
+              <div className="text-prose"><Markdown source={update.body} prose /></div>
             </li>
           ))}
         </ol>

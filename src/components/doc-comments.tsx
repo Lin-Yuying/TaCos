@@ -121,10 +121,10 @@ export function DocCommentsPanel({
       <div key={comment.id} data-doc-comment data-comment-id={comment.id} className="group/message grid grid-cols-[20px_minmax(0,1fr)] gap-2 text-body leading-[1.55] text-text">
         {comment.author?.agent ? <AgentFace size={20} /> : comment.author ? <AssigneeAvatar displayName={comment.author.displayName} avatar={comment.author.avatar} size={20} /> : <span />}
         <div className="min-w-0">
-          <div className="flex items-center gap-1 text-small text-faint">
-            <b className="truncate font-medium text-text">{comment.author?.displayName}</b>
+          <div className="flex items-center gap-1 text-meta text-faint">
+            <b className="truncate font-semibold text-text">{comment.author?.displayName}</b>
             <span aria-hidden>·</span>
-            <span suppressHydrationWarning className="shrink-0">{commentTime(comment.createdAt, locale)}</span>
+            <span suppressHydrationWarning className="shrink-0 tabular-nums">{commentTime(comment.createdAt, locale)}</span>
             {comment.editedAt && !comment.deletedAt && <span className="shrink-0">· {t("Edited")}</span>}
             <span className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100">
               {canComment && comment.author?.id === userId && !comment.deletedAt && <button type="button" disabled={pending || comment.bodyLoaded === false} onClick={(event) => { event.stopPropagation(); if (editId !== comment.id) setEditDraft({ id: comment.id, body: comment.body }); }} className="rounded px-1 hover:bg-elevated hover:text-text">{t("Edit")}</button>}
@@ -141,7 +141,7 @@ export function DocCommentsPanel({
               <textarea disabled={pending} aria-label={t("Edit comment")} value={editBody} onChange={(event) => setEditBody(event.target.value)} className="w-full rounded-lg border border-border-strong bg-bg p-2" />
               <div className="flex gap-3 text-small"><button type="button" disabled={pending} onClick={() => void change(() => editPageCommentAction(workspaceId, pageId, comment.id, editBody))}>{t("Save")}</button><button type="button" onClick={() => setEditId(null)}>{t("Cancel")}</button></div>
             </div>
-            : comment.bodyLoaded ? <div className="[&_p]:m-0"><Markdown source={comment.body} /></div> : <span className="text-muted">{t("Loading…")}</span>}
+            : comment.bodyLoaded ? <div className="text-prose [&_p]:m-0"><Markdown source={comment.body} prose /></div> : <span className="text-muted">{t("Loading…")}</span>}
         </div>
       </div>
     );
@@ -195,7 +195,7 @@ export function DocCommentsPanel({
               ? () => change(() => removePageCommentAction(workspaceId, pageId, comment.id)) : undefined}
             onEdit={canComment && comment.author?.id === userId && !comment.deletedAt && comment.bodyLoaded
               ? (body) => change(() => editPageCommentAction(workspaceId, pageId, comment.id, body)) : undefined}>
-            {comment.deletedAt ? t("Deleted comment") : comment.bodyLoaded ? <Markdown source={comment.body} /> : t("Loading…")}
+            {comment.deletedAt ? t("Deleted comment") : comment.bodyLoaded ? <Markdown source={comment.body} prose /> : t("Loading…")}
           </InlineCommentLine>
         )} /> : undefined}
       </InlineCommentCard>

@@ -68,7 +68,7 @@ function BoardCard({
         checked || opened ? "border-border-strong shadow-[0_0_0_3px_var(--color-active)]" : "border-border hover:border-border-strong"
       } ${dragging ? "opacity-40" : ""}`}
     >
-      <div className="flex min-h-5 items-center gap-1.5 text-small text-faint">
+      <div className="flex min-h-5 items-center gap-1.5 text-meta text-faint">
         {selection?.mode ? (
           <input
             type="checkbox"
@@ -86,13 +86,13 @@ function BoardCard({
         {show("id") ? <span className="truncate tabular-nums">{issueRef(issue)}</span> : null}
         {show("assignee") ? <span className="ml-auto flex shrink-0 items-center"><TaskAssigneeFace issue={issue} hrefFor={assigneeHref} /></span> : null}
       </div>
-      <h3 className="m-0 line-clamp-2 text-body font-normal leading-[1.45] text-text">
+      <h3 className="m-0 line-clamp-2 text-body font-normal leading-[1.48] text-text">
         {issue.title}
       </h3>
       {(run || (show("dueDate") && issue.dueDate) || (show("project")) || (show("labels") && issue.labels.length > 0)) && (
-        <div className="flex min-w-0 items-center gap-2 overflow-hidden text-small text-faint">
+        <div className="flex min-w-0 items-center gap-2 overflow-hidden text-meta text-faint">
           {run && <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-muted"><AgentFace size={18} /><span className="truncate">{t(run)}</span></span>}
-          {show("dueDate") && issue.dueDate && <span className="flex shrink-0 items-center gap-1"><Calendar size={13} aria-hidden />{formatDue(issue.dueDate)}</span>}
+          {show("dueDate") && issue.dueDate && <span className="flex shrink-0 items-center gap-1 tabular-nums"><Calendar size={12} aria-hidden />{formatDue(issue.dueDate)}</span>}
           {show("project") && <span className="flex min-w-0 items-center gap-1.5"><ProjectIcon color={issue.projectColor} icon={issue.projectIcon} size={12} /><span className="truncate">{issue.projectName}</span></span>}
           {show("labels") && issue.labels.slice(0, 2).map((label) => <LabelPill key={label.id} name={label.name} color={label.color} small />)}
         </div>

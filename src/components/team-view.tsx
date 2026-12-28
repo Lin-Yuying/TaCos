@@ -166,13 +166,13 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
       <span className="flex min-w-0 items-center gap-3">
         <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={32} />
         <span className="min-w-0">
-          <b className="block truncate font-medium">{person.displayName}</b>
-          <span className="block truncate text-small text-faint">{person.email ?? ""}</span>
+          <span className="block truncate text-body text-text">{person.displayName}</span>
+          <span className="block truncate text-meta text-faint">{person.email ?? ""}</span>
         </span>
       </span>
       <span className={CELL}>{t(ROLE_LABEL[person.role])}</span>
       <span className={CELL}><Dot on={person.online} />{person.online ? t("Online") : t("Away")}</span>
-      <span className={CELL}>{personLastActive(person, now, t)}</span>
+      <span className={`${CELL} text-meta tabular-nums`}>{personLastActive(person, now, t)}</span>
       <RowMenu label={t("More for {name}", { name: person.displayName })}>
         {() => (
           <>
@@ -191,8 +191,8 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
       <span className="flex min-w-0 items-center gap-3">
         <AgentFace />
         <span className="min-w-0">
-          <b className="block truncate font-medium">{agent.name}</b>
-          <span className="block truncate text-small text-faint">{agent.description}</span>
+          <span className="block truncate text-body text-text">{agent.name}</span>
+          <span className="block truncate text-meta text-faint">{agent.description}</span>
         </span>
       </span>
       <span className={CELL}>
@@ -216,8 +216,8 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
       onClick={(event) => { if (!(event.target as HTMLElement).closest("button,[role=menu]")) router.push(`/${workspaceId}/team/agents/${agent.id}`); }}>
       <AgentFace size={28} />
       <span className="min-w-0">
-        <span className="block truncate font-medium">{agent.name}</span>
-        <span className="block truncate text-small text-faint">{agentLine(agent, viewerId, serverMode, t)}</span>
+        <span className="block truncate text-body text-text">{agent.name}</span>
+        <span className="block truncate text-meta text-faint">{agentLine(agent, viewerId, serverMode, t)}</span>
       </span>
       <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-muted">
         {agent.managerId
@@ -254,14 +254,14 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
           actions={isAdmin ? <button type="button" onClick={() => setEditing("")} className={PRIMARY_BTN}><Plus />{t("New agent")}</button> : null}
         />
         <div className="min-h-0 flex-1 overflow-y-auto pb-6">
-          <div className="px-2 pt-2">
-            <div className={`${AGENT_GRID} min-h-9 text-small text-faint`} aria-hidden>
+          <div className="max-w-[1160px] px-2 pt-2">
+            <div className={`${AGENT_GRID} min-h-9 text-meta font-medium text-faint`} aria-hidden>
               <span /><span>{t("Agent")}</span><span>{t("Managed by")}</span><span>{t("Squad")}</span><span>{t("Status")}</span><span />
             </div>
             {team.agents.map(sharedRow)}
             {team.agents.length === 0 && <p className="px-3 py-6 text-small text-faint">{t("No shared agents yet.")}</p>}
           </div>
-          <div className="mx-5 my-3 flex items-center gap-1.5 text-small text-faint">
+          <div className="mx-5 my-3 flex max-w-[1160px] items-center gap-1.5 text-small text-faint">
             <Lock size={13} aria-hidden />{t("Personal agents aren’t listed. Each member’s own agent is under My agent.")}
           </div>
         </div>
@@ -298,15 +298,16 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
         )}
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-6">
+        <div className="max-w-[1160px]">
         {(showPeople || showAgents) && (
-          <div className={`${GRID} h-9 text-small text-faint`} aria-hidden>
+          <div className={`${GRID} h-9 text-meta font-medium text-faint`} aria-hidden>
             <span>{t("Name")}</span><span>{t("Role or manager")}</span><span>{t("Status")}</span><span>{t("Last active")}</span><span />
           </div>
         )}
         {showPeople && people.map(personRow)}
         {showAgents && (
           <>
-            {tab === "all" && <div className={GROUP}>{t("Shared agents")}<span className="font-normal tabular-nums text-faint">{agents.length}</span></div>}
+            {tab === "all" && <div className={`${GROUP} pt-6`}>{t("Shared agents")}<span className="font-normal tabular-nums text-faint">{agents.length}</span></div>}
             {agents.map(agentRow)}
           </>
         )}
@@ -314,7 +315,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
         {tab === "all" && team.squads.length > 0 && (
           <>
             {/* Annotations 2026-12-05 (p14): "What are Squads?" The group says it in one line. */}
-            <div className={GROUP}>{t("Squads")}<span className="font-normal tabular-nums text-faint">{team.squads.length}</span>
+            <div className={`${GROUP} pt-6`}>{t("Squads")}<span className="font-normal tabular-nums text-faint">{team.squads.length}</span>
               <span className="min-w-0 truncate font-normal text-faint" data-squads-hint>· {t("Agents and people who take tasks as one team; the leader agent passes each task to a member.")}</span></div>
             {team.squads.map((squad) => (
               <div key={squad.id} className={`${ROW} cursor-pointer hover:bg-active`} data-team-row="squad"
@@ -322,13 +323,13 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
                 <span className="flex min-w-0 items-center gap-3">
                   <SquadFace size={32} />
                   <span className="min-w-0">
-                    <b className="block truncate font-medium">{squad.name}</b>
-                    <span className="block truncate text-small text-faint">{t("Leader {name}", { name: squad.leaderName })} · {squad.members.map((member) => member.name).join(", ")}</span>
+                    <span className="block truncate text-body text-text">{squad.name}</span>
+                    <span className="block truncate text-meta text-faint">{t("Leader {name}", { name: squad.leaderName })} · {squad.members.map((member) => member.name).join(", ")}</span>
                   </span>
                 </span>
                 <span className={CELL}><AgentFace size={18} /><span className="truncate">{t("Leader {name}", { name: squad.leaderName })}</span></span>
-                <span className={CELL}>{squad.inProgress === 1 ? t("1 task in progress") : t("{n} tasks in progress", { n: squad.inProgress })}</span>
-                <span className={CELL}>{squad.lastActivityAt ? (dayLabel(new Date(squad.lastActivityAt), now, t) ?? t("Today")) : "—"}</span>
+                <span className={`${CELL} tabular-nums`}>{squad.inProgress === 1 ? t("1 task in progress") : t("{n} tasks in progress", { n: squad.inProgress })}</span>
+                <span className={`${CELL} text-meta tabular-nums`}>{squad.lastActivityAt ? (dayLabel(new Date(squad.lastActivityAt), now, t) ?? t("Today")) : "—"}</span>
                 <RowMenu label={t("More for {name}", { name: squad.name })}>
                   {(close) => <MenuItem onSelect={() => { close(); router.push(`/${workspaceId}/team/squads/${squad.id}`); }}>{t("Open")}</MenuItem>}
                 </RowMenu>
@@ -337,10 +338,11 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
           </>
         )}
         {tab === "all" && (
-          <div className="flex items-center gap-2 px-3 pt-3 text-small text-faint">
+          <div className="flex items-center gap-2 px-3 pt-4 text-small text-faint">
             <Lock size={14} aria-hidden />{t("Personal agents aren’t listed. Each one works only for its member.")}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

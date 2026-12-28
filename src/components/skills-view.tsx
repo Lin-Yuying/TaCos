@@ -107,8 +107,8 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
         )}
       />
       <div className="min-h-0 flex-1 overflow-y-auto pb-6">
-        <div className="px-2 pt-2">
-          <div className={`${GRID} min-h-9 text-small text-faint`} aria-hidden>
+        <div className="max-w-[1160px] px-2 pt-2">
+          <div className={`${GRID} min-h-9 text-meta font-medium text-faint`} aria-hidden>
             <span /><span>{t("Skill")}</span><span>{t("Mounted on")}</span><span>{t("Created by")}</span><span className="text-right">{t("Updated")}</span>
           </div>
           {skills.map((skill) => (
@@ -116,8 +116,8 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
               className={`${GRID} min-h-14 cursor-pointer text-body hover:bg-surface`}>
               <BookOpen size={16} className="text-muted" aria-hidden />
               <span className="min-w-0">
-                <span className="block truncate font-medium">{skill.name}</span>
-                <span className="block truncate text-small text-faint">{skill.description}</span>
+                <span className="block truncate text-text">{skill.name}</span>
+                <span className="mt-0.5 block truncate text-small text-faint">{skill.description}</span>
               </span>
               <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted"><MountedOn skill={skill} /></span>
               <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted">
@@ -125,34 +125,34 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
                   ? <><AssigneeAvatar displayName={skill.createdBy.displayName} avatar={skill.createdBy.avatar} size={20} /><span className="truncate">{skill.createdBy.id === viewerId ? t("You") : skill.createdBy.displayName}</span></>
                   : "—"}
               </span>
-              <span className="text-right text-small text-faint">{dayLabel(skill.updatedAt, now, t)}</span>
+              <span className="text-right text-meta tabular-nums text-faint">{dayLabel(skill.updatedAt, now, t)}</span>
             </div>
           ))}
           {data.skills.length === 0 && <p className="px-3 py-6 text-small text-faint">{t("No skills yet. A skill is a SKILL.md with steps an agent follows.")}</p>}
           {data.machine.length > 0 && (
             <>
               <button type="button" onClick={() => setMachineOpen(!machineOpen)} aria-expanded={machineOpen}
-                className="mt-2.5 flex h-9 items-center gap-2 px-3 text-small font-medium text-muted">
+                className="mt-5 flex h-9 items-center gap-2 px-3 text-meta font-medium text-faint">
                 {machineOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{t("On this machine")}
-                <span className="font-normal text-faint">{t("{n} · read only", { n: data.machine.length })}</span>
+                <span className="font-normal tabular-nums text-faint">{t("{n} · read only", { n: data.machine.length })}</span>
               </button>
               {machineOpen && machine.map((skill) => (
-                <div key={skill.path} className={`${GRID} min-h-14 text-body`} data-machine-skill={skill.name}>
+                <div key={skill.path} className={`${GRID} min-h-14 text-body hover:bg-surface`} data-machine-skill={skill.name}>
                   <Lock size={16} className="text-muted" aria-hidden />
                   <span className="min-w-0">
                     <span className="block truncate text-muted">{skill.name}</span>
-                    <span className="block truncate text-small text-faint">{skill.path}</span>
+                    <span className="mt-0.5 block truncate text-small text-faint">{skill.path}</span>
                   </span>
                   <span className="text-small text-muted">—</span>
                   <span className="text-small text-muted">—</span>
-                  <span className="text-right text-small text-faint">{skill.updatedAt ? dayLabel(skill.updatedAt, now, t) : "—"}</span>
+                  <span className="text-right text-meta tabular-nums text-faint">{skill.updatedAt ? dayLabel(skill.updatedAt, now, t) : "—"}</span>
                 </div>
               ))}
             </>
           )}
         </div>
-        <div className="mx-5 my-3 flex items-center gap-1.5 text-small text-faint">
-          <Info size={13} aria-hidden />{t("Anyone can add a skill. Only its creator or an admin can change it. Changes apply to runs that start after saving.")}
+        <div className="mx-5 my-3 flex max-w-[680px] items-center gap-1.5 text-small text-faint">
+          <Info size={13} className="shrink-0" aria-hidden />{t("Anyone can add a skill. Only its creator or an admin can change it. Changes apply to runs that start after saving.")}
         </div>
       </div>
     </div>

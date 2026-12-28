@@ -468,16 +468,16 @@ export function InsightsView({
   );
 }
 
-const KPI_GRID = "grid grid-cols-4 rounded-xl border border-border";
-const KPI_CELL = "border-l border-border px-4 py-3.5 first:border-l-0";
-const PANEL = "flex flex-col gap-2.5 rounded-xl border border-border px-4 py-3.5";
+const KPI_GRID = "grid grid-cols-4 rounded-xl border border-border-soft";
+const KPI_CELL = "border-l border-border-soft px-4 py-3.5 first:border-l-0";
+const PANEL = "flex flex-col gap-2.5 rounded-xl border border-border-soft px-4 py-3.5";
 
 function Kpi({ label, value, unit, caption, testId }: { label: string; value: string; unit?: string; caption: string; testId: string }) {
   return (
     <div className={KPI_CELL} data-testid={testId}>
-      <div className="text-small text-faint">{label}</div>
-      <div className="text-heading font-semibold leading-[1.3] tabular-nums">{value}{unit && value !== "—" ? <small className="ml-0.5 text-body font-normal text-muted">{unit}</small> : null}</div>
-      <div className="text-small text-muted">{caption}</div>
+      <div className="text-meta font-medium text-faint">{label}</div>
+      <div className="mt-1 text-heading font-semibold leading-[1.3] tabular-nums">{value}{unit && value !== "—" ? <small className="ml-0.5 text-body font-normal text-muted">{unit}</small> : null}</div>
+      <div className="mt-0.5 text-meta text-muted">{caption}</div>
     </div>
   );
 }
@@ -498,9 +498,9 @@ function OverviewTab({ data, empty, previousCompleted, rangeLabel, currentUserId
   const metrics = data.metrics;
   if (empty) {
     return (
-      <div className="mx-auto mt-[170px] max-w-[360px] text-center" data-testid="insight-empty">
+      <div className="mx-auto mt-[170px] max-w-[420px] px-6 text-center" data-testid="insight-empty">
         <p className="text-lead font-semibold text-text">{t("No tasks match this range and filter.")}</p>
-        <p className="mt-1.5 text-body text-muted">{t("Widen the date range, clear a filter, or reset to the last eight weeks.")}</p>
+        <p className="mt-1.5 text-balance text-body text-muted">{t("Widen the date range, clear a filter, or reset to the last eight weeks.")}</p>
         <button type="button" onClick={onReset} className="mt-4 h-[30px] rounded-lg px-2.5 text-small text-muted hover:bg-active hover:text-text" data-testid="insight-empty-reset">{t("Reset filters")}</button>
       </div>
     );
@@ -515,7 +515,7 @@ function OverviewTab({ data, empty, previousCompleted, rangeLabel, currentUserId
   const most = Math.max(1, ...people.map((row) => row.active)) * 1.1;
   const unsized = data.workload.reduce((sum, row) => sum + row.unsizedActive, 0);
   return (
-    <div className="flex flex-col gap-4 px-6 pt-5" data-testid="insight-overview">
+    <div className="flex max-w-[1160px] flex-col gap-4 px-6 pb-8 pt-5" data-testid="insight-overview">
       <div className={KPI_GRID} data-testid="insight-metrics">
         <Kpi label={t("Completed in range")} value={String(metrics.completed)} caption={deltaText} testId="insight-metric-completed" />
         <Kpi label={t("Cycle time")} value={oneDecimal(metrics.cycleTimeDays)} unit={t("days")} caption={t("Median, start to done")} testId="insight-metric-cycle-time" />
@@ -574,27 +574,27 @@ function AgentsTab({ data, currentUserId, rangeLabel, onReset }: { data: Insight
   const panel = data.agents;
   if (panel.table.length === 0) {
     return (
-      <div className="mx-auto mt-[170px] max-w-[360px] text-center" data-testid="insight-agents-empty">
+      <div className="mx-auto mt-[170px] max-w-[420px] px-6 text-center" data-testid="insight-agents-empty">
         <p className="text-lead font-semibold text-text">{t("No agent runs or token usage in this range")}</p>
-        <p className="mt-1.5 text-body text-muted">{t("Assign a task to a shared agent and its runs show up here the next day.")}</p>
+        <p className="mt-1.5 text-balance text-body text-muted">{t("Assign a task to a shared agent and its runs show up here the next day.")}</p>
         <button type="button" onClick={onReset} className="mt-4 h-[30px] rounded-lg px-2.5 text-small text-muted hover:bg-active hover:text-text" data-testid="insight-agents-reset">{t("Reset filters")}</button>
       </div>
     );
   }
   const rate = panel.agentRuns ? Math.round((panel.agentFailed / panel.agentRuns) * 100) : null;
   const median = minutes(panel.medianDurationMs);
-  const TH = "h-10 px-2.5 text-left text-small font-normal text-faint";
-  const TD = "h-11 border-t border-border px-2.5 text-body";
+  const TH = "h-10 px-2.5 text-left text-meta font-medium text-faint";
+  const TD = "h-11 border-t border-border-soft px-2.5 text-body";
   const NUM = `${TD} text-right tabular-nums`;
   return (
-    <div className="flex flex-col gap-4 px-6 pt-5" data-testid="insight-agents">
+    <div className="flex max-w-[1160px] flex-col gap-4 px-6 pb-8 pt-5" data-testid="insight-agents">
       <div className={KPI_GRID} data-testid="insight-agent-metrics">
         <Kpi label={t("Agent runs")} value={String(panel.agentRuns)} caption={rangeLabel} testId="insight-agent-runs" />
         <Kpi label={t("Failure rate")} value={rate === null ? "—" : String(rate)} unit="%" caption={t("{count} failed runs", { count: panel.agentFailed })} testId="insight-agent-failure" />
         <Kpi label={t("Median duration")} value={median === null ? "—" : String(median)} unit={t("min")} caption={t("Start to finish")} testId="insight-agent-duration" />
         <Kpi label={t("Tokens")} value={compact(panel.totalTokens)} unit={compactUnit(panel.totalTokens)} caption={t("Input {input} · Output {output}", { input: `${compact(panel.inputTokens)}${compactUnit(panel.inputTokens)}`, output: `${compact(panel.outputTokens)}${compactUnit(panel.outputTokens)}` })} testId="insight-agent-tokens" />
       </div>
-      <div className="rounded-xl border border-border px-1 py-1.5">
+      <div className="rounded-xl border border-border-soft px-1 py-1.5">
         <table className="w-full border-collapse" data-testid="insight-agent-table">
           <thead>
             <tr>

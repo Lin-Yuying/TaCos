@@ -1292,7 +1292,7 @@ function Composer({
 
 // The new-conversation visibility control sits under the card.
 function ComposerContext({ children }: { children: ReactNode }) {
-  return <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1 px-1">{children}</div>;
+  return <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-1 px-1">{children}</div>;
 }
 
 function ThreadRenameInput({

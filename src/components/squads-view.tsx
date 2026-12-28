@@ -73,16 +73,16 @@ export function SquadsTab({ workspaceId, tabs, squads, candidates, leaders, canC
       {creating && <SquadSettingsDialog workspaceId={workspaceId} squad={null} candidates={candidates} leaders={leaders} onClose={() => setCreating(false)} />}
       <PageHead title={t("Team")} tabs={tabs} actions={newButton(false)} />
       {squads.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center pt-[170px] text-center" data-squads-empty>
+        <div className="flex flex-1 flex-col items-center px-6 pt-[170px] text-center" data-squads-empty>
           <span className="mb-3.5"><SquadFace size={28} /></span>
           <p className="m-0 mb-1.5 text-lead font-semibold text-text">{t("No squads yet")}</p>
-          <p className="m-0 mb-4 max-w-[360px] text-body leading-[1.6] text-muted">{t("A squad is a leader agent and its members. A task assigned to the squad wakes only the leader, which @mentions the member who should do it.")}</p>
+          <p className="m-0 mb-4 max-w-[420px] text-balance text-body leading-[1.6] text-muted">{t("A squad is a leader agent and its members. A task assigned to the squad wakes only the leader, which @mentions the member who should do it.")}</p>
           {newButton(true)}
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto pb-6">
-          <div className="px-2 pt-2">
-            <div className={`${SQUAD_GRID} min-h-9 text-small text-faint`} aria-hidden>
+          <div className="max-w-[1160px] px-2 pt-2">
+            <div className={`${SQUAD_GRID} min-h-9 text-meta font-medium text-faint`} aria-hidden>
               <span /><span>{t("Squad")}</span><span>{t("Leader")}</span><span>{t("Members")}</span><span>{t("Open tasks")}</span><span />
             </div>
             {squads.map((squad) => (
@@ -90,11 +90,11 @@ export function SquadsTab({ workspaceId, tabs, squads, candidates, leaders, canC
                 onClick={(event) => { if (!(event.target as HTMLElement).closest("button,[role=menu]")) router.push(`/${workspaceId}/team/squads/${squad.id}`); }}>
                 <SquadFace size={28} />
                 <span className="min-w-0">
-                  <span className="block truncate font-medium">{squad.name}</span>
-                  {squad.description && <span className="block truncate text-small text-faint">{squad.description}</span>}
+                  <span className="block truncate text-text">{squad.name}</span>
+                  {squad.description && <span className="mt-0.5 block truncate text-small text-faint">{squad.description}</span>}
                 </span>
-                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-muted"><AgentFace size={20} /><span className="truncate">{squad.leaderName}</span></span>
-                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-muted">
+                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted"><AgentFace size={20} /><span className="truncate">{squad.leaderName}</span></span>
+                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted">
                   <span className="flex shrink-0">
                     {squad.members.slice(0, 3).map((member, index) => (
                       <span key={index} className={index ? "-ml-1.5 rounded-full shadow-[0_0_0_2px_var(--color-bg)]" : ""}><MemberFace kind={member.kind} name={member.name} avatar={member.avatar} size={20} /></span>
@@ -102,14 +102,14 @@ export function SquadsTab({ workspaceId, tabs, squads, candidates, leaders, canC
                   </span>
                   <span className="truncate">{squad.memberNames}</span>
                 </span>
-                <span className="tabular-nums text-muted">{squad.openTasks}</span>
+                <span className="text-meta tabular-nums text-muted">{squad.openTasks}</span>
                 <Menu align="right" width={200} ariaLabel={t("More for {name}", { name: squad.name })} triggerClassName={`${ICON_BTN} justify-self-end`} trigger={<Ellipsis size={16} />}>
                   {(close) => <MenuItem onSelect={() => { close(); router.push(`/${workspaceId}/team/squads/${squad.id}`); }}>{t("Open")}</MenuItem>}
                 </Menu>
               </div>
             ))}
           </div>
-          <p className="mx-5 my-3 text-small leading-[1.6] text-faint">{t("A task assigned to a squad wakes only its leader. Members get work when the leader @mentions them.")}</p>
+          <p className="mx-5 my-3 max-w-[680px] text-small leading-[1.6] text-faint">{t("A task assigned to a squad wakes only its leader. Members get work when the leader @mentions them.")}</p>
         </div>
       )}
     </div>
@@ -198,20 +198,20 @@ function SquadTasks({ tasks, viewerId, filter }: { tasks: SquadTask[]; viewerId:
         const group = shown.filter((task) => task.status === status).sort((a, b) => (b.assignedAt ?? "").localeCompare(a.assignedAt ?? ""));
         if (!group.length) return null;
         return (
-          <div key={status}>
-            <div className="mt-2 flex h-9 items-center gap-2 px-5 text-small font-medium text-muted"><StatusIcon status={status} />{t(STATUS_LABEL[status])}<span className="font-normal tabular-nums text-faint">{group.length}</span></div>
+          <div key={status} className="max-w-[1160px]">
+            <div className="mt-3 flex h-9 items-center gap-2 px-5 text-small font-semibold text-muted"><StatusIcon status={status} />{t(STATUS_LABEL[status])}<span className="text-meta font-normal tabular-nums text-faint">{group.length}</span></div>
             {group.map((task) => (
               <button key={task.id} type="button" onClick={() => openIssue(task.id)} data-squad-task={task.identifier}
                 className={`mx-2 grid h-10 w-[calc(100%-16px)] grid-cols-[16px_72px_minmax(0,1fr)_112px_16px_20px_64px] items-center gap-3 rounded-lg px-3 text-left text-body hover:bg-active max-[600px]:h-[52px] max-[600px]:grid-cols-[16px_minmax(0,1fr)_auto] ${openIssueId === task.id ? "bg-active" : ""}`}>
                 <StatusIcon status={task.status as Status} />
-                <span className="text-small tabular-nums text-faint max-[600px]:hidden">{task.identifier}</span>
+                <span className="text-meta tabular-nums text-faint max-[600px]:hidden">{task.identifier}</span>
                 {/* Phones (p21/07): the title over its id, then the state. */}
                 <span className="min-w-0"><span className={`block truncate ${task.status === "done" || task.status === "canceled" ? "text-muted" : ""}`}>{task.title}</span>
-                  <span className="hidden text-small tabular-nums text-faint max-[600px]:block">{task.identifier}</span></span>
+                  <span className="hidden text-meta tabular-nums text-faint max-[600px]:block">{task.identifier}</span></span>
                 <TaskState task={task} viewerId={viewerId} t={t} />
                 <span className="grid place-items-center max-[600px]:hidden">{task.priority ? <PriorityIcon priority={task.priority as Priority} /> : null}</span>
                 <span className="contents max-[600px]:hidden"><SquadFace size={20} /></span>
-                <span className="text-right text-small tabular-nums text-faint max-[600px]:hidden">{when(task)}</span>
+                <span className="text-right text-meta tabular-nums text-faint max-[600px]:hidden">{when(task)}</span>
               </button>
             ))}
           </div>

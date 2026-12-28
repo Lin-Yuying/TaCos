@@ -390,7 +390,7 @@ export function IssueTable({
         const expanded = !collapsedStatuses.includes(group.key);
         return (
           <div data-task-list-group={group.key} data-task-group-status={status ?? undefined}
-            className="group/gh relative mt-3 flex h-9 items-center gap-2 px-5 first:mt-1">
+            className="group/gh relative mt-3 flex h-9 max-w-[1160px] items-center gap-2 px-5 first:mt-1">
             <button type="button" aria-expanded={expanded} onClick={() => onToggleStatus(group.key)}
               className={`flex h-full items-center gap-2 rounded-md text-small font-medium text-muted after:absolute after:inset-0 after:cursor-pointer focus-visible:outline-2 focus-visible:outline-accent ${expanded ? "" : "-ml-1.5"}`}>
               {!expanded && <ChevronRight size={14} className="text-faint" aria-hidden />}
@@ -438,7 +438,7 @@ export function IssueTable({
               </span>,
             });
             return (
-              <div key={issue.id} className={entry.gapAfter ? "pb-[2px]" : undefined}>
+              <div key={issue.id} className={`max-w-[1160px] ${entry.gapAfter ? "pb-[2px]" : ""}`}>
               <EntityRow kind="task" id={issue.id} title={issue.title} placement="overlay">
               {(renameField) => <div
                 key={issue.id}

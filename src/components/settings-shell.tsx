@@ -89,7 +89,7 @@ export function SettingsPanel({ id, title, description, actions, bare, children 
     <div hidden={!active} data-settings-page={id}>
       {!bare && <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
-          <h1 className="mb-1.5 text-title font-semibold">{title}</h1>
+          <h1 className={description ? "mb-1.5 text-title font-semibold" : "mb-6 text-title font-semibold"}>{title}</h1>
           {description && <p className="mb-7 max-w-[58ch] text-body leading-[1.58] text-muted">{description}</p>}
         </div>
         {actions}
@@ -169,7 +169,7 @@ export function SettingsShell({
       >
         {groups.map((group, index) => (
           <div key={group.title} className="flex flex-col gap-px max-[760px]:flex-row">
-            <h2 className={`px-2.5 pb-1 text-small font-normal text-faint max-[760px]:hidden ${index ? "pt-3" : "pt-0.5"}`}>{group.title}</h2>
+            <h2 className={`px-2.5 pb-1 text-meta font-medium text-faint max-[760px]:hidden ${index ? "pt-4" : "pt-0.5"}`}>{group.title}</h2>
             {group.items.map((item) => {
               const active = item.page ? (onMain && hashPage === item.page) || (item.page === "advanced" && advancedRoutes) : pathname === item.href;
               return (
@@ -185,7 +185,7 @@ export function SettingsShell({
                     // directly would be undone by the next refresh of the layout (a workspace rename).
                     router.push(item.href, { scroll: false });
                   }}
-                  className={`flex h-[30px] shrink-0 items-center truncate whitespace-nowrap rounded-[7px] px-2.5 text-body transition-colors hover:bg-elevated ${active ? "bg-elevated font-medium text-text" : "text-muted"}`}
+                  className={`flex h-[30px] shrink-0 items-center truncate whitespace-nowrap rounded-[7px] px-2.5 text-small transition-colors hover:bg-elevated ${active ? "bg-elevated font-medium text-text" : "text-muted hover:text-text"}`}
                 >
                   {item.label}
                 </Link>

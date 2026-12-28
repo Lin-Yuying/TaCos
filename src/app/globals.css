@@ -519,14 +519,21 @@ section[hidden] { display: none; }
 
 ::highlight(document-find) { background-color: #fde68a; color: #171717; }
 
-/* Native selects keep their behavior and take the design's chevron. */
+/* Native selects keep their behavior and take the design's chevron without native double arrows. */
 @layer base {
   select:not([multiple]) {
+    -webkit-appearance: none;
+    -moz-appearance: none;
     appearance: none;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236f6f6f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    background-position: right 6px center;
+    background-position: right 8px center;
     background-repeat: no-repeat;
-    padding-right: 24px !important;
+    background-size: 14px 14px;
+    padding-right: 28px !important;
+    line-height: 1.4;
+  }
+  select:not([multiple])::picker-icon {
+    display: none;
   }
 }
 

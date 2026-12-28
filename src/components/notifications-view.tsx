@@ -755,8 +755,8 @@ export function NotificationsView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-inbox>
-      <header className="flex min-h-[52px] shrink-0 items-center gap-2 border-b border-border pr-3 pl-5 max-[600px]:min-h-14 max-[600px]:border-b-0 max-[600px]:pl-4">
-        <h1 className="m-0 text-lead font-semibold max-[600px]:text-heading">{t("Inbox")}</h1>
+      <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border pr-3 pl-5 max-[600px]:min-h-14 max-[600px]:border-b-0 max-[600px]:pl-4">
+        <h1 className="m-0 text-prose font-semibold tracking-[-0.014em] max-[600px]:text-heading">{t("Inbox")}</h1>
         <span className="flex-1" />
         <button type="button" aria-label={t("Mark all read")} title={t("Mark all read")} disabled={counts.unread === 0 || busySet.has("all")} onClick={() => void markAll()} className={ICON}><CheckCheck /></button>
         <Menu width={248} align="right" ariaLabel={t("More")} triggerClassName={ICON} trigger={<Ellipsis />}>
@@ -814,12 +814,12 @@ export function NotificationsView({
               {empty && <p className="m-0 px-5 py-3 text-body text-faint">{t("Nothing here.")}</p>}
               {view === "review"
                 ? <>
-                  {!empty && <div className="px-5 pt-4 pb-1.5 text-caption font-semibold uppercase tracking-[0.04em] text-faint">{t("Waiting longest first")}</div>}
+                  {!empty && <div className="px-5 pt-4 pb-1.5 text-meta font-medium text-faint">{t("Waiting longest first")}</div>}
                   {reviews.map((review) => renderReview(review))}
                 </>
                 : items.map((item, index) => (
                   <div key={item.id}>
-                    {(index === 0 || dayKey(items[index - 1].createdAt) !== dayKey(item.createdAt)) && <div className="px-5 pt-4 pb-1.5 text-caption font-semibold uppercase tracking-[0.04em] text-faint first:pt-2" suppressHydrationWarning>{dayLabel(item.createdAt, t)}</div>}
+                    {(index === 0 || dayKey(items[index - 1].createdAt) !== dayKey(item.createdAt)) && <div className="px-5 pt-4 pb-1.5 text-meta font-medium text-faint first:pt-2" suppressHydrationWarning>{dayLabel(item.createdAt, t)}</div>}
                     {renderRow(item)}
                   </div>
                 ))}
@@ -979,7 +979,14 @@ export function NotificationsView({
   }
 
   function renderPane() {
-    if (!selected) return <div />;
+    if (!selected) {
+      return (
+        <div className="flex min-w-0 flex-1 flex-col items-center justify-center px-10 text-center text-small text-faint">
+          <OtterMark className="mb-3 size-12 opacity-40" />
+          <p className="m-0 max-w-[34ch] text-balance leading-relaxed">{t("Agents show up here when they need a decision or a review. Turn on proactive mode and My agent sends suggestions too.")}</p>
+        </div>
+      );
+    }
     const item = selected.item;
     if (!data) {
       // Still loading, or a notice without a task (a document, a project, a deleted workspace).

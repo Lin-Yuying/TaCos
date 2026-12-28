@@ -8,7 +8,7 @@ export function EditableTitle({id,value,onSave,max=500,after}:{id:string;value:s
   const title = draft ?? value;
   return <div>
     <div className="flex min-w-0 max-w-full items-center gap-1.5">
-      <div className="relative min-w-0 max-w-full shrink text-title font-semibold text-text">
+      <div className="relative min-w-0 max-w-full shrink text-title font-semibold text-text @min-[640px]:text-heading">
         <span aria-hidden="true" className="invisible block min-w-0 overflow-hidden whitespace-pre">{title || t("Title")}</span>
         <input aria-label={t("Name")} value={title} placeholder={t("Title")} disabled={busy} onChange={(e)=>setDraft(e.target.value)} onBlur={()=>void save()}
           onKeyDown={(e)=>{if(e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return;if(e.key==="Enter"){e.preventDefault();e.currentTarget.blur();}if(e.key==="Escape"){e.stopPropagation();setDraft(null);setError(null);}}}

@@ -506,7 +506,7 @@ export function ProjectMeta({
           event.currentTarget.value = "";
           if (file) void importResource(file);
         }} />}
-      <h2 className="mb-2.5 text-body font-semibold text-text">{t("Resources")}</h2>
+      <h2 className="mb-2 text-small font-semibold text-muted">{t("Resources")}</h2>
       <div className="flex flex-col gap-0.5">
         {[...docResources, ...linkResources].map((resource) => {
           const page = documentOf(resource);
@@ -514,7 +514,7 @@ export function ProjectMeta({
           const icon = resource.kind === "link" ? <Link2 size={16} className="shrink-0 text-muted" aria-hidden />
             : page?.icon ? <span className="w-4 shrink-0 text-center text-body leading-none">{page.icon}</span>
             : <FileText size={16} className="shrink-0 text-muted" aria-hidden />;
-          const label = <><span className="min-w-0 truncate">{title}</span><span className="ml-auto shrink-0 text-small text-faint">{resourceMeta(resource)}</span></>;
+          const label = <><span className="min-w-0 truncate">{title}</span><span className="ml-auto shrink-0 text-meta tabular-nums text-faint">{resourceMeta(resource)}</span></>;
           return (
             <div key={resource.id} data-testid="project-resource" className={rowClass}>
               {icon}

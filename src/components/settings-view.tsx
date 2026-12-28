@@ -945,14 +945,19 @@ export function SettingsView({
         </div>
         <SettingsGroup title={t("Profile and display")}>
           <SettingsRow title={t("Interface language")} description={t("Dates and numbers follow this too.")}>
-            <select
-              value={locale}
-              aria-label={t("Interface language")}
-              onChange={(e) => void chooseLocale(e.target.value as Locale)}
-              className={`${SETTINGS_SELECT} h-[30px] w-auto rounded-lg text-small`}
+            <Menu
+              align="right"
+              width={160}
+              ariaLabel={t("Interface language")}
+              triggerClassName="inline-flex h-[30px] items-center gap-2 rounded-lg border border-border bg-bg px-2.5 text-small text-text transition-colors hover:bg-active"
+              trigger={<><span>{LOCALE_LABELS[locale]}</span><ChevronDown size={13} className="text-faint" aria-hidden /></>}
             >
-              {LOCALES.map((code) => <option key={code} value={code}>{LOCALE_LABELS[code]}</option>)}
-            </select>
+              {(close) => LOCALES.map((code) => (
+                <MenuItem key={code} active={code === locale} onSelect={() => { close(); void chooseLocale(code); }}>
+                  {LOCALE_LABELS[code]}
+                </MenuItem>
+              ))}
+            </Menu>
           </SettingsRow>
           <SettingsRow title={t("Display density")} description={t("Compact fits about 30% more rows.")}>
             <Segmented
@@ -1013,28 +1018,39 @@ export function SettingsView({
             {workspaceNameError && <div className="mt-1.5 text-small text-danger">{t(workspaceNameError)}</div>}
           </SettingsField>
           <SettingsField label={t("Task visibility")} htmlFor="settings-visibility">
-            <select
-              id="settings-visibility"
-              value={seeAll ? "all" : "projects"}
-              disabled={!isAdmin || visibilityBusy}
-              onChange={(e) => void toggleSeeAll(e.target.value === "all")}
-              title={t("Agents using API keys or MCP always see everything.")}
-              className={`${SETTINGS_SELECT} w-auto rounded-lg text-small`}
-              data-testid="settings-visibility"
+            <Menu
+              align="left"
+              width={280}
+              ariaLabel={t("Task visibility")}
+              triggerClassName={`inline-flex h-9 items-center justify-between gap-3 rounded-[9px] border border-border bg-bg px-3 text-body text-text transition-colors hover:bg-active disabled:opacity-50 ${!isAdmin || visibilityBusy ? "pointer-events-none opacity-60" : ""}`}
+              trigger={
+                <span id="settings-visibility" data-testid="settings-visibility" title={t("Agents using API keys or MCP always see everything.")} className="inline-flex items-center gap-2.5">
+                  <span>{seeAll ? t("Everyone sees all tasks") : t("Members only see their projects")}</span>
+                  <ChevronDown size={14} className="shrink-0 text-faint" aria-hidden />
+                </span>
+              }
             >
-              <option value="all">{t("Everyone sees all tasks")}</option>
-              <option value="projects">{t("Members only see their projects")}</option>
-            </select>
+              {(close) => (
+                <>
+                  <MenuItem active={seeAll} onSelect={() => { close(); if (!seeAll) void toggleSeeAll(true); }}>
+                    {t("Everyone sees all tasks")}
+                  </MenuItem>
+                  <MenuItem active={!seeAll} onSelect={() => { close(); if (seeAll) void toggleSeeAll(false); }}>
+                    {t("Members only see their projects")}
+                  </MenuItem>
+                </>
+              )}
+            </Menu>
             {visibilityError && <p role="alert" className="mt-1.5 text-small text-danger">{t(visibilityError)}</p>}
           </SettingsField>
         </div>
         {isOwner && (
           <section id="settings-danger" className="scroll-mt-6 pt-2">
-            <h2 className="mb-2.5 text-body font-semibold">{t("Danger zone")}</h2>
-            <div className="flex items-center gap-4 rounded-xl border border-border px-4 py-3.5">
+            <h2 className="mb-2 text-small font-semibold text-muted">{t("Danger zone")}</h2>
+            <div className="flex items-center gap-4 rounded-xl border border-border bg-bg px-4 py-3.5">
               <div className="min-w-0 flex-1">
-                <div className="text-body font-medium">{t("Delete this workspace")}</div>
-                <div className="text-small text-faint">{t("Tasks, documents and agent history go to Trash for 30 days, then are removed.")}</div>
+                <div className="text-body text-text">{t("Delete this workspace")}</div>
+                <div className="mt-1 text-small leading-relaxed text-faint">{t("Tasks, documents and agent history go to Trash for 30 days, then are removed.")}</div>
               </div>
               <button
                 type="button"
@@ -1073,15 +1089,24 @@ export function SettingsView({
                   <div className="mt-0.5 text-meta text-faint">@{member.username}</div>
                 </div>
                 {isOwner && isAdmin && member.id !== currentUser.id ? (
-                    <select
-                      value={member.role}
-                      disabled={memberBusy.includes(member.id)}
-                      onChange={(e) => {const role=e.target.value as "admin"|"member";void memberChange(member.id,()=>setMemberRoleAction(workspace.id,member.id,role));}}
-                      className="h-[26px] rounded-[7px] px-2 ml-auto border border-border bg-elevated text-small text-muted"
+                    <Menu
+                      align="right"
+                      width={140}
+                      ariaLabel={t("Role")}
+                      triggerClassName={`ml-auto inline-flex h-[28px] min-w-[80px] items-center justify-between gap-1.5 rounded-[7px] border border-border bg-surface px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text ${memberBusy.includes(member.id) ? "pointer-events-none opacity-50" : ""}`}
+                      trigger={<><span>{member.role === "admin" ? t("Co-admin") : t("Member")}</span><ChevronDown size={12} className="shrink-0 text-faint" aria-hidden /></>}
                     >
-                      <option value="admin">{t("Co-admin")}</option>
-                      <option value="member">{t("Member")}</option>
-                    </select>
+                      {(close) => (
+                        <>
+                          <MenuItem active={member.role === "admin"} onSelect={() => { close(); if (member.role !== "admin") void memberChange(member.id, () => setMemberRoleAction(workspace.id, member.id, "admin")); }}>
+                            {t("Co-admin")}
+                          </MenuItem>
+                          <MenuItem active={member.role === "member"} onSelect={() => { close(); if (member.role !== "member") void memberChange(member.id, () => setMemberRoleAction(workspace.id, member.id, "member")); }}>
+                            {t("Member")}
+                          </MenuItem>
+                        </>
+                      )}
+                    </Menu>
                 ) : (
                   <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap ml-auto bg-elevated text-caption text-muted">
                     {t(ROLE_LABEL[workspaceRole(member.id, member.role, workspace.createdBy)])}
@@ -1107,11 +1132,10 @@ export function SettingsView({
             ))}
           </div>
         </section>
-        <section className="space-y-2">
-          <h2 className="text-small font-semibold text-muted">{t("Invite teammates")}</h2>
-            <p className="max-w-[56ch] text-small leading-relaxed text-faint">
+        <SettingsGroup title={t("Invite teammates")} padded>
+            <p className="mb-3 max-w-[56ch] text-small leading-relaxed text-faint">
               {interpolate(t("Share this join code — anyone can register at {url} and join with it."), {
-                url: <code className="font-mono text-meta">{origin}/register</code>,
+                url: <code className="font-mono text-meta text-muted">{origin}/register</code>,
               })}
             </p>
             <div className="flex items-center gap-2">
@@ -1119,20 +1143,20 @@ export function SettingsView({
                 readOnly
                 value={code ?? t("No active code")}
                 aria-label={t("Invite teammates")}
-                className="h-[34px] rounded-lg px-2.5 min-w-0 flex-1 border border-border-strong bg-bg text-body text-text focus:outline-none"
+                className="h-9 min-w-0 flex-1 rounded-[9px] border border-border bg-surface px-3 font-mono text-small text-text focus:outline-none"
               />
               {code && <CopyButton text={code} />}
               {isAdmin && (
                 <button
                   type="button"
                   onClick={() => void rotateCode()}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors bg-bg text-text hover:bg-active"
+                  className={SETTINGS_GHOST_BTN}
                 >
                   <RefreshCw size={12} /> {t("Rotate")}
                 </button>
               )}
             </div>
-        </section>
+        </SettingsGroup>
         </SettingsPanel>
 
 
@@ -1328,16 +1352,23 @@ export function SettingsView({
             const probe = harnessProbes[row.id];
             const showSetupGuide = setupGuideId === row.id && !row.installed && meta.installMode === "manual";
             const canUpgrade = (isAdmin || serverMode) && row.installed && (row.updateAvailable || (row.id === "agy" && meta.installMode === "manual"));
+            const parsedVersion = row.version?.match(/\d+\.\d+[\w.+-]*/)?.[0] ?? "";
             return (
               <div key={row.id} className={`rounded-[9px] px-3 py-2.5 transition-colors hover:bg-surface ${!row.enabled ? "opacity-60" : ""}`} data-testid="harness-row">
-                <div className="grid grid-cols-[28px_1fr_auto] items-center gap-3">
+                <div className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-3">
                   <span className="grid size-7 place-items-center rounded-lg border border-border bg-surface text-muted"><Terminal size={15} aria-hidden /></span>
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-2">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                       <span className="text-body text-text">{row.label}</span>
-                      {row.installed && <span className="font-mono text-meta tabular-nums text-faint">{t("Version {version}", { version: row.version?.match(/\d+\.\d+[\w.+-]*/)?.[0] ?? row.version ?? "—" })}</span>}
-                      {row.updateAvailable ? <span className="text-meta tabular-nums text-muted">· {t("Update available")}{row.latestVersion ? ` ${row.latestVersion}` : ""}</span> : null}
-                      {row.updateCheckFailed ? <span className="text-meta text-faint">· {t("Could not check for updates")}</span> : null}
+                      {row.installed && parsedVersion && (
+                        <span className="font-mono text-meta tabular-nums text-faint">{t("Version {version}", { version: parsedVersion })}</span>
+                      )}
+                      {row.updateAvailable ? (
+                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-elevated px-1.5 py-px text-caption tabular-nums text-muted">
+                          {t("Update available")}{row.latestVersion ? ` ${row.latestVersion}` : ""}
+                        </span>
+                      ) : null}
+                      {row.updateCheckFailed ? <span className="whitespace-nowrap text-meta text-faint">{t("Could not check for updates")}</span> : null}
                     </div>
                     <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-small leading-relaxed text-faint" data-testid="harness-account-note">
                       <HarnessAccount
@@ -1358,6 +1389,7 @@ export function SettingsView({
                     </p>
                   </div>
                   <span className="flex items-center gap-2.5">
+                    <span className="flex min-w-[78px] justify-end">
                     {!row.installed && meta.installMode === "manual" && (
                       <button type="button" onClick={() => setSetupGuideId((prev) => prev === row.id ? null : row.id)} className={SETTINGS_GHOST_BTN}>
                         {t("Setup guide")}
@@ -1383,6 +1415,7 @@ export function SettingsView({
                         {harnessBusy === `${row.id}:upgrade` ? t("Upgrading…") : t("Upgrade")}
                       </button>
                     )}
+                    </span>
                     <span className="inline-flex min-w-[56px] items-center justify-end gap-1.5 whitespace-nowrap text-small text-muted">
                       <i className={`inline-block size-[7px] rounded-full ${!row.enabled ? "bg-[#8a8f98]" : row.ready ? "bg-[#4cb782]" : row.installed ? "bg-[#f2994a]" : "bg-[#8a8f98]"}`} aria-hidden />
                       {!row.enabled ? t("Disabled") : row.ready ? t("Ready") : row.installed ? t("Not set up") : t("Not installed")}

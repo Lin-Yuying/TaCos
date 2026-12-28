@@ -61,7 +61,7 @@ export function PageHead({ title, count, crumbs, actions, tabs, tabsRight }: {
     // breadcrumbs, and no rule under the head.
     <div className="shrink-0 border-b border-border max-[600px]:border-b-0">
       <div ref={row} className="flex h-[52px] items-center gap-1 pl-5 pr-3 max-[600px]:h-14 max-[600px]:pl-4 max-[600px]:pr-2">
-        <div ref={head} className="flex min-w-0 shrink items-center">
+        <div ref={head} className="flex shrink-0 items-center max-w-[45%]">
         {title ? (
           <h1 className="m-0 flex min-w-0 items-baseline gap-2 text-prose font-semibold tracking-[-0.014em] text-text max-[600px]:text-heading"><span className="truncate">{title}</span>
             {count !== undefined && <span className="text-meta font-normal tabular-nums text-faint">{count}</span>}</h1>

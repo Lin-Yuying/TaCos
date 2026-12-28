@@ -204,12 +204,12 @@ export function ThreadSidebar({
           <span className="flex min-w-0 items-baseline gap-1.5">
             {thread.unread && <span className="h-1.5 w-1.5 shrink-0 self-center rounded-full bg-accent" />}
             {state.kind === "proactive" && <Sparkles size={13} className="shrink-0 self-center text-muted" aria-hidden />}
-            {state.kind === "task" && <span className="shrink-0 text-small text-muted">{state.identifier}</span>}
-            <span className="min-w-0 flex-1 truncate text-body text-text">
+            {state.kind === "task" && <span className="shrink-0 text-meta tabular-nums text-faint">{state.identifier}</span>}
+            <span className={`min-w-0 flex-1 truncate text-small ${thread.id === activeId ? "font-medium text-text" : "text-text"}`}>
               {state.kind === "task" ? thread.title.replace(`${state.identifier} `, "") : thread.title || t("New chat")}
             </span>
           </span>
-          <span className="mt-[3px] flex min-w-0 items-center truncate text-small text-muted">
+          <span className="mt-0.5 flex min-w-0 items-center truncate text-meta tabular-nums text-faint">
             <span className="truncate">{status(thread)}</span>
           </span>
         </Link>
@@ -217,8 +217,8 @@ export function ThreadSidebar({
     );
   };
   const heading = (label: string, count?: number) => (
-    <h4 className="px-2.5 pb-1 pt-3 text-small text-muted">
-      {label}{count !== undefined && <span className="ml-1.5 text-faint">{count}</span>}
+    <h4 className="px-2.5 pb-1 pt-3.5 text-meta font-medium text-faint">
+      {label}{count !== undefined && <span className="ml-1.5 tabular-nums text-faint">{count}</span>}
     </h4>
   );
   const isWorking = (thread: AgentThread) => {
@@ -251,12 +251,12 @@ export function ThreadSidebar({
       className={`relative h-full shrink-0 flex-col border-r border-border bg-surface ${variant === "drawer" ? "flex" : "hidden @[620px]:flex"}`}
     >
       <div className="flex items-center gap-2.5 px-4 pb-2 pt-[18px]" data-testid="my-agent-header">
-        <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[9px] border border-border bg-surface text-muted">
+        <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[9px] border border-border bg-bg text-muted">
           <Bot size={17} aria-hidden />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-body font-semibold text-text">{t("My agent")}</span>
-          <span className="block truncate text-small text-muted">
+          <span className="mt-0.5 block truncate text-meta text-faint" title={`${myAgent.device ? (myAgent.online ? t("On your {device}", { device: t(myAgent.device) }) : t("Your {device} is offline", { device: t(myAgent.device) })) : t("No computer connected")} · ${t(myAgent.proactive ? "Proactive on" : "Proactive off")}`}>
             {myAgent.device ? (myAgent.online ? t("On your {device}", { device: t(myAgent.device) }) : t("Your {device} is offline", { device: t(myAgent.device) })) : t("No computer connected")}
             {" · "}{t(myAgent.proactive ? "Proactive on" : "Proactive off")}
           </span>
@@ -356,15 +356,15 @@ export function ThreadSidebar({
             {waiting.length > 0 && <div data-testid="my-agent-needs-you">{heading(t("Needs you"), waiting.length)}{waiting.map(row)}</div>}
             {[...days.entries()].map(([key, items]) => (
               <div key={key}>
-                <h4 suppressHydrationWarning className="px-2.5 pb-1 pt-3 text-small text-muted">{dayLabel(key)}</h4>
+                <h4 suppressHydrationWarning className="px-2.5 pb-1 pt-3.5 text-meta font-medium text-faint">{dayLabel(key)}</h4>
                 {items.map(row)}
               </div>
             ))}
-            {historyOffset !== null && (
+            {historyOffset !== null && all.length > 0 && (
               <button
                 disabled={busy}
                 onClick={() => void more()}
-                className="mt-auto px-2.5 py-2 text-left text-small text-muted hover:text-text"
+                className="mt-auto px-2.5 py-2 text-left text-meta text-faint hover:text-text"
               >
                 {t("Load older")}
               </button>

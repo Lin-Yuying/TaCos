@@ -578,9 +578,12 @@ export function TaskViewBar({
     const compact = visibleWidth !== null && visibleWidth < 760;
     return (
       <div data-task-view-bar data-task-page-head style={{ maxWidth: visibleWidth ?? undefined }}>
-        <PageHead title={pageHead.title} tabs={pageHead.tabs}
+        <PageHead
+          title={t(pageHead.title)}
+          tabs={pageHead.tabs.map((tab) => ({ ...tab, label: t(tab.label) }))}
           actions={<>{headerEnd}{trailing}{fieldManager}{moreMenu}</>}
-          tabsRight={<>{leading}<TaskDirectTools tools={compact ? directTools.filter((tool) => tool.key !== "sort" || tool.count > 0) : directTools} menu={menu} onMenuChange={onMenuChange} compact={compact} /></>} />
+          tabsRight={<>{leading}<TaskDirectTools tools={compact ? directTools.filter((tool) => tool.key !== "sort" || tool.count > 0) : directTools} menu={menu} onMenuChange={onMenuChange} compact={compact} /></>}
+        />
       </div>
     );
   }
