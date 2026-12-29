@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { userModelKeys } from "@/db/schema";
 import { decryptKey } from "./ai-secret";
+import { isAnthropicHost } from "./model-endpoint";
 import { isServerMode } from "./server-mode";
 
 // #79: the built-in API agent's endpoints. Kept out of model-keys so the key store itself
@@ -63,6 +64,7 @@ export async function resolveAgentApiEndpoints(userId: string): Promise<AgentApi
     const rows = await readRows(userId);
     rows.sort((a, b) => b.forEdits - a.forEdits);
     for (const row of rows) {
+      if (isAnthropicHost(row.baseUrl)) continue;
       const apiKey = decryptKey(row.apiKey);
       if (!apiKey) continue;
       const models = modelList(row);

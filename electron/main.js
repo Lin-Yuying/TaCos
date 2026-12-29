@@ -934,9 +934,9 @@ ipcMain.handle("tacos:ssh-public-key", (event) => {
  * ------------------------------------------------------------------------- */
 
 let runner = null;
-const KEY_OPERATIONS = new Set(["listKeys", "saveKey", "removeKey", "setEditModel", "testKey", "listModels", "findImports", "importKeys"]);
+const KEY_OPERATIONS = new Set(["listKeys", "saveKey", "removeKey", "setEditModel", "testKey", "listModels", "discoverModels", "testModel", "findImports", "importKeys"]);
 // Reads that change nothing, so the runner has no reason to reload its keys afterwards.
-const KEY_READS = new Set(["listKeys", "listModels", "findImports"]);
+const KEY_READS = new Set(["listKeys", "listModels", "discoverModels", "testModel", "findImports"]);
 
 function runnerDir() {
   if (!app.isPackaged && process.env.TACOS_RUNNER_BUNDLE_DIR) return path.resolve(process.env.TACOS_RUNNER_BUNDLE_DIR);

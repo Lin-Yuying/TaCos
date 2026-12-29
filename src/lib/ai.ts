@@ -19,7 +19,7 @@ import { harnessViewFor, resolveEditConfig } from "./model-keys";
 import { resolveAgentApiEndpoints } from "./agent-api-config";
 import { requireRunnerOnline, runnerViewFor, startRun } from "./runner/hub";
 import { turnEventsToSse } from "./harness/sse";
-import { assertSafeEndpointUrl } from "@/lib/model-endpoint";
+import { isAnthropicHost, proxiedEndpointFetch } from "@/lib/model-endpoint";
 import { isServerMode } from "./server-mode";
 
 const MAX_PROMPT = AI_EDIT_CHAR_LIMIT;
@@ -296,41 +296,61 @@ function providerReason(detail: string): string | null {
 async function sendChat(
   config: ResolvedConfig,
   messages: ChatMessage[],
-  opts: { stream: boolean; maxTokens: number; temperature: number; json?: boolean; signal?: AbortSignal }
+  opts: { stream: boolean; maxTokens: number; temperature: number; json?: boolean; signal?: AbortSignal; proxy?: string }
 ): Promise<Response> {
-  let response: Response;
-  try {
-    const url = endpoint(config.baseUrl);
-    await assertSafeEndpointUrl(url);
-    response = await fetch(url, {
-      method: "POST",
-      redirect: "error",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${config.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: config.model,
-        messages,
-        stream: opts.stream,
-        temperature: opts.temperature,
-        max_tokens: opts.maxTokens,
-        ...(opts.json ? { response_format: { type: "json_object" } } : {}),
-      }),
-      signal: opts.signal,
-    });
-  } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") {
-      throw new TacosError("The AI request timed out", 504, "Try again or pick a faster model.");
-    }
+  if (isAnthropicHost(config.baseUrl)) {
     throw new TacosError(
-      "Could not reach the AI provider",
-      502,
-      "Check the base URL and this server's network access."
+      "Anthropic's official API does not support OpenAI chat/completions",
+      400,
+      "Pick an OpenAI-compatible API in Settings → Model API for inline edits."
     );
   }
+  const url = endpoint(config.baseUrl);
+  const runRequest = async (reasoningCompat: boolean): Promise<Response> => {
+    try {
+      return await proxiedEndpointFetch(
+        url,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${config.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: config.model,
+            messages,
+            stream: opts.stream,
+            ...(reasoningCompat
+              ? { max_completion_tokens: opts.maxTokens }
+              : { temperature: opts.temperature, max_tokens: opts.maxTokens }),
+            ...(opts.json ? { response_format: { type: "json_object" } } : {}),
+          }),
+          signal: opts.signal,
+        },
+        { proxy: opts.proxy }
+      );
+    } catch (err) {
+      if (err instanceof TacosError) throw err;
+      if (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")) {
+        throw new TacosError("The AI request timed out", 504, "Try again or pick a faster model.");
+      }
+      throw new TacosError(
+        "Could not reach the AI provider",
+        502,
+        "Check the base URL, network, or proxy settings."
+      );
+    }
+  };
+
+  let response = await runRequest(false);
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
+    if (response.status === 400 && /max_completion_tokens|unsupported[_\s-]*parameter.*(max_tokens|temperature)/i.test(detail)) {
+      response = await runRequest(true);
+      if (response.ok) return response;
+      const retryDetail = await response.text().catch(() => "");
+      throw providerError(response.status, retryDetail);
+    }
     throw providerError(response.status, detail);
   }
   return response;
@@ -363,12 +383,14 @@ export async function completeChat(
     throw new TacosError("The AI provider returned an empty response", 502);
   }
   const config = await resolveConfig(userId);
+  const { proxy } = await agentRuntime(workspaceId);
   const response = await sendChat(config, messages, {
     stream: false,
     maxTokens: opts.maxTokens ?? 1_500,
     temperature: opts.temperature ?? 0.4,
     json: opts.json,
     signal: withTimeout(undefined, 90_000),
+    proxy,
   });
   const payload = (await response.json()) as {
     choices?: { message?: { content?: unknown } }[];
@@ -406,11 +428,13 @@ export async function openChatStream(
     return turnEventsToSse(events);
   }
   const config = await resolveConfig(userId);
+  const { proxy } = await agentRuntime(workspaceId);
   const response = await sendChat(config, messages, {
     stream: true,
     maxTokens: 2_500,
     temperature: 0.4,
     signal: withTimeout(signal, 180_000),
+    proxy,
   });
   if (!response.body) throw new TacosError("The AI provider did not return a stream", 502);
   return response.body;

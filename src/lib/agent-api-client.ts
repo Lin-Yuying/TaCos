@@ -1,6 +1,6 @@
 import type { AgentApiEndpoint } from "@/lib/agent-api-config";
 import type { TurnUsage } from "@/lib/harness/types";
-import { assertSafeEndpointUrl } from "@/lib/model-endpoint";
+import { proxiedEndpointFetch } from "@/lib/model-endpoint";
 
 // #79: the OpenAI-compatible calls behind the built-in API agent. One place for the URL,
 // auth, retry classification and usage mapping so the loop and its compaction agree.
@@ -70,9 +70,12 @@ function reasonOf(detail: string): string {
 
 export function providerErrorMessage(status: number, detail: string): string {
   const reason = reasonOf(detail);
-  if (status === 401 || status === 403) return "The model API rejected this key";
-  if (status === 404) return "The model API endpoint was not found";
-  if (status === 429) return "The model API is rate-limiting this key";
+  if (status === 401 || status === 403) return reason ? `The model API rejected this key (${reason})` : "The model API rejected this key";
+  if (status === 402 || /insufficient[_\s-]*(quota|balance|credit)|余额不足|额度不足/i.test(reason)) {
+    return reason ? `The model API has insufficient balance or quota (${reason})` : "The model API has insufficient balance or quota";
+  }
+  if (status === 404) return reason ? `The model API endpoint or model was not found (${reason})` : "The model API endpoint was not found";
+  if (status === 429) return reason ? `The model API is rate-limiting this key (${reason})` : "The model API is rate-limiting this key";
   if (status === 400 && /tool|function/i.test(reason)) {
     return `The model rejected the tool definitions${reason ? `: ${reason}` : ""}`;
   }
@@ -88,29 +91,32 @@ export async function fetchChat(input: {
   maxTokens?: number;
   temperature?: number;
   signal?: AbortSignal;
+  proxy?: string;
 }): Promise<Response> {
   let response: Response;
   try {
     const endpointUrl = chatEndpoint(input.endpoint.baseUrl);
-    await assertSafeEndpointUrl(endpointUrl);
-    response = await fetch(endpointUrl, {
-      method: "POST",
-      redirect: "error",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${input.endpoint.apiKey}`,
+    response = await proxiedEndpointFetch(
+      endpointUrl,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${input.endpoint.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: input.model,
+          messages: input.messages,
+          stream: input.stream,
+          ...(input.stream ? { stream_options: { include_usage: true } } : {}),
+          ...(input.tools?.length ? { tools: input.tools, tool_choice: "auto" } : {}),
+          ...(input.maxTokens ? { max_tokens: input.maxTokens } : {}),
+          ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
+        }),
+        signal: input.signal,
       },
-      body: JSON.stringify({
-        model: input.model,
-        messages: input.messages,
-        stream: input.stream,
-        ...(input.stream ? { stream_options: { include_usage: true } } : {}),
-        ...(input.tools?.length ? { tools: input.tools, tool_choice: "auto" } : {}),
-        ...(input.maxTokens ? { max_tokens: input.maxTokens } : {}),
-        ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
-      }),
-      signal: input.signal,
-    });
+      { proxy: input.proxy }
+    );
   } catch (err) {
     if (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")) throw err;
     throw new AgentApiError("Could not reach the model API", 0, true, input.endpoint.id);

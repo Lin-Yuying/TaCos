@@ -1,6 +1,7 @@
 // Settings › Model API: presets, import from Claude Code and Codex (read only), a separate
-// Anthropic address and the way it takes the key, model servers without a key, Test, the model
-// list, and both stores (the database, and the file on a member's computer).
+// Anthropic address and the way it takes the key, model servers without a key, real inference
+// Test (catching false-positive /models 200s, empty balances, HTTP 200 error wrappers, and dead
+// Anthropic URLs), draft discovery with /v1 & non-chat sorting, per-model testing, and both stores.
 // Everything runs against a fake service on 127.0.0.1; no real API is called.
 // Run: npx tsx scripts/check-model-api.ts
 import fs from "node:fs";
@@ -17,33 +18,118 @@ function assert(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
 }
 
+function readBody(req: http.IncomingMessage): Promise<string> {
+  return new Promise((resolve) => {
+    let data = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => { data += chunk; });
+    req.on("end", () => resolve(data));
+  });
+}
+
 const KEY = "sk-check-7f3a91";
-// /v1/models answers Bearer KEY. /anthropic/v1/messages answers Bearer only, like OpenRouter.
-// /strict/v1/messages refuses every key.
-const server = http.createServer((req, res) => {
+const BROKE_KEY = "sk-zero-balance";
+
+const server = http.createServer(async (req, res) => {
   const auth = req.headers.authorization ?? "";
   const apiKey = req.headers["x-api-key"];
+  const bodyText = req.method === "POST" ? await readBody(req) : "";
   const send = (status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
   };
+
+  // Standard healthy endpoint: /v1/models + /v1/chat/completions
   if (req.url === "/v1/models") {
-    if (auth !== `Bearer ${KEY}`) return send(401, { error: "no" });
-    return send(200, { data: [{ id: "model-a" }, { id: "model-b" }, { id: "model-c" }] });
+    if (auth !== `Bearer ${KEY}` && auth !== `Bearer ${BROKE_KEY}`) return send(401, { error: "no" });
+    return send(200, {
+      data: [
+        { id: "text-embedding-3-small" },
+        { id: "dall-e-3" },
+        { id: "model-a" },
+        { id: "model-b" },
+        { id: "model-c" },
+        { id: "reasoning-1" },
+        { id: "broken-200" },
+        { id: "missing-model" },
+      ],
+    });
   }
+  if (req.url === "/v1/chat/completions") {
+    if (auth === `Bearer ${BROKE_KEY}`) {
+      return send(402, { error: { message: "Insufficient quota: please top up" } });
+    }
+    if (auth !== `Bearer ${KEY}`) return send(401, { error: { message: "Invalid API key" } });
+    const parsed = JSON.parse(bodyText || "{}") as { model?: string; max_tokens?: number; max_completion_tokens?: number };
+    if (parsed.model === "reasoning-1") {
+      if (parsed.max_tokens !== undefined) {
+        return send(400, { error: { message: "Unsupported parameter: max_tokens is not supported, use max_completion_tokens" } });
+      }
+      if (parsed.max_completion_tokens) {
+        return send(200, { choices: [{ message: { role: "assistant", content: "ok" } }] });
+      }
+    }
+    if (parsed.model === "broken-200") {
+      // Relay returns HTTP 200 with an embedded error object!
+      return send(200, { error: { message: "无可用渠道" } });
+    }
+    if (parsed.model === "missing-model") {
+      return send(404, { error: { message: "The model `missing-model` does not exist" } });
+    }
+    return send(200, { choices: [{ message: { role: "assistant", content: "hi" } }] });
+  }
+
+  // Public /models (like OpenRouter) that returns 200 even for a fake key, while /chat/completions rejects!
+  if (req.url === "/public-models/v1/models") {
+    return send(200, { data: [{ id: "model-a" }] });
+  }
+  if (req.url === "/public-models/v1/chat/completions") {
+    return send(401, { error: { message: "Invalid credentials" } });
+  }
+
+  // Relay with /models disabled (404), but /chat/completions works!
+  if (req.url === "/no-list/v1/models") {
+    return send(404, { error: { message: "not found" } });
+  }
+  if (req.url === "/no-list/v1/chat/completions") {
+    if (auth !== `Bearer ${KEY}`) return send(401, { error: "no" });
+    return send(200, { choices: [{ message: { role: "assistant", content: "ok" } }] });
+  }
+
+  // Non-list JSON on /bad-json/models (returns `{}` which used to falsely pass!)
+  if (req.url === "/bad-json/models") {
+    return send(200, { status: "ok" });
+  }
+
+  // Ollama-style { models: [{ name }] }
+  if (req.url === "/ollama/models") {
+    return send(200, { models: [{ name: "llama3.2:latest" }, { name: "nomic-embed-text:latest" }] });
+  }
+
+  // /anthropic/v1/messages answers Bearer only, like OpenRouter.
   if (req.url === "/anthropic/v1/messages") {
-    if (auth === `Bearer ${KEY}`) return send(400, { type: "error", error: { type: "invalid_request_error" } });
+    if (auth === `Bearer ${KEY}`) {
+      if (bodyText === "{}") return send(400, { type: "error", error: { type: "invalid_request_error" } });
+      const parsed = JSON.parse(bodyText || "{}") as { model?: string };
+      if (parsed.model === "missing-model") {
+        return send(404, { type: "error", error: { type: "not_found_error", message: "model not found" } });
+      }
+      if (parsed.model === "broken-200") {
+        return send(200, { type: "error", error: { message: "无可用渠道" } });
+      }
+      return send(200, { type: "message", content: [{ type: "text", text: "ok" }] });
+    }
     if (apiKey) return send(401, { type: "error", error: { type: "authentication_error" } });
     return send(401, {});
   }
   if (req.url === "/strict/v1/messages") return send(401, { type: "error", error: { type: "authentication_error" } });
-  send(404, {});
+  // /dead/v1/messages is 404 (used to falsely pass via anthropicAuthFor fallback!)
+  send(404, { error: { message: "not found" } });
 });
 
 async function main() {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
-  // Plays a remote service: every call below carries a key, so its local address changes nothing.
   const remote = `http://127.0.0.1:${port}`;
 
   const endpoint = await import("../src/lib/model-endpoint");
@@ -98,11 +184,11 @@ async function main() {
   assert([claudeFile, codexFile, authFile].every((file, i) => fs.readFileSync(file, "utf8") === before[i]), "the files are not changed");
   console.log("ok   import reads Claude Code and Codex config, offers no key to the page, changes nothing");
 
-  // 3. A separate Anthropic address: found to take Bearer; a refused one stops the save.
+  // 3. A separate Anthropic address: found to take Bearer; non-chat models sorted after chat models.
   const checked = await endpoint.checkEndpointInput({ label: "", baseUrl: `${remote}/v1`, anthropicUrl: `${remote}/anthropic/v1`, key: KEY, models: "" });
   assert(checked.verified && checked.anthropic && checked.anthropicAuth === "bearer", `Bearer Anthropic address ${JSON.stringify({ ...checked, key: "" })}`);
   assert(checked.anthropicUrl === `${remote}/anthropic`, `the address is kept as Claude Code takes it (${checked.anthropicUrl})`);
-  assert(checked.models.join() === "model-a,model-b,model-c", "models are read from the service");
+  assert(checked.models[0] === "model-a", `chat models come before embedding/image models (${checked.models.join(",")})`);
   await endpoint.checkEndpointInput({ label: "", baseUrl: `${remote}/v1`, anthropicUrl: `${remote}/strict`, key: KEY, models: "" }).then(
     () => assert(false, "a refused Anthropic address must not be saved"),
     (error: Error) => assert(/Anthropic address rejected/.test(error.message), error.message)
@@ -115,7 +201,7 @@ async function main() {
   assert(bearerEnv.ANTHROPIC_AUTH_TOKEN === KEY && bearerEnv.ANTHROPIC_API_KEY === "" && bearerEnv.ANTHROPIC_BASE_URL === `${remote}/anthropic`, "Bearer services get ANTHROPIC_AUTH_TOKEN with ANTHROPIC_API_KEY blank");
   const keyEnv = claudeEnv({ ANTHROPIC_AUTH_TOKEN: "old" } as unknown as NodeJS.ProcessEnv, KEY, `${remote}/anthropic`, {});
   assert(keyEnv.ANTHROPIC_API_KEY === KEY && keyEnv.ANTHROPIC_AUTH_TOKEN === undefined, "x-api-key services get ANTHROPIC_API_KEY only");
-  console.log("ok   a separate Anthropic address: Bearer found, refused key stops the save, Claude Code gets both right");
+  console.log("ok   separate Anthropic address, Bearer detection, and chat-model prioritization");
 
   // 4. A model server on this computer needs no key.
   const local = await endpoint.checkEndpointInput({ label: "", baseUrl: "http://localhost:9/v1", key: "", models: "llama" });
@@ -126,28 +212,65 @@ async function main() {
   );
   console.log("ok   Ollama and LM Studio need no key");
 
-  // 5. Test and the model list.
-  const passed = await endpoint.testEndpoint({ baseUrl: `${remote}/v1`, apiKey: KEY, anthropicUrl: `${remote}/anthropic` });
-  assert(passed.ok && typeof passed.ms === "number", `Test passes ${JSON.stringify(passed)}`);
-  const failed = await endpoint.testEndpoint({ baseUrl: `${remote}/v1`, apiKey: "wrong" });
-  assert(!failed.ok && /rejected/.test(failed.message), `a wrong key fails Test ${JSON.stringify(failed)}`);
-  assert((await endpoint.listServiceModels({ baseUrl: `${remote}/v1`, apiKey: KEY })).length === 3, "every model the service lists");
-  console.log("ok   Test times the service and reports a refused key; the full model list is read");
+  // 5. Real inference Test & Model Discovery regressions.
+  const passed = await endpoint.testEndpoint({ baseUrl: `${remote}/v1`, apiKey: KEY, anthropicUrl: `${remote}/anthropic`, models: ["model-a"] });
+  assert(passed.ok && typeof passed.ms === "number" && passed.openai?.ok && passed.anthropic?.ok && passed.modelsCount === 8, `real Test passes ${JSON.stringify(passed)}`);
+
+  const failedKey = await endpoint.testEndpoint({ baseUrl: `${remote}/v1`, apiKey: "wrong", models: ["model-a"] });
+  assert(!failedKey.ok && /rejected/.test(failedKey.message), `a wrong key fails Test ${JSON.stringify(failedKey)}`);
+
+  const publicModelsFakeKey = await endpoint.testEndpoint({ baseUrl: `${remote}/public-models/v1`, apiKey: "fake-key", models: ["model-a"] });
+  assert(!publicModelsFakeKey.ok && /rejected/i.test(publicModelsFakeKey.message), `public /models 200 with failing /chat/completions MUST fail (${JSON.stringify(publicModelsFakeKey)})`);
+
+  const zeroBalance = await endpoint.testEndpoint({ baseUrl: `${remote}/v1`, apiKey: BROKE_KEY, models: ["model-a"] });
+  assert(!zeroBalance.ok && /insufficient balance/i.test(zeroBalance.message), `zero-balance key MUST fail Test (${JSON.stringify(zeroBalance)})`);
+
+  const deadAnthropic = await endpoint.testEndpoint({ baseUrl: `${remote}/v1`, apiKey: KEY, anthropicUrl: `${remote}/dead`, models: ["model-a"] });
+  assert(!deadAnthropic.ok && deadAnthropic.openai?.ok === true && deadAnthropic.anthropic?.ok === false, `dead anthropicUrl MUST NOT falsely pass (${JSON.stringify(deadAnthropic)})`);
+
+  const wrapped200 = await endpoint.testEndpoint({ baseUrl: `${remote}/v1`, apiKey: KEY, models: ["broken-200"] });
+  assert(!wrapped200.ok && /无可用渠道/.test(wrapped200.message), `HTTP 200 error wrapper MUST fail Test (${JSON.stringify(wrapped200)})`);
+
+  const reasoningOk = await endpoint.testEndpoint({ baseUrl: `${remote}/v1`, apiKey: KEY, models: ["reasoning-1"] });
+  assert(reasoningOk.ok && reasoningOk.openai?.ok === true, `reasoning model max_completion_tokens fallback passes (${JSON.stringify(reasoningOk)})`);
+
+  const noListManualModel = await endpoint.testEndpoint({ baseUrl: `${remote}/no-list/v1`, apiKey: KEY, models: ["custom-model"] });
+  assert(noListManualModel.ok && noListManualModel.openai?.ok === true && noListManualModel.modelsCount === null, `relay without /models still passes real chat test (${JSON.stringify(noListManualModel)})`);
+
+  const draftFallback = await endpoint.discoverEndpointModels({ baseUrl: remote, key: KEY });
+  assert(draftFallback.listed && draftFallback.suggestedBaseUrl === `${remote}/v1` && draftFallback.models[0] === "model-a", `bare host discovers /v1/models and suggests /v1 (${JSON.stringify(draftFallback)})`);
+
+  const ollamaShape = await endpoint.discoverEndpointModels({ baseUrl: `${remote}/ollama`, key: KEY });
+  assert(ollamaShape.listed && ollamaShape.models[0] === "llama3.2:latest" && ollamaShape.models[1] === "nomic-embed-text:latest", `Ollama models shape parsed and chat-sorted (${JSON.stringify(ollamaShape)})`);
+
+  const badJson = await endpoint.discoverEndpointModels({ baseUrl: `${remote}/bad-json`, key: KEY });
+  assert(!badJson.listed && /model list/i.test(badJson.message ?? ""), `non-list {} JSON is rejected instead of falsely ok (${JSON.stringify(badJson)})`);
+
+  const oneGood = await endpoint.testEndpointModel({ baseUrl: `${remote}/v1`, apiKey: KEY, model: "model-a" });
+  assert(oneGood.ok && oneGood.openai?.ok === true, `per-model test passes for good model (${JSON.stringify(oneGood)})`);
+  const oneBad = await endpoint.testEndpointModel({ baseUrl: `${remote}/v1`, apiKey: KEY, model: "missing-model" });
+  assert(!oneBad.ok && /unavailable/i.test(oneBad.message), `per-model test catches unavailable model (${JSON.stringify(oneBad)})`);
+
+  assert((await endpoint.listServiceModels({ baseUrl: `${remote}/v1`, apiKey: KEY })).length === 8, "every model the service lists");
+  console.log("ok   real inference Test, false-positive traps, draft /v1 discovery, and per-model testing");
 
   // 6. Both stores keep the Anthropic address, the last Test, and import by ref.
   process.env.HOME = home;
   const { getDb } = await import("../src/db/client");
   getDb();
   const modelKeys = await import("../src/lib/model-keys");
-  await modelKeys.saveModelEndpoint("u1", { label: "Fake", baseUrl: `${remote}/v1`, anthropicUrl: `${remote}/anthropic`, key: KEY, models: "model-a" });
+  await modelKeys.saveModelEndpoint("u1", { label: "Fake", baseUrl: `${remote}/v1`, anthropicUrl: `${remote}/anthropic`, key: KEY, models: "" });
   let view = await modelKeys.getModelKeysView("u1");
   const id = view.endpoints[0].id;
+  assert(view.editModel === "model-a", `editModel skips embedding/image models (${view.editModel})`);
   assert(view.endpoints[0].anthropicUrl === `${remote}/anthropic` && view.endpoints[0].anthropic && view.endpoints[0].lastTest === null, "the database keeps the Anthropic address");
   await modelKeys.testModelEndpoint("u1", id);
   view = await modelKeys.getModelKeysView("u1");
-  assert(view.endpoints[0].lastTest?.ok === true, "the database keeps the last Test");
+  assert(view.endpoints[0].lastTest?.ok === true && view.endpoints[0].lastTest.openai?.ok && view.endpoints[0].lastTest.anthropic?.ok, "the database keeps the rich last Test");
   assert((await modelKeys.harnessKeysFor("u1", "claude"))?.endpoints[0].bearer === true, "Claude Code's turn gets Bearer from the database");
-  assert((await modelKeys.listModelEndpointModels("u1", id)).length === 3, "the database store reads the full list");
+  assert((await modelKeys.listModelEndpointModels("u1", id)).length === 8, "the database store reads the full list");
+  const dbModelTest = await modelKeys.testModelEndpointModel("u1", { id, baseUrl: `${remote}/v1`, anthropicUrl: `${remote}/anthropic`, key: "", model: "missing-model" });
+  assert(!dbModelTest.ok, "saved-key per-model test catches broken model");
   const importFailed = await modelKeys.importModelEndpoints("u1", ["codex:provider:fake", "codex:provider:envonly"]);
   assert(importFailed.length === 1 && importFailed[0].ref === "codex:provider:envonly", `import reports the one without a key (${JSON.stringify(importFailed)})`);
   assert((await modelKeys.getModelKeysView("u1")).endpoints.some((row) => row.label === "Fake" && row.models.join() === "model-b"), "the imported API keeps Codex's model");
@@ -155,12 +278,17 @@ async function main() {
   const runnerKeys = await import("../src/runner/keys");
   const saved = await runnerKeys.saveKey({ label: "Fake", baseUrl: `${remote}/v1`, anthropicUrl: `${remote}/anthropic`, key: KEY, models: "" });
   const runnerId = saved.view.endpoints[0].id;
+  assert(saved.view.editModel === "model-a", `runner store editModel skips embedding/image models (${saved.view.editModel})`);
   const tested = await runnerKeys.testKey(runnerId);
-  assert(tested.endpoints[0].lastTest?.ok === true && tested.endpoints[0].anthropicUrl === `${remote}/anthropic`, "the computer's file keeps the address and the last Test");
+  assert(tested.endpoints[0].lastTest?.ok === true && tested.endpoints[0].lastTest.openai?.ok && tested.endpoints[0].anthropicUrl === `${remote}/anthropic`, "the computer's file keeps the address and the rich last Test");
+  const runnerDiscovered = await runnerKeys.discoverModels({ id: runnerId, baseUrl: `${remote}/v1`, anthropicUrl: `${remote}/anthropic`, key: "" });
+  assert(runnerDiscovered.listed && runnerDiscovered.models.length === 8, "runner discoverModels reuses stored key");
+  const runnerModelTest = await runnerKeys.testModel({ id: runnerId, baseUrl: `${remote}/v1`, anthropicUrl: `${remote}/anthropic`, key: "", model: "broken-200" });
+  assert(!runnerModelTest.ok && /无可用渠道/.test(runnerModelTest.message) && runnerModelTest.openai?.ok === false && runnerModelTest.anthropic?.ok === false, `runner testModel catches broken model on both channels (${JSON.stringify(runnerModelTest)})`);
   const imported = await runnerKeys.importKeys(["claude:settings"]);
   assert(imported.failed.length === 0 && imported.view.endpoints.length === 2, `the computer's file imports by ref (${JSON.stringify(imported.failed)})`);
   assert(!JSON.stringify(imported.view).includes(KEY), "the view never holds a key");
-  console.log("ok   both stores keep the Anthropic address and last Test, and import by ref");
+  console.log("ok   both stores keep the Anthropic address, rich last Test, draft discovery, and per-model testing");
 
   server.close();
   fs.rmSync(temp, { recursive: true, force: true });

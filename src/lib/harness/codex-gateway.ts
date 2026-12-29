@@ -507,13 +507,24 @@ export async function startCodexGateway(own: OwnEndpoint, proxy: string | undefi
 
     if (!chatOnly.has(base)) {
       const direct = await post("/responses", body, abort.signal);
-      if (direct.status !== 404 && direct.status !== 405) {
-        res.writeHead(direct.status, { "content-type": direct.headers.get("content-type") ?? "application/json" });
-        for await (const chunk of direct.body as unknown as AsyncIterable<Uint8Array>){res.write(chunk);await drain(res);}
-        res.end();
-        return;
+      const unsupportedStatus = direct.status === 404 || direct.status === 405 || direct.status === 501;
+      if (!unsupportedStatus) {
+        if (direct.status === 400 || direct.status === 422) {
+          const text = await direct.text().catch(() => "");
+          if (!/unrecognized request url|not implemented|unsupported endpoint|responses api.*not supported|invalid url|unknown path/i.test(text)) {
+            res.writeHead(direct.status, { "content-type": direct.headers.get("content-type") ?? "application/json" });
+            res.end(text);
+            return;
+          }
+        } else {
+          res.writeHead(direct.status, { "content-type": direct.headers.get("content-type") ?? "application/json" });
+          for await (const chunk of direct.body as unknown as AsyncIterable<Uint8Array>){res.write(chunk);await drain(res);}
+          res.end();
+          return;
+        }
+      } else {
+        await direct.body?.cancel();
       }
-      await direct.body?.cancel();
     }
 
     let request: Json;

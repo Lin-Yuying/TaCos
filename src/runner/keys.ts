@@ -8,7 +8,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ModelKeysView } from "@/lib/ai-constants";
-import { checkEndpointInput, listServiceModels, LOCAL_KEY, MAX_ENDPOINTS, speaksAnthropic, testEndpoint } from "@/lib/model-endpoint";
+import {
+  checkEndpointInput,
+  discoverEndpointModels,
+  isLocalAddress,
+  listServiceModels,
+  LOCAL_KEY,
+  MAX_ENDPOINTS,
+  pickDefaultChatModel,
+  speaksAnthropic,
+  testEndpoint,
+  testEndpointModel,
+  type ModelDiscoveryResult,
+  type ModelTestResult,
+} from "@/lib/model-endpoint";
 import { findImportCandidates, readImportCandidate, type ImportCandidate } from "@/lib/model-import";
 import type { RunnerConfig } from "@/lib/runner/protocol";
 import { TacosError } from "@/lib/tacos-error";
@@ -74,20 +87,21 @@ export async function saveKey(input: {
   const existing = input.id ? config.endpoints.find((endpoint) => endpoint.id === input.id) : undefined;
   if (input.id && !existing) throw new TacosError("This API no longer exists", 400);
   if (!existing && config.endpoints.length >= MAX_ENDPOINTS) throw new TacosError("Too many APIs");
-  const { label, baseUrl, key, models, verified, anthropic, anthropicUrl, anthropicAuth } = await checkEndpointInput(input, existing, { allowLoopback: true });
+  const { label, baseUrl, key, models, verified, anthropic, anthropicUrl, anthropicAuth } = await checkEndpointInput(input, existing, { allowLoopback: true, proxy: config.proxy });
   const format = { anthropic, anthropicUrl, ...(anthropicAuth ? { anthropicAuth } : {}) };
+  const defaultModel = pickDefaultChatModel(models);
   if (existing) {
     Object.assign(existing, { label, baseUrl, models, ...format, apiKey: key || existing.apiKey });
     if (!anthropicAuth) delete existing.anthropicAuth;
     // A model taken off the list must not stay behind as the inline-edit choice.
-    if (config.editProvider === existing.id && !models.includes(config.editModel)) config.editModel = models[0];
+    if (config.editProvider === existing.id && !models.includes(config.editModel)) config.editModel = defaultModel;
   } else {
     const id = `endpoint-${crypto.randomBytes(6).toString("hex")}`;
     config.endpoints.push({ id, label, baseUrl, apiKey: key, models, ...format });
     // The first API starts doing inline edits; a later one waits to be picked.
     if (!config.editProvider) {
       config.editProvider = id;
-      config.editModel = models[0];
+      config.editModel = defaultModel;
     }
   }
   writeConfig(config);
@@ -115,21 +129,67 @@ export function setEditModel(id: string, model: string): ModelKeysView {
   return listKeys();
 }
 
-/** Test: asks the service again with the saved key, and keeps the result with the API. */
+/** Test: runs a real minimal inference probe with the saved key, and keeps the result with the API. */
 export async function testKey(id: string): Promise<ModelKeysView> {
   const config = readConfig();
   const endpoint = config.endpoints.find((entry) => entry.id === id);
   if (!endpoint) throw new TacosError("This API no longer exists", 400);
-  endpoint.lastTest = await testEndpoint(endpoint, { allowLoopback: true });
+  const preferredModel = config.editProvider === endpoint.id ? config.editModel : undefined;
+  endpoint.lastTest = await testEndpoint(
+    { ...endpoint, model: preferredModel },
+    { allowLoopback: true, proxy: config.proxy }
+  );
   writeConfig(config);
   return listKeys();
 }
 
 /** Every model the service lists, for choosing which ones harnesses see. */
 export async function listModels(id: string): Promise<string[]> {
-  const endpoint = readConfig().endpoints.find((entry) => entry.id === id);
+  const config = readConfig();
+  const endpoint = config.endpoints.find((entry) => entry.id === id);
   if (!endpoint) throw new TacosError("This API no longer exists", 400);
-  return listServiceModels(endpoint, { allowLoopback: true });
+  return listServiceModels(endpoint, { allowLoopback: true, proxy: config.proxy });
+}
+
+/** Fetches models for an unsaved or edited API form draft on this computer. */
+export async function discoverModels(input: {
+  id?: string;
+  baseUrl: string;
+  key: string;
+  anthropicUrl?: string;
+}): Promise<ModelDiscoveryResult> {
+  const config = readConfig();
+  const existing = input.id ? config.endpoints.find((entry) => entry.id === input.id) : undefined;
+  return discoverEndpointModels(input, existing, { allowLoopback: true, proxy: config.proxy });
+}
+
+/** Tests one concrete model on a saved or draft API on this computer. */
+export async function testModel(input: {
+  id?: string;
+  baseUrl: string;
+  key: string;
+  anthropicUrl?: string;
+  model: string;
+}): Promise<ModelTestResult> {
+  const config = readConfig();
+  const existing = input.id ? config.endpoints.find((entry) => entry.id === input.id) : undefined;
+  const trimmedKey = input.key.trim();
+  const cleanBase = input.baseUrl.trim().replace(/\/chat\/completions\/?$/, "").replace(/\/+$/, "");
+  const cleanAnth = (input.anthropicUrl ?? "").trim().replace(/\/v1\/messages$/, "").replace(/\/messages$/, "").replace(/\/v1$/, "").replace(/\/+$/, "");
+  const sameAddress = Boolean(existing && existing.baseUrl === cleanBase && (existing.anthropicUrl ?? "") === cleanAnth);
+  const apiKey = trimmedKey || (sameAddress ? existing!.apiKey : "") || (isLocalAddress(cleanBase) ? LOCAL_KEY : "");
+  if (!apiKey) throw new TacosError("API key is required");
+  return testEndpointModel(
+    {
+      baseUrl: input.baseUrl,
+      apiKey,
+      anthropic: sameAddress ? existing?.anthropic : Boolean(cleanAnth),
+      anthropicUrl: input.anthropicUrl?.trim() || undefined,
+      anthropicAuth: sameAddress ? existing?.anthropicAuth : undefined,
+      model: input.model,
+    },
+    { allowLoopback: true, proxy: config.proxy }
+  );
 }
 
 /** APIs found in Claude Code's and Codex's config files on this computer, without keys. */

@@ -1,6 +1,8 @@
 /** Rules for one model API, shared by the database store and a member computer's own file. */
 import dns from "node:dns/promises";
 import net from "node:net";
+import { ProxyAgent, fetch as undiciFetch } from "undici";
+import { upstreamProxy } from "./cli-agents";
 import type { HarnessId, HarnessKeys } from "./harness/types";
 import { isServerMode } from "./server-mode";
 import { TacosError } from "./tacos-error";
@@ -11,6 +13,7 @@ const MAX_LABEL = 60;
 export const MAX_ENDPOINTS = 20;
 const MAX_MODELS = 200;
 const VERIFY_TIMEOUT_MS = 10_000;
+const CHAT_PROBE_TIMEOUT_MS = 18_000;
 const MAX_PROBE_BYTES = 2 * 1024 * 1024;
 // Anthropic's own API always speaks its Messages format and takes the key in x-api-key.
 export const ANTHROPIC_HOST = "api.anthropic.com";
@@ -36,19 +39,93 @@ export type OwnApi = {
   anthropicAuth?: AnthropicAuth;
 };
 
-/** The last Test of an API, kept with it so the row can show it. */
-export type EndpointTest = { at: string; ok: boolean; ms: number | null; message: string };
+/** One protocol channel's real test outcome (OpenAI chat/completions or Anthropic messages). */
+export type ChannelTest = {
+  ok: boolean;
+  ms: number | null;
+  status?: number;
+  model?: string;
+  message: string;
+};
+
+/** The last Test of an API, kept with it so the row can show real usability and per-channel details. */
+export type EndpointTest = {
+  at: string;
+  ok: boolean;
+  ms: number | null;
+  message: string;
+  modelsCount?: number | null;
+  modelTested?: string;
+  openai?: ChannelTest;
+  anthropic?: ChannelTest;
+};
+
+/** Result of fetching models from an endpoint (including unsaved form drafts). */
+export type ModelDiscoveryResult = {
+  models: string[];
+  listed: boolean;
+  anthropic: boolean;
+  anthropicAuth: AnthropicAuth | "";
+  suggestedBaseUrl?: string;
+  message?: string;
+};
+
+/** Result of testing one concrete model with a minimal real inference request. */
+export type ModelTestResult = {
+  model: string;
+  ok: boolean;
+  ms: number | null;
+  message: string;
+  openai?: ChannelTest;
+  anthropic?: ChannelTest;
+};
+
+export type EndpointProbeOptions = {
+  allowLoopback?: boolean;
+  proxy?: string;
+};
 
 /** The key a model server on this computer gets when it asks for none (Ollama, LM Studio). */
 export const LOCAL_KEY = "local";
 
-function isAnthropicHost(baseUrl: string): boolean {
+const NON_CHAT_MODEL_RE =
+  /(^|[/:_-])(embedding|embed|bge|e5-|text-similarity|whisper|tts|speech|transcribe|audio-preview|realtime|dall-e|gpt-image|imagen|flux|stable-diffusion|sdxl|cogview|wanx|midjourney|sora|veo|seedance|moderation|omni-moderation|rerank|babbage-002|davinci-002)($|[/:_.-])/i;
+
+/** Obvious non-chat models (embeddings, image, audio, moderation, rerank) that fail chat completions. */
+export function isLikelyNonChatModel(modelId: string): boolean {
+  return NON_CHAT_MODEL_RE.test(modelId.trim());
+}
+
+/** Puts likely chat models ahead of embeddings/image/audio models while preserving relative order. */
+export function sortChatModelsFirst(models: string[]): string[] {
+  const unique = [...new Set(models.map((m) => m.trim()).filter(Boolean))];
+  const chat: string[] = [];
+  const other: string[] = [];
+  for (const model of unique) {
+    if (isLikelyNonChatModel(model)) other.push(model);
+    else chat.push(model);
+  }
+  return [...chat, ...other];
+}
+
+/** Picks the first likely chat model from a list, falling back to the first entry if all look specialized. */
+export function pickDefaultChatModel(models: string[]): string {
+  const unique = models.map((m) => m.trim()).filter(Boolean);
+  return unique.find((model) => !isLikelyNonChatModel(model)) ?? unique[0] ?? "";
+}
+
+export function isAnthropicHost(baseUrl: string): boolean {
   try {
     const parsed = new URL(baseUrl);
     return parsed.protocol === "https:" && parsed.hostname === ANTHROPIC_HOST;
   } catch {
     return false;
   }
+}
+
+/** Whether this API accepts OpenAI Chat Completions (Anthropic's official host only speaks Messages). */
+export function speaksOpenAi(api: { baseUrl: string }): boolean {
+  return !isAnthropicHost(api.baseUrl);
 }
 
 function ipv4Bytes(ip: string): number[] | null {
@@ -133,6 +210,50 @@ export async function assertSafeEndpointUrl(rawUrl: string, options: { allowLoop
   return url;
 }
 
+const proxyAgents = new Map<string, ProxyAgent>();
+
+function proxyAgentFor(url: string, explicitProxy?: string): ProxyAgent | undefined {
+  if (isLocalAddress(url)) return undefined;
+  const proxyUrl = upstreamProxy(explicitProxy ?? "");
+  if (!/^https?:\/\//i.test(proxyUrl)) return undefined;
+  let agent = proxyAgents.get(proxyUrl);
+  if (!agent) {
+    if (proxyAgents.size >= 8) {
+      const oldest = proxyAgents.keys().next().value;
+      if (oldest) {
+        const old = proxyAgents.get(oldest);
+        proxyAgents.delete(oldest);
+        void old?.close();
+      }
+    }
+    agent = new ProxyAgent(proxyUrl);
+    proxyAgents.set(proxyUrl, agent);
+  }
+  return agent;
+}
+
+/**
+ * SSRF-checked fetch that respects the workspace proxy, env proxy, and macOS system proxy
+ * (for non-loopback endpoints). Used by probes, tests, inline edits, and the API agent.
+ */
+export async function proxiedEndpointFetch(
+  url: string,
+  init: RequestInit,
+  options?: EndpointProbeOptions
+): Promise<Response> {
+  await assertSafeEndpointUrl(url, options);
+  const dispatcher = proxyAgentFor(url, options?.proxy);
+  if (!dispatcher) {
+    return fetch(url, { ...init, redirect: "error" });
+  }
+  const response = await undiciFetch(url, {
+    ...(init as unknown as Parameters<typeof undiciFetch>[1]),
+    redirect: "error",
+    dispatcher,
+  });
+  return response as unknown as Response;
+}
+
 async function readBoundedText(response: Response, maxBytes = MAX_PROBE_BYTES): Promise<string> {
   if (!response.body) return "";
   const reader = response.body.getReader();
@@ -163,8 +284,8 @@ export function speaksAnthropic(api: { baseUrl: string; anthropic?: boolean }): 
 /** A model server on this computer: it needs no key. */
 export function isLocalAddress(baseUrl: string): boolean {
   try {
-    const host = new URL(baseUrl).hostname;
-    return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+    const host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host.startsWith("127.");
   } catch {
     return false;
   }
@@ -180,30 +301,219 @@ export function anthropicBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/v1\/?$/, "");
 }
 
+function unwrapErrorReason(detail: string): string {
+  const trimmed = detail.trim();
+  if (!trimmed) return "";
+  if (/^<!doctype|^<html/i.test(trimmed)) return "";
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      error?: string | { message?: unknown; type?: unknown; code?: unknown };
+      message?: unknown;
+      msg?: unknown;
+      detail?: unknown;
+    };
+    const raw =
+      typeof parsed.error === "string"
+        ? parsed.error
+        : parsed.error && typeof parsed.error === "object"
+          ? parsed.error.message
+          : parsed.message ?? parsed.msg ?? parsed.detail;
+    if (typeof raw === "string" && raw.trim()) {
+      return raw.replace(/\s+/g, " ").trim().slice(0, 220);
+    }
+  } catch {
+    // Plain text error body
+  }
+  return trimmed.replace(/\s+/g, " ").slice(0, 220);
+}
+
+function looksLikeHtml(text: string, contentType: string | null): boolean {
+  if (contentType && /text\/html/i.test(contentType)) return true;
+  return /^\s*(<!doctype\s+html|<html[\s>])/i.test(text);
+}
+
+function isQuotaError(status: number, reason: string): boolean {
+  return (
+    status === 402 ||
+    /insufficient[_\s-]*(quota|balance|credit|fund)|quota\s*exceeded|out of credit|credit balance|余额不足|额度不足|欠费/i.test(reason)
+  );
+}
+
+function isAuthError(status: number, reason: string): boolean {
+  return (
+    status === 401 ||
+    status === 403 ||
+    /API_KEY_INVALID|invalid[_\s-]*api[_\s-]*key|incorrect api key|authentication[_\s-]*error|unauthorized|无效的令牌|无效的\s*api\s*key/i.test(reason)
+  );
+}
+
+function isModelUnavailableError(status: number, reason: string): boolean {
+  if (status === 404 && /model|not[\s_-]*found|does not exist|无可用渠道|渠道/i.test(reason)) return true;
+  return /model[_\s-]*not[_\s-]*found|model\s+.*(does not exist|not found|not supported|unavailable)|无可用渠道|不支持该模型|模型不存在/i.test(reason);
+}
+
+function describeFetchError(err: unknown): string {
+  if (err instanceof TacosError) return err.message;
+  if (err instanceof Error) {
+    const cause = (err as { cause?: { code?: string; message?: string } }).cause;
+    const code = cause?.code ?? (err as { code?: string }).code ?? "";
+    const msg = `${err.message} ${cause?.message ?? ""}`;
+    if (err.name === "TimeoutError" || err.name === "AbortError" || /timed?\s*out/i.test(msg)) {
+      return "Connection timed out — check the network or proxy settings";
+    }
+    if (/redirect/i.test(msg)) {
+      return "The address redirected to another URL; enter the final address";
+    }
+    if (code === "ECONNREFUSED" || /ECONNREFUSED/.test(msg)) {
+      return "Connection refused — check that the service is running";
+    }
+    if (code === "ENOTFOUND" || /ENOTFOUND/.test(msg)) {
+      return "Host not found — check the API address and DNS/proxy";
+    }
+    if (/CERT|TLS|SSL/i.test(code) || /certificate|TLS|SSL/i.test(msg)) {
+      return "TLS/certificate error connecting to the API";
+    }
+  }
+  return "Could not reach the API — check the address, network, or proxy";
+}
+
+function describeHttpError(status: number, detail: string, context: { model?: string; kind: "models" | "chat" | "messages" }): string {
+  const reason = unwrapErrorReason(detail);
+  const suffix = reason ? ` (${reason})` : "";
+  if (isAuthError(status, reason)) {
+    return context.kind === "messages"
+      ? `The Anthropic address rejected this API key${suffix}`
+      : `The service rejected this API key${suffix}`;
+  }
+  if (isQuotaError(status, reason)) {
+    return `The API account has insufficient balance or quota${suffix}`;
+  }
+  if (context.model && isModelUnavailableError(status, reason)) {
+    return `Model "${context.model}" is unavailable on this API${suffix}`;
+  }
+  if (status === 404) {
+    if (context.kind === "models") return "Model list endpoint not found (HTTP 404)";
+    if (context.kind === "messages") return "Anthropic messages endpoint not found (HTTP 404)";
+    return "Chat endpoint not found (HTTP 404) — check whether the address needs /v1";
+  }
+  if (status === 429) {
+    return `The service is rate-limiting this API key (HTTP 429)${suffix}`;
+  }
+  if (status >= 500) {
+    return `The service returned a server error (HTTP ${status})${suffix}`;
+  }
+  return reason ? `API error (HTTP ${status}): ${reason}` : `API error (HTTP ${status})`;
+}
+
+/**
+ * Extracts model ids from OpenAI `{ data: [{ id }] }`, Ollama/Gemini `{ models: [{ id | name }] }`,
+ * or plain string arrays. Returns `null` when the payload is not a model list at all (e.g. `{}`).
+ */
+function extractModelIds(parsed: unknown): string[] | null {
+  if (!parsed || typeof parsed !== "object") return null;
+  let list: unknown[] | null = null;
+  if (Array.isArray(parsed)) {
+    list = parsed;
+  } else {
+    const obj = parsed as { data?: unknown; models?: unknown };
+    if (Array.isArray(obj.data)) list = obj.data;
+    else if (Array.isArray(obj.models)) list = obj.models;
+  }
+  if (!list) return null;
+  const ids: string[] = [];
+  for (const entry of list) {
+    if (typeof entry === "string" && entry.trim()) {
+      ids.push(entry.trim());
+    } else if (entry && typeof entry === "object") {
+      const item = entry as { id?: unknown; name?: unknown; model?: unknown };
+      const raw =
+        typeof item.id === "string"
+          ? item.id
+          : typeof item.model === "string"
+            ? item.model
+            : typeof item.name === "string"
+              ? item.name
+              : "";
+      const cleaned = raw.trim();
+      if (cleaned) ids.push(cleaned);
+    }
+  }
+  return [...new Set(ids)];
+}
+
 // "unknown" means the service gave no usable answer, which says nothing about the key: this server
 // may need a proxy, or the service may have no model list.
-type Probe = { result: "ok" | "rejected" | "unknown"; models: string[] };
+type Probe = {
+  result: "ok" | "rejected" | "unknown";
+  models: string[];
+  status?: number;
+  error?: string;
+  auth?: AnthropicAuth;
+};
 
-async function probeWith(baseUrl: string, headers: Record<string, string>, options?: { allowLoopback?: boolean }): Promise<Probe> {
+async function probeUrl(
+  url: string,
+  headers: Record<string, string>,
+  auth: AnthropicAuth,
+  options?: EndpointProbeOptions
+): Promise<Probe> {
   try {
-    await assertSafeEndpointUrl(baseUrl, options);
-    const response = await fetch(`${baseUrl}/models`, {
-      headers,
-      signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
-      // A redirect must not carry the key to an address nobody typed.
-      redirect: "error",
-    });
-    if (response.status === 401 || response.status === 403) return { result: "rejected", models: [] };
+    const response = await proxiedEndpointFetch(
+      url,
+      {
+        headers,
+        signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
+      },
+      options
+    );
     const text = await readBoundedText(response);
-    if (response.status === 400 && text.includes("API_KEY_INVALID")) return { result: "rejected", models: [] };
-    if (!response.ok) return { result: "unknown", models: [] };
-    const data = (JSON.parse(text) as { data?: { id?: unknown }[] }).data ?? [];
-    const models = data.map((entry) => entry.id).filter((id): id is string => typeof id === "string");
-    return { result: "ok", models };
-  } catch {
-    return { result: "unknown", models: [] };
+    const reason = unwrapErrorReason(text);
+    if (isAuthError(response.status, reason)) {
+      return { result: "rejected", models: [], status: response.status, error: describeHttpError(response.status, text, { kind: "models" }), auth };
+    }
+    if (!response.ok) {
+      return { result: "unknown", models: [], status: response.status, error: describeHttpError(response.status, text, { kind: "models" }), auth };
+    }
+    if (looksLikeHtml(text, response.headers.get("content-type"))) {
+      return { result: "unknown", models: [], status: response.status, error: "The address returned a web page instead of an API response", auth };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { result: "unknown", models: [], status: response.status, error: "The address did not return valid JSON", auth };
+    }
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && (parsed as { error?: unknown }).error) {
+      const errMsg = unwrapErrorReason(text);
+      if (isAuthError(200, errMsg)) {
+        return { result: "rejected", models: [], status: 200, error: `The service rejected this API key (${errMsg})`, auth };
+      }
+      return { result: "unknown", models: [], status: 200, error: errMsg || "The service returned an error", auth };
+    }
+    const models = extractModelIds(parsed);
+    if (models === null) {
+      return { result: "unknown", models: [], status: response.status, error: "The address did not return a model list", auth };
+    }
+    return { result: "ok", models: sortChatModelsFirst(models), status: response.status, auth };
+  } catch (err) {
+    return { result: "unknown", models: [], error: describeFetchError(err), auth };
   }
 }
+
+async function probeWith(
+  baseUrl: string,
+  headers: Record<string, string>,
+  auth: AnthropicAuth,
+  options?: EndpointProbeOptions
+): Promise<Probe> {
+  return probeUrl(`${baseUrl}/models`, headers, auth, options);
+}
+
+type MessagesProbe = {
+  verdict: "yes" | "no" | "rejected";
+  status?: number;
+  error?: string;
+};
 
 /**
  * Whether the service runs Anthropic's Messages API for this key. An empty request names no model,
@@ -211,51 +521,310 @@ async function probeWith(baseUrl: string, headers: Record<string, string>, optio
  * invalid_request_error. A model list cannot tell: some gateways list models in both shapes and
  * still refuse /messages.
  */
-async function answersMessagesWith(url: string, headers: Record<string, string>, options?: { allowLoopback?: boolean }): Promise<"yes" | "no" | "rejected"> {
+async function answersMessagesWith(
+  url: string,
+  headers: Record<string, string>,
+  options?: EndpointProbeOptions
+): Promise<MessagesProbe> {
   try {
-    await assertSafeEndpointUrl(url, options);
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { ...headers, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json" },
-      body: "{}",
-      signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
-      redirect: "error",
-    });
-    if (response.status === 401 || response.status === 403) return "rejected";
-    if (response.status !== 400) return "no";
-    const body = JSON.parse(await readBoundedText(response, 128 * 1024)) as { type?: unknown; error?: { type?: unknown } };
-    return body.type === "error" && body.error?.type === "invalid_request_error" ? "yes" : "no";
-  } catch {
-    return "no";
+    const response = await proxiedEndpointFetch(
+      url,
+      {
+        method: "POST",
+        headers: { ...headers, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json" },
+        body: "{}",
+        signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
+      },
+      options
+    );
+    const text = await readBoundedText(response, 128 * 1024);
+    const reason = unwrapErrorReason(text);
+    if (isAuthError(response.status, reason)) {
+      return { verdict: "rejected", status: response.status, error: describeHttpError(response.status, text, { kind: "messages" }) };
+    }
+    if (isQuotaError(response.status, reason)) {
+      return { verdict: "rejected", status: response.status, error: describeHttpError(response.status, text, { kind: "messages" }) };
+    }
+    if (response.status !== 400 && response.status !== 422) {
+      return { verdict: "no", status: response.status, error: describeHttpError(response.status, text, { kind: "messages" }) };
+    }
+    let body: { type?: unknown; error?: { type?: unknown; message?: unknown } | string; message?: unknown };
+    try {
+      body = JSON.parse(text) as typeof body;
+    } catch {
+      return { verdict: "no", status: response.status, error: "The Anthropic address did not return valid JSON" };
+    }
+    const errObj = body.error && typeof body.error === "object" ? body.error : null;
+    const errMsg = typeof errObj?.message === "string" ? errObj.message : typeof body.message === "string" ? body.message : "";
+    const looksAnthropic =
+      (body.type === "error" && errObj?.type === "invalid_request_error") ||
+      (body.type === "error" && /model|messages|max_tokens|required|field/i.test(errMsg)) ||
+      (errObj?.type === "invalid_request_error" && /model|messages|max_tokens|required/i.test(errMsg));
+    if (looksAnthropic) return { verdict: "yes", status: response.status };
+    return { verdict: "no", status: response.status, error: describeHttpError(response.status, text, { kind: "messages" }) };
+  } catch (err) {
+    return { verdict: "no", error: describeFetchError(err) };
   }
 }
 
-async function answersMessages(baseUrl: string, key: string, options?: { allowLoopback?: boolean }): Promise<boolean> {
-  return (await answersMessagesWith(`${baseUrl}/messages`, { "x-api-key": key }, options)) === "yes";
+async function detectBaseAnthropicAuth(
+  baseUrl: string,
+  key: string,
+  options?: EndpointProbeOptions
+): Promise<AnthropicAuth | null> {
+  const url = `${baseUrl}/messages`;
+  const apiKey = await answersMessagesWith(url, { "x-api-key": key }, options);
+  if (apiKey.verdict === "yes") return "api-key";
+  const bearer = await answersMessagesWith(url, { Authorization: `Bearer ${key}` }, options);
+  if (bearer.verdict === "yes") return "bearer";
+  return null;
 }
+
+type AnthropicAuthCheck =
+  | { ok: true; auth: AnthropicAuth; confirmed: boolean }
+  | { ok: false; rejected: boolean; error: string };
 
 /**
  * How a separate Anthropic address takes this key: x-api-key first, then Bearer (OpenRouter and
- * local servers document ANTHROPIC_AUTH_TOKEN). Null when the service refused it both ways.
- * An address the person typed is trusted to speak the format unless the key is refused.
+ * local servers document ANTHROPIC_AUTH_TOKEN). Never treats a 404/500/unreachable address as valid!
  */
-async function anthropicAuthFor(anthropicUrl: string, key: string, options?: { allowLoopback?: boolean }): Promise<AnthropicAuth | null> {
+async function checkAnthropicAuth(
+  anthropicUrl: string,
+  key: string,
+  options?: EndpointProbeOptions
+): Promise<AnthropicAuthCheck> {
   const url = `${anthropicUrl}/v1/messages`;
   const apiKey = await answersMessagesWith(url, { "x-api-key": key }, options);
-  if (apiKey === "yes") return "api-key";
+  if (apiKey.verdict === "yes") return { ok: true, auth: "api-key", confirmed: true };
   const bearer = await answersMessagesWith(url, { Authorization: `Bearer ${key}` }, options);
-  if (bearer === "yes") return "bearer";
-  if (apiKey === "rejected" && bearer === "rejected") return null;
-  return bearer === "rejected" ? "api-key" : "bearer";
+  if (bearer.verdict === "yes") return { ok: true, auth: "bearer", confirmed: true };
+  if (apiKey.verdict === "rejected" && bearer.verdict === "rejected") {
+    return { ok: false, rejected: true, error: apiKey.error || bearer.error || "The Anthropic address rejected this API key" };
+  }
+  if (apiKey.verdict === "rejected" && bearer.verdict === "no") {
+    return { ok: false, rejected: false, error: bearer.error || apiKey.error || "No usable answer from the Anthropic-format address" };
+  }
+  if (bearer.verdict === "rejected" && apiKey.verdict === "no") {
+    return { ok: false, rejected: false, error: apiKey.error || bearer.error || "No usable answer from the Anthropic-format address" };
+  }
+  return {
+    ok: false,
+    rejected: false,
+    error: apiKey.error || bearer.error || "No answer from the Anthropic-format address",
+  };
 }
 
 // Anthropic's own API takes the key in x-api-key. Elsewhere Bearer comes first; a service that
-// turns it down gets one more try the Anthropic way before the key counts as rejected.
-async function probe(baseUrl: string, key: string, options?: { allowLoopback?: boolean }): Promise<Probe> {
+// turns it down (or rejects Bearer auth with 400) gets one more try the Anthropic way.
+async function probe(baseUrl: string, key: string, options?: EndpointProbeOptions): Promise<Probe> {
   const anthropicHeaders = { "x-api-key": key, "anthropic-version": ANTHROPIC_VERSION };
-  if (isAnthropicHost(baseUrl)) return probeWith(baseUrl, anthropicHeaders, options);
-  const bearer = await probeWith(baseUrl, { Authorization: `Bearer ${key}` }, options);
-  return bearer.result === "rejected" ? probeWith(baseUrl, anthropicHeaders, options) : bearer;
+  if (isAnthropicHost(baseUrl)) return probeWith(baseUrl, anthropicHeaders, "api-key", options);
+  const bearer = await probeWith(baseUrl, { Authorization: `Bearer ${key}` }, "bearer", options);
+  if (bearer.result === "ok") return bearer;
+  if (bearer.result === "rejected" || bearer.status === 400) {
+    const xKey = await probeWith(baseUrl, anthropicHeaders, "api-key", options);
+    if (xKey.result === "ok") return xKey;
+    if (bearer.result === "rejected") return xKey.result === "rejected" ? xKey : bearer;
+  }
+  return bearer;
+}
+
+/**
+ * Probes models with helpful fallbacks (missing /v1, Ollama /api/tags, separate anthropicUrl /v1/models)
+ * without ever rewriting the URL silently unless the caller chooses to apply suggestedBaseUrl.
+ */
+async function probeWithFallbacks(
+  baseUrl: string,
+  key: string,
+  anthropicUrl: string,
+  options?: EndpointProbeOptions
+): Promise<{ probe: Probe; suggestedBaseUrl?: string }> {
+  const primary = await probe(baseUrl, key, options);
+  if (primary.result === "ok" && primary.models.length > 0) {
+    return { probe: primary };
+  }
+  if (primary.result === "rejected") {
+    return { probe: primary };
+  }
+  // If user entered a bare host without /v1 (e.g. https://relay.example.com), try /v1/models.
+  if (!/\/(v\d+[a-z0-9-]*|openai)$/i.test(baseUrl)) {
+    const withV1 = `${baseUrl}/v1`;
+    const retry = await probe(withV1, key, options);
+    if (retry.result === "ok" && retry.models.length > 0) {
+      return { probe: retry, suggestedBaseUrl: withV1 };
+    }
+    if (retry.result === "rejected") {
+      return { probe: retry };
+    }
+  }
+  // Local Ollama native fallback: /api/tags
+  if (isLocalAddress(baseUrl)) {
+    try {
+      const origin = new URL(baseUrl).origin;
+      const ollama = await probeUrl(`${origin}/api/tags`, {}, "bearer", options);
+      if (ollama.result === "ok" && ollama.models.length > 0) {
+        return { probe: ollama };
+      }
+    } catch {
+      // ignore
+    }
+  }
+  // If a separate Anthropic URL is provided, try listing its /v1/models too.
+  if (anthropicUrl) {
+    const anth = await probe(`${anthropicUrl}/v1`, key, options);
+    if (anth.result === "ok" && anth.models.length > 0) {
+      return { probe: anth };
+    }
+  }
+  return { probe: primary };
+}
+
+/** Real minimal OpenAI Chat Completions probe (`max_tokens: 1`) to verify key, quota, endpoint & model. */
+async function probeOpenAiChat(
+  baseUrl: string,
+  key: string,
+  model: string,
+  options?: EndpointProbeOptions
+): Promise<ChannelTest> {
+  const url = `${baseUrl}/chat/completions`;
+  const started = Date.now();
+  const runOnce = async (useMaxCompletionTokens: boolean) => {
+    const body = useMaxCompletionTokens
+      ? { model, messages: [{ role: "user", content: "hi" }], max_completion_tokens: 16, stream: false }
+      : { model, messages: [{ role: "user", content: "hi" }], max_tokens: 1, stream: false };
+    return proxiedEndpointFetch(
+      url,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Authorization: `Bearer ${key}`,
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(CHAT_PROBE_TIMEOUT_MS),
+      },
+      options
+    );
+  };
+
+  try {
+    let response = await runOnce(false);
+    let text = await readBoundedText(response, 256 * 1024);
+    if (response.status === 400 && /max_completion_tokens|unsupported[_\s-]*parameter.*max_tokens/i.test(text)) {
+      response = await runOnce(true);
+      text = await readBoundedText(response, 256 * 1024);
+    }
+    const ms = Date.now() - started;
+    if (!response.ok) {
+      return {
+        ok: false,
+        ms,
+        status: response.status,
+        model,
+        message: describeHttpError(response.status, text, { model, kind: "chat" }),
+      };
+    }
+    if (looksLikeHtml(text, response.headers.get("content-type"))) {
+      return { ok: false, ms, status: response.status, model, message: "The address returned a web page instead of an API response" };
+    }
+    let parsed: {
+      error?: unknown;
+      choices?: unknown;
+      output?: unknown;
+      content?: unknown;
+    };
+    try {
+      parsed = JSON.parse(text) as typeof parsed;
+    } catch {
+      return { ok: false, ms, status: response.status, model, message: "The chat endpoint did not return valid JSON" };
+    }
+    // Many relays wrap errors in HTTP 200 `{ error: { message: "..." } }`.
+    if (parsed.error) {
+      const reason = unwrapErrorReason(text);
+      if (isAuthError(200, reason)) {
+        return { ok: false, ms, status: 200, model, message: `The service rejected this API key (${reason})` };
+      }
+      if (isQuotaError(200, reason)) {
+        return { ok: false, ms, status: 200, model, message: `The API account has insufficient balance or quota (${reason})` };
+      }
+      if (isModelUnavailableError(200, reason)) {
+        return { ok: false, ms, status: 200, model, message: `Model "${model}" is unavailable on this API (${reason})` };
+      }
+      return { ok: false, ms, status: 200, model, message: reason || "The service returned an error" };
+    }
+    const hasReply =
+      (Array.isArray(parsed.choices) && parsed.choices.length > 0) ||
+      (Array.isArray(parsed.output) && parsed.output.length > 0) ||
+      typeof parsed.content === "string";
+    if (!hasReply) {
+      return { ok: false, ms, status: response.status, model, message: "The chat endpoint returned an empty or unrecognized response" };
+    }
+    return { ok: true, ms, status: response.status, model, message: "" };
+  } catch (err) {
+    return { ok: false, ms: null, model, message: describeFetchError(err) };
+  }
+}
+
+/** Real minimal Anthropic Messages probe (`max_tokens: 1`) to verify key, quota, endpoint & model. */
+async function probeAnthropicMessages(
+  messagesUrl: string,
+  key: string,
+  auth: AnthropicAuth,
+  model: string,
+  options?: EndpointProbeOptions
+): Promise<ChannelTest> {
+  const started = Date.now();
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    "anthropic-version": ANTHROPIC_VERSION,
+    ...(auth === "bearer" ? { Authorization: `Bearer ${key}` } : { "x-api-key": key }),
+  };
+  try {
+    const response = await proxiedEndpointFetch(
+      messagesUrl,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model,
+          max_tokens: 1,
+          messages: [{ role: "user", content: "hi" }],
+        }),
+        signal: AbortSignal.timeout(CHAT_PROBE_TIMEOUT_MS),
+      },
+      options
+    );
+    const text = await readBoundedText(response, 256 * 1024);
+    const ms = Date.now() - started;
+    if (!response.ok) {
+      return {
+        ok: false,
+        ms,
+        status: response.status,
+        model,
+        message: describeHttpError(response.status, text, { model, kind: "messages" }),
+      };
+    }
+    if (looksLikeHtml(text, response.headers.get("content-type"))) {
+      return { ok: false, ms, status: response.status, model, message: "The Anthropic address returned a web page instead of an API response" };
+    }
+    let parsed: { type?: unknown; error?: unknown; content?: unknown };
+    try {
+      parsed = JSON.parse(text) as typeof parsed;
+    } catch {
+      return { ok: false, ms, status: response.status, model, message: "The Anthropic address did not return valid JSON" };
+    }
+    if (parsed.type === "error" || parsed.error) {
+      const reason = unwrapErrorReason(text);
+      return { ok: false, ms, status: 200, model, message: reason || "The Anthropic address returned an error" };
+    }
+    if (!Array.isArray(parsed.content) && parsed.type !== "message") {
+      return { ok: false, ms, status: response.status, model, message: "The Anthropic address returned an unrecognized response" };
+    }
+    return { ok: true, ms, status: response.status, model, message: "" };
+  } catch (err) {
+    return { ok: false, ms: null, model, message: describeFetchError(err) };
+  }
 }
 
 /** An Anthropic-format address as Claude Code takes it: no trailing /v1 or /messages. */
@@ -283,7 +852,7 @@ function normalizeBaseUrl(raw: string): string {
 export async function checkEndpointInput(
   input: { label: string; baseUrl: string; key: string; models: string; anthropicUrl?: string },
   existing?: { baseUrl: string; apiKey: string; anthropic?: boolean; anthropicUrl?: string; anthropicAuth?: AnthropicAuth },
-  options?: { allowLoopback?: boolean }
+  options?: EndpointProbeOptions
 ): Promise<{
   label: string;
   baseUrl: string;
@@ -317,17 +886,24 @@ export async function checkEndpointInput(
   let anthropic = isAnthropicHost(baseUrl) || Boolean(existing?.anthropic && sameAddress);
   let anthropicAuth: AnthropicAuth | "" = sameAddress ? (existing?.anthropicAuth ?? "") : "";
   if (key || models.length === 0) {
-    const checked = await probe(baseUrl, spend, options);
-    if (checked.result === "rejected") throw new TacosError("The service rejected this API key");
+    const { probe: checked } = await probeWithFallbacks(baseUrl, spend, anthropicUrl, options);
+    if (checked.result === "rejected") throw new TacosError(checked.error || "The service rejected this API key");
     verified = checked.result === "ok";
     if (anthropicUrl) {
-      const auth = await anthropicAuthFor(anthropicUrl, spend, options);
-      if (!auth) throw new TacosError("The Anthropic address rejected this API key");
+      const auth = await checkAnthropicAuth(anthropicUrl, spend, options);
+      if (!auth.ok && auth.rejected) throw new TacosError("The Anthropic address rejected this API key");
       anthropic = true;
-      anthropicAuth = auth;
+      anthropicAuth = auth.ok ? auth.auth : (sameAddress ? (existing?.anthropicAuth ?? "") : "");
+      if (!auth.ok) verified = false;
     } else if (verified) {
-      anthropic = isAnthropicHost(baseUrl) || (await answersMessages(baseUrl, spend, options));
-      anthropicAuth = anthropic ? "api-key" : "";
+      if (isAnthropicHost(baseUrl)) {
+        anthropic = true;
+        anthropicAuth = "api-key";
+      } else {
+        const detected = await detectBaseAnthropicAuth(baseUrl, spend, options);
+        anthropic = Boolean(detected);
+        anthropicAuth = detected ?? "";
+      }
     }
     if (models.length === 0) models = checked.models;
   } else if (anthropicUrl) {
@@ -339,32 +915,264 @@ export async function checkEndpointInput(
   return { label, baseUrl, key, models, verified, anthropic, anthropicUrl, anthropicAuth };
 }
 
+/**
+ * Discovers models from an unsaved or edited API draft so the user can inspect and pick models
+ * BEFORE saving, with clear error diagnostics when listing fails.
+ */
+export async function discoverEndpointModels(
+  input: { baseUrl: string; key: string; anthropicUrl?: string },
+  existing?: { baseUrl: string; apiKey: string; anthropic?: boolean; anthropicUrl?: string; anthropicAuth?: AnthropicAuth },
+  options?: EndpointProbeOptions
+): Promise<ModelDiscoveryResult> {
+  const baseUrl = normalizeBaseUrl(input.baseUrl);
+  await assertSafeEndpointUrl(baseUrl, options);
+  const anthropicUrl = input.anthropicUrl?.trim() ? normalizeAnthropicUrl(input.anthropicUrl) : "";
+  if (anthropicUrl) await assertSafeEndpointUrl(anthropicUrl, options);
+
+  const local = isLocalAddress(baseUrl) && (!anthropicUrl || isLocalAddress(anthropicUrl));
+  const sameAddress = Boolean(existing && existing.baseUrl === baseUrl && (existing.anthropicUrl ?? "") === anthropicUrl);
+  let key = input.key.trim();
+  if (!key) {
+    if (sameAddress && existing?.apiKey) key = existing.apiKey;
+    else if (local) key = LOCAL_KEY;
+    else throw new TacosError("API key is required");
+  }
+
+  const { probe: checked, suggestedBaseUrl } = await probeWithFallbacks(baseUrl, key, anthropicUrl, options);
+  if (checked.result === "rejected") {
+    throw new TacosError(checked.error || "The service rejected this API key");
+  }
+
+  let anthropic = isAnthropicHost(baseUrl) || Boolean(anthropicUrl);
+  let anthropicAuth: AnthropicAuth | "" = isAnthropicHost(baseUrl) ? "api-key" : "";
+  if (anthropicUrl) {
+    const auth = await checkAnthropicAuth(anthropicUrl, key, options);
+    if (auth.ok) anthropicAuth = auth.auth;
+  } else if (checked.result === "ok" && !isAnthropicHost(baseUrl)) {
+    const detected = await detectBaseAnthropicAuth(suggestedBaseUrl ?? baseUrl, key, options);
+    if (detected) {
+      anthropic = true;
+      anthropicAuth = detected;
+    }
+  }
+
+  const models = checked.models.slice(0, MAX_MODELS * 2);
+  if (checked.result !== "ok") {
+    return {
+      models: [],
+      listed: false,
+      anthropic,
+      anthropicAuth,
+      message: checked.error || "Could not read this API's models.",
+    };
+  }
+  if (models.length === 0) {
+    return {
+      models: [],
+      listed: true,
+      anthropic,
+      anthropicAuth,
+      suggestedBaseUrl,
+      message: "The service returned an empty model list. Add model names manually.",
+    };
+  }
+  return {
+    models,
+    listed: true,
+    anthropic,
+    anthropicAuth,
+    suggestedBaseUrl,
+  };
+}
+
 /** Every model the service lists for this key, for choosing which ones harnesses see. */
 export async function listServiceModels(
-  api: Pick<OwnApi, "baseUrl" | "apiKey">,
-  options?: { allowLoopback?: boolean }
+  api: Pick<OwnApi, "baseUrl" | "apiKey" | "anthropicUrl">,
+  options?: EndpointProbeOptions
 ): Promise<string[]> {
-  const checked = await probe(api.baseUrl, api.apiKey, options);
-  if (checked.result === "rejected") throw new TacosError("The service rejected this API key");
-  if (checked.result !== "ok") throw new TacosError("Could not read this API's models.");
+  const { probe: checked } = await probeWithFallbacks(api.baseUrl, api.apiKey, api.anthropicUrl ?? "", options);
+  if (checked.result === "rejected") throw new TacosError(checked.error || "The service rejected this API key");
+  if (checked.result !== "ok") throw new TacosError(checked.error || "Could not read this API's models.");
   return [...new Set(checked.models)].slice(0, MAX_MODELS * 2);
 }
 
-/** Test: asks for the model list (and the Anthropic address, if any) and times the answer. */
+function pickAnthropicTestModel(models: string[], fallback: string): string {
+  const claude = models.find((m) => /claude/i.test(m));
+  return claude ?? fallback;
+}
+
+/**
+ * Tests one specific model with a real minimal inference request (1 token) on every protocol
+ * this endpoint declares (OpenAI and/or Anthropic).
+ */
+export async function testEndpointModel(
+  api: Pick<OwnApi, "baseUrl" | "apiKey" | "anthropicUrl" | "anthropic" | "anthropicAuth"> & { model: string },
+  options?: EndpointProbeOptions
+): Promise<ModelTestResult> {
+  const model = api.model.trim();
+  if (!model) throw new TacosError("Enter a model name to test");
+
+  const baseUrl = normalizeBaseUrl(api.baseUrl);
+  const anthropicUrl = api.anthropicUrl?.trim() ? normalizeAnthropicUrl(api.anthropicUrl) : "";
+  const isAnthropicOnly = isAnthropicHost(baseUrl);
+
+  let openai: ChannelTest | undefined;
+  let anthropic: ChannelTest | undefined;
+
+  if (!isAnthropicOnly) {
+    openai = await probeOpenAiChat(baseUrl, api.apiKey, model, options);
+  }
+
+  if (isAnthropicOnly || anthropicUrl || api.anthropic) {
+    const messagesUrl = anthropicUrl ? `${anthropicUrl}/v1/messages` : `${baseUrl}/messages`;
+    let auth: AnthropicAuth = api.anthropicAuth === "bearer" ? "bearer" : "api-key";
+    if (isAnthropicOnly) {
+      auth = "api-key";
+      anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, auth, model, options);
+    } else if (anthropicUrl) {
+      const checked = await checkAnthropicAuth(anthropicUrl, api.apiKey, options);
+      if (!checked.ok) {
+        anthropic = { ok: false, ms: null, model, message: checked.error };
+      } else {
+        auth = checked.auth;
+        anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, auth, model, options);
+      }
+    } else {
+      anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, auth, model, options);
+      if (!anthropic.ok && (anthropic.status === 401 || anthropic.status === 403)) {
+        const alt: AnthropicAuth = auth === "api-key" ? "bearer" : "api-key";
+        const retry = await probeAnthropicMessages(messagesUrl, api.apiKey, alt, model, options);
+        if (retry.ok) anthropic = retry;
+      }
+    }
+  }
+
+  const ok = isAnthropicOnly
+    ? Boolean(anthropic?.ok)
+    : anthropicUrl || api.anthropic
+      ? Boolean(openai?.ok || anthropic?.ok)
+      : Boolean(openai?.ok);
+
+  const ms = (openai?.ok ? openai.ms : null) ?? (anthropic?.ok ? anthropic.ms : null) ?? openai?.ms ?? anthropic?.ms ?? null;
+  const message = ok
+    ? ""
+    : openai && !openai.ok
+      ? openai.message
+      : anthropic?.message || "Model test failed";
+
+  return { model, ok, ms, message, openai, anthropic };
+}
+
+/**
+ * End-to-end Test of an API: checks model listing AND executes a minimal real inference call
+ * (`max_tokens: 1`) on OpenAI and/or Anthropic channels so dead keys, empty balances, broken
+ * gateways, or unusable models never falsely pass.
+ */
 export async function testEndpoint(
-  api: Pick<OwnApi, "baseUrl" | "apiKey" | "anthropicUrl">,
-  options?: { allowLoopback?: boolean }
+  api: Pick<OwnApi, "baseUrl" | "apiKey" | "anthropicUrl" | "anthropic" | "anthropicAuth"> & {
+    models?: string[];
+    model?: string;
+  },
+  options?: EndpointProbeOptions
 ): Promise<EndpointTest> {
   const at = new Date().toISOString();
   const started = Date.now();
-  const checked = await probe(api.baseUrl, api.apiKey, options);
-  const ms = Date.now() - started;
-  if (checked.result === "rejected") return { at, ok: false, ms, message: "The service rejected this API key" };
-  if (checked.result !== "ok") return { at, ok: false, ms: null, message: "No answer from the OpenAI-format address" };
-  if (api.anthropicUrl && !(await anthropicAuthFor(api.anthropicUrl, api.apiKey))) {
-    return { at, ok: false, ms, message: "The Anthropic address rejected this API key" };
+  const baseUrl = normalizeBaseUrl(api.baseUrl);
+  const anthropicUrl = api.anthropicUrl?.trim() ? normalizeAnthropicUrl(api.anthropicUrl) : "";
+  const isAnthropicOnly = isAnthropicHost(baseUrl);
+
+  const { probe: listed } = await probeWithFallbacks(baseUrl, api.apiKey, anthropicUrl, options);
+  const listMs = Date.now() - started;
+
+  if (listed.result === "rejected") {
+    return {
+      at,
+      ok: false,
+      ms: listMs,
+      modelsCount: null,
+      message: listed.error || "The service rejected this API key",
+    };
   }
-  return { at, ok: true, ms, message: "" };
+
+  const modelsCount = listed.result === "ok" ? listed.models.length : null;
+  const configuredModels = (api.models ?? []).map((m) => m.trim()).filter(Boolean);
+  const candidateModels = configuredModels.length > 0 ? configuredModels : listed.models;
+  const preferredModel =
+    (api.model?.trim() && !isLikelyNonChatModel(api.model.trim()) ? api.model.trim() : "") ||
+    pickDefaultChatModel(candidateModels);
+
+  if (!preferredModel) {
+    return {
+      at,
+      ok: false,
+      ms: listMs,
+      modelsCount,
+      message:
+        listed.result === "ok"
+          ? "The service returned 0 models. Add a model name before testing."
+          : listed.error || "No answer from the OpenAI-format address",
+    };
+  }
+
+  let openai: ChannelTest | undefined;
+  let anthropic: ChannelTest | undefined;
+
+  if (!isAnthropicOnly) {
+    openai = await probeOpenAiChat(baseUrl, api.apiKey, preferredModel, options);
+  }
+
+  if (isAnthropicOnly || anthropicUrl || api.anthropic) {
+    const anthModel = pickAnthropicTestModel(candidateModels, preferredModel);
+    const messagesUrl = anthropicUrl ? `${anthropicUrl}/v1/messages` : `${baseUrl}/messages`;
+    if (isAnthropicOnly) {
+      anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, "api-key", anthModel, options);
+    } else if (anthropicUrl) {
+      const authCheck = await checkAnthropicAuth(anthropicUrl, api.apiKey, options);
+      if (!authCheck.ok) {
+        anthropic = { ok: false, ms: null, model: anthModel, message: authCheck.error };
+      } else {
+        anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, authCheck.auth, anthModel, options);
+      }
+    } else {
+      const auth: AnthropicAuth = api.anthropicAuth === "bearer" ? "bearer" : "api-key";
+      anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, auth, anthModel, options);
+      if (!anthropic.ok && (anthropic.status === 401 || anthropic.status === 403)) {
+        const alt: AnthropicAuth = auth === "api-key" ? "bearer" : "api-key";
+        const retry = await probeAnthropicMessages(messagesUrl, api.apiKey, alt, anthModel, options);
+        if (retry.ok) anthropic = retry;
+      }
+    }
+  }
+
+  const ok = isAnthropicOnly
+    ? Boolean(anthropic?.ok)
+    : anthropicUrl
+      ? Boolean(openai?.ok && anthropic?.ok)
+      : Boolean(openai?.ok);
+
+  const ms = (openai?.ms ?? anthropic?.ms ?? listMs) ?? null;
+
+  let message = "";
+  if (!ok) {
+    if (openai && !openai.ok) {
+      message = openai.message;
+    } else if (anthropic && !anthropic.ok) {
+      message = anthropic.message;
+    } else {
+      message = listed.error || "No answer from the OpenAI-format address";
+    }
+  }
+
+  return {
+    at,
+    ok,
+    ms,
+    message,
+    modelsCount,
+    modelTested: isAnthropicOnly ? anthropic?.model : openai?.model ?? preferredModel,
+    openai,
+    anthropic,
+  };
 }
 
 export function parseEndpointTest(raw: string | null | undefined): EndpointTest | null {

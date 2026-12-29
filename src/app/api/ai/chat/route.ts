@@ -355,6 +355,7 @@ export async function POST(request: Request) {
           messages: apiMessages,
           grant: apiGrant,
           signal: request.signal,
+          proxy: runtime.proxy,
           prelude: runnerOffline
             ? [
                 {

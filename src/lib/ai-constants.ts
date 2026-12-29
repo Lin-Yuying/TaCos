@@ -1,4 +1,41 @@
 // Shared with client components: no database or node-only imports here.
+export type ChannelTestView = {
+  ok: boolean;
+  ms: number | null;
+  status?: number;
+  model?: string;
+  message: string;
+};
+
+export type EndpointTestView = {
+  at: string;
+  ok: boolean;
+  ms: number | null;
+  message: string;
+  modelsCount?: number | null;
+  modelTested?: string;
+  openai?: ChannelTestView;
+  anthropic?: ChannelTestView;
+};
+
+export type ModelDiscoveryView = {
+  models: string[];
+  listed: boolean;
+  anthropic: boolean;
+  anthropicAuth: "api-key" | "bearer" | "";
+  suggestedBaseUrl?: string;
+  message?: string;
+};
+
+export type ModelTestView = {
+  model: string;
+  ok: boolean;
+  ms: number | null;
+  message: string;
+  openai?: ChannelTestView;
+  anthropic?: ChannelTestView;
+};
+
 export type ModelEndpointView = {
   id: string;
   label: string;
@@ -10,7 +47,7 @@ export type ModelEndpointView = {
   anthropicUrl: string;
   /** A model server on this computer saved without a key (Ollama, LM Studio). */
   local: boolean;
-  lastTest: { at: string; ok: boolean; ms: number | null; message: string } | null;
+  lastTest: EndpointTestView | null;
   // Last few characters only: the full key never leaves the server.
   keyHint: string;
 };

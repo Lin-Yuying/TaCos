@@ -40,6 +40,8 @@ contextBridge.exposeInMainWorld("tacosDesktop", {
       setEditModel: (id, model) => ipcRenderer.invoke("tacos:runner:keys", "setEditModel", id, model),
       test: (id) => ipcRenderer.invoke("tacos:runner:keys", "testKey", id),
       models: (id) => ipcRenderer.invoke("tacos:runner:keys", "listModels", id),
+      discoverModels: (input) => ipcRenderer.invoke("tacos:runner:keys", "discoverModels", input),
+      testModel: (input) => ipcRenderer.invoke("tacos:runner:keys", "testModel", input),
       findImports: () => ipcRenderer.invoke("tacos:runner:keys", "findImports"),
       importKeys: (refs) => ipcRenderer.invoke("tacos:runner:keys", "importKeys", refs),
     },

@@ -12,7 +12,23 @@ import { decryptKey, encryptKey } from "./ai-secret";
 import { signedInHarnesses } from "./harness/gate";
 import { HARNESS_META } from "./harness/meta";
 import { getPersonalHarnessPrefs } from "./harness/prefs";
-import { checkEndpointInput, keysForHarness, LOCAL_KEY, listServiceModels, MAX_ENDPOINTS, parseEndpointTest, speaksAnthropic, testEndpoint, type AnthropicAuth, type OwnApi } from "./model-endpoint";
+import {
+  checkEndpointInput,
+  discoverEndpointModels,
+  keysForHarness,
+  LOCAL_KEY,
+  listServiceModels,
+  MAX_ENDPOINTS,
+  parseEndpointTest,
+  pickDefaultChatModel,
+  speaksAnthropic,
+  testEndpoint,
+  testEndpointModel,
+  type AnthropicAuth,
+  type ModelDiscoveryResult,
+  type ModelTestResult,
+  type OwnApi,
+} from "./model-endpoint";
 import { findImportCandidates, readImportCandidate, type ImportCandidate } from "./model-import";
 import type { ModelAccess } from "./harness/models";
 import { FIRST_CLASS_HARNESS_IDS } from "./harness/registry";
@@ -67,7 +83,8 @@ function refuseOnServer(): void {
  */
 export async function saveModelEndpoint(
   userId: string,
-  input: { id?: string; label: string; baseUrl: string; key: string; models: string; anthropicUrl?: string }
+  input: { id?: string; label: string; baseUrl: string; key: string; models: string; anthropicUrl?: string },
+  options?: { proxy?: string }
 ): Promise<{ verified: boolean }> {
   refuseOnServer();
   const rows = await readRows(userId);
@@ -82,11 +99,13 @@ export async function saveModelEndpoint(
       anthropic: existing.anthropic === 1,
       anthropicUrl: existing.anthropicUrl,
       anthropicAuth: (existing.anthropicAuth || undefined) as AnthropicAuth | undefined,
-    }
+    },
+    options
   );
 
   const updatedAt = new Date().toISOString();
   const joined = models.join("\n");
+  const defaultModel = pickDefaultChatModel(models);
   if (existing) {
     await getDb()
       .update(userModelKeys)
@@ -99,7 +118,7 @@ export async function saveModelEndpoint(
         anthropicAuth,
         updatedAt,
         // A model taken off the list must not stay behind as the inline-edit choice.
-        editModel: models.includes(existing.editModel) ? existing.editModel : models[0],
+        editModel: models.includes(existing.editModel) ? existing.editModel : defaultModel,
         ...(key ? { apiKey: encryptKey(key) } : {}),
       })
       .where(and(eq(userModelKeys.userId, userId), eq(userModelKeys.provider, existing.provider)));
@@ -110,7 +129,7 @@ export async function saveModelEndpoint(
         userId,
         provider: `endpoint-${crypto.randomBytes(6).toString("hex")}`,
         apiKey: encryptKey(key),
-        editModel: models[0],
+        editModel: defaultModel,
         // The first API starts doing inline edits; a later one waits to be picked.
         forEdits: rows.some((row) => row.forEdits === 1) ? 0 : 1,
         label,
@@ -157,11 +176,22 @@ async function ownRow(userId: string, id: string): Promise<{ row: KeyRow; apiKey
   return { row, apiKey };
 }
 
-/** Test: asks the service again with the saved key, and keeps the result with the API. */
-export async function testModelEndpoint(userId: string, id: string): Promise<void> {
+/** Test: runs a real minimal inference probe on the saved API and keeps the detailed result. */
+export async function testModelEndpoint(userId: string, id: string, options?: { proxy?: string }): Promise<void> {
   refuseOnServer();
   const { row, apiKey } = await ownRow(userId, id);
-  const result = await testEndpoint({ baseUrl: row.baseUrl, apiKey, anthropicUrl: row.anthropicUrl || undefined });
+  const result = await testEndpoint(
+    {
+      baseUrl: row.baseUrl,
+      apiKey,
+      anthropic: row.anthropic === 1,
+      anthropicUrl: row.anthropicUrl || undefined,
+      anthropicAuth: (row.anthropicAuth || undefined) as AnthropicAuth | undefined,
+      models: modelList(row),
+      model: row.editModel || undefined,
+    },
+    options
+  );
   await getDb()
     .update(userModelKeys)
     .set({ lastTest: JSON.stringify(result) })
@@ -169,10 +199,62 @@ export async function testModelEndpoint(userId: string, id: string): Promise<voi
 }
 
 /** Every model the service lists, for choosing which ones harnesses see. */
-export async function listModelEndpointModels(userId: string, id: string): Promise<string[]> {
+export async function listModelEndpointModels(userId: string, id: string, options?: { proxy?: string }): Promise<string[]> {
   refuseOnServer();
   const { row, apiKey } = await ownRow(userId, id);
-  return listServiceModels({ baseUrl: row.baseUrl, apiKey });
+  return listServiceModels({ baseUrl: row.baseUrl, apiKey, anthropicUrl: row.anthropicUrl || undefined }, options);
+}
+
+/** Fetches models from an unsaved or edited API form draft (reuses stored key if id is set and key is blank). */
+export async function discoverModelEndpointModels(
+  userId: string,
+  input: { id?: string; baseUrl: string; key: string; anthropicUrl?: string },
+  options?: { proxy?: string }
+): Promise<ModelDiscoveryResult> {
+  refuseOnServer();
+  const rows = input.id ? await readRows(userId) : [];
+  const existing = input.id ? rows.find((row) => row.provider === input.id) : undefined;
+  return discoverEndpointModels(
+    input,
+    existing && {
+      baseUrl: existing.baseUrl,
+      apiKey: decryptKey(existing.apiKey) ?? "",
+      anthropic: existing.anthropic === 1,
+      anthropicUrl: existing.anthropicUrl,
+      anthropicAuth: (existing.anthropicAuth || undefined) as AnthropicAuth | undefined,
+    },
+    options
+  );
+}
+
+/** Tests one specific model on a saved or draft API with a minimal real inference call. */
+export async function testModelEndpointModel(
+  userId: string,
+  input: { id?: string; baseUrl: string; key: string; anthropicUrl?: string; model: string },
+  options?: { proxy?: string }
+): Promise<ModelTestResult> {
+  refuseOnServer();
+  const rows = input.id ? await readRows(userId) : [];
+  const existing = input.id ? rows.find((row) => row.provider === input.id) : undefined;
+  const trimmedKey = input.key.trim();
+  const sameAddress = Boolean(
+    existing &&
+      existing.baseUrl === input.baseUrl.trim().replace(/\/chat\/completions\/?$/, "").replace(/\/+$/, "") &&
+      (existing.anthropicUrl ?? "") === (input.anthropicUrl?.trim().replace(/\/v1\/messages$/, "").replace(/\/messages$/, "").replace(/\/v1$/, "").replace(/\/+$/, "") ?? "")
+  );
+  const apiKey = trimmedKey || (sameAddress ? (decryptKey(existing!.apiKey) ?? "") : "") || (input.baseUrl.includes("localhost") || input.baseUrl.includes("127.0.0.1") || input.baseUrl.includes("[::1]") ? LOCAL_KEY : "");
+  if (!apiKey) throw new TacosError("API key is required");
+  return testEndpointModel(
+    {
+      baseUrl: input.baseUrl,
+      apiKey,
+      anthropic: sameAddress ? existing?.anthropic === 1 : Boolean(input.anthropicUrl?.trim()),
+      anthropicUrl: input.anthropicUrl?.trim() || undefined,
+      anthropicAuth: sameAddress ? ((existing?.anthropicAuth || undefined) as AnthropicAuth | undefined) : undefined,
+      model: input.model,
+    },
+    options
+  );
 }
 
 /** APIs in Claude Code's and Codex's config files on this computer (this server is that computer). */
@@ -182,7 +264,11 @@ export function findModelImports(): ImportCandidate[] {
 }
 
 /** Adds the picked candidates, each checked like a typed one. Failures are reported per ref. */
-export async function importModelEndpoints(userId: string, refs: string[]): Promise<{ ref: string; error: string }[]> {
+export async function importModelEndpoints(
+  userId: string,
+  refs: string[],
+  options?: { proxy?: string }
+): Promise<{ ref: string; error: string }[]> {
   refuseOnServer();
   const failed: { ref: string; error: string }[] = [];
   for (const ref of refs) {
@@ -192,7 +278,11 @@ export async function importModelEndpoints(userId: string, refs: string[]): Prom
       continue;
     }
     try {
-      await saveModelEndpoint(userId, { label: candidate.label, baseUrl: candidate.baseUrl, key: candidate.key, models: candidate.model, anthropicUrl: candidate.anthropicUrl });
+      await saveModelEndpoint(
+        userId,
+        { label: candidate.label, baseUrl: candidate.baseUrl, key: candidate.key, models: candidate.model, anthropicUrl: candidate.anthropicUrl },
+        options
+      );
     } catch (error) {
       failed.push({ ref, error: error instanceof Error ? error.message : "Could not add this API" });
     }

@@ -50,6 +50,7 @@ export type ApiTurnInput = {
   messages: ApiChatMessage[];
   grant: ToolGrant;
   signal?: AbortSignal;
+  proxy?: string;
   approvalWaitMs?: number;
   /** Info steps to emit before the first request (for example a compaction notice). */
   prelude?: TurnEvent[];
@@ -74,6 +75,7 @@ async function* requestStream(input: {
   model: string;
   messages: ApiChatMessage[];
   signal?: AbortSignal;
+  proxy?: string;
 }): AsyncGenerator<
   { kind: "chunk"; chunk: ApiStreamChunk; endpoint: AgentApiEndpoint } | { kind: "error"; error: string }
 > {
@@ -88,6 +90,7 @@ async function* requestStream(input: {
           messages: input.messages,
           stream: true,
           tools: TOOLS,
+          proxy: input.proxy,
           signal: input.signal
             ? AbortSignal.any([input.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
             : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -152,6 +155,7 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
       model: input.model,
       messages,
       signal: input.signal,
+      proxy: input.proxy,
     })) {
       if (frame.kind === "error") {
         if (reported) yield usageEvent(totalUsage);
@@ -159,6 +163,12 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
         return;
       }
       const chunk = frame.chunk;
+      if (chunk.error) {
+        const errMsg = typeof chunk.error === "string" ? chunk.error : chunk.error.message || "The model API returned an error.";
+        if (reported) yield usageEvent(totalUsage);
+        yield { type: "error", message: errMsg };
+        return;
+      }
       if (chunk.usage) turnUsage = usageOf(chunk);
       const delta = chunk.choices?.[0]?.delta;
       if (!delta) continue;

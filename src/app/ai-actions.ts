@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 
 import { requireAdmin, requireSiteAdmin, requireWorkspace } from "@/lib/auth";
-import { draftTask, generateTasks, saveAgentRuntime } from "@/lib/ai";
+import { draftTask, generateTasks, getAiSettingsView, saveAgentRuntime } from "@/lib/ai";
 import {
   getModelKeysView,
   harnessViewFor,
@@ -12,7 +12,7 @@ import {
   saveModelEndpoint,
 } from "@/lib/model-keys";
 import { getProject, TacosError } from "@/lib/issues";
-import type { AiSettingsView, AiTaskDraft, ModelKeysView } from "@/lib/ai-constants";
+import type { AiSettingsView, AiTaskDraft, ModelDiscoveryView, ModelKeysView, ModelTestView } from "@/lib/ai-constants";
 import type { ActionResult } from "./actions";
 
 async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
@@ -51,7 +51,8 @@ export async function saveModelEndpointAction(
 ): Promise<ActionResult<{ view: ModelKeysView; verified: boolean }>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
-    const { verified } = await saveModelEndpoint(user.id, input);
+    const { proxy } = await getAiSettingsView(workspaceId);
+    const { verified } = await saveModelEndpoint(user.id, input, { proxy });
     return { view: await refreshModelViews(workspaceId, user.id), verified };
   });
 }
@@ -59,8 +60,9 @@ export async function saveModelEndpointAction(
 export async function testModelEndpointAction(workspaceId: string, id: string): Promise<ActionResult<ModelKeysView>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
+    const { proxy } = await getAiSettingsView(workspaceId);
     const { testModelEndpoint } = await import("@/lib/model-keys");
-    await testModelEndpoint(user.id, id);
+    await testModelEndpoint(user.id, id, { proxy });
     return refreshModelViews(workspaceId, user.id);
   });
 }
@@ -68,8 +70,33 @@ export async function testModelEndpointAction(workspaceId: string, id: string): 
 export async function listModelEndpointModelsAction(workspaceId: string, id: string): Promise<ActionResult<string[]>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
+    const { proxy } = await getAiSettingsView(workspaceId);
     const { listModelEndpointModels } = await import("@/lib/model-keys");
-    return listModelEndpointModels(user.id, id);
+    return listModelEndpointModels(user.id, id, { proxy });
+  });
+}
+
+export async function discoverModelEndpointModelsAction(
+  workspaceId: string,
+  input: { id?: string; baseUrl: string; key: string; anthropicUrl?: string }
+): Promise<ActionResult<ModelDiscoveryView>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const { proxy } = await getAiSettingsView(workspaceId);
+    const { discoverModelEndpointModels } = await import("@/lib/model-keys");
+    return discoverModelEndpointModels(user.id, input, { proxy });
+  });
+}
+
+export async function testModelEndpointModelAction(
+  workspaceId: string,
+  input: { id?: string; baseUrl: string; key: string; anthropicUrl?: string; model: string }
+): Promise<ActionResult<ModelTestView>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const { proxy } = await getAiSettingsView(workspaceId);
+    const { testModelEndpointModel } = await import("@/lib/model-keys");
+    return testModelEndpointModel(user.id, input, { proxy });
   });
 }
 
@@ -89,8 +116,9 @@ export async function importModelEndpointsAction(
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
     await requireSiteAdmin();
+    const { proxy } = await getAiSettingsView(workspaceId);
     const { importModelEndpoints } = await import("@/lib/model-keys");
-    const failed = await importModelEndpoints(user.id, refs);
+    const failed = await importModelEndpoints(user.id, refs, { proxy });
     return { view: await refreshModelViews(workspaceId, user.id), failed };
   });
 }

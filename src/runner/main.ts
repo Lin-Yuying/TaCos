@@ -20,7 +20,7 @@ import { writeRunSkills } from "@/lib/harness/run-skills";
 import { turnTimer, writeTurnTiming, type TurnTimer } from "@/lib/harness/turn-timing";
 import type { TurnEvent } from "@/lib/harness/types";
 import { BACKGROUND_LIMITS, guardTurn, NO_TOTAL_LIMIT_MS } from "@/lib/harness/watchdog";
-import { keysForHarness } from "@/lib/model-endpoint";
+import { keysForHarness, proxiedEndpointFetch } from "@/lib/model-endpoint";
 import type { ClaimedRun, EditPayload, HarnessRecipePayload, HarnessUpdatesPayload, RunnerCapabilities, TurnPayload } from "@/lib/runner/protocol";
 import { readConfig } from "./keys";
 
@@ -309,21 +309,24 @@ async function* editEvents(payload: EditPayload, abort: AbortController): AsyncG
     yield { type: "error", message: "Add your API key in Settings → Model API." };
     return;
   }
-  const response = await fetch(`${api.baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${api.apiKey}` },
-    body: JSON.stringify({
-      model: config.editModel,
-      messages: payload.messages,
-      stream: true,
-      temperature: payload.temperature ?? 0.4,
-      max_tokens: payload.maxTokens ?? 2_500,
-      ...(payload.json ? { response_format: { type: "json_object" } } : {}),
-    }),
-    signal: AbortSignal.any([abort.signal, AbortSignal.timeout(API_TIMEOUT_MS)]),
-    // A redirect must not carry the key to an address nobody typed.
-    redirect: "error",
-  });
+  const proxy = config.proxy || payload.proxy;
+  const response = await proxiedEndpointFetch(
+    `${api.baseUrl}/chat/completions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${api.apiKey}` },
+      body: JSON.stringify({
+        model: config.editModel,
+        messages: payload.messages,
+        stream: true,
+        temperature: payload.temperature ?? 0.4,
+        max_tokens: payload.maxTokens ?? 2_500,
+        ...(payload.json ? { response_format: { type: "json_object" } } : {}),
+      }),
+      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(API_TIMEOUT_MS)]),
+    },
+    { allowLoopback: true, proxy }
+  );
   if (!response.ok || !response.body) {
     const detail = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 300);
     yield { type: "error", message: `AI provider error (${response.status}) ${detail}`.trim() };
