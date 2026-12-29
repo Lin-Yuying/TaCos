@@ -184,6 +184,7 @@ acquireLock();
 const staging = `${target}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
 const oldTarget = `${target}.old-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
 let backupSucceeded = false;
+let check = "unknown";
 try {
 mkdirSync(staging, { recursive: true, mode: 0o700 });
 
@@ -198,7 +199,7 @@ try {
   db?.close();
 }
 
-const check = integrity(path.join(staging, "tacos.db"));
+check = integrity(path.join(staging, "tacos.db"));
 if (check !== "ok") {
   fail(`backup integrity check failed: ${check}`);
 }
