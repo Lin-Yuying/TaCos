@@ -3622,5 +3622,15 @@ const zh: Record<string, string> = {
   "Click to remove": "点击取消",
   "Click to react": "点击回应",
   "Add reaction": "添加表情",
+  "No supported non-empty files were selected.": "未选择有效的非空文件。",
+  "Import failed": "导入失败",
+  "{imported} imported, {skipped} already existed": "已导入 {imported} 个，{skipped} 个已存在",
+  "Could not delete file": "无法删除文件",
+  "Import files…": "导入文件…",
+  "Import folder…": "导入文件夹…",
+  "Create a document, or import Markdown, PDF, spreadsheets, Word files, or a whole folder.": "新建文档，或直接导入 Markdown、PDF、表格、Word 等文件，也可导入整个文件夹。",
+  "Project files": "项目文件",
+  "Size": "大小",
+  "Uploaded": "上传时间",
 }
 export default zh;

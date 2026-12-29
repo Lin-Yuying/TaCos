@@ -291,6 +291,8 @@ export function ProjectWorkspace({
           projectId={project.id}
           projectName={project.name}
           pages={documents}
+          files={resources.filter((resource) => resource.kind === "artifact")}
+          canEdit={access.canEdit}
           owners={documentOwners}
           currentUserId={currentUserId}
           headSlot={toolsSlot}

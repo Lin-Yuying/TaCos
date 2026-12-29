@@ -6,6 +6,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { artifacts, workspaceStorageSettings } from "@/db/schema";
 import { getProject, nowIso } from "@/lib/issues";
+import { assertProjectNotPaused } from "@/lib/project-pause-guard";
 import { isServerMode } from "@/lib/server-mode";
 import { TacosError } from "@/lib/tacos-error";
 
@@ -42,7 +43,7 @@ export type WorkspaceStorageConfig = {
 };
 
 const TEXT_PREVIEW_LIMIT = 64 * 1024;
-const MAX_INLINE_PUBLISH_BYTES = 16 * 1024 * 1024;
+const MAX_INLINE_PUBLISH_BYTES = 50 * 1024 * 1024;
 
 export function artifactsDiskDir(): string {
   const base = process.env.TACOS_DATA_DIR || path.join(os.homedir(), ".tacos");
@@ -257,6 +258,7 @@ export async function publishArtifact(input: {
   projectId: string;
   name: string;
   mime?: string;
+  contentBuffer?: Buffer;
   contentText?: string;
   contentBase64?: string;
   localPath?: string;
@@ -265,7 +267,7 @@ export async function publishArtifact(input: {
   createdBy?: string | null;
   agentLabel?: string | null;
 }): Promise<ArtifactRecord & { uploadUrl?: string }> {
-  const safeName = path.basename(input.name.trim()).slice(0, 180);
+  const safeName = input.name.trim().replace(/^\/+/, "").replace(/\.\./g, "_").slice(0, 180);
   if (!safeName) throw new TacosError("Artifact name is required", 400);
   const mime = (input.mime ?? "application/octet-stream").trim() || "application/octet-stream";
 
@@ -297,17 +299,19 @@ export async function publishArtifact(input: {
     sha256 = hash.digest("hex");
     storageBackend = "local_ref";
     storageKey = resolved;
+  } else if (Buffer.isBuffer(input.contentBuffer)) {
+    bytes = input.contentBuffer;
   } else if (typeof input.contentBase64 === "string") {
     bytes = Buffer.from(input.contentBase64, "base64");
   } else if (typeof input.contentText === "string") {
     bytes = Buffer.from(input.contentText, "utf8");
   } else {
-    throw new TacosError("Provide contentText, contentBase64, or (in local mode) localPath", 400);
+    throw new TacosError("Provide contentBuffer, contentText, contentBase64, or (in local mode) localPath", 400);
   }
 
   if (bytes) {
     if (bytes.length > MAX_INLINE_PUBLISH_BYTES) {
-      throw new TacosError("Inline artifact exceeds 16 MB; use presigned upload or localPath", 413);
+      throw new TacosError("Artifact exceeds 50 MB limit", 413);
     }
     sizeBytes = bytes.length;
     sha256 = sha256Hex(bytes);
@@ -422,4 +426,40 @@ export async function fetchArtifact(input: {
     ...(localPath ? { localPath } : {}),
     previewText,
   };
+}
+
+export async function deleteProjectArtifact(
+  workspaceId: string,
+  projectId: string,
+  artifactId: string,
+  userId: string
+): Promise<boolean> {
+  const project = await getProject(workspaceId, projectId, userId);
+  if (!project) throw new TacosError("Project not found", 404);
+  assertProjectNotPaused(workspaceId, projectId);
+
+  const db = getDb();
+  const row = db
+    .select()
+    .from(artifacts)
+    .where(and(eq(artifacts.id, artifactId), eq(artifacts.workspaceId, workspaceId), eq(artifacts.projectId, projectId)))
+    .get();
+  if (!row) return false;
+
+  db.delete(artifacts).where(eq(artifacts.id, artifactId)).run();
+  if (row.storageBackend === "server_disk" && row.storageKey) {
+    const remaining = db
+      .select({ id: artifacts.id })
+      .from(artifacts)
+      .where(and(eq(artifacts.storageBackend, "server_disk"), eq(artifacts.storageKey, row.storageKey)))
+      .get();
+    if (!remaining) {
+      try {
+        fs.rmSync(path.join(artifactsDiskDir(), row.storageKey), { force: true });
+      } catch {
+        /* ignore cleanup errors */
+      }
+    }
+  }
+  return true;
 }

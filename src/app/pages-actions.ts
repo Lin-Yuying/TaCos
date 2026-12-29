@@ -89,7 +89,7 @@ export async function duplicatePageAction(workspaceId: string, pageId: string): 
 
 export async function importMarkdownAction(
   workspaceId: string,
-  file: { path: string; content?: string;parsed?:{title:string;doc:string} }
+  file: { path: string; content?: string; parsed?: { title: string; doc: string }; projectId?: string | null }
 ): Promise<ActionResult<ImportedPage>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);

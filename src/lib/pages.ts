@@ -8,6 +8,7 @@ import { attachmentImageType, getAttachment, removePageAttachments } from "./att
 import { collabDocWritten, withStoredCollabPage, collabAccessChanged } from "./collab/live";
 import { isPageLevel, levelAllows, type PageLevel } from "./page-level";
 import { TacosError, getProject, listMembers, notify, nowIso } from "./issues";
+import { assertProjectNotPaused } from "./project-pause-guard";
 import { DOC_UPDATE_MERGE_MS } from "./doc-update-groups";
 import { parseDocMentions } from "./mentions";
 import { pageLinkTargets, replacePageLinks } from "./page-links";
@@ -518,11 +519,16 @@ async function siblingPage(
   workspaceId: string,
   viewerId: string,
   parentId: string | null,
-  title: string
+  title: string,
+  projectId?: string | null
 ): Promise<DocPage | null> {
+  const scopeFilter =
+    parentId === null && projectId
+      ? eq(pages.projectId, projectId)
+      : sql`1`;
   const rows=await getDb().select().from(pages).where(and(eq(pages.workspaceId,workspaceId),
     isNull(pages.deletedAt),siblingsOf(parentId),or(eq(pages.shared,1),eq(pages.createdBy,viewerId)),
-    sql`1`)).orderBy(pages.position,pages.createdAt);
+    scopeFilter)).orderBy(pages.position,pages.createdAt);
   const row=rows.find(row=>row.title.toLowerCase()===title.toLowerCase());
   return row?toPage(row):null;
 }
@@ -547,8 +553,14 @@ function assertDocSize(doc: string): void {
 export async function importMarkdownPage(
   workspaceId: string,
   viewerId: string,
-  input: { path: string; content?: string; parsed?:{title:string;doc:string} }
+  input: { path: string; content?: string; parsed?:{title:string;doc:string}; projectId?: string | null }
 ): Promise<ImportedPage> {
+  const projectId = input.projectId?.trim() || null;
+  if (projectId) {
+    const project = await getProject(workspaceId, projectId, viewerId);
+    if (!project) throw new TacosError("Project not found", 404);
+    assertProjectNotPaused(workspaceId, projectId);
+  }
   const segments = importSegments(input.path);
   const stem = segments.pop() ?? "Untitled";
   const { title, doc } = input.parsed??splitImportedMarkdown(stem, input.content??"");
@@ -557,13 +569,13 @@ export async function importMarkdownPage(
 
   let parentId: string | null = null;
   for (const folder of segments) {
-    const existing = await siblingPage(workspaceId, viewerId, parentId, folder);
-    parentId = existing?.id ?? (await createPage(workspaceId, viewerId, { parentId, title: folder })).id;
+    const existing = await siblingPage(workspaceId, viewerId, parentId, folder, projectId);
+    parentId = existing?.id ?? (await createPage(workspaceId, viewerId, { parentId, title: folder, ...(parentId ? {} : projectId ? { projectId } : {}) })).id;
   }
 
-  const existing = await siblingPage(workspaceId, viewerId, parentId, title);
+  const existing = await siblingPage(workspaceId, viewerId, parentId, title, projectId);
   if (existing) return { id: existing.id, title: existing.title, created: false };
-  const page = await createPage(workspaceId, viewerId, { parentId, title, doc });
+  const page = await createPage(workspaceId, viewerId, { parentId, title, doc, ...(parentId ? {} : projectId ? { projectId } : {}) });
   return { id: page.id, title: page.title, created: true };
 }
 

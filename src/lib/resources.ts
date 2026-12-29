@@ -19,6 +19,7 @@ export type ProjectResource = {
   createdBy: string;
   createdAt: string;
   sizeBytes?: number;
+  mime?: string;
   agentLabel?: string | null;
   artifactId?: string | null;
 };
@@ -88,6 +89,7 @@ export async function listProjectResources(
       createdBy: art.createdBy ?? "",
       createdAt: art.createdAt,
       sizeBytes: art.sizeBytes,
+      mime: art.mime,
       agentLabel: art.agentLabel,
       artifactId: art.id,
     });

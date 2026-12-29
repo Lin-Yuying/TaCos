@@ -251,21 +251,59 @@ export function ProjectMeta({
     setLinkOpen(false);
   }
 
-  async function importResource(file: File) {
-    if (!access.canEdit || importing) return;
+  async function importResources(picked: File[]) {
+    if (!access.canEdit || importing || picked.length === 0) return;
     setResourceError(null);
     setImporting(true);
     try {
-      if (!/\.(md|markdown|mdx|txt)$/i.test(file.name)) {
-        setResourceError("Choose a Markdown or plain text file.");
-        return;
+      let lastPageId: string | null = null;
+      for (const file of picked) {
+        if (/\.(md|markdown|mdx|txt)$/i.test(file.name)) {
+          const parsed = await readImportedMarkdown(file.stream(), file.name.replace(/\.(md|markdown|mdx|txt)$/i, ""));
+          const result = await importProjectMarkdownAction(workspaceId, projectId, parsed);
+          if (!result.ok) { setResourceError(result.error); continue; }
+          if (result.data.resource) setResources((current) => [...current, result.data.resource!]);
+          else setResourceError("Imported to Documents, but could not add it to Resources.");
+          lastPageId = result.data.page.id;
+          continue;
+        }
+        const form = new FormData();
+        form.append("workspaceId", workspaceId);
+        form.append("projectId", projectId);
+        form.append("file", file);
+        const response = await fetch("/api/files/artifacts/upload", { method: "POST", body: form });
+        const data = (await response.json()) as {
+          ok?: boolean;
+          error?: string;
+          artifact?: { id: string; name: string; mime: string; sizeBytes: number; createdBy: string | null; createdAt: string; downloadUrl: string };
+        };
+        if (!response.ok || !data.ok || !data.artifact) {
+          setResourceError(data.error ?? "Could not import. Retry.");
+          continue;
+        }
+        const art = data.artifact;
+        setResources((current) =>
+          current.some((item) => item.id === `artifact:${art.id}`)
+            ? current
+            : [
+                ...current,
+                {
+                  id: `artifact:${art.id}`,
+                  kind: "artifact",
+                  title: art.name,
+                  url: art.downloadUrl,
+                  pageId: null,
+                  icon: null,
+                  createdBy: art.createdBy ?? "",
+                  createdAt: art.createdAt,
+                  sizeBytes: art.sizeBytes,
+                  mime: art.mime,
+                  artifactId: art.id,
+                },
+              ]
+        );
       }
-      const parsed = await readImportedMarkdown(file.stream(), file.name.replace(/\.(md|markdown|mdx|txt)$/i, ""));
-      const result = await importProjectMarkdownAction(workspaceId, projectId, parsed);
-      if (!result.ok) { setResourceError(result.error); return; }
-      if (result.data.resource) setResources((current) => [...current, result.data.resource!]);
-      else setResourceError("Imported to Documents, but could not add it to Resources.");
-      openPage(result.data.page.id);
+      if (picked.length === 1 && lastPageId) openPage(lastPageId);
       router.refresh();
     } catch (error) { setResourceError(error instanceof Error ? error.message : "Could not import. Retry."); }
     finally { setImporting(false); }
@@ -520,11 +558,11 @@ export function ProjectMeta({
   return (
     // design-final p03/01: Resources, one row each with who added it and when (a link shows its site).
     <section data-testid="project-resources" className="min-w-0">
-      {access.canEdit && <input hidden type="file" ref={fileInput} data-testid="project-resource-import"
-        accept=".md,.markdown,.mdx,.txt,text/markdown,text/plain" onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
+      {access.canEdit && <input hidden type="file" multiple ref={fileInput} data-testid="project-resource-import"
+        accept=".md,.markdown,.mdx,.txt,.pdf,.doc,.docx,.xls,.xlsx,.csv,.tsv,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.gif,.json,.yaml,.yml,.zip" onChange={(event) => {
+          const picked = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = "";
-          if (file) void importResource(file);
+          if (picked.length > 0) void importResources(picked);
         }} />}
       <h2 className="mb-2 text-small font-semibold text-muted">{t("Resources")}</h2>
       <div className="flex flex-col gap-0.5">
