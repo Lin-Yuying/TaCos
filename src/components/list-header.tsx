@@ -104,7 +104,7 @@ export function TaskListHeading({
           width={204}
           ariaLabel={`${t("Task scope")}: ${heading}`}
           className="block min-w-0"
-          triggerClassName="flex min-h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md text-left text-lead font-semibold text-text hover:bg-elevated focus-visible:outline-2 focus-visible:outline-accent"
+          triggerClassName="flex min-h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md text-left text-lead font-semibold text-text hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
           trigger={<><span className="min-w-0 truncate" title={t("Task scope")}>{heading}</span><ChevronDown size={14} aria-hidden className="shrink-0 text-faint" /></>}
         >
           {(close) => (

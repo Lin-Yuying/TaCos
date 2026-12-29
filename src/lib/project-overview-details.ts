@@ -7,6 +7,7 @@ export type ProjectProperties = {
   status: keyof typeof PROJECT_PHASES | null;
   priority: keyof typeof PROJECT_URGENCIES | null;
   targetDate: string | null;
+  mcpAutoApproveIssues?: boolean;
 };
 export type ProjectUpdate = {
   id: string; health: ProjectHealth; body: string; createdAt: string;

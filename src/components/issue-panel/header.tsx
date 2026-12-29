@@ -11,7 +11,7 @@ import { useT } from "@/components/i18n-context";
 import { FAVORITE_COLOR } from "@/lib/page-chrome";
 
 /** The kit's 30px icon button (`.ib`). */
-export const PANEL_ICON = "inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent";
+export const PANEL_ICON = "inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
 
 /**
  * The task panel's top line (design-final p02/01–03): "Core › CORE-15", previous and next,

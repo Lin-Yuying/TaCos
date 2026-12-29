@@ -315,9 +315,9 @@ function General({ workspaceId, engines, data, onChange }: {
                   onChange({ approval: option.id });
                   void save({ approval: option.id }).then((ok) => { if (!ok) onChange({ approval: prev }); });
                 }}
-                className={`grid grid-cols-[18px_1fr] items-start gap-2.5 rounded-[10px] border px-3 py-[9px] text-left transition-[border-color,background-color,box-shadow,scale] duration-120 ease-out active:scale-[0.995] ${on ? "border-border-strong shadow-[0_0_0_3px_var(--color-active)]" : "border-border hover:bg-elevated"}`}
+                className={`grid grid-cols-[18px_1fr] items-start gap-2.5 rounded-[10px] border px-3 py-[9px] text-left transition-[border-color,background-color,box-shadow,scale] duration-120 ease-out active:scale-[0.995] ${on ? "border-control-accent/30 bg-[#f6f9ff] shadow-[0_0_0_2px_rgba(36,91,219,0.08)]" : "border-border hover:bg-elevated"}`}
               >
-                <i className={`mt-0.5 size-4 rounded-full ${on ? "border-[5px] border-text" : "border-[1.5px] border-border-strong"}`} />
+                <i className={`mt-0.5 size-4 rounded-full ${on ? "border-[5px] border-control-accent" : "border-[1.5px] border-border-strong"}`} />
                 <span><b className="text-body font-medium text-text">{t(option.label)}</b><span className="ml-1.5 text-small text-faint">{t(option.note)}</span></span>
               </button>
             );
@@ -651,7 +651,7 @@ function Proactive({ workspaceId, value, onChange }: { workspaceId: string; valu
   const box = (on: boolean, label: string, key: "onInbox" | "onTasks") => (
     <label className="flex cursor-pointer items-center gap-2.5 text-body text-text">
       <input type="checkbox" className="peer sr-only" checked={on} onChange={(event) => void set({ [key]: event.target.checked })} />
-      <span className={`grid size-4 place-items-center rounded-[4px] border-[1.5px] peer-focus-visible:ring-1 peer-focus-visible:ring-accent/30 ${on ? "border-text bg-text text-white" : "border-border-strong"}`}>
+      <span className={`grid size-4 place-items-center rounded-[4px] border-[1.5px] peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${on ? "border-control-accent bg-control-accent text-white" : "border-border-strong"}`}>
         {on && <Check size={11} strokeWidth={3} aria-hidden />}
       </span>
       {label}

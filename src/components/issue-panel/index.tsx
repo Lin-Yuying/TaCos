@@ -298,7 +298,7 @@ function IssuePanel({
         ] : undefined}
         navigation={<DetailNavigation kind="task" id={id} workspaceId={workspaceId} panel chevrons/>}
         blocker={detail.blocked ? (
-          <button type="button" data-testid="task-blocked-link" className="mr-1 rounded px-1 text-small font-medium text-danger hover:underline focus-visible:outline-2 focus-visible:outline-accent" onClick={() => {
+          <button type="button" data-testid="task-blocked-link" className="mr-1 rounded px-1 text-small font-medium text-danger hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring" onClick={() => {
             const target = scrollRef.current?.querySelector<HTMLElement>('[data-testid="task-dependencies"]');
             target?.focus({ preventScroll: true });
             target?.scrollIntoView({ block: "nearest" });

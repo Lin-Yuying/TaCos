@@ -415,7 +415,7 @@ export function DelegationRow({
         if (!isOpen && !busy) setForm(false);
       }}
       // An icon in the panel's top line; design-final p02 draws no agent control, runs show in Activity.
-      triggerClassName="relative inline-flex size-[30px] items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+      triggerClassName="relative inline-flex size-[30px] items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
       trigger={
         <span data-testid="task-agent-fab" title={t("Agent")} className="flex items-center">
           <Bot size={15} aria-hidden />

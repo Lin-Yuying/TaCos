@@ -615,7 +615,7 @@ export function MarkdownBlock({
       );
     case "callout":
       return (
-        <aside className={`my-2 border-l-2 border-accent bg-surface px-3 py-2 ${prose ? "text-prose" : "text-body"}`}>
+        <aside className={`my-2 rounded-lg border border-border-soft bg-surface px-3.5 py-2.5 ${prose ? "text-prose" : "text-body"}`}>
           {block.body.map((child, i) => (
             <MarkdownBlock key={i} block={child} pages={pages} issues={issues} prose={prose} />
           ))}
@@ -690,8 +690,8 @@ export function MarkdownBlock({
                     onToggleTodo?.(i, !item.checked);
                   }}
                   className={`flex h-3.5 w-3.5 items-center justify-center rounded border text-caption ${
-                    item.checked ? "border-accent bg-accent text-white" : "border-border-strong bg-bg"
-                  } ${onToggleTodo ? "cursor-pointer transition-colors hover:border-accent" : ""}`}
+                    item.checked ? "border-control-accent bg-control-accent text-white" : "border-border-strong bg-bg"
+                  } ${onToggleTodo ? "cursor-pointer transition-colors hover:border-border-strong" : ""}`}
                 >
                   {item.checked ? "✓" : ""}
                 </button>

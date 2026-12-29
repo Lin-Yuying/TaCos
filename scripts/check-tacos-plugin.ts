@@ -219,8 +219,8 @@ async function main() {
     const names = tools.map((tool) => asString(tool.name)).sort();
     assert(
       names.join(",") ===
-        "add_comment,create_label,create_task,delete_task,get_task,list_labels,list_tasks,update_task,whoami",
-      `tools/list returns the task tools: ${names.join(",")}`
+        "add_comment,claim_issue,create_label,create_task,delete_task,fetch_artifact,get_project_brief,get_task,list_artifacts,list_board_messages,list_labels,list_tasks,pin_board_message,post_board_message,publish_artifact,react_board_message,react_comment,release_issue,report_blocker,update_task,whoami",
+      `tools/list returns the task and collab tools: ${names.join(",")}`
     );
     assert(
       tools.every((tool) => asJson(tool.inputSchema).type === "object"),

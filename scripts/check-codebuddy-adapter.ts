@@ -22,9 +22,13 @@ assert(typeof adapter!.openTurn === "function", "openTurn missing");
 assert(!read("src/lib/harness/adapters/codebuddy.ts").includes("notImplementedTurn"), "still stub");
 
 const turn = read("src/lib/harness/adapters/codebuddy-turn.ts");
+const permMap = read("src/lib/harness/permission-map.ts");
 assert(turn.includes("--mcp-config"), "must mount MCP config");
 assert(turn.includes("--strict-mcp-config"), "must isolate MCP to TaCos");
-assert(turn.includes('"--tools"') || turn.includes("--tools"), "must disable builtins");
+assert(
+  turn.includes("codebuddyPermissionFlags") && permMap.includes('"--tools"'),
+  "must map permissions (including readOnly builtin guard)"
+);
 assert(turn.includes("stream-json"), "must stream json");
 assert(turn.includes("subscribeToolApprovals"), "must stream TaCos-mediated cards");
 

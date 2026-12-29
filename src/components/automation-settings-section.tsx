@@ -380,7 +380,7 @@ export function AutomationSettingsSection({
             </div>
             <span
               className={`shrink-0 rounded-full border px-1.5 text-caption ${
-                rule.enabled ? "border-accent/30 text-accent" : "border-border text-faint"
+                rule.enabled ? "border-transparent bg-elevated text-text" : "border-border text-faint"
               }`}
               data-testid="automation-rule-state"
             >

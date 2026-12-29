@@ -103,7 +103,7 @@ async function main() {
   const { keysForHarness } = await import("../src/lib/model-endpoint");
 
   assert(FIRST_CLASS_HARNESS_IDS.includes("claude"), "claude is a built-in harness");
-  assert(!(FIRST_CLASS_HARNESS_IDS as readonly string[]).includes("dsh"), "dsh is gone");
+  assert((FIRST_CLASS_HARNESS_IDS as readonly string[]).includes("dsh"), "dsh is a built-in harness");
 
   // Adding an API asks /messages whether it speaks Anthropic's format. A local service plays four kinds.
   const { checkEndpointInput } = await import("../src/lib/model-endpoint");
@@ -175,8 +175,8 @@ async function main() {
   const first = calls()[0];
   const a = first.args;
   assert(a.includes("-p") && a.includes("--bare"), `runs headless and bare (${a.join(" ")})`);
-  assert(a[a.indexOf("--tools") + 1] === "", "built-in tools are off");
-  assert(a.includes("--strict-mcp-config") && a[a.indexOf("--allowedTools") + 1] === "mcp__tacos", "only TaCos MCP tools are allowed");
+  assert(a.includes("--permission-mode"), "Mode 2 maps approval to native permission-mode");
+  assert(a.includes("--strict-mcp-config") && a[a.indexOf("--allowedTools") + 1] === "mcp__tacos", "TaCos MCP config is strict and allowed");
   assert(a[a.indexOf("--model") + 1] === "claude-sonnet-5-5", "the model goes without the endpoint id");
   assert(!a.includes("--resume"), "a first turn does not resume");
   assert(!a.join(" ").includes(KEY), "the key is never an argument");

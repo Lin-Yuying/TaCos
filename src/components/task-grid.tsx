@@ -29,7 +29,7 @@ const FEATURES = tableFeatures({ columnSizingFeature, columnResizingFeature });
 
 const SELECTION_WIDTH = 32;
 const CELL_INSET = "px-2";
-const GRID_TRIGGER = "flex h-6 max-w-full items-center gap-1.5 whitespace-nowrap rounded border border-transparent px-1 text-left text-small text-muted hover:border-border hover:text-text focus-visible:outline-2 focus-visible:outline-accent";
+const GRID_TRIGGER = "flex h-6 max-w-full items-center gap-1.5 whitespace-nowrap rounded border border-transparent px-1 text-left text-small text-muted hover:border-border hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
 const CELL_CONTROL = "w-full min-w-0 rounded border border-transparent bg-transparent py-0.5 text-small text-text hover:border-border focus:border-border focus:outline-none";
 const CELL_INPUT = CELL_CONTROL + " px-1";
 

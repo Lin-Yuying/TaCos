@@ -8,7 +8,9 @@ import {
   issueAgentToolGrant,
   resolveAgentToolGrant,
   revokeAgentToolGrant,
+  revokeAgentToolGrantsForRun,
   subscribeToolApprovals,
+  touchAgentToolGrant,
   waitForAgentApproval,
   type ToolApprovalCard,
 } from "@/lib/agent-sessions";
@@ -173,7 +175,9 @@ function wake(userId: string): void {
   for (const waiter of set) waiter();
 }
 
-function capacity(userId:string,slots:number){return sql`(SELECT count(*) FROM agent_runs active WHERE coalesce(active.runner_user_id,active.user_id)=${userId} AND active.status='running') < ${slots} AND NOT EXISTS(SELECT 1 FROM agent_runs active WHERE coalesce(active.runner_user_id,active.user_id)=${userId} AND active.status='running' AND (active.thread_id=${agentRuns.threadId} OR (active.workspace_id=${agentRuns.workspaceId} AND json_extract(CASE WHEN json_valid(active.payload) THEN active.payload ELSE '{}' END,'$.kind')<>'edit' AND json_extract(CASE WHEN json_valid(${agentRuns.payload}) THEN ${agentRuns.payload} ELSE '{}' END,'$.kind')<>'edit' AND coalesce(json_extract(CASE WHEN json_valid(active.payload) THEN active.payload ELSE '{}' END,'$.projectId'),(SELECT project_id FROM issues WHERE id=active.issue_id))=coalesce(json_extract(CASE WHEN json_valid(${agentRuns.payload}) THEN ${agentRuns.payload} ELSE '{}' END,'$.projectId'),(SELECT project_id FROM issues WHERE id=${agentRuns.issueId})))))`;}
+function capacity(userId: string, slots: number) {
+  return sql`(SELECT count(*) FROM agent_runs active WHERE coalesce(active.runner_user_id,active.user_id)=${userId} AND active.status='running') < ${slots} AND NOT EXISTS(SELECT 1 FROM agent_runs active WHERE coalesce(active.runner_user_id,active.user_id)=${userId} AND active.status='running' AND (active.thread_id=${agentRuns.threadId} OR (active.issue_id IS NOT NULL AND ${agentRuns.issueId} IS NOT NULL AND active.issue_id=${agentRuns.issueId} AND active.agent_id IS NOT NULL AND ${agentRuns.agentId} IS NOT NULL AND active.agent_id=${agentRuns.agentId})))`;
+}
 /** A paused agent's runs wait for a new manager (design-final p23/03); resumeWaitingRuns wakes them. */
 export function wakeRunner(userId: string): void {
   wake(userId);
@@ -239,6 +243,7 @@ async function grantFor(row: typeof agentRuns.$inferSelect, payload: RunPayload)
     approvalWaitMs: payload.approvalWaitMs,
     readOnly: payload.readOnly,
     agentId: row.agentId ?? null,
+    runId: row.id,
     ...(isSharedAgent
       ? { allowCrossWorkspace: false, allowedProjectIds, allowPrivateDocs: false }
       : {}),
@@ -247,15 +252,16 @@ async function grantFor(row: typeof agentRuns.$inferSelect, payload: RunPayload)
 }
 
 /** Hands the oldest queued run to the computer asking, waiting up to one poll for one to appear. */
-export async function claimRun(userId: string, signal: AbortSignal, slots=1): Promise<ClaimedRun | null> {
-  slots=Math.max(1,Math.min(8,Math.floor(Number(slots))||1));
+export async function claimRun(userId: string, signal: AbortSignal, slots=4): Promise<ClaimedRun | null> {
+  slots=Math.max(1,Math.min(12,Math.floor(Number(slots))||4));
   const deadline = Date.now() + POLL_MS;
   while (!signal.aborted) {
-    const row = await nextQueued(userId,Math.max(1,Math.min(8,Math.floor(slots)||1)));
+    const row = await nextQueued(userId,Math.max(1,Math.min(12,Math.floor(slots)||4)));
     if (row) {
+      const now = new Date().toISOString();
       const taken = await getDb()
         .update(agentRuns)
-        .set({ status: "running", runnerUserId: userId })
+        .set({ status: "running", runnerUserId: userId, updatedAt: now, lastProgressAt: now })
         .where(and(eq(agentRuns.id, row.id), eq(agentRuns.status, "queued"),capacity(userId,slots)));
       if (taken.changes === 0) continue;
       // A handed-off task has been waiting for this moment, so its prompt reads the task as it is now.
@@ -309,11 +315,13 @@ export async function claimRun(userId: string, signal: AbortSignal, slots=1): Pr
 }
 
 export async function finishRun(runId: string, status: string, error?: string): Promise<void> {
+  revokeAgentToolGrantsForRun(runId);
   const row=await getDb().select({userId:sql<string>`coalesce(${agentRuns.runnerUserId},${agentRuns.userId})`,payload:agentRuns.payload,payloadCompressed:agentRuns.payloadCompressed}).from(agentRuns).where(eq(agentRuns.id,runId)).get();
   const packed=row?await packText(await unpackText(row.payload,row.payloadCompressed)):null;
+  const now = new Date().toISOString();
   await getDb()
     .update(agentRuns)
-    .set({ status, error: error ?? null, finishedAt: new Date().toISOString(),...(packed?{payload:packed.text,payloadCompressed:packed.compressed}:{}) })
+    .set({ status, error: error ?? null, updatedAt: now, finishedAt: now,...(packed?{payload:packed.text,payloadCompressed:packed.compressed}:{}) })
     .where(eq(agentRuns.id, runId));
   if(row)wake(row.userId);
   await compressRunArchives(10);
@@ -496,6 +504,17 @@ export async function ownsRun(userId: string, runId: string): Promise<boolean> {
 export async function pushRunEvents(runId: string, events: TurnEvent[], sequence?:number): Promise<number | undefined> {
  const live=hub().live.get(runId);if(!live)return;
  live.lastContact=Date.now();
+ // Sliding heartbeat + grant TTL renewal so long-running turns (>30m) stay live without losing MCP tokens or thread locks.
+ touchAgentToolGrant({ token: live.toolToken, runId });
+ const heartbeatNow = new Date().toISOString();
+ const hasProgress = events.some((event) => event.type === "delta" || event.type === "step" || event.type === "approval");
+ try {
+   if (hasProgress) {
+     getDb().$client.prepare("UPDATE agent_runs SET updated_at = ?, last_progress_at = ? WHERE id = ? AND status = 'running'").run(heartbeatNow, heartbeatNow, runId);
+   } else {
+     getDb().$client.prepare("UPDATE agent_runs SET updated_at = ? WHERE id = ? AND status = 'running'").run(heartbeatNow, runId);
+   }
+ } catch { /* best effort */ }
  if(sequence===undefined){for(const event of events){if(live.cancelled)break;await live.push(event);}return;}
  if(!Number.isSafeInteger(sequence)||sequence<1)throw new TacosError("Invalid event sequence",400);
  const body=JSON.stringify(events),db=getDb().$client;

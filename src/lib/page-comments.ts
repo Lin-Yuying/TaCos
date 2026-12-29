@@ -8,6 +8,8 @@ import { parseMentions } from "./mentions";
 import { getPage, pageVisible, requirePageLevel, type DocPage, type PageAuthor } from "./pages";
 import { autoFollow, watcherIds } from "./watchers";
 import { recordActivity } from "./activity";
+import { listEntityReactionsMap, toggleEntityReaction } from "./reactions";
+import type { ReactionSummary } from "./emojis";
 
 export type PageComment = {
   id: string;
@@ -23,6 +25,7 @@ export type PageComment = {
   deletedAt: string | null;
   createdAt: string;
   author: (PageAuthor & { agent?: boolean }) | null;
+  reactions: ReactionSummary[];
 };
 
 async function readablePage(workspaceId: string, pageId: string, viewerId: string): Promise<DocPage> {
@@ -60,12 +63,18 @@ export async function listPageComments(
     .leftJoin(users, eq(users.id, pageComments.authorId))
     .where(and(eq(pageComments.pageId, pageId),read.ids?inArray(pageComments.id,read.ids):undefined))
     .orderBy(asc(pageComments.createdAt));
+  const reactionsMap = listEntityReactionsMap(
+    "page_comment",
+    rows.map((row) => row.id),
+    viewerId
+  );
   return rows.map(({ authorId, displayName, avatar, username, ...row }) => ({
     ...row,
     body: row.deletedAt ? "" : row.body,
     bodyLoaded:!read.summary,
     // Agents sign in as agent.<id> users; the comments panel shows them with the agent face.
     author: authorId ? { id: authorId, displayName: displayName ?? "", avatar, agent: Boolean(username?.startsWith("agent.")) } : null,
+    reactions: row.deletedAt ? [] : (reactionsMap.get(row.id) ?? []),
   }));
 }
 
@@ -231,4 +240,27 @@ export async function restorePageComment(workspaceId:string,pageId:string,viewer
  const page=await readablePage(workspaceId,pageId,viewerId);await requirePageLevel(page,viewerId,"comment");
  const row=await commentOn(pageId,commentId);if(row.authorId!==viewerId&&page.createdBy!==viewerId)throw new TacosError("You cannot restore this comment",403);
  await getDb().update(pageComments).set({deletedAt:null}).where(eq(pageComments.id,commentId));return listPageComments(workspaceId,pageId,viewerId,{ids:options.incremental?[commentId]:undefined});
+}
+
+export async function togglePageCommentReaction(
+  workspaceId: string,
+  pageId: string,
+  viewerId: string,
+  commentId: string,
+  emoji: string,
+  options: { incremental?: boolean; actorName?: string; isAgent?: boolean } = {}
+): Promise<PageComment[]> {
+  await readablePage(workspaceId, pageId, viewerId);
+  const row = await commentOn(pageId, commentId);
+  if (row.deletedAt) throw new TacosError("A deleted comment cannot be reacted to", 409);
+  toggleEntityReaction({
+    workspaceId,
+    targetType: "page_comment",
+    targetId: commentId,
+    emoji,
+    actor: options.isAgent
+      ? { userId: viewerId, actorName: options.actorName ?? "Agent", isAgent: true }
+      : { userId: viewerId },
+  });
+  return listPageComments(workspaceId, pageId, viewerId, { ids: options.incremental ? [commentId] : undefined });
 }

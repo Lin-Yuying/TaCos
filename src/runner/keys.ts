@@ -214,3 +214,32 @@ export async function importKeys(refs: string[]): Promise<{ view: ModelKeysView;
   }
   return { view: listKeys(), failed };
 }
+
+export function getRunnerConcurrency(): number {
+  const value = readConfig().maxConcurrentRuns;
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.min(12, Math.floor(value))) : 4;
+}
+
+export function setRunnerConcurrency(slots: number): number {
+  const clamped = Math.max(1, Math.min(12, Math.floor(Number(slots)) || 4));
+  const config = readConfig();
+  config.maxConcurrentRuns = clamped;
+  writeConfig(config);
+  return clamped;
+}
+
+export function getProjectMount(projectId: string): { localPath: string; useGitWorktree?: boolean } | null {
+  return readConfig().projectMounts?.[projectId] ?? null;
+}
+
+export function setProjectMount(projectId: string, mount: { localPath: string; useGitWorktree?: boolean } | null): void {
+  const config = readConfig();
+  const next = { ...(config.projectMounts ?? {}) };
+  if (!mount || !mount.localPath.trim()) {
+    delete next[projectId];
+  } else {
+    next[projectId] = { localPath: mount.localPath.trim(), useGitWorktree: Boolean(mount.useGitWorktree) };
+  }
+  config.projectMounts = next;
+  writeConfig(config);
+}

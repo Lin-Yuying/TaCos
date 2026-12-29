@@ -448,6 +448,9 @@ export const issues = sqliteTable(
     // replace the assignees. Null when nobody holds the claim.
     claimedBy: text("claimed_by"),
     claimedAt: text("claimed_at"),
+    claimExpiresAt: text("claim_expires_at"),
+    claimedAgentName: text("claimed_agent_name"),
+    dedupKey: text("dedup_key"),
     // agent thread that produced this task, if any
     sourceThreadId: text("source_thread_id"),
     // the person who published the task (for agent tasks: the user who ran the agent)
@@ -582,18 +585,42 @@ export const comments = sqliteTable(
   (t) => [index("comments_issue_idx").on(t.issueId), index("comments_parent_idx").on(t.parentId)]
 );
 
-// U-11: fixed-set reactions on a task comment, one row per person and emoji.
+// U-11: reactions on a task comment, one row per person/actor and emoji.
 export const commentReactions = sqliteTable(
   "comment_reactions",
   {
     commentId: text("comment_id").notNull(),
     userId: text("user_id").notNull(),
+    actorLabel: text("actor_label"),
     emoji: text("emoji").notNull(),
     createdAt: text("created_at").notNull(),
   },
   (t) => [
     primaryKey({ columns: [t.commentId, t.userId, t.emoji] }),
     index("comment_reactions_comment_idx").on(t.commentId),
+  ]
+);
+
+// Unified reactions across document comments, overview comments, board messages, etc.
+export const entityReactions = sqliteTable(
+  "entity_reactions",
+  {
+    workspaceId: text("workspace_id").notNull(),
+    // issue_comment | page_comment | overview_comment | board_message
+    targetType: text("target_type").notNull(),
+    targetId: text("target_id").notNull(),
+    // user:<userId> or agent:<agentId-or-label>
+    actorKey: text("actor_key").notNull(),
+    userId: text("user_id"),
+    actorName: text("actor_name").notNull(),
+    isAgent: integer("is_agent").notNull().default(0),
+    emoji: text("emoji").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.targetType, t.targetId, t.actorKey, t.emoji] }),
+    index("entity_reactions_target_idx").on(t.targetType, t.targetId),
+    index("entity_reactions_ws_idx").on(t.workspaceId),
   ]
 );
 
@@ -928,6 +955,8 @@ export const agentRuns = sqliteTable("agent_runs", {
   originRuleId: text("origin_rule_id"),
   automationDepth: integer("automation_depth").notNull().default(0),
   createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at"),
+  lastProgressAt: text("last_progress_at"),
   finishedAt: text("finished_at"),
 });
 
@@ -1408,3 +1437,86 @@ export const personalMemories = sqliteTable(
   },
   (t) => [index("personal_memories_owner_idx").on(t.workspaceId, t.userId, t.kind)]
 );
+
+// Project-level Message Board (Slack/Discord flat stream + threads + pin + Feishu reactions).
+export const projectBoardMessages = sqliteTable(
+  "project_board_messages",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    projectId: text("project_id").notNull(),
+    parentId: text("parent_id"),
+    alsoToMain: integer("also_to_main").notNull().default(0),
+    authorId: text("author_id"),
+    agentId: text("agent_id"),
+    agentLabel: text("agent_label"),
+    body: text("body").notNull(),
+    attachmentsJson: text("attachments_json").notNull().default("[]"),
+    pinnedAt: text("pinned_at"),
+    pinnedBy: text("pinned_by"),
+    editedAt: text("edited_at"),
+    deletedAt: text("deleted_at"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("project_board_proj_created_idx").on(t.projectId, t.createdAt),
+    index("project_board_parent_idx").on(t.parentId),
+  ]
+);
+
+// Live presence & heartbeat for external MCP agents working on a workspace/project.
+export const mcpAgentPresence = sqliteTable(
+  "mcp_agent_presence",
+  {
+    workspaceId: text("workspace_id").notNull(),
+    actorKey: text("actor_key").notNull(),
+    projectId: text("project_id"),
+    agentName: text("agent_name").notNull(),
+    focusIssueId: text("focus_issue_id"),
+    lastSeenAt: text("last_seen_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.actorKey] }),
+    index("mcp_agent_presence_proj_idx").on(t.workspaceId, t.projectId),
+  ]
+);
+
+// Published deliverables / large artifacts indexed by project, SHA256 deduplicated.
+export const artifacts = sqliteTable(
+  "artifacts",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    projectId: text("project_id").notNull(),
+    issueId: text("issue_id"),
+    boardMessageId: text("board_message_id"),
+    name: text("name").notNull(),
+    mime: text("mime").notNull(),
+    sizeBytes: integer("size_bytes").notNull().default(0),
+    sha256: text("sha256").notNull(),
+    // local_ref | server_disk | s3
+    storageBackend: text("storage_backend").notNull().default("server_disk"),
+    storageKey: text("storage_key").notNull(),
+    createdBy: text("created_by"),
+    agentLabel: text("agent_label"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("artifacts_project_idx").on(t.projectId, t.createdAt),
+    index("artifacts_sha_idx").on(t.projectId, t.sha256),
+  ]
+);
+
+// Workspace pluggable artifact storage config (disk vs S3/OBS/OSS/MinIO in server mode).
+export const workspaceStorageSettings = sqliteTable("workspace_storage_settings", {
+  workspaceId: text("workspace_id").primaryKey(),
+  provider: text("provider").notNull().default("disk"),
+  endpoint: text("endpoint").notNull().default(""),
+  region: text("region").notNull().default("us-east-1"),
+  bucket: text("bucket").notNull().default(""),
+  accessKeyId: text("access_key_id").notNull().default(""),
+  secretAccessKey: text("secret_access_key").notNull().default(""),
+  publicBaseUrl: text("public_base_url").notNull().default(""),
+  pathStyle: integer("path_style").notNull().default(1),
+  updatedAt: text("updated_at").notNull(),
+});

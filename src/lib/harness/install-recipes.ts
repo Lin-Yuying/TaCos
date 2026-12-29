@@ -15,6 +15,7 @@ const execFileAsync = promisify(execFile);
 const NPM_PACKAGES: Record<HarnessId, string> = {
   codex: "@openai/codex",
   pi: "@earendil-works/pi-coding-agent",
+  dsh: "@deepseek-ai/dsh",
   opencode: "opencode-ai",
   claude: "@anthropic-ai/claude-code",
   codebuddy: "@tencent-ai/codebuddy-code",

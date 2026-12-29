@@ -94,7 +94,7 @@ function DocRow({
         data-doc-row={page.id}
         style={{ paddingLeft: Math.min(depth, 8) * INDENT }}
         className={`relative flex items-center rounded-md transition-colors ${
-          instruction?.type === "make-child" ? "ring-1 ring-accent" : ""
+          instruction?.type === "make-child" ? "ring-2 ring-focus-ring" : ""
         } ${active === page.id ? "bg-elevated font-medium text-text" : "text-muted hover:bg-elevated/60 hover:text-text"}`}
       >
         {instruction?.type === "reorder-above" && (
@@ -188,7 +188,7 @@ function DocSection({
   }, [sectionShared]);
 
   return (
-    <div ref={ref} data-doc-section={sectionShared ? "shared" : "private"} className={`rounded-md ${over ? "ring-1 ring-accent" : ""}`}>
+    <div ref={ref} data-doc-section={sectionShared ? "shared" : "private"} className={`rounded-md ${over ? "ring-2 ring-focus-ring" : ""}`}>
       {headed && <div className="flex items-center justify-between pr-1 pt-1">
         <span className="flex min-w-0 items-center gap-1 px-2 py-0.5 text-small text-faint">
           <span className="flex shrink-0 items-center justify-center">{icon}</span>

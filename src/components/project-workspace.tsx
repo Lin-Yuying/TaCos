@@ -16,6 +16,8 @@ import { ProjectMeta, MetaRowsItems, useMetaRows } from "@/components/project-me
 import { ProjectOverview, type ProjectOverviewControls } from "@/components/project-overview";
 import { ProjectDocuments } from "@/components/project-documents";
 import { ProjectTimeline } from "@/components/project-timeline";
+import { ProjectBoard } from "@/components/project-board";
+import type { ProjectBoardView } from "@/lib/project-board";
 import type { Milestone } from "@/lib/planning/milestones";
 import { STATUS_META, type Status } from "@/lib/constants";
 import { issueRef } from "@/lib/format";
@@ -69,12 +71,14 @@ export function ProjectWorkspace({
   fields,
   fieldValues,taskQuery,taskPage,initialView,
   milestones,
+  boardView,
 }: {
   fields: TaskField[];
   taskQuery?:TaskQuery;taskPage?:Awaited<ReturnType<typeof queryTaskView>>;
   initialView?: TaskViewSummary | null;
   fieldValues: FieldValues;
   milestones: Milestone[];
+  boardView?: ProjectBoardView;
   workspaceId: string;
   project: ProjectDetail;
   shareOrigin?: string;
@@ -104,7 +108,7 @@ export function ProjectWorkspace({
   const router=useRouter();
   const selectedTab = params.get("tab");
   const requestedTab: ProjectTab =
-    selectedTab === "documents" || selectedTab === "issues" || selectedTab === "overview" || selectedTab === "timeline"
+    selectedTab === "documents" || selectedTab === "issues" || selectedTab === "overview" || selectedTab === "timeline" || selectedTab === "board"
       ? selectedTab
       : initialTab;
   const routeTab: ProjectTab = !access.canView && requestedTab === "overview" ? "issues" : requestedTab;
@@ -256,6 +260,22 @@ export function ProjectWorkspace({
               currentUserId={currentUserId}
             />
           }
+        />
+      ) : tab === "board" ? (
+        <ProjectBoard
+          workspaceId={workspaceId}
+          projectId={project.id}
+          projectKey={project.key}
+          projectName={project.name}
+          initialView={boardView ?? { pinned: [], messages: [], repliesByParent: {} }}
+          members={workspaceMembers}
+          issues={issues}
+          currentUserId={currentUserId}
+          paused={overviewDetails.properties.status === "paused"}
+          onOpenTask={(issueId) => {
+            changeTab("issues");
+            router.replace(`/${workspaceId}/projects/${project.id}?tab=issues&issue=${issueId}`, { scroll: false });
+          }}
         />
       ) : tab === "timeline" ? (
         <ProjectTimeline

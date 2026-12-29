@@ -43,8 +43,8 @@ export function ProjectOverviewCover({ workspaceId, projectId, savedCover, canEd
   const label = t(cover ? "Change cover" : "Add cover");
   const picker = canEdit && <Menu ariaLabel={label} width={192} align={cover ? "right" : "left"}
     triggerClassName={cover
-      ? "flex h-7 items-center gap-1 rounded-md bg-overlay px-2 text-small text-text outline-accent shadow-sm hover:bg-elevated"
-      : "inline-flex items-center gap-1 rounded px-1 py-0.5 text-small text-muted outline-accent hover:bg-elevated hover:text-text"}
+      ? "flex h-7 items-center gap-1 rounded-md bg-overlay px-2 text-small text-text shadow-sm hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+      : "inline-flex items-center gap-1 rounded px-1 py-0.5 text-small text-muted hover:bg-elevated hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"}
     trigger={<><ImageIcon size={13} aria-hidden />{label}</>}>
     {(close) => <>
       {(Object.entries(PROJECT_COVER_PRESETS) as [ProjectCoverPreset, typeof PROJECT_COVER_PRESETS[ProjectCoverPreset]][]).map(([id, info]) => (

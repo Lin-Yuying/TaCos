@@ -3,9 +3,10 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "../db/client";
 import { projectResources } from "../db/schema";
 import { TacosError, getOverviewAccess, nowIso } from "./issues";
+import { listProjectArtifacts } from "./artifacts";
 import { createPage, getPage, listPages, MAX_DOC_CHARS, type DocPage } from "./pages";
 
-export type ResourceKind = "doc" | "link";
+export type ResourceKind = "doc" | "link" | "artifact";
 
 export type ProjectResource = {
   id: string;
@@ -17,6 +18,9 @@ export type ProjectResource = {
   icon: string | null;
   createdBy: string;
   createdAt: string;
+  sizeBytes?: number;
+  agentLabel?: string | null;
+  artifactId?: string | null;
 };
 
 const MAX_RESOURCES = 30;
@@ -39,36 +43,53 @@ export async function listProjectResources(
     .from(projectResources)
     .where(eq(projectResources.projectId, projectId))
     .orderBy(projectResources.createdAt);
-  if (rows.length === 0) return [];
-  // listPages already hides pages the viewer may not read, so a private document
-  // attached by somebody else simply does not appear in this viewer's row.
-  const pagesById = new Map((await listPages(workspaceId, viewerId)).map((page) => [page.id, page]));
   const out: ProjectResource[] = [];
-  for (const row of rows) {
-    if (row.kind === "doc") {
-      const page = row.pageId ? pagesById.get(row.pageId) : undefined;
-      if (!page) continue;
+  if (rows.length > 0) {
+    // listPages already hides pages the viewer may not read, so a private document
+    // attached by somebody else simply does not appear in this viewer's row.
+    const pagesById = new Map((await listPages(workspaceId, viewerId)).map((page) => [page.id, page]));
+    for (const row of rows) {
+      if (row.kind === "doc") {
+        const page = row.pageId ? pagesById.get(row.pageId) : undefined;
+        if (!page) continue;
+        out.push({
+          id: row.id,
+          kind: "doc",
+          title: page.title,
+          url: null,
+          pageId: page.id,
+          icon: page.icon,
+          createdBy: row.createdBy,
+          createdAt: row.createdAt,
+        });
+        continue;
+      }
       out.push({
         id: row.id,
-        kind: "doc",
-        title: page.title,
-        url: null,
-        pageId: page.id,
-        icon: page.icon,
+        kind: "link",
+        title: row.title,
+        url: row.url,
+        pageId: null,
+        icon: null,
         createdBy: row.createdBy,
         createdAt: row.createdAt,
       });
-      continue;
     }
+  }
+  // Surface published project artifacts directly inside Overview › Resources (no extra tab).
+  for (const art of listProjectArtifacts(workspaceId, projectId)) {
     out.push({
-      id: row.id,
-      kind: "link",
-      title: row.title,
-      url: row.url,
+      id: `artifact:${art.id}`,
+      kind: "artifact",
+      title: art.name,
+      url: art.downloadUrl,
       pageId: null,
       icon: null,
-      createdBy: row.createdBy,
-      createdAt: row.createdAt,
+      createdBy: art.createdBy ?? "",
+      createdAt: art.createdAt,
+      sizeBytes: art.sizeBytes,
+      agentLabel: art.agentLabel,
+      artifactId: art.id,
     });
   }
   return out;

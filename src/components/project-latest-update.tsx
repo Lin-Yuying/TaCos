@@ -145,7 +145,7 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
     <div data-testid="project-update-composer" className="min-w-0">
       {(editing || !current) && <h2 className={heading}>{t(editing ? "Edit update" : "New update")}</h2>}
       <form onSubmit={(event) => { event.preventDefault(); void publish(); }}
-        className="rounded-xl border border-border-strong px-3.5 pb-2 pt-3 shadow-[0_0_0_3px_var(--color-active)]">
+        className="rounded-xl border border-border bg-surface/40 px-3.5 pb-2 pt-3 shadow-[0_0_0_3px_var(--color-active)]">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           {!editing && canComment && (
             <div role="group" aria-label={t("Post type")} className="inline-flex gap-px rounded-lg bg-elevated p-0.5">

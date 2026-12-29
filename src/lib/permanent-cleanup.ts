@@ -20,6 +20,7 @@ export function deleteTaskRecords(ids:string[]){if(!ids.length)return;const db=g
  cancelRuns(`issue_id IN (${q})`,ids);
  // U-11: reactions hang off comments, which go with the task.
  db.prepare(`DELETE FROM comment_reactions WHERE comment_id IN (SELECT id FROM comments WHERE issue_id IN (${q}))`).run(...ids);
+ db.prepare(`DELETE FROM entity_reactions WHERE target_type='issue_comment' AND target_id IN (SELECT id FROM comments WHERE issue_id IN (${q}))`).run(...ids);
  db.prepare(`DELETE FROM watchers WHERE scope_type='issue' AND scope_id IN (${q})`).run(...ids);
  for(const [table,column] of [["task_field_values","issue_id"],["issue_assignees","issue_id"],["issue_labels","issue_id"],["blockers","issue_id"],["comments","issue_id"],["events","issue_id"],["notifications","issue_id"]])db.prepare(`DELETE FROM ${table} WHERE ${column} IN (${q})`).run(...ids);
  db.prepare(`DELETE FROM issue_dependencies WHERE issue_id IN (${q}) OR blocked_by_id IN (${q})`).run(...ids,...ids);
@@ -31,6 +32,7 @@ export function deleteTaskRecords(ids:string[]){if(!ids.length)return;const db=g
 export function deletePageRecords(ids:string[]){if(!ids.length)return;const db=getDb().$client,q=ids.map(()=>"?").join(",");
  for(const id of ids){db.prepare("DELETE FROM attachment_references WHERE source IN (?,?) OR source IN (SELECT 'page_versions:'||id FROM page_versions WHERE page_id=?) OR source IN (SELECT 'page_comments:'||id FROM page_comments WHERE page_id=?)").run(`pages:${id}`,`collaboration:${id}`,id,id);}
  queueFiles(`page_id IN (${q})`,ids,true);
+ db.prepare(`DELETE FROM entity_reactions WHERE target_type='page_comment' AND target_id IN (SELECT id FROM page_comments WHERE page_id IN (${q}))`).run(...ids);
  for(const table of ["page_collab","page_access","page_favorites","page_comments","page_versions"])db.prepare(`DELETE FROM ${table} WHERE page_id IN (${q})`).run(...ids);
  db.prepare(`DELETE FROM watchers WHERE scope_type='page' AND scope_id IN (${q})`).run(...ids);
  db.prepare(`DELETE FROM events WHERE object_type='document' AND object_id IN (${q})`).run(...ids);
@@ -50,7 +52,9 @@ export function deleteThreadRecords(ids:string[]){if(!ids.length)return;const db
  db.prepare(`DELETE FROM agent_threads WHERE id IN (${q})`).run(...ids);
 }
 function deleteProjects(ids:string[]){if(!ids.length)return;const db=getDb().$client,q=ids.map(()=>"?").join(",");
- for(const table of ["project_members","favorites","project_grants","overview_comments","overview_doc_edits","overview_doc_edit_views","project_resources"])db.prepare(`DELETE FROM ${table} WHERE project_id IN (${q})`).run(...ids);
+ db.prepare(`DELETE FROM entity_reactions WHERE target_type='overview_comment' AND target_id IN (SELECT id FROM overview_comments WHERE project_id IN (${q}))`).run(...ids);
+ db.prepare(`DELETE FROM entity_reactions WHERE target_type='board_message' AND target_id IN (SELECT id FROM project_board_messages WHERE project_id IN (${q}))`).run(...ids);
+ for(const table of ["project_members","favorites","project_grants","overview_comments","overview_doc_edits","overview_doc_edit_views","project_resources","project_board_messages","artifacts","mcp_agent_presence"])db.prepare(`DELETE FROM ${table} WHERE project_id IN (${q})`).run(...ids);
  db.prepare(`DELETE FROM watchers WHERE scope_type='project' AND scope_id IN (${q})`).run(...ids);
  db.prepare(`DELETE FROM events WHERE object_type='project' AND object_id IN (${q})`).run(...ids);
  // Documents and conversations keep their workspace ownership and history.
@@ -74,7 +78,7 @@ export async function purgeWorkspaceRecords(workspaceId:string){await leased(`wo
  for(const [table,remove] of [["issues",deleteTaskRecords],["pages",deletePageRecords],["agent_threads",deleteThreadRecords],["projects",deleteProjects]] as const){
   while(true){const more=db.transaction(()=>{if(!expired())return false;const rows=db.prepare(`SELECT id FROM ${table} WHERE workspace_id=? LIMIT ?`).all(workspaceId,BATCH) as {id:string}[];remove(rows.map(row=>row.id));renew(rows.length);return rows.length===BATCH;}).immediate();if(!more)break;await nextTurn();}
  }
- db.transaction(()=>{renew();if(!expired())return;cancelRuns("workspace_id=?",[workspaceId]);db.prepare("DELETE FROM runner_event_batches WHERE run_id IN (SELECT id FROM agent_runs WHERE workspace_id=?)").run(workspaceId);queueFiles("workspace_id=?",[workspaceId]);for(const table of ["attachment_reference_checks","agent_runs","personal_entity_state","personal_task_views","task_view_subscriptions","task_view_prefs","task_views","task_templates","automation_audit","automation_runs","automation_rules","cycle_settings","cycles","project_milestones","initiative_labels","initiative_projects","initiatives","ai_settings","task_fields","page_templates","page_links","page_versions","page_comments","labels","events","notifications","join_codes","api_keys","workspace_members","watchers"]){try{db.prepare(`DELETE FROM ${table} WHERE workspace_id=?`).run(workspaceId);}catch{}}
+ db.transaction(()=>{renew();if(!expired())return;cancelRuns("workspace_id=?",[workspaceId]);db.prepare("DELETE FROM runner_event_batches WHERE run_id IN (SELECT id FROM agent_runs WHERE workspace_id=?)").run(workspaceId);queueFiles("workspace_id=?",[workspaceId]);for(const table of ["attachment_reference_checks","agent_runs","personal_entity_state","personal_task_views","task_view_subscriptions","task_view_prefs","task_views","task_templates","automation_audit","automation_runs","automation_rules","cycle_settings","cycles","project_milestones","initiative_labels","initiative_projects","initiatives","ai_settings","task_fields","page_templates","page_links","page_versions","page_comments","labels","events","notifications","join_codes","api_keys","workspace_members","watchers","entity_reactions","project_board_messages","mcp_agent_presence","artifacts","workspace_storage_settings"]){try{db.prepare(`DELETE FROM ${table} WHERE workspace_id=?`).run(workspaceId);}catch{}}
   db.prepare("DELETE FROM initiative_projects WHERE initiative_id IN (SELECT id FROM initiatives WHERE workspace_id=?)").run(workspaceId);
   db.prepare("DELETE FROM initiative_labels WHERE initiative_id IN (SELECT id FROM initiatives WHERE workspace_id=?)").run(workspaceId);
   db.prepare("DELETE FROM task_view_subscriptions WHERE view_id IN (SELECT id FROM task_views WHERE workspace_id=?)").run(workspaceId);

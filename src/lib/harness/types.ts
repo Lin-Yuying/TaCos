@@ -2,7 +2,14 @@
 import type { CodexPhase } from "../codex-chat-timing";
 
 
-export type HarnessId = "codex" | "claude" | "pi" | "opencode" | "codebuddy" | "agy" | "acp";
+export type HarnessId = "codex" | "claude" | "pi" | "dsh" | "opencode" | "codebuddy" | "agy" | "acp";
+
+export type HarnessCommand = {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  source?: "native" | "rpc";
+};
 
 export type ApprovalMode = "ask" | "auto" | "full";
 
@@ -121,6 +128,8 @@ export type TurnEvent =
   | { type: "session"; id: string }
   // #79: token counts the adapter could read from its protocol.
   | { type: "usage"; usage: TurnUsage }
+  // Per-harness dynamically discovered slash commands (ACP available_commands_update, Claude init, etc.)
+  | { type: "commands"; commands: HarnessCommand[] }
   | { type: "error"; message: string }
   | { type: "done" };
 

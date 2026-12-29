@@ -38,6 +38,7 @@ import { listTaskFields } from "@/lib/task-fields";
 import type { ProjectTab } from "@/components/project-header";
 import { defaultTaskView, getTaskView, type TaskViewSummary } from "@/lib/task-views";
 import { readProjectOverviewDetails } from "@/lib/project-overview-store";
+import { listBoardMessages } from "@/lib/project-board";
 import { EMPTY_PROJECT_PROPERTIES } from "@/lib/project-overview-details";
 import { listProjectMilestones, type Milestone } from "@/lib/planning/milestones";
 
@@ -56,7 +57,7 @@ export async function ProjectPage({
   const { workspaceId, projectId } = await params;
   const sp=await searchParams;
   const selected=sp?.tab;
-  if(selected==="overview"||selected==="issues"||selected==="documents"||selected==="timeline")initialTab=selected;
+  if(selected==="overview"||selected==="issues"||selected==="board"||selected==="documents"||selected==="timeline")initialTab=selected;
   const user = await getSessionUser();
   if (!user) redirect("/login");
   await requireWorkspace(workspaceId);
@@ -126,7 +127,7 @@ export async function ProjectPage({
   ] = access.canView
     ? await Promise.all([
         listOverviewGrants(workspaceId, project.id),
-        listOverviewComments(workspaceId, project.id),
+        listOverviewComments(workspaceId, project.id, user.id),
         listOverviewDocEdits(workspaceId, project.id),
         countUnseenDocEdits(workspaceId, project.id, user.id),
         listProjectResources(workspaceId, project.id, user.id),
@@ -139,6 +140,7 @@ export async function ProjectPage({
     : [[], [], [], 0, [], {}, [], {}];
   const overviewDetails = access.canView ? await readProjectOverviewDetails(workspaceId, project.id, user.id)
     : { properties: EMPTY_PROJECT_PROPERTIES, latest: null, cover: null, spacing: {} };
+  const boardView = await listBoardMessages(workspaceId, project.id, user.id);
   const pages: PageContext = {
     lookup: pageLookup(pageRefs),
     base: `/${workspaceId}/docs/`,
@@ -178,6 +180,7 @@ export async function ProjectPage({
       overviewDetails={overviewDetails}
       trashedTitles={trashedTitles}
       milestones={milestones}
+      boardView={boardView}
     />
   );
 }

@@ -9,6 +9,7 @@ export function ensureRevisions(db: Database.Database) {
   const direct: Record<string, string> = {
     issues: "tasks", projects: "projects", labels: "tasks", task_fields: "tasks",
     pages: "documents", page_comments: "documents", page_versions: "documents",
+    project_board_messages: "projects", artifacts: "projects", entity_reactions: "projects", mcp_agent_presence: "tasks",
     watchers: "permissions",
     agent_threads: "threads", agent_runs: "threads", workspace_members: "permissions", workspaces: "permissions",
     personal_entity_state: "personal", personal_task_views: "personal",

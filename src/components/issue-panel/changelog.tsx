@@ -54,7 +54,7 @@ export function ChangelogButton({ events, issueId, viewerId, open: openProp, onO
         aria-expanded={open}
         data-testid="task-changelog-trigger"
         onClick={() => { markRead(updates); setOpen(true); }}
-        className="relative inline-flex shrink-0 items-center justify-center rounded-md p-1.5 text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+        className="relative inline-flex shrink-0 items-center justify-center rounded-md p-1.5 text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
       >
         <History size={15} aria-hidden />
         <HistoryUpdatesBadge count={open ? 0 : count} />

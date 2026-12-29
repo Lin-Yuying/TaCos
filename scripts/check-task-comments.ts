@@ -121,11 +121,11 @@ async function main() {
   );
   let badEmoji = false;
   try {
-    await lib.toggleCommentReaction(ws, issueId, top.id, "🚀", sam.id);
+    await lib.toggleCommentReaction(ws, issueId, top.id, "not-an-emoji", sam.id);
   } catch {
     badEmoji = true;
   }
-  assert(badEmoji, "only the fixed reaction set is accepted");
+  assert(badEmoji, "only the allowed reaction set is accepted");
 
   // 7. Soft delete keeps the thread and clears the words; restore brings them back.
   const deleted = (await lib.deleteComment(ws, issueId, top.id, actor)) as {

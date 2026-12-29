@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { version as packageVersion } from "../package.json";
 import { z } from "zod";
 import {
@@ -31,6 +31,8 @@ import {
   resolveAssigneeIds,
   restoreIssue,
   reviewIssue,
+  toggleCommentReaction,
+  toggleOverviewCommentReaction,
   updateIssue,
   updateProject,
   type Priority,
@@ -40,7 +42,7 @@ import {
 } from "../src/lib/issues";
 import { listIssueFieldValues, setTaskFieldValuesByName } from "../src/lib/task-fields";
 import type { Recurrence } from "../src/lib/constants";
-import { addPageComment, listPageComments } from "../src/lib/page-comments";
+import { addPageComment, listPageComments, togglePageCommentReaction } from "../src/lib/page-comments";
 import {
   createPage,
   getPage,
@@ -52,6 +54,17 @@ import {
   type DocPage,
 } from "../src/lib/pages";
 import { pageLimit, paginateList, paginateListDesc } from "../src/lib/pagination";
+import { assertProjectNotPaused } from "../src/lib/project-pause-guard";
+import { buildProjectBrief } from "../src/lib/project-brief";
+import { recordMcpPresence, sanitizeAgentName } from "../src/lib/mcp-presence";
+import { searchWorkspace } from "../src/lib/search";
+import {
+  listBoardMessages,
+  postBoardMessage,
+  toggleBoardMessageReaction,
+  togglePinBoardMessage,
+} from "../src/lib/project-board";
+import { fetchArtifact, listProjectArtifacts, publishArtifact } from "../src/lib/artifacts";
 
 export type McpActor = { kind: "key"; label: string; via: "api" | "mcp" };
 
@@ -69,6 +82,8 @@ export type CreateMcpServerOptions = {
   // The person behind an API key. The local stdio server has no person, so tools
   // that must act as someone (claim, review, blockers, project ownership) refuse.
   userId: string | null;
+  // Optional caller-declared agent identity (from X-TaCos-Agent-Name or TACOS_AGENT_NAME).
+  agentName?: string | null;
 };
 
 export const MCP_READ_TOOL_NAMES = [
@@ -78,10 +93,16 @@ export const MCP_READ_TOOL_NAMES = [
   "list_projects",
   "list_members",
   "get_project",
+  "get_project_brief",
+  "get_overview",
+  "search_workspace",
   "list_project_tasks",
   "list_pages",
   "get_page",
   "list_page_comments",
+  "list_board_messages",
+  "list_artifacts",
+  "fetch_artifact",
 ] as const;
 
 export const MCP_WRITE_TOOL_NAMES = [
@@ -103,6 +124,11 @@ export const MCP_WRITE_TOOL_NAMES = [
   "create_page",
   "update_page",
   "add_page_comment",
+  "post_board_message",
+  "pin_board_message",
+  "react_board_message",
+  "react_comment",
+  "publish_artifact",
 ] as const;
 
 const STATUS_HELP =
@@ -167,7 +193,28 @@ const itemSchema = z.record(z.string(), z.unknown());
 
 export function createMcpServer(options: CreateMcpServerOptions): McpServer {
   const { workspaceId, actor, readOnly, allowedProjectIds, toolFilter, viewerId, userId } = options;
+  const effectiveAgentName = sanitizeAgentName(options.agentName) ?? actor.label;
+  const presenceKey = `mcp:${actor.label}:${effectiveAgentName}`;
   const server = new McpServer({ name: "tacos", version: packageVersion });
+
+  function touchPresence(projectId?: string | null, focusIssueId?: string | null) {
+    recordMcpPresence({
+      workspaceId,
+      actorKey: presenceKey,
+      projectId: projectId ?? null,
+      agentName: effectiveAgentName,
+      focusIssueId,
+    });
+  }
+
+  async function assertIssueWritable(idOrIdentifier: string): Promise<void> {
+    await assertIssueAllowed(idOrIdentifier);
+    const row = await findIssueRow(workspaceId, idOrIdentifier);
+    if (row) {
+      assertProjectNotPaused(workspaceId, row.projectId);
+      touchPresence(row.projectId, row.id);
+    }
+  }
 
   function enabled(name: string): boolean {
     if (toolFilter !== null && !toolFilter.includes(name)) return false;
@@ -408,12 +455,18 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
             .string()
             .optional()
             .describe("Identifier of the parent task. The subtask stays in that task's project."),
+          dedupKey: z
+            .string()
+            .optional()
+            .describe("Optional idempotency key; creating again with the same key merges labels onto the existing open task."),
         },
         annotations: createAnnotations,
       },
-      async ({ title, description, project, status, priority, assignee, assignees, labels, dueDate, reminder, recurrence, parent }) =>
+      async ({ title, description, project, status, priority, assignee, assignees, labels, dueDate, reminder, recurrence, parent, dedupKey }) =>
         guard(async () => {
           const resolved = await resolveProject(project);
+          assertProjectNotPaused(workspaceId, resolved.id);
+          touchPresence(resolved.id);
           const assigneeValues = assignees ?? (assignee ? [assignee] : []);
           const detail = await createIssue(
             workspaceId,
@@ -429,6 +482,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
               reminder,
               recurrence: recurrence ?? null,
               parent,
+              dedupKey,
             },
             actor
           );
@@ -476,7 +530,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       },
       async ({ id, title, description, status, priority, assignee, assignees, labels, dueDate, reminder, recurrence, parent }) =>
         guard(async () => {
-          await assertIssueAllowed(id);
+          await assertIssueWritable(id);
           let assigneeIds: string[] | undefined;
           if (assignees !== undefined) {
             assigneeIds = await resolveAssigneeIds(
@@ -533,7 +587,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       },
       async ({ id }) =>
         guard(async () => {
-          await assertIssueAllowed(id);
+          await assertIssueWritable(id);
           return ok({ deleted: (await deleteIssue(workspaceId, id, actor)).identifier });
         })
     );
@@ -553,7 +607,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       },
       async ({ id, body }) =>
         guard(async () => {
-          await assertIssueAllowed(id);
+          await assertIssueWritable(id);
           const detail = await addComment(workspaceId, id, body, actor);
           return ok({
             comment: detail.comments[detail.comments.length - 1],
@@ -821,6 +875,8 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       async ({ project, name, description, color, icon }) =>
         guard(async () => {
           const resolved = await resolveProject(project);
+          assertProjectNotPaused(workspaceId, resolved.id);
+          touchPresence(resolved.id);
           if (name === undefined && description === undefined && color === undefined && icon === undefined) {
             throw new Error("Send at least one of name, description, color or icon.");
           }
@@ -852,7 +908,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       },
       async ({ id, fields }) =>
         guard(async () => {
-          await assertIssueAllowed(id);
+          await assertIssueWritable(id);
           const row = await findIssueRow(workspaceId, id);
           if (!row) throw new Error(`Issue "${id}" not found`);
           const values = await setTaskFieldValuesByName(
@@ -882,7 +938,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       },
       async ({ id, blockedBy }) =>
         guard(async () => {
-          await assertIssueAllowed(id);
+          await assertIssueWritable(id);
           await assertIssueAllowed(blockedBy);
           const detail = await addDependency(workspaceId, id, blockedBy, userId ?? undefined, actor);
           return ok({
@@ -909,7 +965,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       },
       async ({ id, blockedBy }) =>
         guard(async () => {
-          await assertIssueAllowed(id);
+          await assertIssueWritable(id);
           await assertIssueAllowed(blockedBy);
           const detail = await removeDependency(workspaceId, id, blockedBy, userId ?? undefined, actor);
           return ok({
@@ -928,17 +984,30 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       {
         title: "Claim issue",
         description:
-          "Claim an approved, open task for the person behind the API key. A task waiting for review or already claimed is refused.",
+          "Claim an approved, open task for the person behind the API key. A task waiting for review or already claimed is refused unless its previous lease expired.",
         inputSchema: {
           id: z.string().describe("Issue id or identifier, e.g. CORE-7"),
+          ttlMinutes: z
+            .number()
+            .optional()
+            .describe("Optional lease duration in minutes; expires lazily so another worker can take over if this worker stalls."),
+          agentName: z
+            .string()
+            .optional()
+            .describe("Optional worker identity label; defaults to X-TaCos-Agent-Name or API key label."),
         },
         annotations: createAnnotations,
       },
-      async ({ id }) =>
+      async ({ id, ttlMinutes, agentName }) =>
         guard(async () => {
           const person = requirePerson("claim_issue");
-          await assertIssueAllowed(id);
-          return ok(await claimIssue(workspaceId, id, person, actor));
+          await assertIssueWritable(id);
+          return ok(
+            await claimIssue(workspaceId, id, person, actor, {
+              ttlMinutes,
+              agentName: sanitizeAgentName(agentName) ?? effectiveAgentName,
+            })
+          );
         })
     );
   }
@@ -957,7 +1026,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       async ({ id }) =>
         guard(async () => {
           const person = requirePerson("release_issue");
-          await assertIssueAllowed(id);
+          await assertIssueWritable(id);
           return ok(await releaseIssue(workspaceId, id, person, actor));
         })
     );
@@ -979,7 +1048,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       async ({ id, state }) =>
         guard(async () => {
           const person = requirePerson("set_review_state");
-          await assertIssueAllowed(id);
+          await assertIssueWritable(id);
           return ok(
             await reviewIssue(
               workspaceId,
@@ -1009,7 +1078,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       async ({ id, body }) =>
         guard(async () => {
           const person = requirePerson("report_blocker");
-          await assertIssueAllowed(id);
+          await assertIssueWritable(id);
           return ok(await reportBlocker(workspaceId, id, body, actor, { reportedById: person }));
         })
     );
@@ -1035,6 +1104,8 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
             const project = await getProject(workspaceId, row.projectId, viewerId ?? undefined);
             throw projectAllowedError(project?.key ?? row.projectId);
           }
+          assertProjectNotPaused(workspaceId, row.projectId);
+          touchPresence(row.projectId, row.id);
           return ok({ restored: await restoreIssue(workspaceId, row.id, actor) });
         })
     );
@@ -1168,6 +1239,11 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
           const person = requirePerson("create_page");
           const parentPage = parent ? await readablePage(parent) : undefined;
           const resolved = project ? await resolveProject(project) : undefined;
+          const targetProjectId = resolved?.id ?? parentPage?.projectId ?? null;
+          if (targetProjectId) {
+            assertProjectNotPaused(workspaceId, targetProjectId);
+            touchPresence(targetProjectId);
+          }
           const page = await createPage(
             workspaceId,
             person,
@@ -1210,6 +1286,10 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
             throw new Error("Send at least one of title, doc or icon.");
           }
           const page = await readablePage(id);
+          if (page.projectId) {
+            assertProjectNotPaused(workspaceId, page.projectId);
+            touchPresence(page.projectId);
+          }
           const updated = await updatePage(
             workspaceId,
             page.id,
@@ -1240,6 +1320,10 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
         guard(async () => {
           const person = requirePerson("add_page_comment");
           const page = await readablePage(id);
+          if (page.projectId) {
+            assertProjectNotPaused(workspaceId, page.projectId);
+            touchPresence(page.projectId);
+          }
           const [comment] = await addPageComment(
             workspaceId,
             page.id,
@@ -1251,6 +1335,456 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
         })
     );
   }
+
+  if (enabled("get_project_brief")) {
+    server.registerTool(
+      "get_project_brief",
+      {
+        title: "Get project brief",
+        description:
+          "Read the compact 5-section panoramic Project Brief: Overview summary, pinned Message Board directives, task snapshot, active agents, and shared docs/artifacts.",
+        inputSchema: {
+          project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
+        },
+        outputSchema: z.looseObject({
+          projectId: z.string(),
+          projectKey: z.string(),
+          projectName: z.string(),
+          paused: z.boolean(),
+          text: z.string(),
+          counts: itemSchema,
+          pinnedCount: z.number(),
+          activeAgentCount: z.number(),
+        }),
+        annotations: readAnnotations,
+      },
+      async ({ project }) =>
+        guard(async () => {
+          const resolved = await resolveProject(project);
+          touchPresence(resolved.id);
+          const brief = await buildProjectBrief({
+            workspaceId,
+            projectId: resolved.id,
+            viewerId: viewerId ?? null,
+          });
+          if (!brief) throw new Error(`Project "${resolved.key}" not found`);
+          return ok(brief as unknown as Record<string, unknown>);
+        })
+    );
+  }
+
+  if (enabled("get_overview")) {
+    server.registerTool(
+      "get_overview",
+      {
+        title: "Get project overview",
+        description: "Read a project's Overview markdown document and description.",
+        inputSchema: {
+          project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
+        },
+        outputSchema: z.looseObject({
+          projectId: z.string(),
+          key: z.string(),
+          name: z.string(),
+          description: z.string(),
+          doc: z.string(),
+        }),
+        annotations: readAnnotations,
+      },
+      async ({ project }) =>
+        guard(async () => {
+          const resolved = await resolveProject(project);
+          touchPresence(resolved.id);
+          const full = await getProject(workspaceId, resolved.id, viewerId ?? undefined);
+          return ok({
+            projectId: resolved.id,
+            key: resolved.key,
+            name: resolved.name,
+            description: resolved.description,
+            doc: full?.doc ?? "",
+          });
+        })
+    );
+  }
+
+  if (enabled("search_workspace")) {
+    server.registerTool(
+      "search_workspace",
+      {
+        title: "Search workspace",
+        description: "Search tasks, documents, and comments visible to this key in the workspace.",
+        inputSchema: {
+          query: z.string().describe("Search keywords"),
+          limit: z.number().optional().describe("Max results (default 40, max 100)"),
+        },
+        outputSchema: z.looseObject({
+          count: z.number(),
+          results: z.array(itemSchema),
+        }),
+        annotations: readAnnotations,
+      },
+      async ({ query, limit }) =>
+        guard(async () => {
+          const hits = await searchWorkspace(workspaceId, viewerId ?? "", query);
+          const max = Math.min(100, Math.max(1, Math.trunc(limit ?? 40)));
+          const filtered = [];
+          for (const hit of hits) {
+            if (allowedProjectIds !== null && hit.kind === "task") {
+              const row = await findIssueRow(workspaceId, hit.openId);
+              if (!row || !allowedProjectIds.includes(row.projectId)) continue;
+            }
+            if (allowedProjectIds !== null && hit.kind === "doc") {
+              const page = viewerId
+                ? await getPage(workspaceId, hit.openId, viewerId)
+                : await getPageUnfiltered(workspaceId, hit.openId);
+              if (page?.projectId && !allowedProjectIds.includes(page.projectId)) continue;
+            }
+            filtered.push(hit);
+            if (filtered.length >= max) break;
+          }
+          return ok({ count: filtered.length, results: filtered });
+        })
+    );
+  }
+
+  if (enabled("list_board_messages")) {
+    server.registerTool(
+      "list_board_messages",
+      {
+        title: "List board messages",
+        description: "List pinned directives, main stream messages, and thread replies on a project's Message Board.",
+        inputSchema: {
+          project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
+          limit: z.number().optional().describe("Max recent main messages (default 40, max 100)"),
+        },
+        outputSchema: z.looseObject({
+          project: z.string(),
+          pinned: z.array(itemSchema),
+          messages: z.array(itemSchema),
+          repliesByParent: z.record(z.string(), z.array(itemSchema)),
+        }),
+        annotations: readAnnotations,
+      },
+      async ({ project, limit }) =>
+        guard(async () => {
+          const resolved = await resolveProject(project);
+          touchPresence(resolved.id);
+          const board = await listBoardMessages(workspaceId, resolved.id, viewerId ?? null);
+          const max = Math.min(100, Math.max(1, Math.trunc(limit ?? 40)));
+          return ok({
+            project: resolved.key,
+            pinned: board.pinned,
+            messages: board.messages.slice(-max),
+            repliesByParent: board.repliesByParent,
+          });
+        })
+    );
+  }
+
+  if (enabled("post_board_message")) {
+    server.registerTool(
+      "post_board_message",
+      {
+        title: "Post board message",
+        description: "Post a message or thread reply on a project's Message Board.",
+        inputSchema: {
+          project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
+          body: z.string().describe("Markdown message text"),
+          parentId: z.string().optional().describe("Optional root message id to reply in its thread"),
+          alsoToMain: z.boolean().optional().describe("When replying in a thread, also echo in main board stream"),
+          pin: z.boolean().optional().describe("Pin this message to the top of the board"),
+        },
+        annotations: createAnnotations,
+      },
+      async ({ project, body, parentId, alsoToMain, pin }) =>
+        guard(async () => {
+          const resolved = await resolveProject(project);
+          assertProjectNotPaused(workspaceId, resolved.id);
+          touchPresence(resolved.id);
+          const posted = await postBoardMessage({
+            workspaceId,
+            projectId: resolved.id,
+            body,
+            parentId: parentId ?? null,
+            alsoToMain: Boolean(alsoToMain),
+            pin: Boolean(pin),
+            authorId: userId ?? null,
+            agentLabel: effectiveAgentName,
+          });
+          return ok(posted as unknown as Record<string, unknown>);
+        })
+    );
+  }
+
+  if (enabled("pin_board_message")) {
+    server.registerTool(
+      "pin_board_message",
+      {
+        title: "Pin board message",
+        description: "Pin or unpin a message on a project's Message Board.",
+        inputSchema: {
+          project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
+          messageId: z.string().describe("Board message id"),
+          pinned: z.boolean().optional().describe("true to pin, false to unpin; omit to toggle"),
+        },
+        annotations: updateAnnotations,
+      },
+      async ({ project, messageId, pinned }) =>
+        guard(async () => {
+          const resolved = await resolveProject(project);
+          assertProjectNotPaused(workspaceId, resolved.id);
+          touchPresence(resolved.id);
+          const board = await togglePinBoardMessage(
+            workspaceId,
+            resolved.id,
+            messageId,
+            userId ?? effectiveAgentName,
+            pinned
+          );
+          return ok({ project: resolved.key, pinnedCount: board.pinned.length, messageId });
+        })
+    );
+  }
+
+  if (enabled("react_board_message")) {
+    server.registerTool(
+      "react_board_message",
+      {
+        title: "React to board message",
+        description: "Toggle an emoji reaction on a Message Board message (e.g. ✅, 👀, 👍, 🚀).",
+        inputSchema: {
+          project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
+          messageId: z.string().describe("Board message id"),
+          emoji: z.string().describe("Emoji character"),
+        },
+        annotations: updateAnnotations,
+      },
+      async ({ project, messageId, emoji }) =>
+        guard(async () => {
+          const resolved = await resolveProject(project);
+          assertProjectNotPaused(workspaceId, resolved.id);
+          touchPresence(resolved.id);
+          await toggleBoardMessageReaction({
+            workspaceId,
+            projectId: resolved.id,
+            messageId,
+            emoji,
+            userId: userId ?? null,
+            agentLabel: effectiveAgentName,
+          });
+          return ok({ project: resolved.key, messageId, emoji, actor: effectiveAgentName });
+        })
+    );
+  }
+
+  if (enabled("react_comment")) {
+    server.registerTool(
+      "react_comment",
+      {
+        title: "React to comment",
+        description: "Toggle an emoji reaction on a task, document, or project overview comment.",
+        inputSchema: {
+          targetType: z.enum(["issue", "doc", "overview"]).describe("Kind of comment"),
+          commentId: z.string().describe("Comment id"),
+          emoji: z.string().describe("Emoji character"),
+          taskId: z.string().optional().describe("Required when targetType is issue"),
+          pageId: z.string().optional().describe("Required when targetType is doc"),
+          project: z.string().optional().describe("Project key or id when targetType is overview"),
+        },
+        annotations: updateAnnotations,
+      },
+      async ({ targetType, commentId, emoji, taskId, pageId, project }) =>
+        guard(async () => {
+          const person = requirePerson("react_comment");
+          if (targetType === "issue") {
+            if (!taskId) throw new Error("taskId is required when targetType is issue");
+            await assertIssueWritable(taskId);
+            await toggleCommentReaction(workspaceId, taskId, commentId, emoji, person, {
+              actorLabel: effectiveAgentName,
+            });
+            return ok({ targetType, commentId, emoji, actor: effectiveAgentName });
+          }
+          if (targetType === "doc") {
+            if (!pageId) throw new Error("pageId is required when targetType is doc");
+            const page = await readablePage(pageId);
+            if (page.projectId) {
+              assertProjectNotPaused(workspaceId, page.projectId);
+              touchPresence(page.projectId);
+            }
+            await togglePageCommentReaction(workspaceId, page.id, person, commentId, emoji, {
+              isAgent: true,
+              actorName: effectiveAgentName,
+            });
+            return ok({ targetType, commentId, emoji, actor: effectiveAgentName });
+          }
+          const resolved = await resolveProject(project);
+          assertProjectNotPaused(workspaceId, resolved.id);
+          touchPresence(resolved.id);
+          await toggleOverviewCommentReaction(workspaceId, resolved.id, person, commentId, emoji, {
+            isAgent: true,
+            actorName: effectiveAgentName,
+          });
+          return ok({ targetType, commentId, emoji, actor: effectiveAgentName });
+        })
+    );
+  }
+
+  if (enabled("list_artifacts")) {
+    server.registerTool(
+      "list_artifacts",
+      {
+        title: "List artifacts",
+        description: "List deliverables/artifacts published to a project's Resources.",
+        inputSchema: {
+          project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
+        },
+        outputSchema: z.looseObject({
+          project: z.string(),
+          count: z.number(),
+          artifacts: z.array(itemSchema),
+        }),
+        annotations: readAnnotations,
+      },
+      async ({ project }) =>
+        guard(async () => {
+          const resolved = await resolveProject(project);
+          touchPresence(resolved.id);
+          const list = listProjectArtifacts(workspaceId, resolved.id);
+          return ok({ project: resolved.key, count: list.length, artifacts: list });
+        })
+    );
+  }
+
+  if (enabled("fetch_artifact")) {
+    server.registerTool(
+      "fetch_artifact",
+      {
+        title: "Fetch artifact",
+        description: "Fetch metadata, local path / presigned URL, and text preview (<= 64 KB) for an artifact.",
+        inputSchema: {
+          id: z.string().describe("Artifact id"),
+          includeText: z.boolean().optional().describe("Include UTF-8 text preview when <= 64 KB (default true)"),
+        },
+        outputSchema: z.looseObject({
+          id: z.string(),
+          projectId: z.string(),
+          name: z.string(),
+          mime: z.string(),
+          sizeBytes: z.number(),
+          sha256: z.string(),
+          downloadUrl: z.string(),
+        }),
+        annotations: readAnnotations,
+      },
+      async ({ id, includeText }) =>
+        guard(async () => {
+          const artifact = await fetchArtifact({
+            workspaceId,
+            artifactId: id,
+            viewerId: viewerId ?? null,
+            includeText: includeText !== false,
+          });
+          if (allowedProjectIds !== null && !allowedProjectIds.includes(artifact.projectId)) {
+            const p = await getProject(workspaceId, artifact.projectId, viewerId ?? undefined);
+            throw projectAllowedError(p?.key ?? artifact.projectId);
+          }
+          touchPresence(artifact.projectId);
+          return ok(artifact as unknown as Record<string, unknown>);
+        })
+    );
+  }
+
+  if (enabled("publish_artifact")) {
+    server.registerTool(
+      "publish_artifact",
+      {
+        title: "Publish artifact",
+        description: "Publish a deliverable file or text artifact into a project's Resources with SHA256 deduplication.",
+        inputSchema: {
+          project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
+          name: z.string().describe("File name, e.g. results.csv"),
+          mime: z.string().optional().describe("MIME type"),
+          contentText: z.string().optional().describe("Inline UTF-8 text content"),
+          contentBase64: z.string().optional().describe("Inline base64-encoded binary content (up to 16 MB)"),
+          localPath: z.string().optional().describe("Local mode only: absolute path on disk to register zero-copy"),
+          issueId: z.string().optional().describe("Optional related task id or identifier"),
+          boardMessageId: z.string().optional().describe("Optional related board message id"),
+        },
+        annotations: createAnnotations,
+      },
+      async ({ project, name, mime, contentText, contentBase64, localPath, issueId, boardMessageId }) =>
+        guard(async () => {
+          const resolved = await resolveProject(project);
+          assertProjectNotPaused(workspaceId, resolved.id);
+          touchPresence(resolved.id);
+          let resolvedIssueId: string | null = null;
+          if (issueId) {
+            await assertIssueAllowed(issueId);
+            const row = await findIssueRow(workspaceId, issueId);
+            resolvedIssueId = row?.id ?? null;
+          }
+          const created = await publishArtifact({
+            workspaceId,
+            projectId: resolved.id,
+            name,
+            mime,
+            contentText,
+            contentBase64,
+            localPath,
+            issueId: resolvedIssueId,
+            boardMessageId: boardMessageId ?? null,
+            createdBy: userId ?? null,
+            agentLabel: effectiveAgentName,
+          });
+          return ok(created as unknown as Record<string, unknown>);
+        })
+    );
+  }
+
+  server.registerResource(
+    "project-brief",
+    new ResourceTemplate("tacos://projects/{key}/brief", {
+      list: async () => {
+        const projects = await listProjects(workspaceId, viewerId ?? undefined);
+        const allowed =
+          allowedProjectIds === null
+            ? projects
+            : projects.filter((entry) => allowedProjectIds.includes(entry.id));
+        return {
+          resources: allowed.map((p) => ({
+            uri: `tacos://projects/${p.key}/brief`,
+            name: `${p.name} (${p.key}) Brief`,
+            description: `Compact 5-section situational brief for ${p.name}`,
+            mimeType: "text/markdown",
+          })),
+        };
+      },
+    }),
+    {
+      title: "Project Brief",
+      description: "Compact 5-section situational brief for a TaCos project",
+      mimeType: "text/markdown",
+    },
+    async (uri, variables) => {
+      const key = Array.isArray(variables.key) ? variables.key[0] : String(variables.key ?? "");
+      const resolved = await resolveProject(key);
+      touchPresence(resolved.id);
+      const brief = await buildProjectBrief({
+        workspaceId,
+        projectId: resolved.id,
+        viewerId: viewerId ?? null,
+      });
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "text/markdown",
+            text: brief?.text ?? `# Project Brief: ${resolved.name} (${resolved.key})`,
+          },
+        ],
+      };
+    }
+  );
 
   return server;
 }

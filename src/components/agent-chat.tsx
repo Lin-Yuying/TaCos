@@ -56,6 +56,8 @@ import { Menu, MenuItem } from "@/components/menu";
 import { useUI } from "@/components/ui-context";
 import { ThreadGeneratedTasks } from "@/components/thread-generated-tasks";
 import { Markdown } from "@/components/markdown";
+import { commandsForHarness } from "@/lib/harness/commands";
+import type { HarnessCommand } from "@/lib/harness/types";
 import {
   AGENT_ATTACHMENT_MAX_COUNT,
   AGENT_DRAFT_PAGE,
@@ -963,6 +965,7 @@ function Composer({
   actions,
   onNew,
   skills,
+  engine,
   queueWhileBusy,
   temporary,
   uploadsDisabled,
@@ -981,6 +984,8 @@ function Composer({
   onNew?: () => void;
   // Skills this machine's Codex can load; typing "@" lists them.
   skills?: AgentSkill[];
+  /** Currently selected harness engine; typing "/" at start lists its native slash commands. */
+  engine?: string;
   // Workspace admins may add and delete the skill folders Codex reads on this machine.
   // While a turn runs, Send takes the message anyway and the caller queues it.
   queueWhileBusy?: boolean;
@@ -999,9 +1004,16 @@ function Composer({
   // textarea last had it.
   const caret = useRef(0);
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
+  const [slash, setSlash] = useState<{ query: string } | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const [active, setActive] = useState(0);
   const matches = mention ? matchSkills(skills ?? [], mention.query) : [];
+  const slashCommands: HarnessCommand[] = useMemo(() => {
+    if (!slash || !engine || engine === "api") return [];
+    const list = commandsForHarness(engine);
+    const q = slash.query.toLowerCase();
+    return q ? list.filter((cmd) => cmd.name.toLowerCase().includes(q) || cmd.description.toLowerCase().includes(q)) : list;
+  }, [slash, engine]);
   // Plugin skills can shadow a plain skill of the same name; one row per token.
   const visibleSkills = (() => {
     const seen = new Set<string>();
@@ -1019,26 +1031,43 @@ function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [value]);
   useEffect(() => {
-    if (!mention) return;
+    if (!mention && !slash) return;
     const close = (event: MouseEvent) => {
       const target = event.target as Node;
       // A press on the list itself must not close it: the pick runs on click, and a
       // mousedown that already cleared `mention` left the row with nothing to insert.
       if (box.current?.contains(target) || panel.current?.contains(target)) return;
       setMention(null);
+      setSlash(null);
     };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
-  }, [mention]);
+  }, [mention, slash]);
 
-  function syncMention(next: string, caret: number) {
-    const found = /(?:^|\s)@([A-Za-z0-9_.:-]{0,40})$/.exec(next.slice(0, caret));
+  function syncMention(next: string, pos: number) {
+    // Leading native slash command menu for the active harness (switches live when engine switches).
+    const before = next.slice(0, pos);
+    const slashMatch = /^\/([a-zA-Z0-9_:-]{0,32})$/.exec(before);
+    if (slashMatch && engine && engine !== "api" && commandsForHarness(engine).length > 0) {
+      setMention(null);
+      setSlash({ query: slashMatch[1] });
+      setActive(0);
+      return;
+    }
+    setSlash(null);
+    const found = /(?:^|\s)@([A-Za-z0-9_.:-]{0,40})$/.exec(before);
     if (!found || (skills ?? []).length === 0) return setMention(null);
     const query = found[1];
     // Nothing to offer means nothing to show: keep the "@" as plain text.
     if (query && matchSkills(skills ?? [], query).length === 0) return setMention(null);
-    setMention({ start: caret - query.length - 1, query });
+    setMention({ start: pos - query.length - 1, query });
     setActive(0);
+  }
+
+  function insertSlashCommand(cmd: HarnessCommand) {
+    const pos = box.current?.selectionStart ?? value.length;
+    setSlash(null);
+    writeToken(0, pos, `/${cmd.name} `);
   }
 
   function writeToken(start: number, end: number, token: string) {
@@ -1147,6 +1176,44 @@ function Composer({
         addFiles(event.dataTransfer.files);
       }}
     >
+      {slash && slashCommands.length > 0 && (
+        <div
+          ref={panel}
+          data-testid="harness-slash-menu"
+          className="tacos-popover-enter origin-bottom absolute inset-x-0 bottom-full z-50 mb-2 overflow-hidden rounded-xl bg-overlay shadow-[var(--shadow-popover)]"
+        >
+          <div className="flex items-center justify-between px-3 pb-1 pt-2 text-caption text-faint">
+            <span className="font-medium tracking-wide">
+              {t("{harness} commands", { harness: HARNESS_LABEL[engine ?? ""] ?? engine ?? "Harness" })}
+            </span>
+            <span>↑↓ Enter</span>
+          </div>
+          <div className="max-h-[248px] overflow-y-auto p-1">
+            {slashCommands.map((cmd, index) => (
+              <button
+                key={cmd.name}
+                type="button"
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  insertSlashCommand(cmd);
+                }}
+                onClick={() => insertSlashCommand(cmd)}
+                onMouseEnter={() => setActive(index)}
+                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                  index === active ? "bg-elevated" : ""
+                }`}
+              >
+                <span className="font-mono text-small font-medium text-text">/{cmd.name}</span>
+                {cmd.argumentHint && <span className="font-mono text-caption text-faint">{cmd.argumentHint}</span>}
+                <span className="min-w-0 flex-1 truncate text-small text-muted">{cmd.description}</span>
+                {cmd.source === "rpc" && (
+                  <span className="shrink-0 rounded-full bg-surface px-1.5 text-caption text-faint">RPC</span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {mention && matches.length > 0 && (
         <div
           ref={panel}
@@ -1253,6 +1320,28 @@ function Composer({
         onKeyDown={(event) => {
           const composing = event.nativeEvent.isComposing || event.keyCode === 229;
           if (composing) return;
+          if (slash && slashCommands.length > 0) {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setActive((index) => (index + 1) % slashCommands.length);
+              return;
+            }
+            if (event.key === "ArrowUp") {
+              event.preventDefault();
+              setActive((index) => (index - 1 + slashCommands.length) % slashCommands.length);
+              return;
+            }
+            if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+              event.preventDefault();
+              insertSlashCommand(slashCommands[Math.min(active, slashCommands.length - 1)]);
+              return;
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setSlash(null);
+              return;
+            }
+          }
           if (mention && matches.length > 0) {
             if (event.key === "ArrowDown") {
               event.preventDefault();
@@ -1523,6 +1612,7 @@ function StartComposer({
               inputRef={inputRef}
               onNew={() => setText("")}
               skills={engine === "codex" ? skills : []}
+              engine={engine}
               temporary={temporary}
               // Annotations 2026-12-05 (p04): the project sits inside the box on the left, the
               // harness and model under the box on the left.
@@ -2667,6 +2757,7 @@ function Conversation({
             inputRef={box}
             onNew={onNew}
             skills={engine === "codex" && !steerable ? skills : []}
+            engine={!steerable ? engine : undefined}
             temporary={active.temporary}
             uploadsDisabled={steerable}
             actions={steerable ? undefined : (

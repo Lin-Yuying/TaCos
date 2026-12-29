@@ -1,14 +1,13 @@
 "use client";
 
 import { Fragment, useState, type ReactNode } from "react";
-import { CheckCircle2, CornerUpLeft, Pencil, RotateCcw, SmilePlus, Trash2 } from "lucide-react";
+import { CheckCircle2, CornerUpLeft, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { Markdown } from "@/components/markdown";
 import { MentionBox } from "@/components/mention-box";
 import { AssigneeAvatar } from "@/components/issue-table";
-import { Menu } from "@/components/menu";
 import { AgentFace } from "@/components/team-view";
+import { ReactionBar, ReactionPickerTrigger } from "@/components/ui/reaction-bar";
 import { activityTime } from "@/lib/format";
-import { COMMENT_REACTIONS, COMMENT_REACTION_META } from "@/lib/constants";
 import {
   deleteCommentAction,
   editCommentAction,
@@ -150,7 +149,7 @@ export function CommentsSection({
               data-testid="comment-review-badge"
               className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border text-caption ${
                 item.reviewState === "approve"
-                  ? "border-accent/40 text-accent"
+                  ? "border-transparent bg-[#e8f5ee] text-[#17694a]"
                   : "border-[#f2994a]/50 text-[#f2994a]"
               }`}
             >
@@ -164,43 +163,16 @@ export function CommentsSection({
           )}
           <span className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
             {!item.deletedAt && (
-              <Menu
-                width={212}
-                trigger={
-                  <span
-                    className="rounded p-1"
-                    title={t("React")}
-                    aria-label={t("React")}
-                    data-testid={`comment-reactions-${item.id}`}
-                  >
-                    <SmilePlus size={13} />
-                  </span>
+              <ReactionPickerTrigger
+                triggerTestId={`comment-reactions-${item.id}`}
+                itemTestIdPrefix="comment-reaction"
+                disabled={pending === item.id}
+                onToggle={(emoji) =>
+                  void run(item.id, () =>
+                    toggleCommentReactionAction(workspaceId, issueId, item.id, emoji)
+                  )
                 }
-                triggerClassName="rounded p-1 text-faint hover:bg-elevated hover:text-text"
-              >
-                {(close) => (
-                  <div className="flex items-center gap-0.5 p-1">
-                    {COMMENT_REACTIONS.map((emoji) => (
-                      <button
-                        key={emoji}
-                        type="button"
-                        title={t(COMMENT_REACTION_META[emoji].label)}
-                        aria-label={t(COMMENT_REACTION_META[emoji].label)}
-                        data-testid={`comment-reaction-${emoji}`}
-                        onClick={() => {
-                          close();
-                          void run(item.id, () =>
-                            toggleCommentReactionAction(workspaceId, issueId, item.id, emoji)
-                          );
-                        }}
-                        className="rounded p-1 text-lead transition-colors hover:bg-elevated"
-                      >
-                        {emoji}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </Menu>
+              />
             )}
             {!item.deletedAt && !isReply && (
               <button
@@ -321,31 +293,17 @@ export function CommentsSection({
           </p>
         )}
         {!item.deletedAt && item.reactions.length > 0 && (
-          <div
-            className="mt-1 flex flex-wrap items-center gap-1"
-            data-testid={`comment-reaction-summary-${item.id}`}
-          >
-            {item.reactions.map((reaction) => (
-              <button
-                key={reaction.emoji}
-                type="button"
-                aria-pressed={reaction.mine}
-                onClick={() =>
-                  void run(item.id, () =>
-                    toggleCommentReactionAction(workspaceId, issueId, item.id, reaction.emoji)
-                  )
-                }
-                className={`flex items-center gap-1 rounded-lg border px-1.5 py-px text-small transition-colors ${
-                  reaction.mine
-                    ? "border-accent/50 bg-accent/10 text-text"
-                    : "border-border text-muted hover:border-border-strong"
-                }`}
-              >
-                <span>{reaction.emoji}</span>
-                <span className="text-caption tabular-nums">{reaction.count}</span>
-              </button>
-            ))}
-          </div>
+          <ReactionBar
+            reactions={item.reactions}
+            disabled={pending === item.id}
+            summaryTestId={`comment-reaction-summary-${item.id}`}
+            itemTestIdPrefix="comment-reaction"
+            onToggle={(emoji) =>
+              void run(item.id, () =>
+                toggleCommentReactionAction(workspaceId, issueId, item.id, emoji)
+              )
+            }
+          />
         )}
         </div>
       </div>

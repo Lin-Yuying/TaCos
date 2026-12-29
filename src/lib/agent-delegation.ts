@@ -10,6 +10,7 @@ import {
   issueAgentToolGrant,
   pendingApprovalsForThread,
   revokeAgentToolGrant,
+  touchAgentToolGrant,
   type ToolApprovalCard,
 } from "@/lib/agent-sessions";
 import { runApiAgentTurn } from "@/lib/agent-api-loop";
@@ -921,8 +922,14 @@ async function runApiDelegation(runId: string): Promise<void> {
     fallbackFrom?: string;
   };
   const abort = new AbortController();
-  const timeoutTimer = setTimeout(() => abort.abort(new Error("Timed out")), TURN_MS);
-  timeoutTimer.unref?.();
+  const STEP_INACTIVITY_MS = 10 * 60_000;
+  let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  const resetInactivityTimer = () => {
+    if (timeoutTimer) clearTimeout(timeoutTimer);
+    timeoutTimer = setTimeout(() => abort.abort(new Error("Timed out after 10 minutes with no progress")), STEP_INACTIVITY_MS);
+    timeoutTimer.unref?.();
+  };
+  resetInactivityTimer();
   apiAborts.set(runId, abort);
   let grant: ReturnType<typeof issueAgentToolGrant> | null = null;
   let text = "";
@@ -949,6 +956,8 @@ async function runApiDelegation(runId: string): Promise<void> {
     const [workspace] = await getDb().select().from(workspaces).where(eq(workspaces.id, row.workspaceId)).limit(1);
     const [user] = await getDb().select().from(users).where(eq(users.id, row.userId)).limit(1);
     const assistantId = await appendAgentMessage({ threadId: thread.id, role: "assistant", content: "", engine: "api" });
+    const isSharedAgent = Boolean(agentCheck && agentCheck.personal === 0);
+    const allowedProjectIds = isSharedAgent ? (thread.projectId ? [thread.projectId] : [detail.issue.projectId]) : null;
     const context = await agentContext({
       workspaceId: row.workspaceId,
       userId: row.userId,
@@ -958,6 +967,7 @@ async function runApiDelegation(runId: string): Promise<void> {
       focusIssueId: thread.focusIssueId,
       threadId: thread.id,
       message: payload.message,
+      ...(allowedProjectIds ? { allowedProjectIds } : {}),
       ...(thread.projectId
         ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
         : {}),
@@ -988,7 +998,6 @@ async function runApiDelegation(runId: string): Promise<void> {
       messages.push({ role: "user", content: payload.message });
     }
     messages.splice(0, messages.length, ...withSnapshot(messages, context));
-    const isSharedAgent = Boolean(agentCheck && agentCheck.personal === 0);
     grant = issueAgentToolGrant({
       threadId: thread.id,
       workspaceId: row.workspaceId,
@@ -1000,6 +1009,7 @@ async function runApiDelegation(runId: string): Promise<void> {
       neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
       approvalWaitMs: APPROVAL_WAIT_MS,
       agentId: row.agentId ?? null,
+      runId: row.id,
       ...(isSharedAgent
         ? { allowCrossWorkspace: false, allowedProjectIds: thread.projectId ? [thread.projectId] : [detail.issue.projectId], allowPrivateDocs: false }
         : {}),
@@ -1038,8 +1048,17 @@ async function runApiDelegation(runId: string): Promise<void> {
     const notifyUserId = row.userId;
     const notifyIssueId = row.issueId;
     const notifyIdentifier = detail.issue.identifier;
+    const activeRunId = row.id;
     async function* watched(): AsyncGenerator<TurnEvent> {
       for await (const event of events) {
+        resetInactivityTimer();
+        if (grant) touchAgentToolGrant({ token: grant.token, runId: activeRunId });
+        if (event.type === "delta" || event.type === "step" || event.type === "approval") {
+          const ts = new Date().toISOString();
+          try {
+            getDb().$client.prepare("UPDATE agent_runs SET updated_at = ?, last_progress_at = ? WHERE id = ?").run(ts, ts, activeRunId);
+          } catch { /* best effort */ }
+        }
         if (event.type === "delta") text += event.text;
         if (event.type === "error") failure = event.message;
         // Notify the manager's Inbox whenever a delegated API agent pauses for write approval,
@@ -1091,7 +1110,7 @@ async function runApiDelegation(runId: string): Promise<void> {
     await finishRun(runId, "done");
     await completeDelegation(row, payload.agentName, detail.issue.identifier, text);
   } finally {
-    clearTimeout(timeoutTimer);
+    if (timeoutTimer) clearTimeout(timeoutTimer);
     if (grant) revokeAgentToolGrant(grant.token);
     apiAborts.delete(runId);
   }

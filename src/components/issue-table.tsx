@@ -406,7 +406,7 @@ export function IssueTable({
           <div data-task-list-group={group.key} data-task-group-status={status ?? undefined}
             className="group/gh relative mt-3 flex h-9 max-w-[1160px] items-center gap-2 px-5 first:mt-1">
             <button type="button" aria-expanded={expanded} onClick={() => onToggleStatus(group.key)}
-              className={`flex h-full items-center gap-2 rounded-md text-small font-medium text-muted after:absolute after:inset-0 after:cursor-pointer focus-visible:outline-2 focus-visible:outline-accent ${expanded ? "" : "-ml-1.5"}`}>
+              className={`flex h-full items-center gap-2 rounded-md text-small font-medium text-muted after:absolute after:inset-0 after:cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${expanded ? "" : "-ml-1.5"}`}>
               {!expanded && <ChevronRight size={14} className="text-faint" aria-hidden />}
               {group.key === "needs-you" ? <CircleAlert size={14} className="text-muted" aria-hidden /> : status ? <StatusIcon status={status} size={14} /> : null}
               {t(group.label)}

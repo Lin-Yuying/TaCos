@@ -13,7 +13,7 @@ export function RecurrenceRow({ detail, onUpdate }: { detail: FlatDetail; onUpda
   const title = `${t("Recurrence")}: ${label}`;
   return (
     <Menu align="right" width={164} className="shrink-0"
-      triggerClassName={`inline-flex h-[30px] items-center justify-center whitespace-nowrap rounded-md text-small text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent ${cadence ? "px-2" : "w-[30px]"}`}
+      triggerClassName={`inline-flex h-[30px] items-center justify-center whitespace-nowrap rounded-md text-small text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${cadence ? "px-2" : "w-[30px]"}`}
       trigger={<span data-testid="recurrence" title={title} className="inline-flex items-center gap-1.5">
         <Repeat size={13} aria-hidden className="shrink-0 text-faint" />
         <span className={cadence ? undefined : "sr-only"}>

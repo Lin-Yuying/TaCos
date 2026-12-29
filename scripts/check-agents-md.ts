@@ -14,7 +14,7 @@ function assert(cond: unknown, msg: string): asserts cond {
 const doc = read("AGENTS.md");
 // Clean cutover: no Chat / Work mode language.
 assert(!/Chat mode|Work mode|Work-mode|Chat\/Work/.test(doc), "AGENTS.md still describes Chat/Work modes");
-for (const id of ["codex", "claude", "pi", "opencode", "codebuddy"]) {
+for (const id of ["codex", "claude", "pi", "dsh", "opencode", "codebuddy"]) {
   assert(doc.includes(`\`${id}\``), `AGENTS.md must name harness ${id}`);
 }
 assert(/qoder/i.test(doc) && /skipped/i.test(doc), "AGENTS.md must say qoder is skipped");
@@ -31,7 +31,6 @@ for (const needle of [
   assert(doc.includes(needle), `AGENTS.md must mention ${needle}`);
 }
 assert(/--bare/.test(doc) && /never .*subscription|subscription.*never/i.test(doc), "AGENTS.md must say Claude Code runs only on an Anthropic API key");
-assert(!/`dsh`/.test(doc), "AGENTS.md must not name the removed dsh harness");
 
 const pkg = JSON.parse(read("package.json")) as { scripts: Record<string, string> };
 assert(pkg.scripts["check:harness"] === "tsx scripts/check-all.ts", "package.json needs check:harness");

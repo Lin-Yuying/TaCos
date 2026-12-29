@@ -30,6 +30,8 @@ export type ToolGrant = {
   allowedProjectIds?: string[] | null;
   allowPrivateDocs?: boolean;
   agentId?: string | null;
+  /** Associated agent_runs.id for sliding heartbeat renewal and exact finish revocation. */
+  runId?: string | null;
 };
 
 export type ToolApprovalCard = {
@@ -123,11 +125,39 @@ export function resolveAgentToolGrant(token: string): ToolGrant | null {
   if (!token) return null;
   const grant = store().grants.get(token) ?? null;
   if (!grant) return null;
-  if (grant.expiresAt <= Date.now()) {
+  const now = Date.now();
+  if (grant.expiresAt <= now) {
     store().grants.delete(token);
     return null;
   }
+  // Sliding TTL: active tool calls keep long-running harness turns alive past 30 minutes.
+  grant.expiresAt = Math.max(grant.expiresAt, now + GRANT_TTL_MS);
   return grant;
+}
+
+/** Slides a live grant's expiry forward when its run reports heartbeat/events. */
+export function touchAgentToolGrant(match: { token?: string | null; runId?: string | null; threadId?: string | null }): void {
+  const now = Date.now();
+  const nextExpiry = now + GRANT_TTL_MS;
+  const grants = store().grants;
+  if (match.token) {
+    const g = grants.get(match.token);
+    if (g && g.expiresAt > now) g.expiresAt = Math.max(g.expiresAt, nextExpiry);
+    return;
+  }
+  for (const g of grants.values()) {
+    if (g.expiresAt <= now) continue;
+    if ((match.runId && g.runId === match.runId) || (match.threadId && g.threadId === match.threadId)) {
+      g.expiresAt = Math.max(g.expiresAt, nextExpiry);
+    }
+  }
+}
+
+export function revokeAgentToolGrantsForRun(runId: string): void {
+  if (!runId) return;
+  for (const [token, grant] of [...store().grants.entries()]) {
+    if (grant.runId === runId) revokeAgentToolGrant(token);
+  }
 }
 
 /** A turn running in this server's own process for this person. */

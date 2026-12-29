@@ -84,7 +84,7 @@ export function ReviewRow({
         <span
           className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border text-caption ${
             status === "approved"
-              ? "border-accent/40 text-accent"
+              ? "border-transparent bg-[#e8f5ee] text-[#17694a]"
               : status === "pending"
                 ? "border-border text-faint"
                 : "border-[#f2994a]/50 text-[#f2994a]"

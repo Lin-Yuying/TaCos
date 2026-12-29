@@ -32,6 +32,7 @@ export type SquadInput = {
   description?: string;
   leaderAgentId: string;
   instructions?: string;
+  dailyLimit?: number;
   members: SquadMemberInput[];
 };
 
@@ -56,6 +57,7 @@ export type Squad = {
   instructions: string;
   leader: { agentId: string; userId: string | null; name: string; avatar: string | null; purpose: string; managerId: string | null; managerName: string | null };
   members: SquadMember[];
+  dailyLimit: number;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -63,6 +65,7 @@ export type Squad = {
 
 type SquadRow = {
   id: string; workspace_id: string; name: string; description: string; leader_agent_id: string; instructions: string;
+  daily_limit?: number | null;
   created_by: string; created_at: string; updated_at: string;
 };
 
@@ -124,7 +127,11 @@ function clean(input: SquadInput) {
   if (name.length > 80) throw new TacosError("Squad name is too long (80 characters max)", 400);
   const instructions = (input.instructions ?? "").trim();
   if (instructions.length > 4000) throw new TacosError("Instructions are too long (4,000 characters max)", 400);
-  return { name, description: (input.description ?? "").trim().slice(0, 200), instructions };
+  const dailyLimit =
+    typeof input.dailyLimit === "number" && Number.isFinite(input.dailyLimit)
+      ? Math.max(1, Math.min(500, Math.floor(input.dailyLimit)))
+      : DAILY_LIMIT;
+  return { name, description: (input.description ?? "").trim().slice(0, 200), instructions, dailyLimit };
 }
 
 export function recordSquadHistory(squadId: string, actorId: string | null, kind: string, data: Record<string, string> = {}): void {
@@ -147,8 +154,8 @@ export function createSquad(workspaceId: string, actorId: string, input: SquadIn
   const at = now();
   const db = sqlite();
   db.transaction(() => {
-    db.prepare(`INSERT INTO squads (id, workspace_id, name, description, leader_agent_id, instructions, created_by, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, workspaceId, fields.name, fields.description, input.leaderAgentId, fields.instructions, actorId, at, at);
+    db.prepare(`INSERT INTO squads (id, workspace_id, name, description, leader_agent_id, instructions, daily_limit, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, workspaceId, fields.name, fields.description, input.leaderAgentId, fields.instructions, fields.dailyLimit, actorId, at, at);
     const add = db.prepare("INSERT INTO squad_members (squad_id, user_id, role_note, created_at) VALUES (?, ?, ?, ?)");
     for (const member of members) add.run(id, member.userId, member.roleNote, at);
     recordSquadHistory(id, actorId, "created");
@@ -170,8 +177,8 @@ export function updateSquad(workspaceId: string, actorId: string, squadId: strin
   const members = assertMembers(workspaceId, input.leaderAgentId, input.members);
   const db = sqlite();
   db.transaction(() => {
-    db.prepare("UPDATE squads SET name = ?, description = ?, leader_agent_id = ?, instructions = ?, updated_at = ? WHERE id = ?")
-      .run(fields.name, fields.description, input.leaderAgentId, fields.instructions, now(), squadId);
+    db.prepare("UPDATE squads SET name = ?, description = ?, leader_agent_id = ?, instructions = ?, daily_limit = ?, updated_at = ? WHERE id = ?")
+      .run(fields.name, fields.description, input.leaderAgentId, fields.instructions, fields.dailyLimit, now(), squadId);
     if (before.name !== fields.name) recordSquadHistory(squadId, actorId, "renamed", { from: before.name, to: fields.name });
     if (before.leader_agent_id !== input.leaderAgentId) recordSquadHistory(squadId, actorId, "leader", { from: before.leader_agent_id, to: input.leaderAgentId });
     if (before.instructions !== fields.instructions) {
@@ -270,6 +277,7 @@ function toSquad(row: SquadRow): Squad {
       managerName: leader?.manager_name ?? null,
     },
     members: membersOf(row.id),
+    dailyLimit: typeof row.daily_limit === "number" && row.daily_limit > 0 ? row.daily_limit : DAILY_LIMIT,
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -380,9 +388,10 @@ export async function afterSquadRun(run: RunInfo, reply: string): Promise<{ revi
       if (toId === run.agentId) continue;
       if (await hasOpenRun(run.issueId, toId)) continue;
       const limit = sqlite().transaction(() => {
+        const maxDaily = squad.dailyLimit || DAILY_LIMIT;
         const currentLimit = fromId !== squad.leader.agentId && fromId !== toId && roundsBetween(run.issueId, fromId, toId) >= ROUNDS_LIMIT
           ? { kind: "rounds" as const, other: squad.members.find((entry) => entry.agentId === fromId)?.name ?? "Another member" }
-          : handoffsToday(squad.id) >= DAILY_LIMIT ? { kind: "daily" as const, other: "" } : null;
+          : handoffsToday(squad.id) >= maxDaily ? { kind: "daily" as const, other: "" } : null;
         if (currentLimit) return currentLimit;
         sqlite().prepare("INSERT INTO squad_handoffs (id, squad_id, issue_id, from_agent_id, to_agent_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
           .run(crypto.randomUUID(), squad.id, run.issueId, fromId, toId, now());
@@ -422,7 +431,7 @@ function firstLine(text: string): string {
 async function reachLimit(squad: Squad, run: RunInfo, kind: "rounds" | "daily", a: string, b: string) {
   const detail = kind === "rounds"
     ? `${a} and ${b} went back and forth ${ROUNDS_LIMIT} times.`
-    : `${squad.name} handed work on ${DAILY_LIMIT} times in 24 hours.`;
+    : `${squad.name} handed work on ${squad.dailyLimit || DAILY_LIMIT} times in 24 hours.`;
   await event(run.issueId, "squad_handoff_limit", { squadId: squad.id, leader: squad.leader.name, kind, a, b, rounds: ROUNDS_LIMIT, detail }, squad.leader.name);
   const managerId = squad.leader.managerId;
   if (!managerId) return;

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect,useState } from "react";
 import { SETTINGS_PAGE, SETTINGS_SCROLL, SETTINGS_TITLE } from "@/lib/page-chrome";
-import { storageUsageAction,auditAttachmentsAction,listRunArchivesAction } from "@/app/storage-actions";
+import { storageUsageAction,auditAttachmentsAction,listRunArchivesAction,artifactStorageConfigAction,saveArtifactStorageConfigAction } from "@/app/storage-actions";
 import { useUI } from "./ui-context";
 import { useT } from "./i18n-context";
 import { clearLocalDraft,exportLocalDrafts,localDraftEntries } from "@/lib/use-stored-json";
@@ -31,6 +31,8 @@ function friendlyDraftName(raw: string, t: ReturnType<typeof useT>): string {
 function download(blob:Blob,name:string){const url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 export function StorageView({workspaceId,admin}:{workspaceId:string;admin:boolean}){
  const t=useT(),{scope,confirm}=useUI(),[error,setError]=useState<string|null>(null),[usage,setUsage]=useState<Usage|null>(null),[busy,setBusy]=useState(false),[drafts,setDrafts]=useState<ReturnType<typeof localDraftEntries>>([]),[caches,setCaches]=useState<CacheInfo[]>([]),[audit,setAudit]=useState<Awaited<ReturnType<typeof auditAttachmentsAction>>|null>(null),[runs,setRuns]=useState<{id:string;status:string;createdAt:string;error:string|null}[]>([]),[more,setMore]=useState(true);
+ const [artifactCfg,setArtifactCfg]=useState<{serverMode:boolean;provider:"disk"|"s3";endpoint:string;region:string;bucket:string;accessKeyId:string;secretAccessKey:string;pathStyle:boolean}|null>(null);
+ const [cfgSaved,setCfgSaved]=useState<string|null>(null);
  const loadLocal=async()=>{
   const prefix = `tacos.draft.v1.${scope}.`;
   setDrafts(localDraftEntries(scope).filter((entry) => {
@@ -41,7 +43,8 @@ export function StorageView({workspaceId,admin}:{workspaceId:string;admin:boolea
   }));
   setCaches(await listCollabCaches(scope));
  };
- async function refresh(){setBusy(true);setError(null);try{await loadLocal();if(admin){const result=await storageUsageAction(workspaceId);if(result.ok)setUsage(result.data);else setError(result.error);}}catch(error){setError(String(error));}finally{setBusy(false);}}
+ async function refresh(){setBusy(true);setError(null);try{await loadLocal();if(admin){const [result,artRes]=await Promise.all([storageUsageAction(workspaceId),artifactStorageConfigAction(workspaceId)]);if(result.ok)setUsage(result.data);else setError(result.error);if(artRes.ok)setArtifactCfg({serverMode:artRes.data.serverMode,provider:artRes.data.config.provider,endpoint:artRes.data.config.endpoint,region:artRes.data.config.region,bucket:artRes.data.config.bucket,accessKeyId:artRes.data.config.accessKeyId,secretAccessKey:"",pathStyle:artRes.data.config.pathStyle});}}catch(error){setError(String(error));}finally{setBusy(false);}}
+ async function saveArtifactStorage(){if(!artifactCfg)return;setBusy(true);setError(null);setCfgSaved(null);try{const res=await saveArtifactStorageConfigAction(workspaceId,{provider:artifactCfg.provider,endpoint:artifactCfg.endpoint,region:artifactCfg.region,bucket:artifactCfg.bucket,accessKeyId:artifactCfg.accessKeyId,secretAccessKey:artifactCfg.secretAccessKey,pathStyle:artifactCfg.pathStyle});if(res.ok){setArtifactCfg({...artifactCfg,provider:res.data.config.provider,secretAccessKey:""});setCfgSaved(t("Artifact storage saved"));}else setError(res.error);}finally{setBusy(false);}}
  async function loadRuns(){const last=runs.at(-1),result=await listRunArchivesAction(workspaceId,last?last.createdAt+last.id:undefined);if(result.ok){setMore(result.data.length>50);setRuns(previous=>[...previous,...result.data.slice(0,50)]);}else setError(result.error);}
  useEffect(()=>{void Promise.resolve().then(refresh);},[scope,workspaceId]);
  const row=(label:string,bytes:number)=><div key={label} className="flex items-center justify-between gap-4 border-b border-border-soft px-4 py-2.5 last:border-b-0"><dt>{label}</dt><dd className="text-small tabular-nums text-faint">{size(bytes)}</dd></div>;
@@ -51,6 +54,29 @@ export function StorageView({workspaceId,admin}:{workspaceId:string;admin:boolea
  return <div className={SETTINGS_SCROLL}><div className={`max-w-[864px] pb-10 ${SETTINGS_PAGE}`}>
   <header className="flex flex-wrap items-center justify-between gap-3"><h1 className={SETTINGS_TITLE}>{t("Storage and recovery")}</h1><button className={button} disabled={busy} onClick={()=>void refresh()}>{t("Refresh")}</button></header>
   {error&&<p role="alert" className="text-danger">{t(error)}</p>}
+  {admin&&artifactCfg&&<section className="space-y-3 rounded-xl border border-border bg-bg p-4" data-testid="artifact-storage-section">
+   <div className="flex flex-wrap items-center justify-between gap-2">
+    <div>
+     <h2 className={heading}>{t("Artifact storage")}</h2>
+     <p className="mt-0.5 text-small text-faint">{artifactCfg.serverMode?t("Self-hosted team mode: store published agent artifacts on the server disk or your team S3 / OBS / OSS / MinIO bucket via presigned URLs."):t("Local desktop mode: published artifacts reference local paths directly with zero cloud setup.")}</p>
+    </div>
+    <span className="rounded-full bg-surface px-2.5 py-0.5 text-caption text-muted">{artifactCfg.serverMode?t("Team server mode"):t("Local direct mode")}</span>
+   </div>
+   <div className="flex flex-wrap items-center gap-2">
+    {(["disk","s3"] as const).map((mode)=><button key={mode} type="button" onClick={()=>setArtifactCfg({...artifactCfg,provider:mode})} className={`h-[30px] rounded-lg border px-3 text-small transition-colors ${artifactCfg.provider===mode?"border-control-accent/40 bg-reaction-mine font-medium text-reaction-mine-text":"border-border bg-bg text-muted hover:bg-surface"}`}>{mode==="disk"?t("Local / Server disk"):t("S3-compatible (S3 · OBS · OSS · MinIO)")}</button>)}
+   </div>
+   {artifactCfg.provider==="s3"&&<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+    <input value={artifactCfg.endpoint} onChange={(e)=>setArtifactCfg({...artifactCfg,endpoint:e.target.value})} placeholder="https://s3.amazonaws.com" aria-label={t("Endpoint URL")} className="h-[34px] rounded-lg border border-border bg-bg px-2.5 text-small text-text"/>
+    <input value={artifactCfg.region} onChange={(e)=>setArtifactCfg({...artifactCfg,region:e.target.value})} placeholder="us-east-1" aria-label={t("Region")} className="h-[34px] rounded-lg border border-border bg-bg px-2.5 text-small text-text"/>
+    <input value={artifactCfg.bucket} onChange={(e)=>setArtifactCfg({...artifactCfg,bucket:e.target.value})} placeholder={t("Bucket name")} aria-label={t("Bucket name")} className="h-[34px] rounded-lg border border-border bg-bg px-2.5 text-small text-text"/>
+    <input value={artifactCfg.accessKeyId} onChange={(e)=>setArtifactCfg({...artifactCfg,accessKeyId:e.target.value})} placeholder={t("Access key ID")} aria-label={t("Access key ID")} className="h-[34px] rounded-lg border border-border bg-bg px-2.5 text-small text-text"/>
+    <input type="password" value={artifactCfg.secretAccessKey} onChange={(e)=>setArtifactCfg({...artifactCfg,secretAccessKey:e.target.value})} placeholder={t("Secret access key (leave blank to keep)")} aria-label={t("Secret access key")} className="h-[34px] rounded-lg border border-border bg-bg px-2.5 text-small text-text sm:col-span-2"/>
+   </div>}
+   <div className="flex items-center gap-3">
+    <button type="button" disabled={busy} onClick={()=>void saveArtifactStorage()} className={button}>{t("Save")}</button>
+    {cfgSaved&&<span className="text-small text-muted">{cfgSaved}</span>}
+   </div>
+  </section>}
   {usage&&<section className="space-y-3"><h2 className={heading}>{t("Workspace storage")}</h2><div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">{stat(t("Attachments"),usage.attachments.bytes)}{stat(t("Incomplete uploads"),usage.attachments.unfinishedBytes)}{stat(t("Document history"),usage.logical.history)}{stat(t("Collaboration"),usage.logical.collaboration)}{stat(t("Run archives"),usage.logical.runs)}</div><button disabled={busy} onClick={()=>{setBusy(true);void auditAttachmentsAction(workspaceId).then(setAudit).finally(()=>setBusy(false));}} className={button}>{t("Scan attachment references")}</button>{audit&&(audit.ok?<p className="text-small text-muted">{t("{count} unreferenced uploads ({size}) are protected for drafts and offline edits.",{count:audit.data.protectedFiles,size:size(audit.data.protectedBytes)})}</p>:<p role="alert">{t(audit.error)}</p>)}<p className="text-small leading-relaxed text-faint">{t("Reference scans include current content, Trash, retained history and collaboration. Completed uploads stay available for offline drafts until their owning document or workspace is permanently deleted. Files retained by other content are reclaimed only after their last reference ends and a seven-day grace period.")}</p></section>}
   {usage?.host&&<section className="space-y-3"><h2 className={heading}>{t("Server storage")}</h2><dl className="overflow-hidden rounded-xl border border-border text-body">{row(t("Database file"),usage.host.main)}{row(t("Database used pages"),usage.host.effectivePages)}{row(t("Database reusable pages"),usage.host.freePages)}{row(t("WAL"),usage.host.wal)}{row(t("Upload files"),usage.host.uploads.logical)}{row(t("Backup files"),usage.host.backups.logical)}{row(t("Backup disk allocation"),usage.host.backups.physical)}{row(t("Logs"),usage.host.logs.logical)}</dl><p className="text-small leading-relaxed text-faint">{t("Reusable database pages are available for future writes. Backups retain the existing recovery points. Database compaction belongs in a maintenance window after verifying a restorable backup.")}</p><a className={button} href={`/api/internal/${workspaceId}/storage/logs`}>{t("Export diagnostics")}</a></section>}
   <section className="space-y-3"><h2 className={heading}>{t("Local drafts")}</h2><button className={button} onClick={()=>exportLocalDrafts(scope)}>{t("Export drafts")}</button>{drafts.length === 0 ? <p className="text-small text-faint">{t("No unsaved local drafts.")}</p> : <div className="max-h-80 space-y-0.5 overflow-auto rounded-xl border border-border bg-bg p-1.5">{drafts.map(draft=>{const raw = draft.key.slice(`tacos.draft.v1.${scope}.`.length); return <div key={draft.key} className="flex flex-wrap items-center gap-3 rounded-[6px] px-3 py-2 text-small transition-colors hover:bg-surface"><span title={raw} className="min-w-0 flex-1 truncate text-text">{friendlyDraftName(raw, t)}</span><span className="tabular-nums text-faint">{size(draft.bytes)} {draft.volatile?t("Not saved to disk"):""}</span><button className="text-muted hover:text-text" onClick={()=>download(new Blob([draft.value],{type:"application/json"}),"draft.json")}>{t("Export")}</button><button className="text-muted hover:text-danger" onClick={()=>void confirm(t("Permanently discard this local draft?"),{ body: t("Export it first if you need a copy."), action: t("Discard") }).then(ok=>{if(ok){clearLocalDraft(draft.key);void loadLocal();}})}>{t("Delete")}</button></div>;})}</div>}</section>

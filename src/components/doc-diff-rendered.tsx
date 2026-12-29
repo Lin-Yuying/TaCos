@@ -117,7 +117,7 @@ function DiffBlock({ block, tone }: { block: Block; tone: "same" | "add" | "del"
       );
     case "callout":
       return (
-        <aside className={`my-1 border-l-2 border-accent pl-3 ${frame}`} data-diff={tone}>
+        <aside className={`my-1 rounded-r-md border-l-2 border-border-strong pl-3 ${frame}`} data-diff={tone}>
           {block.body.map((child, i) => (
             <DiffBlock key={i} block={child} tone={tone} />
           ))}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { FAVORITE_COLOR } from "@/lib/page-chrome";
 import { Check, ChevronRight, Link2, MoreHorizontal, Smile, Star } from "lucide-react";
 import { Menu, MenuItem, MenuSub } from "@/components/menu";
+import { EmojiPickerPanel } from "@/components/ui/emoji-picker";
 import { ICON_BTN } from "@/components/ui/page-head";
 import { WatchControl } from "@/components/watch-control";
 import { useParams } from "next/navigation";
@@ -12,20 +13,14 @@ import { useT } from "@/components/i18n-context";
 import { useUIActions } from "@/components/ui-context";
 import { entityHref } from "@/lib/ui/entity-actions";
 
-export type ProjectTab = "overview" | "issues" | "documents" | "timeline";
+export type ProjectTab = "overview" | "issues" | "board" | "documents" | "timeline";
 
 const TABS: { key: ProjectTab; label: string }[] = [
   { key: "overview", label: "Overview" },
   { key: "issues", label: "Tasks" },
+  { key: "board", label: "Message board" },
   { key: "timeline", label: "Timeline" },
   { key: "documents", label: "Documents" },
-];
-
-// Same idea as a document's page icon: pick one emoji, or fall back to the cube.
-const ICONS = [
-  "🚀", "🧪", "🐟", "🌱", "📦", "🎯",
-  "🧭", "💡", "🛠️", "🔬", "📊", "🎨",
-  "🧬", "🏗️", "🗺️", "⚡", "🔥", "☕",
 ];
 
 export function ProjectHeader({
@@ -114,20 +109,18 @@ export function ProjectHeader({
                 </MenuItem>
                 {canPickIcon && (
                   <MenuSub open={iconsOpen} onOpenChange={setIconsOpen} ariaLabel={t("Change icon")} trigger={<><Smile size={13} aria-hidden /><span className="flex-1">{t("Change icon")}</span><ChevronRight size={13} className="text-faint" aria-hidden /></>}>
-                    <div className="p-1">
-                      <div className="grid grid-cols-6 gap-0.5">
-                        {ICONS.map((emoji) => (
-                          <button key={emoji} type="button" onClick={() => { close(); onPickIcon(emoji); }}
-                            className="rounded p-1 text-title transition-colors hover:bg-elevated">{emoji}</button>
-                        ))}
-                      </div>
-                      {project.icon && (
-                        <button type="button" onClick={() => { close(); onPickIcon(null); }}
-                          className="mt-1 w-full rounded border-t border-border px-2 py-1.5 text-left text-small text-muted transition-colors hover:bg-elevated hover:text-text">
-                          {t("Use the cube instead")}
-                        </button>
-                      )}
-                    </div>
+                    <EmojiPickerPanel
+                      selectedEmoji={project.icon}
+                      onSelect={(emoji) => {
+                        close();
+                        onPickIcon(emoji);
+                      }}
+                      onClear={project.icon ? () => {
+                        close();
+                        onPickIcon(null);
+                      } : undefined}
+                      clearLabel={t("Use the cube instead")}
+                    />
                   </MenuSub>
                 )}
                 {metaMenu?.(close)}

@@ -13,8 +13,10 @@ import { clearHarnessDetectCache, getCustomHarnessBins, warmHarnessDetectCache }
 import { readyWithKeys, signedInHarnesses } from "@/lib/harness/gate";
 import { listComposerModels, resolveTurnModel, type ModelAccess } from "@/lib/harness/models";
 import { codexSubscription } from "@/lib/harness/adapters/codex-subscription";
+import { HARNESS_BASELINE_COMMANDS } from "@/lib/harness/commands";
 import { FIRST_CLASS_HARNESS_IDS, getHarnessAdapter, listHarnessDetect, runHarnessInstall, runHarnessUpgrade } from "@/lib/harness/registry";
 import { acpAdapter } from "@/lib/harness/adapters/acp";
+import { resolveProjectWorkdir } from "@/lib/harness/project-workdir";
 import { attachTurnFiles, fileName, type TurnFile } from "@/lib/harness/turn-files";
 import { writeRunSkills } from "@/lib/harness/run-skills";
 import { turnTimer, writeTurnTiming, type TurnTimer } from "@/lib/harness/turn-timing";
@@ -68,6 +70,8 @@ async function capabilities(): Promise<RunnerCapabilities> {
     signedIn: signedInHarnesses(),
     models: await listComposerModels(ready, accessFor(keysForHarness(config.endpoints, "pi"))),
     skills: await listCodexSkills(),
+    commands: HARNESS_BASELINE_COMMANDS,
+    maxConcurrentRuns: configuredMaxRuns(),
     editModel: config.editProvider ? config.editModel : null,
     platform: os.platform(),
     codexDefaults: codexDefaults(),
@@ -196,7 +200,7 @@ async function* turnEvents(
   const adapter = getHarnessAdapter(payload.harness);
   if (!adapter) throw new Error(`${payload.harness} is not available on this computer`);
   const config = readConfig();
-  const cwd = path.join(
+  const fallbackDir = path.join(
     os.homedir(),
     ".tacos",
     "agent",
@@ -206,7 +210,14 @@ async function* turnEvents(
     safeName(payload.threadId, "thread")
   );
   // A missing cwd makes spawn report ENOENT for the binary, on every harness's first turn here.
-  fs.mkdirSync(cwd, { recursive: true });
+  fs.mkdirSync(fallbackDir, { recursive: true });
+  const workdir = resolveProjectWorkdir({
+    fallbackDir,
+    projectId: payload.projectId,
+    threadId: payload.threadId,
+    mount: config.projectMounts?.[payload.projectId] ?? null,
+  });
+  const cwd = workdir.cwd;
   // Plan item 22: the agent's mounted skills, and none it no longer has.
   const mounted = writeRunSkills(cwd, payload.mountedSkills ?? []);
   const keys = keysForHarness(config.endpoints, payload.harness);
@@ -423,16 +434,22 @@ function refresh(): void {
   pollAbort?.abort();
 }
 
-const MAX_RUNS=Math.max(1,Math.min(8,Math.floor(Number(process.env.TACOS_RUNNER_SLOTS)||2)));
+function configuredMaxRuns(): number {
+  const fromEnv = Number(process.env.TACOS_RUNNER_SLOTS);
+  const fromConfig = readConfig().maxConcurrentRuns;
+  const raw = Number.isFinite(fromEnv) && fromEnv > 0 ? fromEnv : (typeof fromConfig === "number" ? fromConfig : 4);
+  return Math.max(1, Math.min(12, Math.floor(raw) || 4));
+}
 const activeRuns=new Set<Promise<void>>();
 let shuttingDown = false;
 async function pollLoop(): Promise<void> {
   while (!shuttingDown) {
     try {
       await checkEventSpoolCapacity();
-      if(activeRuns.size>=MAX_RUNS){await Promise.race(activeRuns);continue;}
+      const maxRuns = configuredMaxRuns();
+      if(activeRuns.size>=maxRuns){await Promise.race(activeRuns);continue;}
       pollAbort = new AbortController();
-      const response = await postJson("/api/runner/poll", { capabilities: await capabilities(),slots:MAX_RUNS }, pollAbort.signal);
+      const response = await postJson("/api/runner/poll", { capabilities: await capabilities(), slots: maxRuns }, pollAbort.signal);
       if (response.status === 401) {
         log("the server no longer accepts this token");
         process.exit(3);

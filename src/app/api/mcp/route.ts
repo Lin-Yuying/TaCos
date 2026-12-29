@@ -3,6 +3,7 @@ import { createMcpServer, MCP_READ_TOOL_NAMES, MCP_WRITE_TOOL_NAMES } from "../.
 import { assertKeyScope, errorResponse, requireApiKey } from "@/lib/api-auth";
 import { ApiKeyRateLimitError, takeApiKeyToken } from "@/lib/api-key-rate-limit";
 import { apiKeyHasScope, TacosError, type ApiKeyRecord } from "@/lib/issues";
+import { sanitizeAgentName } from "@/lib/mcp-presence";
 
 type JsonRpcMessage = {
   jsonrpc?: string;
@@ -130,9 +131,11 @@ export async function POST(req: Request) {
     return errorResponse(err);
   }
 
+  const agentName = sanitizeAgentName(req.headers.get("x-tacos-agent-name"));
   const server = createMcpServer({
     workspaceId: key.workspaceId,
-    actor: { kind: "key", label: `api:${key.name}`, via: "mcp" },
+    actor: { kind: "key", label: agentName ? `mcp:${agentName}` : `api:${key.name}`, via: "mcp" },
+    agentName: agentName ?? key.name,
     readOnly,
     allowedProjectIds: key.projectIds,
     toolFilter: null,

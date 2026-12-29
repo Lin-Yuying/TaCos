@@ -14,7 +14,7 @@ import { useLocale, useT } from "@/components/i18n-context";
 import { SquadFace } from "@/components/squads-view";
 
 /** A value you can click; the cell is pulled left so the text lines up with the column and the hover box reaches past it. */
-const VALUE = "flex min-h-7 min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-body text-text transition-colors hover:bg-elevated focus-visible:outline-2 focus-visible:outline-accent";
+const VALUE = "flex min-h-7 min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-body text-text transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
 
 function Field({ name, children }: { name: string; children: ReactNode }) {
   return <>

@@ -628,12 +628,19 @@ export async function agentContext(input: {
   // personal memory; the message helps pick the facts that bear on the work.
   threadId?: string;
   message?: string;
+  /** Optional project allowlist for shared agents so unauthorized project names never leak. */
+  allowedProjectIds?: string[] | null;
 }): Promise<string> {
-  const [allProjects, allIssues] = await Promise.all([
+  const [rawProjects, rawIssues] = await Promise.all([
     listProjects(input.workspaceId, input.userId),
-    listIssues(input.workspaceId, { viewerId: input.userId }),
+    listIssues(input.workspaceId, {
+      viewerId: input.userId,
+      ...(input.allowedProjectIds ? { projectIds: input.allowedProjectIds } : {}),
+    }),
   ]);
-  const projects = allProjects;
+  const allowSet = input.allowedProjectIds ? new Set(input.allowedProjectIds) : null;
+  const projects = allowSet ? rawProjects.filter((p) => allowSet.has(p.id)) : rawProjects;
+  const allIssues = allowSet ? rawIssues.filter((i) => allowSet.has(i.projectId)) : rawIssues;
   const issues = input.project
     ? allIssues.filter((issue) => issue.projectId === input.project?.id)
     : allIssues;
@@ -643,6 +650,15 @@ export async function agentContext(input: {
     lines.push(
       `Bound project: ${input.project.name} (${input.project.key}) — this conversation is about this project.`
     );
+    const { buildProjectBrief } = await import("@/lib/project-brief");
+    const brief = await buildProjectBrief({
+      workspaceId: input.workspaceId,
+      projectId: input.project.id,
+      viewerId: input.userId,
+    });
+    if (brief) {
+      lines.push("", brief.text);
+    }
   }
   lines.push("", "Projects:");
   if (projects.length === 0) lines.push("- (none yet)");

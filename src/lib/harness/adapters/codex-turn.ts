@@ -694,6 +694,16 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
       if (!resuming) push({ type: "session", id: threadId });
       submitted = true;
       input.markCodexPhase?.("turn_sent");
+      const turnText = resuming ? input.prompt.resumeBody ?? input.prompt.body : input.prompt.body;
+      if (resuming && /^\/compact(?:\s+|$)/i.test(turnText.trim())) {
+        send({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "thread/compact/start",
+          params: { threadId },
+        });
+        return;
+      }
       send({
         jsonrpc: "2.0",
         id: 3,
@@ -701,7 +711,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
         params: {
           threadId,
           input: [
-            { type: "text", text: resuming ? input.prompt.resumeBody ?? input.prompt.body : input.prompt.body },
+            { type: "text", text: turnText },
             ...(input.images ?? []).map((image) => ({ type: "localImage", path: image.path })),
             ...(input.skills ?? []).map((skill) => ({
               type: "skill",

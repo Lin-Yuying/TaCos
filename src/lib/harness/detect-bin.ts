@@ -84,6 +84,7 @@ export async function warmHarnessDetectCache(){await Promise.all((Object.keys(HA
 export const HARNESS_BIN_ENV: Record<HarnessId, string> = {
   codex: "TACOS_CODEX_BIN",
   pi: "TACOS_PI_BIN",
+  dsh: "TACOS_DSH_BIN",
   opencode: "TACOS_OPENCODE_BIN",
   claude: "TACOS_CLAUDE_BIN",
   codebuddy: "TACOS_CODEBUDDY_BIN",
@@ -103,6 +104,12 @@ export const HARNESS_CANDIDATES: Record<HarnessId, string[]> = {
     "/opt/homebrew/bin/pi",
     "/usr/local/bin/pi",
     path.join(HOME, ".npm-global/bin/pi"),
+  ],
+  dsh: [
+    path.join(HOME, ".local/bin/dsh"),
+    "/opt/homebrew/bin/dsh",
+    "/usr/local/bin/dsh",
+    path.join(HOME, ".npm-global/bin/dsh"),
   ],
   opencode: [
     path.join(HOME, ".opencode/bin/opencode"),
@@ -139,6 +146,7 @@ export const HARNESS_CANDIDATES: Record<HarnessId, string[]> = {
 export const HARNESS_SHELL_NAMES: Record<HarnessId, string[]> = {
   codex: ["codex"],
   pi: ["pi"],
+  dsh: ["dsh"],
   opencode: ["opencode"],
   claude: ["claude"],
   codebuddy: ["codebuddy", "cbc"],
@@ -149,6 +157,7 @@ export const HARNESS_SHELL_NAMES: Record<HarnessId, string[]> = {
 export const HARNESS_VERSION_ARGS: Record<HarnessId, string[]> = {
   codex: ["--version"],
   pi: ["--version"],
+  dsh: ["--version"],
   opencode: ["--version"],
   claude: ["--version"],
   codebuddy: ["--version"],

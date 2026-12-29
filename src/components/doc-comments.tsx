@@ -6,7 +6,8 @@ import { VirtualStack,type VirtualStackHandle } from "./ui/virtual-stack";
 import { loadPageCommentBodiesAction } from "@/app/pages-actions";
 import { InlineCommentCard, InlineCommentLine } from "@/components/ui/inline-comment-card";
 import { SidePanel } from "@/components/ui/side-panel";
-import { editPageCommentAction, removePageCommentAction, restorePageCommentAction } from "@/app/pages-actions";
+import { editPageCommentAction, removePageCommentAction, restorePageCommentAction, togglePageCommentReactionAction } from "@/app/pages-actions";
+import { ReactionBar, ReactionPickerTrigger } from "@/components/ui/reaction-bar";
 import { Check, MessageSquare, RotateCcw, Trash2, X } from "lucide-react";
 import { Markdown } from "@/components/markdown";
 import { AssigneeAvatar } from "@/components/issue-table";
@@ -127,6 +128,14 @@ export function DocCommentsPanel({
             <span suppressHydrationWarning className="shrink-0 tabular-nums">{commentTime(comment.createdAt, locale)}</span>
             {comment.editedAt && !comment.deletedAt && <span className="shrink-0">· {t("Edited")}</span>}
             <span className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100">
+              {!comment.deletedAt && (
+                <ReactionPickerTrigger
+                  compact
+                  showQuickStrip={false}
+                  disabled={pending}
+                  onToggle={(emoji) => void change(() => togglePageCommentReactionAction(workspaceId, pageId, comment.id, emoji))}
+                />
+              )}
               {canComment && comment.author?.id === userId && !comment.deletedAt && <button type="button" disabled={pending || comment.bodyLoaded === false} onClick={(event) => { event.stopPropagation(); if (editId !== comment.id) setEditDraft({ id: comment.id, body: comment.body }); }} className="rounded px-1 hover:bg-elevated hover:text-text">{t("Edit")}</button>}
               {comment.deletedAt && canRemove && canComment && <button type="button" disabled={pending} onClick={(event) => { event.stopPropagation(); void change(() => restorePageCommentAction(workspaceId, pageId, comment.id)); }} className="rounded px-1 hover:bg-elevated hover:text-text">{t("Restore")}</button>}
               {canRemove && !comment.deletedAt && (
@@ -142,6 +151,14 @@ export function DocCommentsPanel({
               <div className="flex gap-3 text-small"><button type="button" disabled={pending} onClick={() => void change(() => editPageCommentAction(workspaceId, pageId, comment.id, editBody))}>{t("Save")}</button><button type="button" onClick={() => setEditId(null)}>{t("Cancel")}</button></div>
             </div>
             : comment.bodyLoaded ? <div className="text-prose [&_p]:m-0"><Markdown source={comment.body} prose /></div> : <span className="text-muted">{t("Loading…")}</span>}
+          {!comment.deletedAt && comment.reactions?.length > 0 && (
+            <ReactionBar
+              reactions={comment.reactions}
+              disabled={pending}
+              compact
+              onToggle={(emoji) => void change(() => togglePageCommentReactionAction(workspaceId, pageId, comment.id, emoji))}
+            />
+          )}
         </div>
       </div>
     );
@@ -191,6 +208,8 @@ export function DocCommentsPanel({
         {visible.length ? <InlineThreadRows rows={visible} onLoad={loadBodies} render={(comment) => (
           <InlineCommentLine key={comment.id} author={comment.author?.displayName}
             createdAt={comment.createdAt} body={comment.body}
+            reactions={comment.deletedAt ? [] : comment.reactions}
+            onToggleReaction={!comment.deletedAt ? (emoji) => void change(() => togglePageCommentReactionAction(workspaceId, pageId, comment.id, emoji)) : undefined}
             onDelete={!comment.deletedAt && (isOwner || comment.author?.id === userId)
               ? () => change(() => removePageCommentAction(workspaceId, pageId, comment.id)) : undefined}
             onEdit={canComment && comment.author?.id === userId && !comment.deletedAt && comment.bodyLoaded

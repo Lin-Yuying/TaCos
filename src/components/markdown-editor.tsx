@@ -2842,8 +2842,8 @@ export const MarkdownEditor = forwardRef<
                         list[index] = joinMarker(next, draft);
                         commit(list);
                       }}
-                      className={`flex h-3.5 w-3.5 items-center justify-center rounded border text-caption transition-colors hover:border-accent ${
-                        marker.checked ? "border-accent bg-accent text-white" : "border-border-strong bg-bg"
+                      className={`flex h-3.5 w-3.5 items-center justify-center rounded border text-caption transition-colors hover:border-border-strong ${
+                        marker.checked ? "border-control-accent bg-control-accent text-white" : "border-border-strong bg-bg"
                       }`}
                     >
                       {marker.checked ? "✓" : ""}

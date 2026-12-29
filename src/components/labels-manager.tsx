@@ -82,7 +82,7 @@ export function LabelsManager({
                 aria-label={t("Color {color}", { color: swatch })}
                 onClick={() => setColor(swatch)}
                 className={`h-5 w-5 rounded-full transition-transform hover:scale-110 ${
-                  color === swatch ? "ring-2 ring-text/70 ring-offset-2 ring-offset-bg" : ""
+                  color === swatch ? "ring-2 ring-black/20 ring-offset-2 ring-offset-bg" : ""
                 }`}
                 style={{ backgroundColor: swatch }}
               />

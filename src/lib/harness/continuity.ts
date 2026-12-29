@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import type { HarnessSessionState } from "@/lib/agent-threads";
 import { MAX_SNAPSHOT, NEW_MESSAGE_HEADING, snapshotBlock } from "@/lib/ai";
+import { parseLeadingSlashCommand } from "./commands";
 
 type Message = { id: string; role: "user" | "assistant"; content: string };
 
@@ -37,6 +38,11 @@ export function planResume(input: {
   const at = state?.throughId ? input.history.findIndex((message) => message.id === state.throughId) : -1;
   if (!state || state.scope !== input.scope || at < 0) return { nativeSessionId: null, contextDigest, missed: 0 };
   const missed = input.history.slice(at + 1).filter((message) => message.content.trim());
+  // Native slash commands (e.g. /compact, /review, /goal) must reach the harness at byte 0
+  // without a "New message" wrapper so the underlying CLI executes them natively.
+  if (missed.length === 0 && parseLeadingSlashCommand(input.message)) {
+    return { nativeSessionId: state.sessionId, resumeBody: input.message.trim(), contextDigest, missed: 0 };
+  }
   const parts: string[] = [];
   if (missed.length) {
     parts.push(

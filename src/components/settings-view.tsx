@@ -34,6 +34,8 @@ import {
   savePersonalHarnessPrefAction,
   probeHarnessAction,
   startHarnessLoginAction,
+  getRunnerConcurrencyAction,
+  saveRunnerConcurrencyAction,
   type HarnessAcpStatusView,
   type HarnessLoginLaunchResult,
   type HarnessProbeResult,
@@ -352,6 +354,22 @@ export function SettingsView({
   const [loginWaiting, setLoginWaiting] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [proxyOpen, setProxyOpen] = useState(false);
+  const [runnerSlots, setRunnerSlots] = useState<number>(4);
+  const [slotsBusy, setSlotsBusy] = useState(false);
+  useEffect(() => {
+    if (serverMode) return;
+    void getRunnerConcurrencyAction(workspace.id).then((res) => {
+      if (res.ok) setRunnerSlots(res.data.slots);
+    });
+  }, [workspace.id, serverMode]);
+  async function updateRunnerSlots(next: number) {
+    setSlotsBusy(true);
+    setRunnerSlots(next);
+    const res = await safeAction(async () => saveRunnerConcurrencyAction(workspace.id, next));
+    setSlotsBusy(false);
+    if (res.ok) setRunnerSlots(res.data.slots);
+    else setHarnessError(res.error);
+  }
   const [modelApiIntent, setModelApiIntent] = useState<{ forLabel: string; nonce: number } | null>(null);
   const runnerOffline = serverMode && Boolean(runnerInfo) && !runnerInfo?.online;
 
@@ -1548,6 +1566,31 @@ export function SettingsView({
         {harnessNotice && <div className="text-small text-muted">{t(harnessNotice)}</div>}
 
         <div className="space-y-2 pt-1">
+          {!serverMode && (
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-bg px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-body font-medium text-text">{t("Concurrent agent runs")}</div>
+                <p className="text-small text-faint">
+                  {t("Maximum parallel sessions and tasks this computer runs at the same time.")}
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-1 rounded-lg bg-elevated p-0.5">
+                {[2, 4, 6, 8, 12].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    disabled={slotsBusy}
+                    onClick={() => void updateRunnerSlots(n)}
+                    className={`h-[26px] rounded-md px-2.5 text-small tabular-nums transition-colors ${
+                      runnerSlots === n ? "bg-bg font-medium text-text shadow-sm" : "text-muted hover:text-text"
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           {acpInfo && (
             <HarnessAcpDisclosure
               status={acpInfo}

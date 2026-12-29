@@ -10,8 +10,12 @@ import {
   listProjects,
   normalizePriority,
   normalizeStatus,
+  releaseIssue,
+  reportBlocker,
   resolveAssigneeIds,
   TacosError,
+  toggleCommentReaction,
+  toggleOverviewCommentReaction,
   updateIssue,
   updateProject,
   type Priority,
@@ -20,9 +24,19 @@ import {
 import { listUserWorkspaces, type UserWorkspace } from "./auth";
 import { applyDocEdits } from "./doc-edits";
 import { searchWorkspace } from "./search";
-import { listFieldValues, listTaskFields } from "./task-fields";
+import { listFieldValues, listTaskFields, setTaskFieldValuesByName } from "./task-fields";
 import { createPage, getPage, listPages, undoAgentEdit, updatePage } from "./pages";
+import { togglePageCommentReaction } from "./page-comments";
 import { PRIORITY_NAMES, STATUS_META } from "./constants";
+import { buildProjectBrief } from "./project-brief";
+import {
+  listBoardMessages,
+  postBoardMessage,
+  toggleBoardMessageReaction,
+  togglePinBoardMessage,
+} from "./project-board";
+import { assertProjectNotPaused } from "./project-pause-guard";
+import { fetchArtifact, listProjectArtifacts, publishArtifact } from "./artifacts";
 import {
   addMemory,
   assertOwnAgentCall,
@@ -190,6 +204,11 @@ const TOOLS: AgentToolSpec[] = [
                 type: "string",
                 description: "Identifier of the parent task. The subtask stays in that task's project.",
               },
+              dedupKey: {
+                type: "string",
+                description:
+                  "Optional idempotency key; creating again with the same key merges labels into the existing open task instead of duplicating.",
+              },
             },
             required: ["title"],
           },
@@ -250,8 +269,192 @@ const TOOLS: AgentToolSpec[] = [
     write: true,
     inputSchema: {
       type: "object",
+      properties: {
+        id: { type: "string", description: "Task identifier or id" },
+        ttlMinutes: {
+          type: "number",
+          description: "Optional claim lease in minutes; expires lazily if the worker stalls.",
+        },
+        agentName: {
+          type: "string",
+          description: "Optional worker identity label recorded on the claim.",
+        },
+      },
+      required: ["id"],
+    },
+  },
+  {
+    name: "release_task",
+    description: "Release a claim you currently hold on a task in this project.",
+    write: true,
+    inputSchema: {
+      type: "object",
       properties: { id: { type: "string", description: "Task identifier or id" } },
       required: ["id"],
+    },
+  },
+  {
+    name: "set_task_fields",
+    description:
+      'Set custom task field values from a field-name/id map (e.g. {"Stage": "beta"}). Pass null to clear a field.',
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Task identifier or id" },
+        fields: {
+          type: "object",
+          description: "Field name or id to string value (or null to clear)",
+        },
+      },
+      required: ["id", "fields"],
+    },
+  },
+  {
+    name: "report_blocker",
+    description: "Report that a task in this project is blocked and notify its assignees.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Task identifier or id" },
+        body: { type: "string", description: "What is blocking this task" },
+      },
+      required: ["id", "body"],
+    },
+  },
+  {
+    name: "get_project_brief",
+    description:
+      "Read the compact 5-section panoramic Project Brief: Overview summary, pinned board directives, task snapshot, active agents, and shared docs/artifacts.",
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: { workspace: READ_WORKSPACE, project: READ_PROJECT },
+    },
+  },
+  {
+    name: "list_board_messages",
+    description:
+      "Read the project's Message Board: pinned human directives, main stream messages, and thread replies.",
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: READ_WORKSPACE,
+        project: READ_PROJECT,
+        limit: { type: "number", description: "Max recent main messages to return (default 40, max 100)" },
+      },
+    },
+  },
+  {
+    name: "post_board_message",
+    description:
+      "Post a message or thread reply on the project Message Board. Mention #TASK-ID or @username to link tasks and notify teammates.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        body: { type: "string", description: "Markdown message text" },
+        parentId: { type: "string", description: "Optional root message id to reply in its thread" },
+        alsoToMain: {
+          type: "boolean",
+          description: "When replying in a thread, also echo the reply in the main board stream",
+        },
+        pin: { type: "boolean", description: "Pin this message to the top of the board" },
+      },
+      required: ["body"],
+    },
+  },
+  {
+    name: "pin_board_message",
+    description: "Pin or unpin a message on the project Message Board.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        messageId: { type: "string", description: "Board message id" },
+        pinned: { type: "boolean", description: "true to pin, false to unpin; omit to toggle" },
+      },
+      required: ["messageId"],
+    },
+  },
+  {
+    name: "react_board_message",
+    description: "Toggle an emoji reaction on a project Message Board message (e.g. ✅, 👀, 👍, 🚀).",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        messageId: { type: "string", description: "Board message id" },
+        emoji: { type: "string", description: "Emoji character from the reaction picker" },
+      },
+      required: ["messageId", "emoji"],
+    },
+  },
+  {
+    name: "react_comment",
+    description: "Toggle an emoji reaction on a task, document, or project overview comment.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        targetType: {
+          type: "string",
+          description: '"issue" (task comment), "doc" (document comment), or "overview" (project overview comment)',
+        },
+        commentId: { type: "string", description: "Comment id" },
+        emoji: { type: "string", description: "Emoji character from the reaction picker" },
+        taskId: { type: "string", description: "Required when targetType is issue: task identifier or id" },
+        pageId: { type: "string", description: "Required when targetType is doc: document page id" },
+      },
+      required: ["targetType", "commentId", "emoji"],
+    },
+  },
+  {
+    name: "list_artifacts",
+    description: "List deliverables/artifacts published to a project's Resources.",
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: { workspace: READ_WORKSPACE, project: READ_PROJECT },
+    },
+  },
+  {
+    name: "fetch_artifact",
+    description:
+      "Fetch an artifact's metadata, local path or presigned download URL, and text preview (for small text files).",
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Artifact id from list_artifacts or publish_artifact" },
+        includeText: { type: "boolean", description: "Include UTF-8 text preview when <= 64 KB (default true)" },
+        workspace: READ_WORKSPACE,
+      },
+      required: ["id"],
+    },
+  },
+  {
+    name: "publish_artifact",
+    description:
+      "Publish a deliverable file or text artifact into the project's Resources (with SHA256 deduplication).",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "File name, e.g. report.csv or benchmark.json" },
+        mime: { type: "string", description: "MIME type, e.g. text/csv or application/json" },
+        contentText: { type: "string", description: "Inline UTF-8 text content" },
+        contentBase64: { type: "string", description: "Inline base64-encoded binary content (up to 16 MB)" },
+        localPath: {
+          type: "string",
+          description: "Local mode only: absolute path on disk to register zero-copy by reference",
+        },
+        issueId: { type: "string", description: "Optional related task id or identifier" },
+        boardMessageId: { type: "string", description: "Optional related board message id" },
+      },
+      required: ["name"],
     },
   },
   {
@@ -601,6 +804,7 @@ async function createOne(ctx: AgentToolContext, args: ToolArgs): Promise<string>
         : [],
       project: ctx.projectKey,
       parent: str(args.parent) || undefined,
+      dedupKey: str(args.dedupKey) || undefined,
     },
     publishingActor(ctx)
   );
@@ -801,6 +1005,9 @@ async function runAgentTool(
   // Reads say where they look through their own scope; every write below uses the named target.
   const ctx = spec.write && !spec.memory ? await writeScope(bound, name, args) : bound;
   if (spec.memory) await assertOwnAgentCall(ctx);
+  if (spec.write && !spec.memory && name !== "create_project" && ctx.projectId) {
+    assertProjectNotPaused(ctx.workspaceId, ctx.projectId);
+  }
 
   switch (name) {
     case "list_workspaces": {
@@ -906,8 +1113,176 @@ async function runAgentTool(
     case "claim_task": {
       // The agent claims for the person who runs it; the claim is theirs, not the agent's.
       const { issue } = await requireProjectTask(ctx, str(args.id));
-      await claimIssue(ctx.workspaceId, issue.id, ctx.userId);
+      const ttlMinutes = typeof args.ttlMinutes === "number" ? args.ttlMinutes : undefined;
+      const agentName = str(args.agentName) || undefined;
+      await claimIssue(ctx.workspaceId, issue.id, ctx.userId, chatActor(ctx), { ttlMinutes, agentName });
       return { text: `Claimed ${issue.identifier} — ${issue.title} for you` };
+    }
+    case "release_task": {
+      const { issue } = await requireProjectTask(ctx, str(args.id));
+      await releaseIssue(ctx.workspaceId, issue.id, ctx.userId, chatActor(ctx));
+      return { text: `Released claim on ${issue.identifier}` };
+    }
+    case "set_task_fields": {
+      const { issue } = await requireProjectTask(ctx, str(args.id));
+      const rawFields = asRecord(args.fields);
+      const clean: Record<string, string | null> = {};
+      for (const [k, v] of Object.entries(rawFields)) {
+        clean[k] = v === null || v === undefined ? null : String(v);
+      }
+      if (Object.keys(clean).length === 0) throw new TacosError("Pass at least one field to set");
+      const values = await setTaskFieldValuesByName(ctx.workspaceId, issue.id, clean, ctx.userId, chatActor(ctx));
+      return { text: JSON.stringify({ identifier: issue.identifier, fields: values }, null, 2) };
+    }
+    case "report_blocker": {
+      const body = str(args.body);
+      if (!body) throw new TacosError("Blocker description is required");
+      const { issue } = await requireProjectTask(ctx, str(args.id));
+      await reportBlocker(ctx.workspaceId, issue.id, body, chatActor(ctx), { reportedById: ctx.userId });
+      return { text: `Reported blocker on ${issue.identifier}` };
+    }
+    case "get_project_brief": {
+      const scope = await readScope(ctx, args);
+      if (!scope.projectId) throw new TacosError("Name the project too, with project.");
+      const brief = await buildProjectBrief({
+        workspaceId: scope.workspaceId,
+        projectId: scope.projectId,
+        viewerId: ctx.userId,
+      });
+      if (!brief) throw new TacosError("Project not found", 404);
+      return { text: brief.text };
+    }
+    case "list_board_messages": {
+      const scope = await readScope(ctx, args);
+      if (!scope.projectId) throw new TacosError("Name the project too, with project.");
+      const board = await listBoardMessages(scope.workspaceId, scope.projectId, ctx.userId);
+      const limit = Math.min(100, Math.max(1, Number(args.limit) || 40));
+      return {
+        text: JSON.stringify(
+          {
+            project: scope.projectKey,
+            pinned: board.pinned,
+            messages: board.messages.slice(-limit),
+            repliesByParent: board.repliesByParent,
+          },
+          null,
+          2
+        ),
+      };
+    }
+    case "post_board_message": {
+      if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
+      const body = str(args.body);
+      if (!body) throw new TacosError("Message body is required");
+      const posted = await postBoardMessage({
+        workspaceId: ctx.workspaceId,
+        projectId: ctx.projectId,
+        body,
+        parentId: str(args.parentId) || null,
+        alsoToMain: Boolean(args.alsoToMain),
+        pin: Boolean(args.pin),
+        authorId: ctx.userId,
+        agentId: ctx.agentId ?? null,
+        agentLabel: "Agent",
+      });
+      return { text: JSON.stringify(posted, null, 2) };
+    }
+    case "pin_board_message": {
+      if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
+      const messageId = str(args.messageId);
+      if (!messageId) throw new TacosError("messageId is required");
+      const pinned = typeof args.pinned === "boolean" ? args.pinned : undefined;
+      await togglePinBoardMessage(ctx.workspaceId, ctx.projectId, messageId, ctx.userId, pinned);
+      return { text: `Updated pin state for board message ${messageId}` };
+    }
+    case "react_board_message": {
+      if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
+      const messageId = str(args.messageId);
+      const emoji = str(args.emoji);
+      if (!messageId || !emoji) throw new TacosError("messageId and emoji are required");
+      await toggleBoardMessageReaction({
+        workspaceId: ctx.workspaceId,
+        projectId: ctx.projectId,
+        messageId,
+        emoji,
+        userId: ctx.userId,
+        agentLabel: "Agent",
+      });
+      return { text: `Toggled ${emoji} on board message ${messageId}` };
+    }
+    case "react_comment": {
+      const targetType = str(args.targetType);
+      const commentId = str(args.commentId);
+      const emoji = str(args.emoji);
+      if (!commentId || !emoji) throw new TacosError("commentId and emoji are required");
+      if (targetType === "issue") {
+        const { issue } = await requireProjectTask(ctx, str(args.taskId));
+        await toggleCommentReaction(ctx.workspaceId, issue.id, commentId, emoji, ctx.userId, { actorLabel: "Agent" });
+        return { text: `Toggled ${emoji} on comment ${commentId} (${issue.identifier})` };
+      }
+      if (targetType === "doc") {
+        const pageId = str(args.pageId);
+        if (!pageId) throw new TacosError("pageId is required when targetType is doc");
+        const page = await getPage(ctx.workspaceId, pageId, ctx.userId);
+        if (!page) throw new TacosError(`Document "${pageId}" not found`, 404);
+        if (page.projectId) assertProjectNotPaused(ctx.workspaceId, page.projectId);
+        await togglePageCommentReaction(ctx.workspaceId, page.id, ctx.userId, commentId, emoji, {
+          isAgent: true,
+          actorName: "Agent",
+        });
+        return { text: `Toggled ${emoji} on doc comment ${commentId}` };
+      }
+      if (targetType === "overview") {
+        if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
+        await toggleOverviewCommentReaction(ctx.workspaceId, ctx.projectId, ctx.userId, commentId, emoji, {
+          isAgent: true,
+          actorName: "Agent",
+        });
+        return { text: `Toggled ${emoji} on overview comment ${commentId}` };
+      }
+      throw new TacosError('targetType must be "issue", "doc", or "overview"', 400);
+    }
+    case "list_artifacts": {
+      const scope = await readScope(ctx, args);
+      if (!scope.projectId) throw new TacosError("Name the project too, with project.");
+      const list = listProjectArtifacts(scope.workspaceId, scope.projectId);
+      return { text: JSON.stringify({ project: scope.projectKey, count: list.length, artifacts: list }, null, 2) };
+    }
+    case "fetch_artifact": {
+      const scope = await readScope(ctx, args);
+      const id = str(args.id);
+      if (!id) throw new TacosError("Artifact id is required");
+      const artifact = await fetchArtifact({
+        workspaceId: scope.workspaceId,
+        artifactId: id,
+        viewerId: ctx.userId,
+        includeText: args.includeText !== false,
+      });
+      assertProjectAllowed(ctx, artifact.projectId);
+      return { text: JSON.stringify(artifact, null, 2) };
+    }
+    case "publish_artifact": {
+      if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
+      const nameVal = str(args.name);
+      if (!nameVal) throw new TacosError("Artifact name is required");
+      let issueId: string | null = null;
+      if (str(args.issueId)) {
+        issueId = (await requireProjectTask(ctx, str(args.issueId))).issue.id;
+      }
+      const created = await publishArtifact({
+        workspaceId: ctx.workspaceId,
+        projectId: ctx.projectId,
+        name: nameVal,
+        mime: str(args.mime) || undefined,
+        contentText: typeof args.contentText === "string" ? args.contentText : undefined,
+        contentBase64: typeof args.contentBase64 === "string" ? args.contentBase64 : undefined,
+        localPath: str(args.localPath) || undefined,
+        issueId,
+        boardMessageId: str(args.boardMessageId) || null,
+        createdBy: ctx.userId,
+        agentLabel: "Agent",
+      });
+      return { text: JSON.stringify(created, null, 2) };
     }
     case "get_overview": {
       const scope = await readScope(ctx, args);
@@ -1051,6 +1426,7 @@ async function runAgentTool(
       if (ctx.allowPrivateDocs === false && !page.shared) {
         throw new TacosError(`Document "${id}" not found`, 404);
       }
+      if (page.projectId) assertProjectNotPaused(ctx.workspaceId, page.projectId);
       if (!Array.isArray(args.edits) && typeof args.markdown === "string") {
         const markdown = args.markdown;
         if (!markdown.trim()) throw new TacosError("The new document is empty");
@@ -1077,6 +1453,7 @@ async function runAgentTool(
       if (!existing || (ctx.allowPrivateDocs === false && !existing.shared)) {
         throw new TacosError(`Document "${id}" not found`, 404);
       }
+      if (existing.projectId) assertProjectNotPaused(ctx.workspaceId, existing.projectId);
       const page = await undoAgentEdit(ctx.workspaceId, id, ctx.userId, { via: "mcp" });
       return { text: `Took back the latest edit to "${page.title}"` };
     }

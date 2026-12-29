@@ -11,6 +11,7 @@ import path from "node:path";
 import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessions";
 import { findHarnessBinary } from "../detect-bin";
 import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
+import { codebuddyPermissionFlags } from "../permission-map";
 import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
@@ -80,7 +81,8 @@ function writeMcpConfig(cwd: string, mcp: NonNullable<TurnInput["mcp"]>): string
 
 // Decision 8: the brief reaches the harness through its instruction file, not the message.
 function messageText(input: TurnInput): string {
-  return input.prompt.body?.trim() || "Hello";
+  const text = input.nativeSessionId && input.prompt.resumeBody !== undefined ? input.prompt.resumeBody : input.prompt.body;
+  return text?.trim() || "Hello";
 }
 
 
@@ -109,16 +111,9 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
     "--output-format",
     "stream-json",
     "--include-partial-messages",
-    // Naming one tool keeps every other built-in off; an empty list would not. TaCos's tools come
-    // from the MCP config, and the tool route asks for approval, so nothing here needs a second
-    // permission check (which cannot ask anyway). ToolSearch stays off: with it, the model keeps
-    // searching for tools it already has.
-    "--tools",
-    "DeferExecuteTool",
-    "--permission-mode",
-    "bypassPermissions",
-    "-y",
-    "--no-session-persistence",
+    ...codebuddyPermissionFlags(input.approval, input.readOnly),
+    ...(input.readOnly ? ["--no-session-persistence"] : []),
+    ...(input.nativeSessionId && !input.readOnly ? ["--resume", input.nativeSessionId] : []),
   ];
   if (mcpFile) {
     args.push("--mcp-config", mcpFile, "--strict-mcp-config");
@@ -237,12 +232,21 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
     }
   });
 
+  let announcedSession = input.nativeSessionId ?? "";
   function handleLine(line: string) {
     let message: Record<string, unknown>;
     try {
       message = JSON.parse(line);
     } catch {
       return;
+    }
+    const candidateSession =
+      (typeof message.session_id === "string" && message.session_id) ||
+      (typeof message.sessionId === "string" && message.sessionId) ||
+      "";
+    if (candidateSession && candidateSession !== announcedSession) {
+      announcedSession = candidateSession;
+      push({ type: "session", id: candidateSession });
     }
     const type = String(message.type ?? "");
 

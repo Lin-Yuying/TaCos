@@ -15,6 +15,7 @@ export const BRIEF_END = "<!-- END TACOS BRIEF -->";
 const FILES: Partial<Record<HarnessId, string>> = {
   codex: "AGENTS.md",
   pi: "AGENTS.md",
+  dsh: "AGENTS.md",
   opencode: "AGENTS.md",
   codebuddy: "CODEBUDDY.md",
 };

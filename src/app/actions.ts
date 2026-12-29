@@ -36,6 +36,7 @@ import {
   purgeProject,
   editOverviewComment,
   removeOverviewComment,
+  toggleOverviewCommentReaction,
   removeOverviewGrant,
   releaseIssue,
   reportBlocker,
@@ -577,6 +578,21 @@ export async function removeOverviewCommentAction(
     await assertSeesProject(workspaceId, projectId, user.id);
     const comments = await removeOverviewComment(workspaceId, projectId, user.id, commentId);
     refresh(workspaceId,"projects",projectId);
+    return comments;
+  });
+}
+
+export async function toggleOverviewCommentReactionAction(
+  workspaceId: string,
+  projectId: string,
+  commentId: string,
+  emoji: string
+) {
+  return run<OverviewComment[]>(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    await assertSeesProject(workspaceId, projectId, user.id);
+    const comments = await toggleOverviewCommentReaction(workspaceId, projectId, user.id, commentId, emoji);
+    refresh(workspaceId, "projects", projectId);
     return comments;
   });
 }

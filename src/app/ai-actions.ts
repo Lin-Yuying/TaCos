@@ -580,3 +580,25 @@ export async function startHarnessLoginAction(
     };
   });
 }
+
+export async function getRunnerConcurrencyAction(workspaceId: string): Promise<ActionResult<{ slots: number; serverMode: boolean }>> {
+  return run(async () => {
+    await requireWorkspace(workspaceId);
+    const { isServerMode } = await import("@/lib/server-mode");
+    if (isServerMode()) return { slots: 4, serverMode: true };
+    const { getRunnerConcurrency } = await import("@/runner/keys");
+    return { slots: getRunnerConcurrency(), serverMode: false };
+  });
+}
+
+export async function saveRunnerConcurrencyAction(workspaceId: string, slots: number): Promise<ActionResult<{ slots: number }>> {
+  return run(async () => {
+    await requireWorkspace(workspaceId);
+    const { isServerMode } = await import("@/lib/server-mode");
+    if (isServerMode()) {
+      throw new TacosError("Concurrent run slots are configured on each member's local computer", 400);
+    }
+    const { setRunnerConcurrency } = await import("@/runner/keys");
+    return { slots: setRunnerConcurrency(slots) };
+  });
+}

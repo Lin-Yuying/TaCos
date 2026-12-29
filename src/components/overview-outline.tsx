@@ -114,7 +114,7 @@ export function OverviewOutline({ content, scroll, dockOpen = false }: {
       <button key={index} type="button" title={title} aria-current={active === index ? "location" : undefined}
         style={{ paddingInlineStart: 10 + (level - base) * 10 }}
         onClick={() => go(element, index)}
-        className={`truncate border-l py-[3px] pr-1 text-left transition-colors hover:text-text ${active === index ? "border-text text-text" : "border-border"}`}>
+        className={`truncate border-l py-[3px] pr-1 text-left transition-colors hover:text-text ${active === index ? "border-control-accent text-text" : "border-border"}`}>
         {title}
       </button>
     ))}
@@ -143,7 +143,7 @@ export function OverviewOutline({ content, scroll, dockOpen = false }: {
         pinned.current = true;
         setOpen(true);
       }}
-      className="flex max-h-[min(60vh,360px)] w-[14px] flex-col items-end overflow-hidden rounded py-2 pr-0.5 outline-none hover:bg-elevated focus-visible:ring-1 focus-visible:ring-accent">
+      className="flex max-h-[min(60vh,360px)] w-[14px] flex-col items-end overflow-hidden rounded py-2 pr-0.5 outline-none hover:bg-elevated focus-visible:ring-2 focus-visible:ring-focus-ring">
       {headings.map(({ level }, index) => <span key={index} aria-hidden className="flex h-3 shrink-0 items-center justify-end">
         <span data-overview-dash
           className={`block rounded ${active === index ? "h-0.5 bg-text/80" : "h-px bg-faint/70"}`}

@@ -92,6 +92,9 @@ import {
   watchState,
 } from "./watchers";
 import { recordActivity } from "./activity";
+import { isAllowedReactionEmoji, type ReactionReactor, type ReactionSummary } from "./emojis";
+import { listEntityReactionsMap, toggleEntityReaction } from "./reactions";
+import { projectMcpAutoApprove } from "./project-pause-guard";
 import { pauseAgentsManagedBy } from "@/lib/org/managers";
 import { dropFromSquads } from "@/lib/org/squads";
 import { agentMembers, runMentionedAgents, syncAgentRuns } from "@/lib/org/runs";
@@ -164,6 +167,8 @@ export type Issue = {
   // H-COLLAB: claim, publisher, source chat and review gate
   claimedBy: string | null;
   claimedAt: string | null;
+  claimExpiresAt?: string | null;
+  claimedAgentName?: string | null;
   publishedBy: string | null;
   sourceThreadId: string | null;
   reviewStatus: ReviewStatus;
@@ -184,17 +189,17 @@ export type Issue = {
   delegatedAgentName: string | null;
   /** The latest run's agent is someone's My agent. */
   delegatedAgentPersonal: boolean;
+  /** Owner display name when another teammate's personal agent is running this task. */
+  delegatedAgentOwnerName?: string | null;
+  /** True when a running agent has had no progress for >10m (soft reminder, never auto-killed). */
+  delegationIdle?: boolean;
   createdAt: string;
   updatedAt: string;
 };
 export type ReviewStatus = "approved" | "pending" | "rejected";
 export type IssueWithLabels = Issue & { labels: Label[] };
 export type CommentReviewState = "approve" | "changes_requested";
-export type CommentReactionCount = {
-  emoji: CommentReaction;
-  count: number;
-  mine: boolean;
-};
+export type CommentReactionCount = ReactionSummary;
 export type Comment = {
   id: string;
   issueId: string;
@@ -1637,11 +1642,13 @@ export type OverviewComment = {
   quote: string | null;
   occurrence: number;
   author: Assignee | null;
+  reactions: ReactionSummary[];
 };
 
 export async function listOverviewComments(
   workspaceId: string,
-  projectId: string
+  projectId: string,
+  viewerId?: string
 ): Promise<OverviewComment[]> {
   const rows = await getDb()
     .select({
@@ -1660,6 +1667,11 @@ export async function listOverviewComments(
     .leftJoin(users, eq(users.id, overviewComments.authorId))
     .where(eq(overviewComments.projectId, projectId))
     .orderBy(overviewComments.createdAt);
+  const reactionsMap = listEntityReactionsMap(
+    "overview_comment",
+    rows.map((r) => r.id),
+    viewerId
+  );
   return rows.map((row) => ({
     id: row.id,
     body: row.body,
@@ -1674,6 +1686,7 @@ export async function listOverviewComments(
           avatar: row.avatar ?? null,
         }
       : null,
+    reactions: reactionsMap.get(row.id) ?? [],
   }));
 }
 
@@ -1742,7 +1755,7 @@ export async function addOverviewComment(
     ownerId: projectRow?.createdBy ?? null,
     visibility: "project",
   });
-  return listOverviewComments(workspaceId, projectId);
+  return listOverviewComments(workspaceId, projectId, viewerId);
 }
 
 export async function editOverviewComment(
@@ -1764,7 +1777,7 @@ export async function editOverviewComment(
   // Keep the original time and anchor. This is an edit, not another post.
   db.update(overviewComments).set({ body: text })
     .where(and(match, eq(overviewComments.authorId, viewerId))).run();
-  return listOverviewComments(workspaceId, projectId);
+  return listOverviewComments(workspaceId, projectId, viewerId);
 }
 
 export async function removeOverviewComment(
@@ -1786,7 +1799,35 @@ export async function removeOverviewComment(
     throw new TacosError("You cannot delete this comment", 403);
   }
   await getDb().delete(overviewComments).where(eq(overviewComments.id, commentId));
-  return listOverviewComments(workspaceId, projectId);
+  return listOverviewComments(workspaceId, projectId, viewerId);
+}
+
+export async function toggleOverviewCommentReaction(
+  workspaceId: string,
+  projectId: string,
+  viewerId: string,
+  commentId: string,
+  emoji: string,
+  options: { actorName?: string; isAgent?: boolean } = {}
+): Promise<OverviewComment[]> {
+  const access = await getOverviewAccess(workspaceId, projectId, viewerId);
+  if (!access.canView) throw new TacosError("You cannot access this overview", 403);
+  const [row] = await getDb()
+    .select({ id: overviewComments.id, projectId: overviewComments.projectId })
+    .from(overviewComments)
+    .where(eq(overviewComments.id, commentId))
+    .limit(1);
+  if (!row || row.projectId !== projectId) throw new TacosError("Comment not found", 404);
+  toggleEntityReaction({
+    workspaceId,
+    targetType: "overview_comment",
+    targetId: commentId,
+    emoji,
+    actor: options.isAgent
+      ? { userId: viewerId, actorName: options.actorName ?? "Agent", isAgent: true }
+      : { userId: viewerId },
+  });
+  return listOverviewComments(workspaceId, projectId, viewerId);
 }
 
 // --- Overview edit history ---
@@ -2278,21 +2319,26 @@ function assertAgentAssignees(memberMap: Map<string, Assignee>, actor: MutationA
   }
 }
 
-type Delegation = Pick<Issue, "delegatedAgentId" | "delegatedBy" | "delegatedAt" | "delegationStatus" | "delegationRunId" | "delegatedAgentName" | "delegatedAgentPersonal">;
+const IDLE_RUN_MS = 10 * 60_000;
+
+type Delegation = Pick<Issue, "delegatedAgentId" | "delegatedBy" | "delegatedAt" | "delegationStatus" | "delegationRunId" | "delegatedAgentName" | "delegatedAgentPersonal" | "delegatedAgentOwnerName" | "delegationIdle">;
 const NO_DELEGATION: Delegation = {
-  delegatedAgentId: null, delegatedBy: null, delegatedAt: null, delegationStatus: null, delegationRunId: null, delegatedAgentName: null, delegatedAgentPersonal: false,
+  delegatedAgentId: null, delegatedBy: null, delegatedAt: null, delegationStatus: null, delegationRunId: null, delegatedAgentName: null, delegatedAgentPersonal: false, delegatedAgentOwnerName: null, delegationIdle: false,
 };
 
 /** Each task's latest agent run, as the delegation fields. A cancelled latest run means none. */
 function delegationsOf(issueIds: string[]): Map<string, Delegation> {
   const out = new Map<string, Delegation>();
   if (issueIds.length === 0) return out;
-  const rows = getDb().$client.prepare(`SELECT r.issue_id, r.id, r.agent_id, r.user_id, r.status, r.review_status, r.created_at, a.name, a.personal
-    FROM agent_runs r LEFT JOIN workspace_agents a ON a.id = r.agent_id
+  const rows = getDb().$client.prepare(`SELECT r.issue_id, r.id, r.agent_id, r.user_id, r.status, r.review_status, r.created_at, r.last_progress_at, a.name, a.personal, u.display_name AS owner_name
+    FROM agent_runs r
+    LEFT JOIN workspace_agents a ON a.id = r.agent_id
+    LEFT JOIN users u ON u.id = a.created_by
     WHERE r.agent_id IS NOT NULL AND r.issue_id IN (${issueIds.map(() => "?").join(",")})
     ORDER BY r.created_at, r.rowid`).all(...issueIds) as {
-    issue_id: string; id: string; agent_id: string; user_id: string; status: string; review_status: string | null; created_at: string; name: string | null; personal: number | null;
+    issue_id: string; id: string; agent_id: string; user_id: string; status: string; review_status: string | null; created_at: string; last_progress_at: string | null; name: string | null; personal: number | null; owner_name: string | null;
   }[];
+  const now = Date.now();
   for (const row of rows) {
     if (row.status === "cancelled") {
       out.delete(row.issue_id);
@@ -2301,6 +2347,8 @@ function delegationsOf(issueIds: string[]): Map<string, Delegation> {
     const status = row.review_status === "pending" ? "review"
       : row.review_status === "approved" || row.review_status === "changes_requested" ? row.review_status
       : row.status;
+    const progressTs = Date.parse(row.last_progress_at ?? row.created_at);
+    const idle = status === "running" && Number.isFinite(progressTs) && now - progressTs > IDLE_RUN_MS;
     out.set(row.issue_id, {
       delegatedAgentId: row.agent_id,
       delegatedBy: row.user_id,
@@ -2309,6 +2357,8 @@ function delegationsOf(issueIds: string[]): Map<string, Delegation> {
       delegationRunId: row.id,
       delegatedAgentName: row.name,
       delegatedAgentPersonal: row.personal === 1,
+      delegatedAgentOwnerName: row.personal === 1 ? row.owner_name : null,
+      delegationIdle: idle,
     });
   }
   return out;
@@ -2385,8 +2435,10 @@ async function toIssueRows(workspaceId: string, rows: IssueRow[]): Promise<Issue
       recurrence: (row.recurrence as Recurrence | null) ?? null,
       createdBy: row.createdBy,
       createdVia: row.createdVia as Via,
-      claimedBy: row.claimedBy ?? null,
-      claimedAt: row.claimedAt ?? null,
+      claimedBy: row.claimedBy && (!row.claimExpiresAt || row.claimExpiresAt > nowIso()) ? row.claimedBy : null,
+      claimedAt: row.claimedBy && (!row.claimExpiresAt || row.claimExpiresAt > nowIso()) ? (row.claimedAt ?? null) : null,
+      claimExpiresAt: row.claimExpiresAt ?? null,
+      claimedAgentName: row.claimedBy && (!row.claimExpiresAt || row.claimExpiresAt > nowIso()) ? (row.claimedAgentName ?? null) : null,
       publishedBy: row.publishedBy ?? null,
       sourceThreadId: row.sourceThreadId ?? null,
       reviewStatus: row.reviewStatus as ReviewStatus,
@@ -2691,20 +2743,50 @@ export async function getIssueDetail(
     .from(comments)
     .where(eq(comments.issueId, row.id))
     .orderBy(comments.createdAt);
-  const reactionRows = commentRows.length
+  const commentIds = commentRows.map((comment) => comment.id);
+  const reactionRows = commentIds.length
     ? await db
-        .select()
+        .select({
+          commentId: commentReactions.commentId,
+          userId: commentReactions.userId,
+          actorLabel: commentReactions.actorLabel,
+          emoji: commentReactions.emoji,
+          createdAt: commentReactions.createdAt,
+          displayName: users.displayName,
+          username: users.username,
+        })
         .from(commentReactions)
-        .where(inArray(commentReactions.commentId, commentRows.map((comment) => comment.id)))
+        .leftJoin(users, eq(users.id, commentReactions.userId))
+        .where(inArray(commentReactions.commentId, commentIds))
+        .orderBy(commentReactions.createdAt)
     : [];
-  const reactionsByComment = new Map<string, Map<string, { count: number; mine: boolean }>>();
+  const entityReactionMap = listEntityReactionsMap("issue_comment", commentIds, viewerId);
+  const reactionsByComment = new Map<string, Map<string, { count: number; mine: boolean; users: ReactionReactor[] }>>();
   for (const reaction of reactionRows) {
     const byEmoji = reactionsByComment.get(reaction.commentId) ?? new Map();
-    const current = byEmoji.get(reaction.emoji) ?? { count: 0, mine: false };
+    const current = byEmoji.get(reaction.emoji) ?? { count: 0, mine: false, users: [] };
+    const isAgent = Boolean(reaction.actorLabel);
+    const name = reaction.actorLabel?.trim() || reaction.displayName?.trim() || memberMap.get(reaction.userId)?.displayName || reaction.username || "Member";
     current.count += 1;
-    if (viewerId && reaction.userId === viewerId) current.mine = true;
+    if (viewerId && !isAgent && reaction.userId === viewerId) current.mine = true;
+    current.users.push({ id: isAgent ? `agent:${reaction.actorLabel}` : `user:${reaction.userId}`, name, ...(isAgent ? { isAgent: true } : {}) });
     byEmoji.set(reaction.emoji, current);
     reactionsByComment.set(reaction.commentId, byEmoji);
+  }
+  for (const [commentId, extraList] of entityReactionMap) {
+    const byEmoji = reactionsByComment.get(commentId) ?? new Map();
+    for (const extra of extraList) {
+      const current = byEmoji.get(extra.emoji) ?? { count: 0, mine: false, users: [] as ReactionReactor[] };
+      for (const u of extra.users) {
+        if (!current.users.some((e: ReactionReactor) => e.id === u.id)) {
+          current.users.push(u);
+          current.count += 1;
+        }
+      }
+      if (extra.mine) current.mine = true;
+      byEmoji.set(extra.emoji, current);
+    }
+    reactionsByComment.set(commentId, byEmoji);
   }
   const eventRows = await db
     .select()
@@ -2780,15 +2862,11 @@ export async function getIssueDetail(
       via: c.via,
       reactions: [...(reactionsByComment.get(c.id) ?? new Map()).entries()]
         .map(([emoji, value]) => ({
-          emoji: emoji as CommentReaction,
+          emoji,
           count: value.count,
           mine: value.mine,
-        }))
-        .filter((reaction) => (COMMENT_REACTIONS as readonly string[]).includes(reaction.emoji))
-        .sort(
-          (a, b) =>
-            COMMENT_REACTIONS.indexOf(a.emoji) - COMMENT_REACTIONS.indexOf(b.emoji)
-        ),
+          users: value.users,
+        })),
       createdAt: c.createdAt,
     })),
     events: eventRows.map((e) => ({
@@ -3162,6 +3240,8 @@ export type CreateIssueInput = {
   project: string;
   // Identifier or id of the task this one belongs to.
   parent?: string | null;
+  /** Optional idempotency key per project: matching open task merges labels instead of duplicating. */
+  dedupKey?: string | null;
 };
 export type UpdateIssueInput = {
   title?: string;
@@ -3348,8 +3428,28 @@ export async function createIssue(
   const now = nowIso();
   const actorUserId = actor.kind === "user" ? actor.userId : null;
   const publisherId = actor.kind === "user" ? actor.userId : actor.publishedBy ?? null;
-  const reviewStatus: ReviewStatus = actor.kind === "key" ? "pending" : "approved";
+  const autoApprove = actor.kind === "key" && projectMcpAutoApprove(workspaceId, project.id);
+  const reviewStatus: ReviewStatus = actor.kind === "key" && !autoApprove ? "pending" : "approved";
   const sourceThreadId = actor.kind === "key" ? actor.sourceThreadId ?? null : null;
+  const dedupKey = typeof input.dedupKey === "string" && input.dedupKey.trim() ? input.dedupKey.trim().slice(0, 120) : null;
+
+  if (dedupKey) {
+    const existing = getDb()
+      .select()
+      .from(issues)
+      .where(and(eq(issues.workspaceId, workspaceId), eq(issues.projectId, project.id), eq(issues.dedupKey, dedupKey), isNull(issues.deletedAt)))
+      .get();
+    if (existing) {
+      if ((input.labelNames ?? []).length > 0) {
+        const extraLabels = await getOrCreateLabels(workspaceId, input.labelNames ?? []);
+        for (const label of extraLabels) {
+          getDb().$client.prepare("INSERT OR IGNORE INTO issue_labels (issue_id, label_id) VALUES (?, ?)").run(existing.id, label.id);
+        }
+      }
+      const detail = await getIssueDetail(workspaceId, existing.id, actorUserId ?? undefined);
+      if (detail) return detail;
+    }
+  }
 
   const parentId =
     typeof input.parent === "string" && input.parent.trim()
@@ -3379,11 +3479,11 @@ export async function createIssue(
   const labelRecords = await getOrCreateLabels(workspaceId, input.labelNames ?? []);
   db.transaction((tx) => {
     tx.run(sql`INSERT INTO issues
-      (id, workspace_id, project_id, parent_id, number, identifier, title, description, status, priority, due_date, estimate, cycle_id, milestone_id, reminder, created_by, published_by, review_status, source_thread_id, created_via, created_at, updated_at, position)
+      (id, workspace_id, project_id, parent_id, number, identifier, title, description, status, priority, due_date, estimate, cycle_id, milestone_id, reminder, created_by, published_by, review_status, source_thread_id, dedup_key, created_via, created_at, updated_at, position)
       VALUES (${id}, ${workspaceId}, ${project.id}, ${parentId},
         (SELECT COALESCE(MAX(number), 0) + 1 FROM issues WHERE project_id = ${project.id}),
         'pending', ${title}, ${description}, ${status}, ${priority}, ${dueDate}, ${estimate}, ${cycleLink.id}, ${milestoneLink.id}, ${reminder},
-        ${publisherId}, ${publisherId}, ${reviewStatus}, ${sourceThreadId},
+        ${publisherId}, ${publisherId}, ${reviewStatus}, ${sourceThreadId}, ${dedupKey},
         ${actor.kind === "key" ? actor.via : "web"}, ${now}, ${now},
         (SELECT COALESCE(MAX(position), 0) + 1 FROM issues WHERE workspace_id = ${workspaceId}))`);
     tx.run(sql`UPDATE issues SET identifier = ${project.key} || '-' || number WHERE id = ${id}`);
@@ -4183,32 +4283,38 @@ export type IssueClaim = {
   identifier: string;
   claimedBy: string | null;
   claimedAt: string | null;
+  claimExpiresAt?: string | null;
+  claimedAgentName?: string | null;
 };
 
 // H-COLLAB-01: claim is one conditional UPDATE, so two parallel claims cannot both win.
-// Assignees stay as they are. Only approved, open tasks can be claimed.
-// `actor` names who did it in the timeline: an API key or MCP server claims on behalf
-// of its person, so the claim is theirs while the event keeps the key's attribution.
+// Supports optional `ttlMinutes` (lazy lease expiry) and `agentName` attribution for external MCP workers.
 export async function claimIssue(
   workspaceId: string,
   idOrIdentifier: string,
   userId: string,
-  actor?: MutationActor
+  actor?: MutationActor,
+  options?: { ttlMinutes?: number | null; agentName?: string | null }
 ): Promise<IssueClaim> {
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
   if (row.reviewStatus !== "approved") throw new TacosError("This task is waiting for review", 409);
   if (row.status === "done" || row.status === "canceled") throw new TacosError("This task is closed", 409);
   const now = nowIso();
+  const ttl = typeof options?.ttlMinutes === "number" && Number.isFinite(options.ttlMinutes) && options.ttlMinutes > 0
+    ? Math.min(24 * 60, Math.max(1, options.ttlMinutes))
+    : null;
+  const claimExpiresAt = ttl ? new Date(Date.now() + ttl * 60_000).toISOString() : null;
+  const claimedAgentName = options?.agentName?.trim().slice(0, 40) || null;
   const updated = await getDb()
     .update(issues)
-    .set({ claimedBy: userId, claimedAt: now, updatedAt: now })
+    .set({ claimedBy: userId, claimedAt: now, claimExpiresAt, claimedAgentName, updatedAt: now })
     .where(
       and(
         eq(issues.workspaceId, workspaceId),
         eq(issues.id, row.id),
         isNull(issues.deletedAt),
-        isNull(issues.claimedBy),
+        or(isNull(issues.claimedBy), lt(issues.claimExpiresAt, now)),
         eq(issues.reviewStatus, "approved")
       )
     )
@@ -4217,10 +4323,10 @@ export async function claimIssue(
   const claimActor = actor ?? (await userActor(userId));
   // U-11: claiming is a hand-raise, so the claimer follows the task.
   await autoFollow(workspaceId, userId, "issue", row.id, "assignee");
-  await recordEvent(row.id, "claimed", {}, claimActor);
+  await recordEvent(row.id, "claimed", claimedAgentName ? { agentName: claimedAgentName } : {}, claimActor);
   await notifyClaimWatchers(workspaceId, row.id, "claimed", userId);
   await emitTaskEvent(workspaceId, row, "task.claimed", claimActor, { userId });
-  return { id: row.id, identifier: row.identifier, claimedBy: userId, claimedAt: now };
+  return { id: row.id, identifier: row.identifier, claimedBy: userId, claimedAt: now, claimExpiresAt, claimedAgentName };
 }
 
 // Only the current claimer can release. Reassign comes in a later id with notifications.
@@ -4234,7 +4340,7 @@ export async function releaseIssue(
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
   const updated = await getDb()
     .update(issues)
-    .set({ claimedBy: null, claimedAt: null, updatedAt: nowIso() })
+    .set({ claimedBy: null, claimedAt: null, claimExpiresAt: null, claimedAgentName: null, updatedAt: nowIso() })
     .where(and(eq(issues.workspaceId, workspaceId), eq(issues.id, row.id), eq(issues.claimedBy, userId)))
     .returning({ id: issues.id });
   if (updated.length === 0) throw new TacosError("Only the person who claimed this task can release it", 403);
@@ -4242,7 +4348,7 @@ export async function releaseIssue(
   await recordEvent(row.id, "released", {}, releaseActor);
   await notifyClaimWatchers(workspaceId, row.id, "released", userId);
   await emitTaskEvent(workspaceId, row, "task.released", releaseActor, { userId });
-  return { id: row.id, identifier: row.identifier, claimedBy: null, claimedAt: null };
+  return { id: row.id, identifier: row.identifier, claimedBy: null, claimedAt: null, claimExpiresAt: null, claimedAgentName: null };
 }
 
 // The claimer hands the task to another workspace member. The new claimer gets a notification.
@@ -4629,6 +4735,14 @@ export async function reviewIssue(
   if (decision !== "approve" && decision !== "reject") throw new TacosError("Unknown review decision", 400);
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  if (
+    actor?.kind === "key" &&
+    decision === "approve" &&
+    projectMcpAutoApprove(workspaceId, row.projectId) &&
+    (!row.publishedBy || row.publishedBy === reviewerId || row.claimedBy === reviewerId)
+  ) {
+    throw new TacosError("External API keys cannot self-approve their own tasks when trusted auto-approve is enabled", 403);
+  }
   const now = nowIso();
   const reviewStatus: ReviewStatus = decision === "approve" ? "approved" : "rejected";
   const updated = await getDb()
@@ -5166,15 +5280,27 @@ export async function toggleCommentReaction(
   idOrIdentifier: string,
   commentId: string,
   emoji: string,
-  userId: string
+  userId: string,
+  options: { actorLabel?: string } = {}
 ): Promise<IssueDetail> {
-  if (!(COMMENT_REACTIONS as readonly string[]).includes(emoji)) {
+  const clean = emoji.trim();
+  if (!isAllowedReactionEmoji(clean)) {
     throw new TacosError("That reaction is not available", 400);
   }
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
   const comment = await issueComment(workspaceId, row.id, commentId);
   if (comment.deletedAt) throw new TacosError("A deleted comment cannot be reacted to", 409);
+  if (options.actorLabel) {
+    toggleEntityReaction({
+      workspaceId,
+      targetType: "issue_comment",
+      targetId: commentId,
+      emoji: clean,
+      actor: { userId, actorName: options.actorLabel, isAgent: true },
+    });
+    return commentDetail(workspaceId, row.id, userId);
+  }
   const db = getDb();
   const [existing] = await db
     .select({ userId: commentReactions.userId })
@@ -5183,7 +5309,7 @@ export async function toggleCommentReaction(
       and(
         eq(commentReactions.commentId, commentId),
         eq(commentReactions.userId, userId),
-        eq(commentReactions.emoji, emoji)
+        eq(commentReactions.emoji, clean)
       )
     )
     .limit(1);
@@ -5194,14 +5320,14 @@ export async function toggleCommentReaction(
         and(
           eq(commentReactions.commentId, commentId),
           eq(commentReactions.userId, userId),
-          eq(commentReactions.emoji, emoji)
+          eq(commentReactions.emoji, clean)
         )
       );
   } else {
     await db.insert(commentReactions).values({
       commentId,
       userId,
-      emoji,
+      emoji: clean,
       createdAt: nowIso(),
     });
   }

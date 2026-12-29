@@ -29,6 +29,7 @@ import { ProjectIcon } from "@/components/icons";
 import { HistoryUpdatesBadge } from "@/components/ui/history-updates-badge";
 import { historyWatermarks } from "@/lib/ui/use-history-unread";
 import { INLINE_COMMENT_FRAME, InlineCommentCard, InlineCommentLine } from "./ui/inline-comment-card";
+import { ReactionBar, ReactionPickerTrigger } from "./ui/reaction-bar";
 import { useRouter } from "next/navigation";
 import { useEntityLinks } from "@/components/ui/use-entity-links";
 import {
@@ -48,6 +49,7 @@ import {
   markDocEditsSeenAction,
   removeOverviewCommentAction,
   restoreDocEditAction,
+  toggleOverviewCommentReactionAction,
   updateProjectAction,
 } from "@/app/actions";
 import { useDetailSource } from "@/components/detail-navigation";
@@ -1246,6 +1248,18 @@ export function ProjectOverview({
     }
   }
 
+  async function toggleOverviewReaction(commentId: string, emoji: string, inline = false) {
+    const setErr = inline ? setInlineCommentError : setError;
+    setErr(null);
+    try {
+      const result = await toggleOverviewCommentReactionAction(workspaceId, project.id, commentId, emoji);
+      if (!result.ok) { setErr(result.error); return; }
+      setThread(result.data);
+    } catch {
+      setErr("Could not save. Retry.");
+    }
+  }
+
   async function deleteComment(commentId: string, inline = false) {
     const setDeleteError = inline ? setInlineCommentError : setError;
     setDeleteError(null);
@@ -1476,7 +1490,20 @@ export function ProjectOverview({
                 <p className="whitespace-pre-wrap text-small leading-relaxed text-text">
                   {comment.body}
                 </p>
+                {comment.reactions?.length > 0 && (
+                  <ReactionBar
+                    reactions={comment.reactions}
+                    compact
+                    onToggle={(emoji) => void toggleOverviewReaction(comment.id, emoji, false)}
+                  />
+                )}
                 <div className="-ml-1.5 mt-0.5 flex items-center gap-1">
+                  <ReactionPickerTrigger
+                    compact
+                    showQuickStrip={false}
+                    align="left"
+                    onToggle={(emoji) => void toggleOverviewReaction(comment.id, emoji, false)}
+                  />
                   {index === group.comments.length - 1 && access.canComment && replyKey !== key && (
                     <button
                       type="button"
@@ -1786,6 +1813,8 @@ export function ProjectOverview({
                   className={comment.id === targetCommentId ? "rounded bg-elevated" : undefined}>
                   <InlineCommentLine author={comment.author?.displayName}
                   createdAt={comment.createdAt} body={comment.body}
+                  reactions={comment.reactions}
+                  onToggleReaction={(emoji) => void toggleOverviewReaction(comment.id, emoji, true)}
                   onDelete={access.manage || comment.author?.id === currentUserId ? () => deleteComment(comment.id, true) : undefined}
                   onEdit={access.canComment && comment.author?.id === currentUserId
                     ? (body) => editInlineComment(comment.id, body) : undefined}>

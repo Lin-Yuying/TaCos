@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MessageSquare, Pencil, Trash2, X } from "lucide-react";
+import { ReactionBar, ReactionPickerTrigger } from "@/components/ui/reaction-bar";
+import type { ReactionSummary } from "@/lib/emojis";
 import { useLocale, useT } from "@/components/i18n-context";
 
 export const INLINE_COMMENT_FRAME = "z-[80] w-80 overflow-y-auto rounded-lg border border-border bg-bg shadow-xl";
@@ -53,13 +55,15 @@ export function InlineCommentCard({ children, composer, error, loading, onReply,
   </div>;
 }
 
-export function InlineCommentLine({ author, createdAt, children, body, onEdit, onDelete }: {
+export function InlineCommentLine({ author, createdAt, children, body, onEdit, onDelete, reactions, onToggleReaction }: {
   author?: string;
   createdAt?: string;
   body?: string;
   children: ReactNode;
   onEdit?: (next: string) => Promise<boolean>;
   onDelete?: () => Promise<boolean>;
+  reactions?: ReactionSummary[];
+  onToggleReaction?: (emoji: string) => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -89,7 +93,8 @@ export function InlineCommentLine({ author, createdAt, children, body, onEdit, o
         className="whitespace-nowrap tabular-nums text-faint">
         {valid.toLocaleString(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
       </time>}
-      {(onEdit || onDelete) && !editing && !confirming && <div className="ml-auto flex items-center gap-0.5">
+      {(onToggleReaction || onEdit || onDelete) && !editing && !confirming && <div className="ml-auto flex items-center gap-0.5">
+        {onToggleReaction && <ReactionPickerTrigger compact showQuickStrip={false} onToggle={onToggleReaction} />}
         {onEdit && <button type="button" title={t("Edit comment")} aria-label={t("Edit comment")}
           onClick={() => { setValue(body ?? ""); setEditing(true); }}
           className="rounded p-1 text-faint hover:bg-elevated hover:text-text">
@@ -119,6 +124,9 @@ export function InlineCommentLine({ author, createdAt, children, body, onEdit, o
         <button type="button" onClick={() => setEditing(false)} disabled={saving} className="rounded px-1.5 py-0.5 text-muted hover:bg-elevated">{t("Cancel")}</button>
       </div>
     </div> : <div className="break-words leading-relaxed">{children}</div>}
+    {reactions && reactions.length > 0 && onToggleReaction && !editing && !confirming && (
+      <ReactionBar reactions={reactions} onToggle={onToggleReaction} compact />
+    )}
     {confirming && <div className="mt-2 rounded-md border border-border p-2">
       <p>{t("Delete this comment?")}</p>
       <div className="mt-1 flex gap-2">

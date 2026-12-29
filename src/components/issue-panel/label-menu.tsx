@@ -68,7 +68,7 @@ export function TaskLabelMenu({ availableLabels, selected, onToggle, onCreate, c
       onOpenChange={(open) => {
         if (!open) { cancelHover(); setLabelsOpen(false); }
       }}
-      triggerClassName="inline-flex h-[30px] w-7 items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+      triggerClassName="inline-flex h-[30px] w-7 items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
       trigger={<span title={t("More properties")} data-testid="task-label-menu"><MoreHorizontal size={16} aria-hidden /><span className="sr-only">{t("More properties")}</span></span>}
     >
       {(close) => labelsOpen ? (

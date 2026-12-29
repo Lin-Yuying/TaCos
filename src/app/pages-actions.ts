@@ -43,6 +43,7 @@ import {
   listPageComments,
   removePageComment,
   setPageCommentResolved,
+  togglePageCommentReaction,
   type PageComment,
 } from "@/lib/page-comments";
 import type { DocAnchor } from "@/lib/doc-anchor";
@@ -401,5 +402,6 @@ export async function listMoveTargetsAction(workspaceId:string) {
 
 export async function editPageCommentAction(ws:string,pageId:string,id:string,body:string){return run(async()=>{const {user}=await requireWorkspace(ws);return editPageComment(ws,pageId,user.id,id,body,{incremental:true});});}
 export async function restorePageCommentAction(ws:string,pageId:string,id:string){return run(async()=>{const {user}=await requireWorkspace(ws);return restorePageComment(ws,pageId,user.id,id,{incremental:true});});}
+export async function togglePageCommentReactionAction(ws:string,pageId:string,id:string,emoji:string){return run(async()=>{const {user}=await requireWorkspace(ws);return togglePageCommentReaction(ws,pageId,user.id,id,emoji,{incremental:true});});}
 
 export async function loadPageCommentBodiesAction(ws:string,pageId:string,ids:string[]){return run(async()=>{const {user}=await requireWorkspace(ws);if(ids.length>100)throw new Error("Load up to 100 comments at a time");return listPageComments(ws,pageId,user.id,{ids});});}

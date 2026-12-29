@@ -31,6 +31,7 @@ import {
   MessageSquare,
 } from "lucide-react";
 import { Menu, MenuItem } from "@/components/menu";
+import { EmojiPickerPanel } from "@/components/ui/emoji-picker";
 import type { PageContext, PageRefEntry } from "@/components/markdown";
 import {
   DocumentEditor,
@@ -409,11 +410,12 @@ export function DocPageView({
     router.refresh();
   }
 
-  async function pickIcon(next: string) {
+  async function pickIcon(next: string | null) {
     if (!canEdit) return;
     const previous = icon;
-    setIcon(next);
-    const result = await updatePageAction(workspaceId, page.id, { icon: next });
+    const value = next ?? "";
+    setIcon(value || null);
+    const result = await updatePageAction(workspaceId, page.id, { icon: value });
     if (!result.ok) {setIcon(previous);setError(result.error);}
     else router.refresh();
   }
@@ -711,7 +713,7 @@ export function DocPageView({
           </DocumentTools>
           {onClose && <button type="button" onClick={onClose}
             aria-label={t("Close document")} title={t("Close document")}
-            className={`${ICON_BTN} !size-7 max-[600px]:hidden focus-visible:outline-2 focus-visible:outline-accent`}>
+            className={`${ICON_BTN} !size-7 max-[600px]:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring`}>
             <X size={15} aria-hidden />
           </button>}
         </div>
@@ -891,7 +893,7 @@ export function DocPageView({
           <div data-document-title-row className="flex min-w-0 items-center gap-1.5">
             {icon && (canEdit ? (
             <Menu
-              width={196}
+              width={304}
               triggerClassName="shrink-0 rounded-md p-1 text-display leading-none transition-colors hover:bg-elevated"
               trigger={
                 <span title={t("Change icon")}>
@@ -900,21 +902,18 @@ export function DocPageView({
               }
             >
               {(close) => (
-                <div className="grid grid-cols-6 gap-1 p-1">
-                  {ICONS.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      onClick={() => {
-                        close();
-                        void pickIcon(emoji);
-                      }}
-                      className="rounded p-1 text-title transition-colors hover:bg-elevated"
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
+                <EmojiPickerPanel
+                  selectedEmoji={icon}
+                  onSelect={(emoji) => {
+                    close();
+                    void pickIcon(emoji);
+                  }}
+                  onClear={() => {
+                    close();
+                    void pickIcon(null);
+                  }}
+                  clearLabel={t("Remove")}
+                />
               )}
             </Menu>
             ) : <span className="text-display">{icon}</span>)}

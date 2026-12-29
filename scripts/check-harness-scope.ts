@@ -38,7 +38,7 @@ async function main() {
   const personal = harness.getPersonalHarnessGate([], detects).enabledReady.map((row) => row.id);
   // Pi and Claude Code need the viewer's API, which this viewer has not added.
   assert(personal.join() === detects.map((row) => row.id).filter((id) => id !== "pi" && id !== "claude").join(), `the personal gate lists every ready harness (${personal})`);
-  const partial = await harness.getHarnessSettingsView(ws, [], [detects[0], { ...detects[0], id: "dsh" as never }]);
+  const partial = await harness.getHarnessSettingsView(ws, [], [detects[0], { ...detects[0], id: "unknown-engine" as never }]);
   assert(!("rules" in partial), "Settings has no workspace rules");
   assert(partial.rows.map((row) => row.id).join() === harness.FIRST_CLASS_HARNESS_IDS.join(), "This computer lists the built-in harnesses only, unknown ones dropped");
   assert(partial.rows.slice(1).every((row) => !row.installed), "a harness the computer did not report shows as not installed");

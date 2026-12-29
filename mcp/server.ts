@@ -41,6 +41,7 @@ async function main() {
     // there is no viewer for per-user task visibility.
     viewerId: null,
     userId: null,
+    agentName: process.env.TACOS_AGENT_NAME || null,
   });
   const transport = new StdioServerTransport();
   await server.connect(transport);

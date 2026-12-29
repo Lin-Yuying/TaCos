@@ -102,17 +102,23 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
   // Decision 8: Pi reads the brief from AGENTS.md in its working directory.
   writeBriefFile(input.cwd, "pi", input.prompt.system);
 
+  const sessionDir = path.join(agentDir, "sessions");
+  mkdirNoFollow(input.cwd, sessionDir, 0o700);
+  const promptText =
+    input.nativeSessionId && input.prompt.resumeBody !== undefined
+      ? input.prompt.resumeBody
+      : input.prompt.body;
   const args = [
     "--print",
     "--mode",
     "json",
-    "--no-session",
-    "--no-builtin-tools",
+    ...(input.readOnly ? ["--no-session", "--no-builtin-tools"] : ["--session-dir", sessionDir]),
+    ...(input.nativeSessionId && !input.readOnly ? ["--session", input.nativeSessionId] : []),
     // Pi takes skill folders on the command line.
     ...(input.skillDirs ?? []).flatMap((dir) => ["--skill", dir]),
     ...(input.images ?? []).map((image) => `@${image.path}`),
     "--",
-    input.prompt.body,
+    promptText,
   ];
   // Pi's ids are provider/model, and the model part may itself contain a slash.
   if (input.model) {
@@ -214,9 +220,13 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
     }
   });
 
+  let announcedSession = input.nativeSessionId ?? "";
   function handleLine(line: string) {
     let message: {
       type?: string;
+      sessionId?: string;
+      session_id?: string;
+      id?: string;
       assistantMessageEvent?: { type?: string; delta?: unknown };
       toolCallId?: string;
       toolName?: string;
@@ -233,6 +243,15 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
       message = JSON.parse(line);
     } catch {
       return;
+    }
+    const candidateSession =
+      (message.type === "session" && typeof message.id === "string" && message.id) ||
+      (typeof message.sessionId === "string" && message.sessionId) ||
+      (typeof message.session_id === "string" && message.session_id) ||
+      "";
+    if (candidateSession && candidateSession !== announcedSession) {
+      announcedSession = candidateSession;
+      push({ type: "session", id: candidateSession });
     }
     if (message.type === "message_update" && message.assistantMessageEvent?.type === "text_delta") {
       const delta = message.assistantMessageEvent.delta;

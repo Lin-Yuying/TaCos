@@ -9,6 +9,7 @@ import path from "node:path";
 import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessions";
 import { findHarnessBinary } from "../detect-bin";
 import { ownEndpoint } from "../own-endpoint";
+import { opencodePermissionMap } from "../permission-map";
 import { killProcessTree, sanitizedHarnessEnv } from "../safe-fs";
 import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
@@ -49,14 +50,8 @@ function buildConfig(input: TurnInput): Record<string, unknown> {
           },
         }
       : {}),
-    // Deny host builtins by default. Only TaCos MCP tools are allowed; TaCos mediates writes.
-    permission: {
-      edit: "deny",
-      bash: "deny",
-      write: "deny",
-      "tacos_*": "allow",
-      "*": "deny",
-    },
+    // Strategy B: map TaCos approval mode (Ask / Auto / Full) & readOnly to OpenCode permissions.
+    permission: opencodePermissionMap(input.approval, input.readOnly),
   };
 }
 
@@ -65,13 +60,7 @@ function buildEnv(input: TurnInput): NodeJS.ProcessEnv {
     ...sanitizedHarnessEnv(process.env),
     OPENCODE_CONFIG_CONTENT: JSON.stringify(buildConfig(input)),
     OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-    OPENCODE_PERMISSION: JSON.stringify({
-      edit: "deny",
-      bash: "deny",
-      write: "deny",
-      "tacos_*": "allow",
-      "*": "deny",
-    }),
+    OPENCODE_PERMISSION: JSON.stringify(opencodePermissionMap(input.approval, input.readOnly)),
   };
   if (input.proxy) {
     for (const key of PROXY_KEYS) env[key] = input.proxy;

@@ -32,9 +32,9 @@ function resultText(result: unknown): string {
 }
 
 const ALL_TOOLS =
-  "add_comment,add_dependency,add_page_comment,claim_issue,create_issue,create_label,create_page,create_project,delete_issue,get_issue,get_page,get_project,list_issues,list_labels,list_members,list_page_comments,list_pages,list_project_tasks,list_projects,release_issue,remove_dependency,report_blocker,restore_issue,set_review_state,set_task_fields,update_issue,update_page,update_project";
+  "add_comment,add_dependency,add_page_comment,claim_issue,create_issue,create_label,create_page,create_project,delete_issue,fetch_artifact,get_issue,get_overview,get_page,get_project,get_project_brief,list_artifacts,list_board_messages,list_issues,list_labels,list_members,list_page_comments,list_pages,list_project_tasks,list_projects,pin_board_message,post_board_message,publish_artifact,react_board_message,react_comment,release_issue,remove_dependency,report_blocker,restore_issue,search_workspace,set_review_state,set_task_fields,update_issue,update_page,update_project";
 const READ_TOOLS =
-  "get_issue,get_page,get_project,list_issues,list_labels,list_members,list_page_comments,list_pages,list_project_tasks,list_projects";
+  "fetch_artifact,get_issue,get_overview,get_page,get_project,get_project_brief,list_artifacts,list_board_messages,list_issues,list_labels,list_members,list_page_comments,list_pages,list_project_tasks,list_projects,search_workspace";
 
 async function main() {
   const { getDb } = await import("../src/db/client");

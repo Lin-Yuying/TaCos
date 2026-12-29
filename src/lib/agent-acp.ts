@@ -293,10 +293,10 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
       return;
     }
     if (message.method === "session/update") {
-      if (!prompting) return;
       const params = message.params ?? {};
       const update = (params.update ?? {}) as {
         sessionUpdate?: string;
+        availableCommands?: Array<{ name?: string; description?: string; input?: { hint?: string } }>;
         content?: { type?: string; text?: string };
         title?: string;
         kind?: string;
@@ -305,6 +305,20 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
         usage?: { inputTokens?: number; outputTokens?: number };
       };
       const kind = update.sessionUpdate ?? "";
+      // Handshake-phase command updates arrive before `prompting` is true; capture them instead of dropping.
+      if (kind === "available_commands_update" && Array.isArray(update.availableCommands)) {
+        const commands = update.availableCommands
+          .filter((cmd) => typeof cmd?.name === "string" && cmd.name.trim())
+          .map((cmd) => ({
+            name: String(cmd.name).replace(/^\/+/, "").trim(),
+            description: typeof cmd.description === "string" ? cmd.description : "",
+            ...(typeof cmd.input?.hint === "string" ? { argumentHint: cmd.input.hint } : {}),
+            source: "native" as const,
+          }));
+        if (commands.length > 0) push({ type: "commands", commands });
+        return;
+      }
+      if (!prompting) return;
       if (kind === "agent_thought_chunk") {
         if (typeof update.content?.text === "string") thought += update.content.text;
         return;

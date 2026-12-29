@@ -698,13 +698,26 @@ export async function claimChatTurn(threadId: string, userId: string): Promise<v
   const db = getDb();
   const now = new Date().toISOString();
   const staleBefore = new Date(Date.now() - STALE_SHARED_TURN_MS).toISOString();
+  const heartbeatFreshAfter = new Date(Date.now() - 10 * 60_000).toISOString();
 
-  await db
-    .update(agentThreads)
-    .set({ turnUserId: null, turnStartedAt: null })
-    .where(
-      and(eq(agentThreads.id, threadId), lt(agentThreads.turnStartedAt, staleBefore))
-    );
+  // Never steal a thread lock if an associated agent_run is still actively sending heartbeats/events.
+  const activeRun = db.$client
+    .prepare(
+      `SELECT id FROM agent_runs
+       WHERE thread_id = ? AND status = 'running'
+         AND coalesce(updated_at, created_at) >= ?
+       LIMIT 1`
+    )
+    .get(threadId, heartbeatFreshAfter) as { id: string } | undefined;
+
+  if (!activeRun) {
+    await db
+      .update(agentThreads)
+      .set({ turnUserId: null, turnStartedAt: null })
+      .where(
+        and(eq(agentThreads.id, threadId), lt(agentThreads.turnStartedAt, staleBefore))
+      );
+  }
 
   const claimed = await db
     .update(agentThreads)
@@ -712,7 +725,9 @@ export async function claimChatTurn(threadId: string, userId: string): Promise<v
     .where(
       and(
         eq(agentThreads.id, threadId),
-        or(isNull(agentThreads.turnUserId), lt(agentThreads.turnStartedAt, staleBefore))
+        activeRun
+          ? isNull(agentThreads.turnUserId)
+          : or(isNull(agentThreads.turnUserId), lt(agentThreads.turnStartedAt, staleBefore))
       )
     );
   if (claimed.changes > 0) return;

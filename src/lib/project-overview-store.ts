@@ -14,7 +14,8 @@ function client() {
     db.$client.exec(`
       CREATE TABLE IF NOT EXISTS project_overview_properties (
         project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
-        status TEXT, priority TEXT, target_date TEXT
+        status TEXT, priority TEXT, target_date TEXT,
+        mcp_auto_approve_issues INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS project_overview_updates (
         id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -26,6 +27,10 @@ function client() {
       );
       CREATE INDEX IF NOT EXISTS project_overview_updates_project ON project_overview_updates(project_id, created_at DESC);
     `);
+    const cols = db.$client.prepare("PRAGMA table_info(project_overview_properties)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "mcp_auto_approve_issues")) {
+      db.$client.exec("ALTER TABLE project_overview_properties ADD COLUMN mcp_auto_approve_issues INTEGER NOT NULL DEFAULT 0");
+    }
     prepared.add(db);
   }
   return db.$client;
@@ -38,9 +43,17 @@ export async function readProjectOverviewDetails(workspaceId: string, projectId:
   const project = await getProject(workspaceId, projectId, viewerId);
   if (!project) return { properties: EMPTY_PROJECT_PROPERTIES, latest: null, cover: null, spacing: {} };
   const db = client();
-  const properties = db.prepare("SELECT status, priority, target_date AS targetDate FROM project_overview_properties WHERE project_id=?").get(project.id) as ProjectProperties | undefined;
+  const rawProps = db.prepare("SELECT status, priority, target_date AS targetDate, mcp_auto_approve_issues AS mcpAutoApprove FROM project_overview_properties WHERE project_id=?").get(project.id) as { status: ProjectProperties["status"]; priority: ProjectProperties["priority"]; targetDate: string | null; mcpAutoApprove: number | null } | undefined;
+  const properties: ProjectProperties = rawProps
+    ? {
+        status: rawProps.status,
+        priority: rawProps.priority,
+        targetDate: rawProps.targetDate,
+        ...(rawProps.mcpAutoApprove === 1 ? { mcpAutoApproveIssues: true } : {}),
+      }
+    : EMPTY_PROJECT_PROPERTIES;
   const cover = db.prepare("SELECT preset, version FROM project_overview_covers WHERE project_id=?").get(project.id) as ProjectCover | undefined;
-  return { properties: properties ?? EMPTY_PROJECT_PROPERTIES, latest: latestUpdate(project.id), cover: cover ?? null, spacing: overviewSpacing(project.id) };
+  return { properties, latest: latestUpdate(project.id), cover: cover ?? null, spacing: overviewSpacing(project.id) };
 }
 
 function latestUpdate(projectId: string) {
@@ -140,8 +153,14 @@ export async function setOverviewSpacing(workspaceId: string, projectId: string,
 
 export async function patchProjectOverview(workspaceId: string, projectId: string, userId: string, property: keyof ProjectProperties, value: string | null) {
   await requireEditor(workspaceId, projectId, userId);
-  const column = { status: "status", priority: "priority", targetDate: "target_date" }[property];
-  if (!column || !["status", "priority", "target_date"].includes(column)) throw new TacosError("Invalid project property");
+  const column = { status: "status", priority: "priority", targetDate: "target_date", mcpAutoApproveIssues: "mcp_auto_approve_issues" }[property];
+  if (!column || !["status", "priority", "target_date", "mcp_auto_approve_issues"].includes(column)) throw new TacosError("Invalid project property");
+  if (property === "mcpAutoApproveIssues") {
+    const flag = value === "1" || value === "true" ? 1 : 0;
+    client().prepare(`INSERT INTO project_overview_properties (project_id, mcp_auto_approve_issues) VALUES (?,?)
+      ON CONFLICT(project_id) DO UPDATE SET mcp_auto_approve_issues=excluded.mcp_auto_approve_issues`).run(projectId, flag);
+    return flag ? "1" : "0";
+  }
   if (value !== null) {
     if (typeof value !== "string") throw new TacosError("Invalid project property");
     if (property === "status" && !Object.hasOwn(PROJECT_PHASES, value) ||

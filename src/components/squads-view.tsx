@@ -425,7 +425,7 @@ export function SquadPage({ workspaceId, viewerId, data, tab, projects }: {
 
 // --- Squad settings (p22/03, p22/04), also New squad -------------------------------
 
-type Draft = { name: string; description: string; leaderAgentId: string; instructions: string; members: { userId: string; roleNote: string }[] };
+type Draft = { name: string; description: string; leaderAgentId: string; instructions: string; dailyLimit: number; members: { userId: string; roleNote: string }[] };
 
 function AddMember({ candidates, chosen, leaderUserId, onToggle }: {
   candidates: SquadCandidate[];
@@ -499,8 +499,8 @@ function SquadSettingsDialog({ workspaceId, squad, candidates, leaders, onClose 
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [draft, setDraft] = useState<Draft>(() => squad
-    ? { name: squad.name, description: squad.description, leaderAgentId: squad.leader.agentId, instructions: squad.instructions, members: squad.members.map((member) => ({ userId: member.userId, roleNote: member.roleNote })) }
-    : { name: "", description: "", leaderAgentId: leaders[0]?.agentId ?? "", instructions: "", members: [] });
+    ? { name: squad.name, description: squad.description, leaderAgentId: squad.leader.agentId, instructions: squad.instructions, dailyLimit: squad.dailyLimit ?? 20, members: squad.members.map((member) => ({ userId: member.userId, roleNote: member.roleNote })) }
+    : { name: "", description: "", leaderAgentId: leaders[0]?.agentId ?? "", instructions: "", dailyLimit: 20, members: [] });
   const leaderName = leaders.find((leader) => leader.agentId === draft.leaderAgentId)?.name ?? t("Choose a leader");
   const leaderUserId = candidates.find((candidate) => candidate.agentId === draft.leaderAgentId)?.userId ?? null;
   const byId = new Map(candidates.map((candidate) => [candidate.userId, candidate]));
@@ -606,7 +606,20 @@ function SquadSettingsDialog({ workspaceId, squad, candidates, leaders, onClose 
           <span className={HINT}>{t("Added to every run in this squad, together with the task and its comments.")}</span>
         </label>
         <div className="flex flex-col gap-1.5">
-          <span className={LABEL}>{t("Handoff limit")}</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className={LABEL}>{t("Handoff limit")}</span>
+            <label className="inline-flex items-center gap-1.5 text-small text-muted">
+              <span>{t("Daily handoffs")}</span>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={draft.dailyLimit}
+                onChange={(e) => setDraft({ ...draft, dailyLimit: Math.max(1, Math.min(500, Number(e.target.value) || 20)) })}
+                className="h-7 w-20 rounded-lg border border-border bg-bg px-2 text-right text-small tabular-nums text-text focus:border-border-strong focus:outline-none"
+              />
+            </label>
+          </div>
           <span className={`${HINT} leading-[1.5]`}>{t("3 rounds between the same two members, or 20 handoffs in 24 hours. Then the task goes back to the leader and {leader}’s manager is notified.", { leader: leaders.find((leader) => leader.agentId === draft.leaderAgentId)?.name ?? t("the leader") })}</span>
         </div>
         {error && <p className="m-0 text-small text-danger">{error}</p>}

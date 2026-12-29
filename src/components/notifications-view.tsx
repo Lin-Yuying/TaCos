@@ -1004,7 +1004,7 @@ export function NotificationsView({
         <button type="button" role="checkbox" aria-checked={approving} disabled={approving}
           aria-label={t("Approve {task}", { task: review.identifier })} title={t("Approve")} data-review-approve
           onClick={(event) => { event.stopPropagation(); void approveRow(review); }}
-          className={`grid size-4 place-items-center rounded-[4px] border transition-colors [&>svg]:size-3 ${approving ? "border-text bg-text text-bg" : "border-border-strong text-transparent hover:border-text hover:text-faint"}`}>
+          className={`grid size-4 place-items-center rounded-[4px] border transition-colors [&>svg]:size-3 ${approving ? "border-control-accent bg-control-accent text-white" : "border-border-strong text-transparent hover:border-border-strong hover:text-faint"}`}>
           <Check strokeWidth={3} />
         </button>
         <Face face={{ ...review.actor, avatar: review.actor.agent ? null : review.actor.avatar ?? faces[review.actor.name] ?? null }} size={32} kind={<Eye />} />

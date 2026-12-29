@@ -221,7 +221,7 @@ export default function TaskCalendar({ workspaceId, issues }: { workspaceId: str
         ref={trayDropZone}
         aria-label={t("Unscheduled tasks")}
         data-unschedule-drop-zone
-        className={`shrink-0 border-t pt-2 pb-1 ${draggingScheduled ? "border-accent bg-elevated" : "border-border bg-bg"} ${PAGE_INSET}`}
+        className={`shrink-0 border-t pt-2 pb-1 ${draggingScheduled ? "border-border-strong bg-elevated" : "border-border bg-bg"} ${PAGE_INSET}`}
       >
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <h2 className="font-medium text-text">{t("Unscheduled tasks")} <span className="tabular-nums text-faint">{undated.length}</span></h2>

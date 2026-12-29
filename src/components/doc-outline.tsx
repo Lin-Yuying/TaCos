@@ -159,7 +159,7 @@ export function DocOutlineColumn({ headings, onSelect }: { headings: DocHeading[
           <button key={heading.id} type="button" data-outline-item={heading.id} onClick={() => onSelect(heading.id)} title={heading.text}
             aria-current={on ? "location" : undefined}
             style={{ paddingLeft: 10 + Math.max(0, heading.level - top) * 12 }}
-            className={`mb-0.5 truncate border-l py-[3px] pr-1 text-left transition-colors hover:text-text ${on ? "border-text text-text" : "border-border"}`}>
+            className={`mb-0.5 truncate border-l py-[3px] pr-1 text-left transition-colors hover:text-text ${on ? "border-control-accent text-text" : "border-border"}`}>
             {heading.text || t("Untitled")}
           </button>
         );

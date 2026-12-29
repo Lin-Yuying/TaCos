@@ -172,7 +172,7 @@ export function CodeCopyButton({ code }: { code: string }) {
       title={t(copied ? "Copied" : "Copy code")}
       aria-label={t(copied ? "Copied" : "Copy code")}
       data-code-copied={copied ? "" : undefined}
-      className={`inline-flex size-5 items-center justify-center rounded transition-colors focus-visible:outline-2 focus-visible:outline-accent ${copied ? "text-accent" : "text-faint hover:bg-elevated hover:text-text"}`}
+      className={`inline-flex size-5 items-center justify-center rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${copied ? "text-control-accent" : "text-faint hover:bg-elevated hover:text-text"}`}
     >
       {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
     </button>
@@ -308,7 +308,7 @@ export function CodeLineNumbersButton() {
     title={t(showNumbers ? "Hide line numbers" : "Show line numbers")}
     onMouseDown={(event) => event.preventDefault()}
     onClick={() => setLineNumbers(!showNumbers)}
-    className={`inline-flex size-5 items-center justify-center rounded transition-colors focus-visible:outline-2 focus-visible:outline-accent ${showNumbers
+    className={`inline-flex size-5 items-center justify-center rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${showNumbers
       ? "bg-elevated text-text" : "text-faint hover:bg-elevated hover:text-text"}`}>
     <ListOrdered size={13} aria-hidden />
   </button>;

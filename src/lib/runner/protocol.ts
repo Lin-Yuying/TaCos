@@ -19,6 +19,10 @@ export type RunnerCapabilities = {
   platform?: string;
   // #79: plan usage as this computer last read it. Only harnesses that report it appear.
   subscriptions?: Partial<Record<HarnessId, SubscriptionInfo>>;
+  /** Per-harness native slash commands reported by this computer. */
+  commands?: Partial<Record<HarnessId, import("@/lib/harness/types").HarnessCommand[]>>;
+  /** Configured concurrent run slots on this computer (default 4, max 12). */
+  maxConcurrentRuns?: number;
 };
 
 export type TurnPayload = {
@@ -115,6 +119,11 @@ export type ClaimedRun = {
 
 export type RunEvents = { runId: string; sequence?: number; events: TurnEvent[] };
 
+export type ProjectMountConfig = {
+  localPath: string;
+  useGitWorktree?: boolean;
+};
+
 /** `~/.tacos/runner/config.json` on a member's computer. The only place that holds their keys. */
 export type RunnerConfig = {
   endpoints: {
@@ -131,4 +140,8 @@ export type RunnerConfig = {
   editProvider: string | null;
   editModel: string;
   proxy: string;
+  /** Max concurrent runs on this computer (default 4, range 1–12). */
+  maxConcurrentRuns?: number;
+  /** Optional local directory mounts keyed by projectId, with optional git worktree isolation. */
+  projectMounts?: Record<string, ProjectMountConfig>;
 };

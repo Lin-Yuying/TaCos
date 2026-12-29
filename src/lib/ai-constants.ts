@@ -68,8 +68,8 @@ export const AI_EDIT_CHAR_LIMIT = 8_000;
 export type AiEngine = "api" | "codex" | "pi";
 export type CliEngine = "codex" | "pi";
 /** Agent composer CLI harness id. */
-export type AgentHarnessId = "codex" | "claude" | "pi" | "opencode" | "codebuddy" | "agy" | "acp";
-export const AGENT_HARNESS_IDS: AgentHarnessId[] = ["codex", "claude", "pi", "opencode", "codebuddy", "agy", "acp"];
+export type AgentHarnessId = "codex" | "claude" | "pi" | "dsh" | "opencode" | "codebuddy" | "agy" | "acp";
+export const AGENT_HARNESS_IDS: AgentHarnessId[] = ["codex", "claude", "pi", "dsh", "opencode", "codebuddy", "agy", "acp"];
 /** #79: the Agent composer can also run the built-in API loop. */
 export type AgentEngineId = AgentHarnessId | "api";
 export const AGENT_ENGINE_IDS: AgentEngineId[] = [...AGENT_HARNESS_IDS, "api"];

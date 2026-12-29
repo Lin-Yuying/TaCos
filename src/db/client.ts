@@ -631,13 +631,92 @@ CREATE TABLE IF NOT EXISTS comments (
 );
 CREATE INDEX IF NOT EXISTS comments_issue_idx ON comments (issue_id);
 
--- U-11: one row per person, comment and reaction. Fixed set lives in constants.ts.
+-- U-11: one row per person/actor, comment and reaction.
 CREATE TABLE IF NOT EXISTS comment_reactions (
   comment_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
+  actor_label TEXT,
   emoji TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY (comment_id, user_id, emoji)
+);
+
+CREATE TABLE IF NOT EXISTS entity_reactions (
+  workspace_id TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  actor_key TEXT NOT NULL,
+  user_id TEXT,
+  actor_name TEXT NOT NULL,
+  is_agent INTEGER NOT NULL DEFAULT 0,
+  emoji TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (target_type, target_id, actor_key, emoji)
+);
+CREATE INDEX IF NOT EXISTS entity_reactions_target_idx ON entity_reactions (target_type, target_id);
+CREATE INDEX IF NOT EXISTS entity_reactions_ws_idx ON entity_reactions (workspace_id);
+
+CREATE TABLE IF NOT EXISTS project_board_messages (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  parent_id TEXT,
+  also_to_main INTEGER NOT NULL DEFAULT 0,
+  author_id TEXT,
+  agent_id TEXT,
+  agent_label TEXT,
+  body TEXT NOT NULL,
+  attachments_json TEXT NOT NULL DEFAULT '[]',
+  pinned_at TEXT,
+  pinned_by TEXT,
+  edited_at TEXT,
+  deleted_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS project_board_proj_created_idx ON project_board_messages (project_id, created_at);
+CREATE INDEX IF NOT EXISTS project_board_parent_idx ON project_board_messages (parent_id);
+
+CREATE TABLE IF NOT EXISTS mcp_agent_presence (
+  workspace_id TEXT NOT NULL,
+  actor_key TEXT NOT NULL,
+  project_id TEXT,
+  agent_name TEXT NOT NULL,
+  focus_issue_id TEXT,
+  last_seen_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, actor_key)
+);
+CREATE INDEX IF NOT EXISTS mcp_agent_presence_proj_idx ON mcp_agent_presence (workspace_id, project_id);
+
+CREATE TABLE IF NOT EXISTS artifacts (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  issue_id TEXT,
+  board_message_id TEXT,
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  sha256 TEXT NOT NULL,
+  storage_backend TEXT NOT NULL DEFAULT 'server_disk',
+  storage_key TEXT NOT NULL,
+  created_by TEXT,
+  agent_label TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS artifacts_project_idx ON artifacts (project_id, created_at);
+CREATE INDEX IF NOT EXISTS artifacts_sha_idx ON artifacts (project_id, sha256);
+
+CREATE TABLE IF NOT EXISTS workspace_storage_settings (
+  workspace_id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL DEFAULT 'disk',
+  endpoint TEXT NOT NULL DEFAULT '',
+  region TEXT NOT NULL DEFAULT 'us-east-1',
+  bucket TEXT NOT NULL DEFAULT '',
+  access_key_id TEXT NOT NULL DEFAULT '',
+  secret_access_key TEXT NOT NULL DEFAULT '',
+  public_base_url TEXT NOT NULL DEFAULT '',
+  path_style INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
 );
 
 -- U-11: explicit follow for a task, project or document. Auto-follow writes the same
@@ -2007,21 +2086,10 @@ function migratePersonalPlugins(sqlite: Database.Database) {
   })();
 }
 
-// DeepSeek Harness (dsh) was removed. Its threads and agents move to Pi, which also runs on the
-// member's own API; the model is cleared so the next run picks one Pi can use. Usage rows keep
-// "dsh", because they record what ran.
-function migrateDshRemoved(sqlite: Database.Database) {
-  const marker = "harness_dsh_removed_v1";
-  if (sqlite.prepare("SELECT 1 FROM schema_migrations WHERE name = ?").get(marker)) return;
-  const now = new Date().toISOString();
-  sqlite.transaction(() => {
-    sqlite.prepare("UPDATE agent_threads SET engine = 'pi', model = '' WHERE engine = 'dsh'").run();
-    sqlite.prepare("UPDATE workspace_agents SET engine = 'pi', model = '' WHERE engine = 'dsh'").run();
-    sqlite.prepare("UPDATE ai_settings SET engine = 'pi' WHERE engine = 'dsh'").run();
-    sqlite.prepare("UPDATE ai_settings SET harness_enabled = json_remove(harness_enabled, '$.dsh') WHERE json_valid(harness_enabled)").run();
-    sqlite.prepare("DELETE FROM agent_harness_sessions WHERE engine = 'dsh'").run();
-    sqlite.prepare("INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)").run(marker, now);
-  })();
+// DeepSeek Harness (dsh) is restored as a first-class built-in harness; keep this historical
+// migration hook as a safe no-op so newly configured dsh threads/agents are never overwritten.
+function migrateDshRemoved(_sqlite: Database.Database) {
+  return;
 }
 
 function bootstrap(sqlite: Database.Database) {
@@ -2234,6 +2302,16 @@ function bootstrap(sqlite: Database.Database) {
         .run(JSON.stringify(parsed), row.id);
     }
   }
+  addColumnIfMissing(sqlite, "comment_reactions", "actor_label", "TEXT");
+  addColumnIfMissing(sqlite, "agent_runs", "updated_at", "TEXT");
+  addColumnIfMissing(sqlite, "agent_runs", "last_progress_at", "TEXT");
+  addColumnIfMissing(sqlite, "issues", "claim_expires_at", "TEXT");
+  addColumnIfMissing(sqlite, "issues", "claimed_agent_name", "TEXT");
+  addColumnIfMissing(sqlite, "issues", "dedup_key", "TEXT");
+  if (tableExists(sqlite, "squads")) {
+    addColumnIfMissing(sqlite, "squads", "daily_limit", "INTEGER NOT NULL DEFAULT 20");
+  }
+  sqlite.exec(`CREATE INDEX IF NOT EXISTS issues_dedup_idx ON issues(project_id, dedup_key) WHERE dedup_key IS NOT NULL AND deleted_at IS NULL;`);
   addColumnIfMissing(sqlite, "pages", "cover", "TEXT");
   addColumnIfMissing(sqlite, "pages", "position", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(sqlite, "pages", "share_level", "TEXT NOT NULL DEFAULT 'edit'");

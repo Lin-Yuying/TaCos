@@ -16,6 +16,7 @@ import { ANTHROPIC_HOST, anthropicBaseUrl } from "@/lib/model-endpoint";
 import { writeClaudeBrief } from "../brief-file";
 import { findHarnessBinary } from "../detect-bin";
 import { ownEndpoint } from "../own-endpoint";
+import { claudePermissionFlags } from "../permission-map";
 import { sanitizedHarnessEnv, writeFileNoFollow, killProcessTree } from "../safe-fs";
 import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
@@ -85,10 +86,7 @@ export function claudeArgs(input: TurnInput, opts: { mcpFile: string | null; bri
     "stream-json",
     "--verbose",
     "--include-partial-messages",
-    "--tools",
-    "",
-    "--permission-prompts",
-    "none",
+    ...claudePermissionFlags(input.approval, input.readOnly),
     "--append-system-prompt-file",
     opts.briefFile,
     // Per-machine details (cwd, env) move out of the system prompt, so its cache can be reused.
@@ -175,9 +173,17 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
         return;
       }
       const type = String(message.type ?? "");
-      if (type === "system" && message.subtype === "init" && typeof message.session_id === "string") {
+      if (type === "system" && message.subtype === "init") {
         // A resumed session keeps its id; a new one is saved so the next turn can continue it.
-        if (message.session_id !== resume) push({ type: "session", id: message.session_id });
+        if (typeof message.session_id === "string" && message.session_id !== resume) {
+          push({ type: "session", id: message.session_id });
+        }
+        if (Array.isArray(message.slash_commands) && message.slash_commands.length > 0) {
+          const commands = message.slash_commands
+            .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+            .map((name) => ({ name: name.replace(/^\/+/, "").trim(), description: "", source: "native" as const }));
+          if (commands.length > 0) push({ type: "commands", commands });
+        }
         return;
       }
       if (type === "stream_event") {

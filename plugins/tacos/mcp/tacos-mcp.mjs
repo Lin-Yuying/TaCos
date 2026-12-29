@@ -14,6 +14,7 @@ const DEFAULT_URL = "http://127.0.0.1:3000";
 
 const baseUrl = (process.env.TACOS_URL || DEFAULT_URL).replace(/\/+$/, "");
 const apiKey = (process.env.TACOS_API_KEY || "").trim();
+const agentName = (process.env.TACOS_AGENT_NAME || "").trim();
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -38,7 +39,7 @@ function toolError(message) {
 
 // Writes can wait on a person in the browser (approvals), and fetch gives up on a silent
 // server after five minutes.
-function httpJson(method, path, body) {
+function httpJson(method, path, body, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     let url;
     try {
@@ -60,7 +61,9 @@ function httpJson(method, path, body) {
         headers: {
           Authorization: `Bearer ${apiKey}`,
           Accept: "application/json",
+          ...(agentName ? { "X-TaCos-Agent-Name": agentName } : {}),
           ...(payload ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) } : {}),
+          ...extraHeaders,
         },
       },
       (res) => {
@@ -97,6 +100,52 @@ async function api(method, path, body) {
     throw new Error(`${detail}${hint}`);
   }
   return response.json;
+}
+
+async function mcpForward(toolName, args) {
+  if (!apiKey) {
+    throw new Error(
+      "TaCos has no API key. Create one in TaCos Settings → Agent access and export it as TACOS_API_KEY."
+    );
+  }
+  const response = await httpJson(
+    "POST",
+    "/api/mcp",
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: toolName, arguments: args ?? {} },
+    },
+    { Accept: "application/json, text/event-stream" }
+  );
+  if (response.status < 200 || response.status >= 300) {
+    const detail = response.json?.error?.message || response.json?.error || response.text || `TaCos answered ${response.status}`;
+    throw new Error(String(detail));
+  }
+  let rpc = response.json;
+  if (!rpc && response.text) {
+    const dataLine = response.text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trim())
+      .find(Boolean);
+    if (dataLine) {
+      try {
+        rpc = JSON.parse(dataLine);
+      } catch {
+        rpc = null;
+      }
+    }
+  }
+  if (rpc?.error) {
+    throw new Error(rpc.error.message || JSON.stringify(rpc.error));
+  }
+  if (rpc?.result) {
+    return rpc.result;
+  }
+  return textResult(response.text || "{}");
 }
 
 function query(params) {
@@ -223,6 +272,160 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "get_project_brief",
+    description: "Read the compact 5-section panoramic Project Brief (Overview, pinned directives, tasks, active agents, docs/artifacts).",
+    inputSchema: {
+      type: "object",
+      properties: { project: { type: "string", description: "Project key such as CORE." } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_board_messages",
+    description: "Read pinned directives, main stream messages, and thread replies on a project's Message Board.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "Project key such as CORE." },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "post_board_message",
+    description: "Post a message or thread reply on a project's Message Board.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "Project key such as CORE." },
+        body: { type: "string", description: "Markdown message text." },
+        parentId: { type: "string", description: "Optional root message id for a thread reply." },
+        alsoToMain: { type: "boolean", description: "Also send thread reply to main board stream." },
+        pin: { type: "boolean", description: "Pin the message at the top of the board." },
+      },
+      required: ["body"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pin_board_message",
+    description: "Pin or unpin a message on a project's Message Board.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string" },
+        messageId: { type: "string" },
+        pinned: { type: "boolean" },
+      },
+      required: ["messageId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "react_board_message",
+    description: "Toggle an emoji reaction on a project Message Board message.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string" },
+        messageId: { type: "string" },
+        emoji: { type: "string" },
+      },
+      required: ["messageId", "emoji"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "react_comment",
+    description: "Toggle an emoji reaction on a task, document, or project overview comment.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        targetType: { type: "string", enum: ["issue", "doc", "overview"] },
+        commentId: { type: "string" },
+        emoji: { type: "string" },
+        taskId: { type: "string" },
+        pageId: { type: "string" },
+        project: { type: "string" },
+      },
+      required: ["targetType", "commentId", "emoji"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "claim_issue",
+    description: "Claim an approved open task (with optional lease ttlMinutes and agentName).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        ttlMinutes: { type: "number" },
+        agentName: { type: "string" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "release_issue",
+    description: "Release a task claim you hold.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "report_blocker",
+    description: "Report that a task is blocked and notify assignees.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, body: { type: "string" } },
+      required: ["id", "body"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_artifacts",
+    description: "List deliverables/artifacts published to a project's Resources.",
+    inputSchema: {
+      type: "object",
+      properties: { project: { type: "string" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fetch_artifact",
+    description: "Fetch metadata, download URL / local path, and optional text preview for an artifact.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, includeText: { type: "boolean" } },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "publish_artifact",
+    description: "Publish a deliverable file or text artifact into a project's Resources.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string" },
+        name: { type: "string" },
+        mime: { type: "string" },
+        contentText: { type: "string" },
+        contentBase64: { type: "string" },
+        localPath: { type: "string" },
+        issueId: { type: "string" },
+        boardMessageId: { type: "string" },
+      },
+      required: ["name"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function callTool(name, args) {
@@ -271,6 +474,19 @@ async function callTool(name, args) {
       return textResult(await api("GET", "/api/v1/labels"));
     case "create_label":
       return textResult(await api("POST", "/api/v1/labels", { name: input.name, color: input.color }));
+    case "get_project_brief":
+    case "list_board_messages":
+    case "post_board_message":
+    case "pin_board_message":
+    case "react_board_message":
+    case "react_comment":
+    case "claim_issue":
+    case "release_issue":
+    case "report_blocker":
+    case "list_artifacts":
+    case "fetch_artifact":
+    case "publish_artifact":
+      return mcpForward(name, input);
     default:
       throw new Error(`Unknown tool "${name}"`);
   }

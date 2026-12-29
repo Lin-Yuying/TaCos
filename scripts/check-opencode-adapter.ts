@@ -21,12 +21,16 @@ assert(typeof adapter!.openTurn === "function", "openTurn missing");
 assert(!read("src/lib/harness/adapters/opencode.ts").includes("notImplementedTurn"), "still stub");
 
 const turn = read("src/lib/harness/adapters/opencode-turn.ts");
+const permMap = read("src/lib/harness/permission-map.ts");
 assert(turn.includes("OPENCODE_CONFIG_CONTENT"), "must inject OpenCode config");
 assert(turn.includes('"type": "local"') || turn.includes("type: \"local\""), "must mount local MCP");
 assert(turn.includes("subscribeToolApprovals"), "must stream TaCos-mediated cards");
 assert(turn.includes("--format"), "must stream json events");
-assert(turn.includes("--auto"), "headless ask rejects; use --auto with deny list");
-assert(turn.includes('edit: "deny"'), "must deny builtin edit");
+assert(turn.includes("--auto"), "headless ask rejects; use --auto with permission map");
+assert(
+  turn.includes("opencodePermissionMap") && permMap.includes('edit: "deny"'),
+  "must map permissions (denying builtin edit on ask/readOnly)"
+);
 
 const route = read("src/app/api/ai/chat/route.ts");
 assert(route.includes('getHarnessAdapter("opencode")'), "route must use opencode adapter");

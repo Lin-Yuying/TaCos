@@ -9,6 +9,7 @@ import {
   ChevronRight,
   FileText,
   Link2,
+  Package,
   Upload,
   Plus,
   X,
@@ -363,6 +364,7 @@ export function ProjectMeta({
 
   const linkResources = resources.filter((resource) => resource.kind === "link");
   const docResources = resources.filter((resource) => resource.kind === "doc");
+  const artifactResources = resources.filter((resource) => resource.kind === "artifact");
 
   // A document's name and icon belong to the page, not to the attachment: deriving them
   // keeps the row in step with a rename made in the pane.
@@ -381,6 +383,13 @@ export function ProjectMeta({
     ? new Date(`${properties.targetDate}T00:00:00`).toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric", year: "numeric" })
     : null;
   const resourceMeta = (resource: ProjectResource) => {
+    if (resource.kind === "artifact") {
+      const sz = typeof resource.sizeBytes === "number"
+        ? (resource.sizeBytes < 1024 ? `${resource.sizeBytes} B` : resource.sizeBytes < 1024 * 1024 ? `${(resource.sizeBytes / 1024).toFixed(1)} KB` : `${(resource.sizeBytes / 1024 / 1024).toFixed(2)} MB`)
+        : "";
+      const parts = [resource.agentLabel, sz].filter(Boolean);
+      return parts.join(" · ");
+    }
     if (resource.kind === "link" && resource.url) {
       try { return new URL(resource.url).hostname.replace(/^www\./, ""); } catch { return ""; }
     }
@@ -483,6 +492,17 @@ export function ProjectMeta({
           </span>
           <span className="text-faint tabular-nums">{t("{done} of {total}", { done: String(progress.done), total: String(progress.total) })}</span>
         </span>
+        {access.canEdit && (
+          <button
+            type="button"
+            disabled={Boolean(savingProperty)}
+            onClick={() => void changeProperty("mcpAutoApproveIssues", properties.mcpAutoApproveIssues ? "0" : "1")}
+            title={t("Allow trusted write API keys to create approved tasks directly in this project")}
+            className={`${plain} text-small ${properties.mcpAutoApproveIssues ? "text-control-accent" : "text-muted"}`}
+          >
+            {properties.mcpAutoApproveIssues ? t("MCP direct approve: On") : t("MCP direct approve: Off")}
+          </button>
+        )}
         {propertyError && <span role="alert" className="basis-full text-small text-danger">{t(propertyError)}</span>}
       </div>
     );
@@ -508,17 +528,20 @@ export function ProjectMeta({
         }} />}
       <h2 className="mb-2 text-small font-semibold text-muted">{t("Resources")}</h2>
       <div className="flex flex-col gap-0.5">
-        {[...docResources, ...linkResources].map((resource) => {
+        {[...docResources, ...linkResources, ...artifactResources].map((resource) => {
           const page = documentOf(resource);
           const title = page?.title ?? resource.title;
-          const icon = resource.kind === "link" ? <Link2 size={16} className="shrink-0 text-muted" aria-hidden />
+          const icon = resource.kind === "artifact" ? <Package size={16} className="shrink-0 text-control-accent" aria-hidden />
+            : resource.kind === "link" ? <Link2 size={16} className="shrink-0 text-muted" aria-hidden />
             : page?.icon ? <span className="w-4 shrink-0 text-center text-body leading-none">{page.icon}</span>
             : <FileText size={16} className="shrink-0 text-muted" aria-hidden />;
           const label = <><span className="min-w-0 truncate">{title}</span><span className="ml-auto shrink-0 text-meta tabular-nums text-faint">{resourceMeta(resource)}</span></>;
           return (
             <div key={resource.id} data-testid="project-resource" className={rowClass}>
               {icon}
-              {resource.kind === "link" ? (
+              {resource.kind === "artifact" ? (
+                <a href={resource.url ?? "#"} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-2.5">{label}</a>
+              ) : resource.kind === "link" ? (
                 <a href={resource.url ?? "#"} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-2.5">{label}</a>
               ) : page ? (
                 <Link href={`/${workspaceId}/docs/${page.id}`} className="flex min-w-0 flex-1 items-center gap-2.5"
@@ -528,7 +551,7 @@ export function ProjectMeta({
                     openPage(page.id);
                   }}>{label}</Link>
               ) : <span className="flex min-w-0 flex-1 items-center gap-2.5">{label}</span>}
-              {remove(resource, title)}
+              {resource.kind !== "artifact" && remove(resource, title)}
             </div>
           );
         })}

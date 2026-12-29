@@ -111,6 +111,11 @@ async function readModels(id: Exclude<HarnessId, "codex">, binary: string): Prom
       return parseOpencodeModels(await runCli(binary, ["models", "--verbose"]));
     case "pi":
       return parsePiModels(await runCli(binary, ["--offline", "--list-models"]));
+    case "dsh":
+      return [
+        { id: "deepseek-chat", label: "DeepSeek Chat", description: "DeepSeek official chat model", efforts: [] },
+        { id: "deepseek-reasoner", label: "DeepSeek Reasoner", description: "DeepSeek reasoning model", efforts: effortLevels(["low", "medium", "high"]) },
+      ];
     case "codebuddy":
       return parseCodebuddyModels(await runCli(binary, ["--help"]));
     // Claude Code runs only on the person's Anthropic-format APIs, so its models come from them.
