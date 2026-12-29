@@ -1,4 +1,12 @@
-import { AGENT_TOOLS, executeAgentTool, namesWriteTarget, NO_WRITE_TARGET, writesElsewhere } from "@/lib/agent-tools";
+import {
+  AGENT_TOOLS,
+  discoverAgentTools,
+  executeAgentTool,
+  listProgressiveAgentTools,
+  namesWriteTarget,
+  NO_WRITE_TARGET,
+  writesElsewhere,
+} from "@/lib/agent-tools";
 import { decideToolApproval, deniedText } from "@/lib/agent-tool-policy";
 import { toolRulesForThread } from "@/lib/org/tool-rules";
 import { newApprovalRequestId, publishToolApproval, waitForAgentApproval, type ToolGrant } from "@/lib/agent-sessions";
@@ -30,14 +38,19 @@ function maxIterations(): number {
   return Number.isFinite(raw) && raw >= 1 ? Math.min(100, Math.floor(raw)) : DEFAULT_MAX_ITERATIONS;
 }
 
-const TOOLS: ApiTool[] = AGENT_TOOLS.map((tool) => ({
-  type: "function",
-  function: {
-    name: tool.name,
-    description: tool.description,
-    parameters: tool.inputSchema as unknown as Record<string, unknown>,
-  },
-}));
+function apiToolsForGrant(grant: ToolGrant): ApiTool[] {
+  return listProgressiveAgentTools({
+    hasProject: Boolean(grant.projectId),
+    readOnly: Boolean(grant.readOnly),
+  }).map((tool) => ({
+    type: "function",
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.inputSchema as unknown as Record<string, unknown>,
+    },
+  }));
+}
 
 export type ApiTurnInput = {
   workspaceId: string;
@@ -74,6 +87,7 @@ async function* requestStream(input: {
   endpoints: AgentApiEndpoint[];
   model: string;
   messages: ApiChatMessage[];
+  tools: ApiTool[];
   signal?: AbortSignal;
   proxy?: string;
 }): AsyncGenerator<
@@ -89,7 +103,7 @@ async function* requestStream(input: {
           model: modelFor(endpoint, input.model),
           messages: input.messages,
           stream: true,
-          tools: TOOLS,
+          tools: input.tools,
           proxy: input.proxy,
           signal: input.signal
             ? AbortSignal.any([input.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
@@ -141,6 +155,7 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
   for (const event of input.prelude ?? []) yield event;
 
   const messages: ApiChatMessage[] = [...input.messages];
+  const turnTools = apiToolsForGrant(input.grant);
   let totalUsage: TurnUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0 };
   let reported = false;
   const guard = maxIterations();
@@ -154,6 +169,7 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
       endpoints: input.endpoints,
       model: input.model,
       messages,
+      tools: turnTools,
       signal: input.signal,
       proxy: input.proxy,
     })) {
@@ -213,23 +229,6 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
     });
 
     for (const call of toolCalls) {
-      const spec = AGENT_TOOLS.find((tool) => tool.name === call.name);
-      if (!spec) {
-        messages.push({
-          role: "tool",
-          tool_call_id: call.id,
-          content: `Unknown tool "${call.name}".`,
-        });
-        yield {
-          type: "step",
-          id: call.id,
-          kind: "tool",
-          title: `tacos.${call.name}`,
-          status: "error",
-          detail: "Unknown tool.",
-        };
-        continue;
-      }
       const parsed = parseArgs(call.arguments);
       if (!parsed.ok) {
         messages.push({ role: "tool", tool_call_id: call.id, content: parsed.error });
@@ -243,13 +242,74 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
         };
         continue;
       }
-      if (spec.write && !spec.memory && !namesWriteTarget(parsed.value)) {
+
+      let targetName = call.name;
+      let targetArgs: unknown = parsed.value;
+      if (targetName === "discover_tools") {
+        const content = toolResult(discoverAgentTools(targetArgs, { readOnly: Boolean(input.grant.readOnly) }));
+        messages.push({ role: "tool", tool_call_id: call.id, content });
+        yield {
+          type: "step",
+          id: call.id,
+          kind: "tool",
+          title: "tacos.discover_tools",
+          status: "done",
+          detail: content.slice(0, 4_000),
+        };
+        continue;
+      }
+      if (targetName === "call_tool") {
+        const inner =
+          targetArgs && typeof targetArgs === "object" && !Array.isArray(targetArgs)
+            ? (targetArgs as { name?: unknown; arguments?: unknown })
+            : {};
+        targetName = typeof inner.name === "string" ? inner.name.trim() : "";
+        targetArgs = inner.arguments !== undefined ? inner.arguments : {};
+        if (!targetName || targetName === "call_tool") {
+          const msg = 'call_tool requires a concrete target tool "name".';
+          messages.push({ role: "tool", tool_call_id: call.id, content: msg });
+          yield { type: "step", id: call.id, kind: "tool", title: "tacos.call_tool", status: "error", detail: msg };
+          continue;
+        }
+        if (targetName === "discover_tools") {
+          const content = toolResult(discoverAgentTools(targetArgs, { readOnly: Boolean(input.grant.readOnly) }));
+          messages.push({ role: "tool", tool_call_id: call.id, content });
+          yield {
+            type: "step",
+            id: call.id,
+            kind: "tool",
+            title: "tacos.discover_tools",
+            status: "done",
+            detail: content.slice(0, 4_000),
+          };
+          continue;
+        }
+      }
+
+      const spec = AGENT_TOOLS.find((tool) => tool.name === targetName);
+      if (!spec) {
+        messages.push({
+          role: "tool",
+          tool_call_id: call.id,
+          content: `Unknown tool "${targetName}".`,
+        });
+        yield {
+          type: "step",
+          id: call.id,
+          kind: "tool",
+          title: `tacos.${targetName}`,
+          status: "error",
+          detail: "Unknown tool.",
+        };
+        continue;
+      }
+      if (spec.write && !spec.memory && !namesWriteTarget(targetArgs)) {
         messages.push({ role: "tool", tool_call_id: call.id, content: NO_WRITE_TARGET });
         yield {
           type: "step",
           id: call.id,
           kind: "tool",
-          title: `tacos.${call.name}`,
+          title: `tacos.${targetName}`,
           status: "denied",
           detail: NO_WRITE_TARGET,
         };
@@ -260,9 +320,9 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
         type: "step",
         id: call.id,
         kind: "tool",
-        title: `tacos.${call.name}`,
+        title: `tacos.${targetName}`,
         status: "running",
-        detail: JSON.stringify(parsed.value, null, 2).slice(0, 4_000),
+        detail: JSON.stringify(targetArgs, null, 2).slice(0, 4_000),
       };
 
       const ctx = {
@@ -280,23 +340,23 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
       // Plan items 10–11: a proactive run only reads; a personal agent's Deny rule refuses.
       const verdict = decideToolApproval(spec, input.grant, toolRulesForThread(input.grant.threadId, input.grant.userId));
       if (verdict === "deny") {
-        const text = deniedText(call.name, input.grant);
+        const text = deniedText(targetName, input.grant);
         messages.push({ role: "tool", tool_call_id: call.id, content: text });
-        yield { type: "step", id: call.id, kind: "tool", title: `tacos.${call.name}`, status: "denied", detail: text };
+        yield { type: "step", id: call.id, kind: "tool", title: `tacos.${targetName}`, status: "denied", detail: text };
         continue;
       }
       let needsCard = verdict === "confirm";
       if (!needsCard && spec.write) {
-        needsCard = await writesElsewhere(ctx, call.name, parsed.value).catch(() => true);
+        needsCard = await writesElsewhere(ctx, targetName, targetArgs).catch(() => true);
       }
       if (needsCard) {
         const requestId = newApprovalRequestId();
         publishToolApproval(input.threadId, {
           requestId,
-          tool: `tacos.${call.name}`,
-          message: `Allow tool "${call.name}"?`,
+          tool: `tacos.${targetName}`,
+          message: `Allow tool "${targetName}"?`,
           description: spec.description,
-          params: parsed.value,
+          params: targetArgs,
         }, { ttlMs: input.approvalWaitMs });
         // Register the waiter before the card reaches the browser, or a fast answer is lost.
         const waiting = waitForAgentApproval(requestId, {
@@ -307,20 +367,20 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
         yield {
           type: "approval",
           requestId,
-          tool: `tacos.${call.name}`,
-          message: `Allow tool "${call.name}"?`,
+          tool: `tacos.${targetName}`,
+          message: `Allow tool "${targetName}"?`,
           description: spec.description,
-          params: parsed.value,
+          params: targetArgs,
         };
         const decision = await waiting;
         yield { type: "approval_done", requestId, decision: decision === "accept" ? "allow" : "deny" };
         if (decision !== "accept") {
-          messages.push({ role: "tool", tool_call_id: call.id, content: `The person denied tool "${call.name}".` });
+          messages.push({ role: "tool", tool_call_id: call.id, content: `The person denied tool "${targetName}".` });
           yield {
             type: "step",
             id: call.id,
             kind: "tool",
-            title: `tacos.${call.name}`,
+            title: `tacos.${targetName}`,
             status: "denied",
             detail: "Denied by the person.",
           };
@@ -329,18 +389,18 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
       }
 
       try {
-        const result = await executeAgentTool(ctx, call.name, parsed.value);
+        const result = await executeAgentTool(ctx, targetName, targetArgs);
         const content = toolResult(result.text);
         messages.push({ role: "tool", tool_call_id: call.id, content });
         const detail =
-          call.name === "remember"
-            ? JSON.stringify({ arguments: parsed.value, result: content.slice(0, 2_000) }).slice(0, 4_000)
+          targetName === "remember"
+            ? JSON.stringify({ arguments: targetArgs, result: content.slice(0, 2_000) }).slice(0, 4_000)
             : content.slice(0, 4_000);
         yield {
           type: "step",
           id: call.id,
           kind: "tool",
-          title: `tacos.${call.name}`,
+          title: `tacos.${targetName}`,
           status: result.isError ? "error" : "done",
           detail,
         };
@@ -351,7 +411,7 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
           type: "step",
           id: call.id,
           kind: "tool",
-          title: `tacos.${call.name}`,
+          title: `tacos.${targetName}`,
           status: "error",
           detail: content,
         };

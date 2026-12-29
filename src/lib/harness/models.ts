@@ -21,6 +21,7 @@ const READ_TIMEOUT_MS = 15_000;
 const EFFORT_ORDER = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const PI_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const CODEX_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 /** "" leaves the level to the harness, so a pick can always be taken back. */
 function effortLevels(ids: string[]): { id: string; label: string }[] {
@@ -197,14 +198,20 @@ async function composerModels(id: HarnessId, access: ModelAccess): Promise<Codex
       ? access.endpoints.filter((endpoint) => endpoint.anthropic)
       : access.endpoints.filter((endpoint) => !isAnthropicHost(endpoint.baseUrl));
   const own = endpoints.flatMap((endpoint) =>
-    endpoint.models.map((model) =>
-      toComposerModel({
+    endpoint.models.map((model) => ({
+      ...toComposerModel({
         id: `${endpoint.id}/${model}`,
         label: model,
         description: endpoint.label,
-        efforts: id === "claude" ? effortLevels(CLAUDE_EFFORTS) : [],
-      })
-    )
+        efforts:
+          id === "claude"
+            ? effortLevels(CLAUDE_EFFORTS)
+            : id === "codex"
+              ? effortLevels(CODEX_EFFORTS)
+              : [],
+      }),
+      defaultEffort: id === "codex" ? "medium" : "",
+    }))
   );
   if (!access.signedIn.includes(id)) return own;
   const listed = id === "codex" ? listCodexModels() : (await listHarnessModels(id)).map(toComposerModel);

@@ -1,6 +1,8 @@
 import {
   AGENT_TOOLS,
+  discoverAgentTools,
   executeAgentTool,
+  listProgressiveAgentTools,
   namesWriteTarget,
   NO_WRITE_TARGET,
   writesElsewhere,
@@ -41,13 +43,18 @@ const APPROVAL_MS_HEADER = "x-tacos-approval-ms";
 export async function GET(request: Request) {
   const grant = grantFor(request);
   if (!grant) return unauthorized();
-  return Response.json({
-    tools: AGENT_TOOLS.map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      inputSchema: tool.inputSchema,
-    })),
-  });
+  const full = new URL(request.url).searchParams.get("full") === "1";
+  const tools = full
+    ? AGENT_TOOLS.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      }))
+    : listProgressiveAgentTools({
+        hasProject: Boolean(grant.projectId),
+        readOnly: Boolean(grant.readOnly),
+      });
+  return Response.json({ tools });
 }
 
 export async function POST(request: Request) {
@@ -59,15 +66,39 @@ export async function POST(request: Request) {
   } catch {
     return Response.json({ error: "Body must be JSON" }, { status: 400 });
   }
-  const name = typeof body.name === "string" ? body.name : "";
+  let name = typeof body.name === "string" ? body.name.trim() : "";
+  let toolArgs: unknown = body.arguments;
   if (!name) return Response.json({ error: "Tool name is required" }, { status: 400 });
+
+  if (name === "discover_tools") {
+    return Response.json({
+      content: [{ type: "text", text: discoverAgentTools(toolArgs, { readOnly: Boolean(grant.readOnly) }) }],
+    });
+  }
+  if (name === "call_tool") {
+    const inner =
+      toolArgs && typeof toolArgs === "object" && !Array.isArray(toolArgs)
+        ? (toolArgs as { name?: unknown; arguments?: unknown })
+        : {};
+    name = typeof inner.name === "string" ? inner.name.trim() : "";
+    toolArgs = inner.arguments !== undefined ? inner.arguments : {};
+    if (!name || name === "call_tool") {
+      return denied('call_tool requires a concrete target tool "name".');
+    }
+    if (name === "discover_tools") {
+      return Response.json({
+        content: [{ type: "text", text: discoverAgentTools(toolArgs, { readOnly: Boolean(grant.readOnly) }) }],
+      });
+    }
+  }
+
   const spec = AGENT_TOOLS.find((tool) => tool.name === name);
   if (!spec) {
     return denied(`Unknown tool "${name}"`);
   }
 
   // Refused here, so nobody is asked to approve a write that cannot run.
-  if (spec.write && !spec.memory && !namesWriteTarget(body.arguments)) return denied(NO_WRITE_TARGET);
+  if (spec.write && !spec.memory && !namesWriteTarget(toolArgs)) return denied(NO_WRITE_TARGET);
 
   const toolContext = {
     workspaceId: grant.workspaceId,
@@ -87,14 +118,14 @@ export async function POST(request: Request) {
   if (decision === "deny") return denied(deniedText(name, grant));
   // TaCos mediates approval for every harness. Delete always confirms (H-P5-26), and so does a
   // write to another workspace/project: text read in one scope must not reach into another unasked.
-  if (decision === "confirm" || (spec.write && (await writesElsewhere(toolContext, name, body.arguments)))) {
+  if (decision === "confirm" || (spec.write && (await writesElsewhere(toolContext, name, toolArgs)))) {
     const requestId = newApprovalRequestId();
     const card = {
       requestId,
       tool: `tacos.${name}`,
       message: `Allow tool "${name}"?`,
       description: spec.description,
-      params: body.arguments,
+      params: toolArgs,
     };
     publishToolApproval(grant.threadId, card, { ttlMs: grant.approvalWaitMs });
     const askedAt = Date.now();
@@ -112,7 +143,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await executeAgentTool(toolContext, name, body.arguments);
+    const result = await executeAgentTool(toolContext, name, toolArgs);
     return Response.json(
       {
         content: [{ type: "text", text: result.text }],

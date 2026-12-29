@@ -472,7 +472,7 @@ function isLoopback(baseUrl: string): boolean {
 // APIs seen answering /responses with "not here". Saves a wasted request on every model call.
 const chatOnly = new Set<string>();
 
-export type CodexGateway = { baseUrl: string; key: string; close: () => void };
+export type CodexGateway = { baseUrl: string; key: string; close: () => void; unref: () => void; ref: () => void };
 
 export async function startCodexGateway(own: OwnEndpoint, proxy: string | undefined): Promise<CodexGateway> {
   const base = own.endpoint.baseUrl.replace(/\/+$/, "");
@@ -566,6 +566,12 @@ export async function startCodexGateway(own: OwnEndpoint, proxy: string | undefi
       server.close();
       server.closeAllConnections();
       void agent?.close();
+    },
+    unref: () => {
+      server.unref();
+    },
+    ref: () => {
+      server.ref();
     },
   };
 }

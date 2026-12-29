@@ -31,7 +31,7 @@ const TOKEN = process.env.TACOS_RUNNER_TOKEN ?? "";
 const CAPABILITIES_MS = 30_000;
 const RETRY_MS = 3_000;
 const CONTROL_MS = 2_000;
-const FLUSH_MS = 150;
+const FLUSH_MS = 40;
 const SEND_ATTEMPTS = 20;
 const API_TIMEOUT_MS = 180_000;
 
@@ -90,6 +90,7 @@ async function capabilities(): Promise<RunnerCapabilities> {
 /** Sends events in order, a batch at a time, so a turn's text arrives in step with the model. */
 function eventSender(runId: string, abort: AbortController, clock: TurnTimer) {
   let pending:TurnEvent[]=[],bytes=0,sequence=0;
+  let flushedFirstVisible=false;
   let terminalFailure:Error|null=null;
   let sending:Promise<void>|null=null,timer:NodeJS.Timeout|null=null;
   const send=async(events:TurnEvent[])=>{
@@ -121,7 +122,7 @@ function eventSender(runId: string, abort: AbortController, clock: TurnTimer) {
     sending=(async()=>{while(pending.length){const batch=pending;pending=[];bytes=0;try{await send(batch);}catch(error){terminalFailure=error instanceof Error?error:new Error(String(error));if(pending.length){await saveEventBatch(runId,++sequence,JSON.stringify({server:SERVER,runId,sequence,events:pending}));pending=[];bytes=0;}throw terminalFailure;}}})().finally(()=>{sending=null;});
     return sending;
   };
-  return {async push(event:TurnEvent){if(terminalFailure)throw terminalFailure;pending.push(event);bytes+=Buffer.byteLength(JSON.stringify(event));if(bytes>=256*1024||pending.length>=128||sending)await flush();else if(!timer)timer=setTimeout(()=>{void flush().catch(error=>{log(String(error));abort.abort();});},FLUSH_MS);},flush};
+  return {async push(event:TurnEvent){if(terminalFailure)throw terminalFailure;pending.push(event);bytes+=Buffer.byteLength(JSON.stringify(event));const isFirstVisible=!flushedFirstVisible&&(event.type==="delta"||event.type==="step");if(isFirstVisible){flushedFirstVisible=true;await flush();return;}if(bytes>=256*1024||pending.length>=128||sending)await flush();else if(!timer)timer=setTimeout(()=>{void flush().catch(error=>{log(String(error));abort.abort();});},FLUSH_MS);},flush};
 }
 
 /** Plan item 12: set by the adapter once the harness takes instructions into the running turn. */

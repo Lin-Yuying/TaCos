@@ -8,14 +8,35 @@
 // TACOS_AGENT_URL    base URL of the TaCos server, e.g. http://127.0.0.1:3000
 // TACOS_AGENT_TOKEN  short-lived token issued for this turn
 // TACOS_TIMING_FILE  optional file that gets one JSON line per request, for the turn's timing log
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 
-const baseUrl = (process.env.TACOS_AGENT_URL || "").replace(/\/+$/, "");
-const token = process.env.TACOS_AGENT_TOKEN || "";
-const timingFile = process.env.TACOS_TIMING_FILE || "";
+const envBaseUrl = (process.env.TACOS_AGENT_URL || "").replace(/\/+$/, "");
+const envToken = process.env.TACOS_AGENT_TOKEN || "";
+const envTimingFile = process.env.TACOS_TIMING_FILE || "";
+const grantFile = process.env.TACOS_AGENT_GRANT_FILE || "";
 const PROTOCOL_VERSION = "2024-11-05";
+let cachedToolsKey = "";
+let cachedTools = null;
+
+function currentGrant() {
+  if (grantFile) {
+    try {
+      const parsed = JSON.parse(readFileSync(grantFile, "utf8"));
+      if (parsed && typeof parsed === "object") {
+        const url = typeof parsed.url === "string" && parsed.url.trim() ? parsed.url.trim().replace(/\/+$/, "") : envBaseUrl;
+        const token = typeof parsed.token === "string" ? parsed.token.trim() : "";
+        const timingFile = typeof parsed.timingFile === "string" ? parsed.timingFile : envTimingFile;
+        const scopeKey = typeof parsed.scopeKey === "string" ? parsed.scopeKey : "";
+        return { baseUrl: url, token, timingFile, scopeKey };
+      }
+    } catch {
+      /* fall through to env */
+    }
+  }
+  return { baseUrl: envBaseUrl, token: envToken, timingFile: envTimingFile, scopeKey: "" };
+}
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -30,6 +51,7 @@ function fail(id, message, code = -32603) {
 }
 
 async function callServer(path, body) {
+  const { baseUrl, token, timingFile } = currentGrant();
   if (!baseUrl || !token) {
     throw new Error("TaCos did not hand this session a tool grant.");
   }
@@ -42,7 +64,7 @@ async function callServer(path, body) {
     },
     body: body ? JSON.stringify(body) : undefined,
   });
-  noteTiming(body?.name ?? "tools/list", Date.now() - startedAt, response);
+  noteTiming(timingFile, body?.name ?? "tools/list", Date.now() - startedAt, response);
   let payload = null;
   try {
     payload = JSON.parse(response.text);
@@ -55,7 +77,7 @@ async function callServer(path, body) {
   return payload;
 }
 
-function noteTiming(tool, ms, response) {
+function noteTiming(timingFile, tool, ms, response) {
   if (!timingFile) return;
   const approvalMs = Number(response.approvalMs) || 0;
   try {
@@ -113,8 +135,16 @@ async function handle(message) {
     return;
   }
   if (method === "tools/list") {
+    const { baseUrl, scopeKey } = currentGrant();
+    const cacheKey = `${baseUrl}|${scopeKey}`;
+    if (cachedTools && cachedToolsKey === cacheKey) {
+      reply(id, { tools: cachedTools });
+      return;
+    }
     const payload = await callServer("", null);
-    reply(id, { tools: payload?.tools ?? [] });
+    cachedTools = payload?.tools ?? [];
+    cachedToolsKey = cacheKey;
+    reply(id, { tools: cachedTools });
     return;
   }
   if (method === "tools/call") {

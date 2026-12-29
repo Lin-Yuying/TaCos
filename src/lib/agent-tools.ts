@@ -659,6 +659,171 @@ function withWriteTarget(tool: AgentToolSpec): AgentToolSpec {
 
 export const AGENT_TOOLS: AgentToolSpec[] = TOOLS.map(withWriteTarget);
 
+export type ProgressiveToolCategory =
+  | "tasks"
+  | "board"
+  | "docs"
+  | "projects"
+  | "artifacts"
+  | "memory"
+  | "all";
+
+const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">> = {
+  list_tasks: "tasks",
+  get_task: "tasks",
+  create_tasks: "tasks",
+  update_tasks: "tasks",
+  add_comment: "tasks",
+  claim_task: "tasks",
+  release_task: "tasks",
+  set_task_fields: "tasks",
+  report_blocker: "tasks",
+  delete_task: "tasks",
+  list_board_messages: "board",
+  post_board_message: "board",
+  pin_board_message: "board",
+  react_board_message: "board",
+  react_comment: "board",
+  get_doc: "docs",
+  create_doc: "docs",
+  edit_doc: "docs",
+  undo_doc_edit: "docs",
+  get_overview: "docs",
+  update_overview: "docs",
+  list_artifacts: "artifacts",
+  fetch_artifact: "artifacts",
+  publish_artifact: "artifacts",
+  list_workspaces: "projects",
+  list_projects: "projects",
+  get_project_brief: "projects",
+  create_project: "projects",
+  list_memories: "memory",
+  remember: "memory",
+  forget_memory: "memory",
+};
+
+export const DISCOVER_TOOLS_SPEC: Pick<AgentToolSpec, "name" | "description" | "inputSchema"> = {
+  name: "discover_tools",
+  description:
+    "Load inputSchema details for additional TaCos tools before invoking them via call_tool. Categories — tasks: create_tasks, add_comment, claim_task, release_task, set_task_fields, report_blocker, delete_task; board: list_board_messages, post_board_message, pin_board_message, react_board_message, react_comment; docs: get_doc, create_doc, edit_doc, undo_doc_edit, get_overview, update_overview; artifacts: list_artifacts, fetch_artifact, publish_artifact; projects: list_workspaces, create_project; memory: list_memories, remember, forget_memory.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      category: {
+        type: "string",
+        enum: ["tasks", "board", "docs", "projects", "artifacts", "memory", "all"],
+        description: "Tool category to inspect",
+      },
+      names: {
+        type: "array",
+        items: { type: "string" },
+        description: "Exact tool names to load schemas for",
+      },
+      query: {
+        type: "string",
+        description: "Optional keyword filter across tool names and descriptions",
+      },
+    },
+  },
+};
+
+export const CALL_TOOL_SPEC: Pick<AgentToolSpec, "name" | "description" | "inputSchema"> = {
+  name: "call_tool",
+  description:
+    "Invoke any TaCos tool (including tools discovered via discover_tools) with its exact name and arguments object.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      name: {
+        type: "string",
+        description: "Exact TaCos tool name (e.g. post_board_message, create_tasks)",
+      },
+      arguments: {
+        type: "object",
+        description: "Arguments object matching the target tool's inputSchema",
+      },
+    },
+    required: ["name"],
+  },
+};
+
+export function listProgressiveAgentTools(opts: {
+  hasProject: boolean;
+  readOnly?: boolean;
+}): Array<Pick<AgentToolSpec, "name" | "description" | "inputSchema">> {
+  const byName = new Map(AGENT_TOOLS.map((tool) => [tool.name, tool]));
+  const pick = (names: string[]) =>
+    names
+      .map((name) => byName.get(name))
+      .filter((tool): tool is AgentToolSpec => Boolean(tool))
+      .map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      }));
+  const coreNames = opts.hasProject
+    ? [
+        "get_project_brief",
+        "search_workspace",
+        "list_tasks",
+        "get_task",
+        ...(opts.readOnly ? ["suggest"] : ["update_tasks"]),
+      ]
+    : ["search_workspace", "list_projects", ...(opts.readOnly ? ["suggest"] : [])];
+  return [...pick(coreNames), DISCOVER_TOOLS_SPEC, CALL_TOOL_SPEC];
+}
+
+export function discoverAgentTools(
+  rawArgs: unknown,
+  opts: { readOnly?: boolean } = {}
+): string {
+  const args = asRecord(rawArgs);
+  const category = str(args.category).toLowerCase();
+  const query = str(args.query).toLowerCase();
+  const names = Array.isArray(args.names)
+    ? new Set(args.names.map((item) => str(item)).filter(Boolean))
+    : null;
+
+  const eligible = AGENT_TOOLS.filter((tool) => {
+    if (tool.suggest && !opts.readOnly) return false;
+    if (opts.readOnly && tool.write && !tool.memory) return false;
+    return true;
+  });
+
+  const hasFilter = Boolean((category && category !== "all") || (names && names.size > 0) || query);
+  const matched = eligible.filter((tool) => {
+    const toolCat = TOOL_CATEGORY_MAP[tool.name] ?? "tasks";
+    if (names && names.size > 0 && !names.has(tool.name)) return false;
+    if (category && category !== "all" && toolCat !== category) return false;
+    if (query) {
+      const hay = `${tool.name} ${toolCat} ${tool.description}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
+
+  const items = matched.map((tool) => ({
+    name: tool.name,
+    category: TOOL_CATEGORY_MAP[tool.name] ?? "tasks",
+    write: tool.write,
+    ...(tool.delete ? { delete: true } : {}),
+    description: tool.description,
+    ...(hasFilter || category === "all" ? { inputSchema: tool.inputSchema } : {}),
+  }));
+
+  return capToolResult(
+    JSON.stringify(
+      {
+        count: items.length,
+        hint: "Call any tool via call_tool({ name, arguments }).",
+        tools: items,
+      },
+      null,
+      2
+    )
+  );
+}
+
 const READ_TOOLS = new Set(AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name));
 const DELETE_TOOLS = new Set(AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name));
 

@@ -250,7 +250,11 @@ export function listCodexModels(): CodexModel[] {
   // composer shows what really runs; its levels are unknown, so effort stays with the config.
   const configured = codexConfigModel();
   if (configured.model && !models.some((entry) => entry.slug === configured.model)) {
-    models.unshift({ slug: configured.model, label: configured.model, description: "From your Codex config", defaultEffort: configured.effort, efforts: [], priority: -1, fast: false });
+    const fallbackEfforts = ["low", "medium", "high", "xhigh", "max"].map((effort) => ({
+      id: effort,
+      label: EFFORT_LABELS[effort] ?? effort,
+    }));
+    models.unshift({ slug: configured.model, label: configured.model, description: "From your Codex config", defaultEffort: configured.effort || "medium", efforts: fallbackEfforts, priority: -1, fast: false });
   }
   modelCache = { at: Date.now(), value: models };
   return models;
