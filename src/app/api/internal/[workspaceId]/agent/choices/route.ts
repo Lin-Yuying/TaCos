@@ -1,8 +1,11 @@
 import { requireWorkspace } from "@/lib/auth";
 import { listAgentHarnessOptions } from "@/lib/ai";
-import { AGENT_HARNESS_IDS } from "@/lib/ai-constants";
+import { agentApiModels } from "@/lib/agent-api-config";
+import { AGENT_ENGINE_IDS, type AgentEngineId, type CodexModel } from "@/lib/ai-constants";
 import { listCodexSkills } from "@/lib/cli-agents";
+import { HARNESS_META } from "@/lib/harness/meta";
 import { harnessModelListStale, listComposerModels } from "@/lib/harness/models";
+import { getPersonalHarnessPrefs } from "@/lib/harness/prefs";
 import type { HarnessId } from "@/lib/harness/types";
 import { modelAccessFor } from "@/lib/model-keys";
 import { runnerViewFor } from "@/lib/runner/hub";
@@ -19,20 +22,37 @@ export async function GET(request: Request, { params }: { params: Promise<{ work
       return Response.json({ skills });
     }
     const candidate = search.get("engine");
-    if (!candidate || !(AGENT_HARNESS_IDS as readonly string[]).includes(candidate)) {
+    if (!candidate || !(AGENT_ENGINE_IDS as readonly string[]).includes(candidate)) {
       return Response.json({ error: "Unknown harness" }, { status: 400 });
     }
-    const engine = candidate as HarnessId;
+    const engine = candidate as AgentEngineId;
+    if (engine === "api") {
+      const apiModels = await agentApiModels(user.id);
+      const models: CodexModel[] = apiModels.map((model, index) => ({
+        slug: model.id,
+        label: model.label,
+        description: model.description,
+        defaultEffort: "",
+        efforts: [],
+        priority: index,
+        fast: false,
+      }));
+      return Response.json({ models, stale: false });
+    }
     const available = await listAgentHarnessOptions(workspaceId, user.id);
     if (!available.some((option) => option.id === engine && option.available)) {
-      return Response.json({ error: "Harness is not available" }, { status: 403 });
+      return Response.json({ models: [], stale: false, unavailable: true });
     }
+    const harnessId = engine as HarnessId;
     if (isServerMode()) {
-      const models = (await runnerViewFor(user.id)).capabilities?.models?.[engine] ?? [];
+      const [runner, prefs] = await Promise.all([runnerViewFor(user.id), getPersonalHarnessPrefs(user.id)]);
+      const raw = runner.capabilities?.models?.[harnessId] ?? [];
+      const disallowApi = HARNESS_META[harnessId]?.authType === "dual" && prefs[harnessId]?.allowApi === false;
+      const models = disallowApi ? raw.filter((m) => !m.slug.startsWith("endpoint-")) : raw;
       return Response.json({ models, stale: models.length === 0 });
     }
-    const models = (await listComposerModels([engine], await modelAccessFor(user.id, engine)))[engine] ?? [];
-    return Response.json({ models, stale: !models.length || harnessModelListStale(engine) });
+    const models = (await listComposerModels([harnessId], await modelAccessFor(user.id, harnessId)))[harnessId] ?? [];
+    return Response.json({ models, stale: !models.length || harnessModelListStale(harnessId) });
   } catch (error) {
     return Response.json({ error: "Could not load Agent options" }, { status: error instanceof TacosError ? error.status : 500 });
   }

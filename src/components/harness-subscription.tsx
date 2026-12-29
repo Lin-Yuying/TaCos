@@ -108,7 +108,7 @@ export function HarnessSubscription({
         ))
       ) : (
         <span className="text-faint" data-testid={`subscription-none-${harnessId}`}>
-          {t("Plan usage:")}{t("Not reported")}
+          {t("Plan usage:")} {t("Not reported")}
           {info.hint ? <span className="text-caption"> · {t(info.hint)}</span> : null}
         </span>
       )}

@@ -4,6 +4,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessions";
 import type { ApprovalDecision, TurnEvent, TurnInput, TurnUsage } from "../types";
 import type { TurnLog } from "../turn-log";
 import { findHarnessBinary } from "../detect-bin";
@@ -269,10 +270,26 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     notify?.();
   };
 
+  // TaCos MCP write/delete approvals are mediated in /api/agent/tools and published per thread.
+  const unsubscribe = subscribeToolApprovals(input.sessionId, (card) => {
+    push({
+      type: "approval",
+      requestId: card.requestId,
+      tool: card.tool,
+      message: card.message,
+      description: card.description,
+      params: card.params,
+    });
+    void waitForAgentApproval(card.requestId, { signal: input.signal }).then((raw) => {
+      push({ type: "approval_done", requestId: card.requestId, decision: raw === "accept" ? "allow" : "deny" });
+    });
+  });
+
   let steers = 0;
   const finish = (error?: string) => {
     if (finished) return;
     finished = true;
+    unsubscribe();
     input.onSteer?.(null);
     input.markCodexPhase?.("codex_finished");
     if (timer) clearTimeout(timer);
@@ -294,6 +311,8 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     try {
       gateway = await startCodexGateway(own, input.proxy);
     } catch (err) {
+      unsubscribe();
+      if (timer) clearTimeout(timer);
       yield { type: "error", message: err instanceof Error ? err.message : "Could not start Codex." };
       yield { type: "done" };
       return;
@@ -308,6 +327,8 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     try {
       args.push(...await isolateCodexMcpArgs(binary, input.cwd, childEnv));
     } catch (err) {
+      unsubscribe();
+      if (timer) clearTimeout(timer);
       gateway?.close();
       yield { type: "error", message: err instanceof Error ? err.message : "Could not isolate ambient Codex MCP servers." };
       yield { type: "done" };
@@ -337,6 +358,8 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
       stdio: ["pipe", "pipe", "pipe"],
     });
   } catch (err) {
+    unsubscribe();
+    if (timer) clearTimeout(timer);
     gateway?.close();
     yield { type: "error", message: err instanceof Error ? err.message : "Could not start Codex." };
     yield { type: "done" };
@@ -346,6 +369,9 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
   proc.once("spawn", () => input.markCodexPhase?.("spawn"));
   proc.once("close", () => gateway?.close());
   if (!proc.stdout || !proc.stderr) {
+    unsubscribe();
+    if (timer) clearTimeout(timer);
+    gateway?.close();
     yield { type: "error", message: "Codex did not provide a stream." };
     yield { type: "done" };
     return;
@@ -734,6 +760,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     if (failed) yield { type: "error", message: failed };
     else yield { type: "done" };
   } finally {
+    unsubscribe();
     input.signal?.removeEventListener("abort", onAbort);
     if (timer) clearTimeout(timer);
     killProcessTree(proc);

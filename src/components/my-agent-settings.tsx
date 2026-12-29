@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Bot, Brain, Check, ChevronDown, CircleDot, Ellipsis, FileText, Lock, MessageSquare, Pencil, Plus, Settings, ShieldCheck, Sparkles, X,
@@ -42,6 +42,21 @@ export function useMyAgentSettingsHref() {
 }
 
 const prettyModel = (label: string) => label.replace(/-(?=[A-Za-z])/g, " ");
+const isImeKey = (event: KeyboardEvent) => event.nativeEvent.isComposing || event.keyCode === 229;
+
+function formatMemorySource(source: MemoryRowView["source"], t: ReturnType<typeof useT>): string {
+  if (source.kind === "you") return t("Added by you");
+  if (source.label === "From chat") return t("From chat");
+  if (source.label === "Noted by My agent") return t("Noted by My agent");
+  const chatMatch = /^From chat · (.+)$/.exec(source.label);
+  if (chatMatch) return t("From chat · {title}", { title: chatMatch[1] });
+  const commentMatch = /^From (.+) comment$/.exec(source.label);
+  if (commentMatch) return t("From {id} comment", { id: commentMatch[1] });
+  const taskMatch = /^From (.+)$/.exec(source.label);
+  if (taskMatch) return t("From {id}", { id: taskMatch[1] });
+  return t(source.label);
+}
+
 const SECTION_LABEL = "text-small text-faint";
 const INPUT = "flex h-9 w-full items-center gap-2 rounded-[9px] border border-border bg-bg px-3 text-body text-text outline-none focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)]";
 const LIST = "shrink-0 space-y-0.5 rounded-[12px] border border-border p-1.5";
@@ -62,18 +77,33 @@ export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: s
   const section = (MY_AGENT_SECTIONS as readonly string[]).includes(requested ?? "") ? requested as MyAgentSection : requested !== null ? "general" : null;
   const [data, setData] = useState<MyAgentSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const open = section !== null;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clear stale state when dialog closes
+      setError(null);
+      setData(null);
+      return;
+    }
     let live = true;
-    void myAgentSettingsAction(workspaceId).then((result) => {
-      if (!live) return;
-      if (result.ok) setData(result.data);
-      else setError(result.error);
-    });
+    setError(null);
+    void myAgentSettingsAction(workspaceId)
+      .then((result) => {
+        if (!live) return;
+        if (result.ok) {
+          setError(null);
+          setData(result.data);
+        } else {
+          setError(result.error);
+        }
+      })
+      .catch(() => {
+        if (live) setError("Could not load settings. Retry.");
+      });
     return () => { live = false; };
-  }, [open, workspaceId]);
+  }, [open, workspaceId, reloadNonce]);
 
   const go = (next: MyAgentSection | null) => {
     const query = new URLSearchParams(params.toString());
@@ -112,8 +142,8 @@ export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: s
               <X size={16} />
             </Dialog.Close>
           </div>
-          <div className="grid min-h-[min(520px,calc(100dvh-140px))] flex-1 grid-cols-[180px_1fr] overflow-hidden border-t border-border">
-            <nav className="flex flex-col gap-px border-r border-border px-2 py-2.5" aria-label={t("My agent settings")}>
+          <div className="grid min-h-[min(520px,calc(100dvh-140px))] flex-1 grid-cols-[180px_1fr] overflow-hidden border-t border-border max-[640px]:grid-cols-1 max-[640px]:grid-rows-[auto_1fr]">
+            <nav className="flex flex-col gap-px border-r border-border px-2 py-2.5 max-[640px]:flex-row max-[640px]:overflow-x-auto max-[640px]:border-b max-[640px]:border-r-0 max-[640px]:py-1.5" aria-label={t("My agent settings")}>
               {nav.map((item) => (
                 <button
                   key={item.id}
@@ -121,7 +151,7 @@ export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: s
                   data-testid={`my-agent-settings-${item.id}`}
                   aria-current={item.id === section ? "page" : undefined}
                   onClick={() => go(item.id)}
-                  className={`flex h-8 items-center gap-2 rounded-[7px] px-2.5 text-body text-text transition-colors [&>svg]:text-muted ${item.id === section ? "bg-active" : "hover:bg-elevated"}`}
+                  className={`flex h-8 shrink-0 items-center gap-2 rounded-[7px] px-2.5 text-body text-text transition-colors [&>svg]:text-muted ${item.id === section ? "bg-active" : "hover:bg-elevated"}`}
                 >
                   {item.icon}
                   {item.label}
@@ -129,8 +159,15 @@ export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: s
                 </button>
               ))}
             </nav>
-            <div className="flex min-w-0 flex-col gap-3.5 overflow-y-auto px-6 pb-5 pt-4 [&>*]:shrink-0">
-              {error ? <p role="alert" className="text-body text-[#d93025]">{t(error)}</p>
+            <div className="flex min-w-0 flex-col gap-3.5 overflow-y-auto px-6 pb-5 pt-4 max-[640px]:px-4 [&>*]:shrink-0">
+              {error ? (
+                <div role="alert" className="flex items-center gap-3 text-body text-[#d93025]">
+                  <span>{t(error)}</span>
+                  <button type="button" onClick={() => setReloadNonce((n) => n + 1)} className="rounded-lg border border-border bg-bg px-2.5 py-1 text-small text-text hover:bg-active">
+                    {t("Retry")}
+                  </button>
+                </div>
+              )
                 : !data ? <p role="status" className="text-small text-faint">{t("Loading…")}</p>
                 : section === "general" ? <General workspaceId={workspaceId} engines={engines} data={data} onChange={patch} />
                 : section === "instructions" ? <Instructions workspaceId={workspaceId} data={data} onChange={patch} />
@@ -178,41 +215,72 @@ function General({ workspaceId, engines, data, onChange }: {
 }) {
   const t = useT();
   const save = useSave(workspaceId);
-  const [name, setName] = useState(data.name);
+  const [name, setName] = useState(data.name === "My agent" ? t("My agent") : data.name);
+  const nameRef = useRef(name);
+  const savedNameRef = useRef(data.name);
+  useEffect(() => { nameRef.current = name; }, [name]);
+  useEffect(() => { savedNameRef.current = data.name; }, [data.name]);
   const engine = data.engine as AgentEngineId;
   const harness = engines.find((entry) => entry.id === engine);
   const commitName = () => {
-    const next = name.trim();
-    if (!next || next === data.name) return setName(data.name);
+    const next = nameRef.current.trim();
+    const currentDisplay = savedNameRef.current === "My agent" ? t("My agent") : savedNameRef.current;
+    if (!next || next === savedNameRef.current || next === currentDisplay) {
+      setName(currentDisplay);
+      return;
+    }
+    const prev = savedNameRef.current;
     onChange({ name: next });
-    void save({ name: next });
+    void save({ name: next }).then((ok) => {
+      if (!ok) {
+        onChange({ name: prev });
+        setName(prev === "My agent" ? t("My agent") : prev);
+      }
+    });
   };
+  useEffect(() => () => {
+    const next = nameRef.current.trim();
+    const currentDisplay = savedNameRef.current === "My agent" ? t("My agent") : savedNameRef.current;
+    if (next && next !== savedNameRef.current && next !== currentDisplay) {
+      void updateMyAgentAction(workspaceId, { name: next });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId]);
+
+  const harnessLabel = (entry?: AgentHarnessOption, fallbackId?: AgentEngineId) => {
+    const raw = entry?.label ?? (fallbackId ? HARNESS_LABEL[fallbackId] : undefined) ?? fallbackId ?? "";
+    return t(raw);
+  };
+
   return (
     <>
       <Head title={t("General")} note={t("Only you see My agent. It acts with your permissions.")} />
       <div>
         <label htmlFor="my-agent-name" className={`mb-1.5 block ${SECTION_LABEL}`}>{t("Name")}</label>
         <input id="my-agent-name" value={name} onChange={(event) => setName(event.target.value)} onBlur={commitName}
-          onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} className={INPUT} />
+          onKeyDown={(event) => { if (event.key === "Enter" && !isImeKey(event)) event.currentTarget.blur(); }} className={INPUT} />
         <p className="mt-1.5 text-small text-faint">{t("In task history, teammates see it under your name, as “your name’s agent”.")}</p>
       </div>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3 max-[520px]:grid-cols-1">
         <div>
           <p className={`mb-1.5 ${SECTION_LABEL}`}>{t("Harness")}</p>
           <Menu
             width={300}
             triggerClassName={`${INPUT} justify-between`}
-            trigger={<span data-testid="my-agent-harness" className="flex w-full items-center justify-between"><span className="truncate">{harness?.label ?? HARNESS_LABEL[engine] ?? engine}</span><ChevronDown size={14} className="text-faint" aria-hidden /></span>}
+            trigger={<span data-testid="my-agent-harness" className="flex w-full items-center justify-between"><span className="truncate">{harnessLabel(harness, engine)}</span><ChevronDown size={14} className="text-faint" aria-hidden /></span>}
           >
-            {(close) => engines.filter((entry) => entry.id !== "api").map((entry) => (
+            {(close) => engines.map((entry) => (
               <MenuItem key={entry.id} active={entry.id === engine} disabled={!entry.available} onSelect={() => {
                 close();
                 if (entry.id === engine) return;
+                const prev = { engine: data.engine, model: data.model, effort: data.effort };
                 onChange({ engine: entry.id, model: "", effort: "" });
-                void save({ engine: entry.id, model: "", effort: "" });
+                void save({ engine: entry.id, model: "", effort: "" }).then((ok) => {
+                  if (!ok) onChange(prev);
+                });
               }}>
-                <span className="min-w-0 flex-1 truncate text-left">{entry.label}</span>
-                {!entry.available && <span className="shrink-0 text-small text-muted">{t("Not set up")}</span>}
+                <span className="min-w-0 flex-1 truncate text-left">{t(entry.label)}</span>
+                {!entry.available ? <span className="shrink-0 text-small text-muted">{t("Not set up")}</span> : entry.source === "api" ? <span className="shrink-0 text-small text-muted">{t("API")}</span> : null}
               </MenuItem>
             ))}
           </Menu>
@@ -220,8 +288,11 @@ function General({ workspaceId, engines, data, onChange }: {
         <div>
           <p className={`mb-1.5 ${SECTION_LABEL}`}>{t("Model")}</p>
           <ModelSelect workspaceId={workspaceId} engine={engine} available={Boolean(harness?.available)} model={data.model} effort={data.effort} onPick={(model, effort) => {
+            const prev = { model: data.model, effort: data.effort };
             onChange({ model, effort });
-            void save({ model, effort });
+            void save({ model, effort }).then((ok) => {
+              if (!ok) onChange(prev);
+            });
           }} />
         </div>
       </div>
@@ -238,7 +309,12 @@ function General({ workspaceId, engines, data, onChange }: {
                 role="radio"
                 aria-checked={on}
                 data-testid={`my-agent-approval-${option.id}`}
-                onClick={() => { if (on) return; onChange({ approval: option.id }); void save({ approval: option.id }); }}
+                onClick={() => {
+                  if (on) return;
+                  const prev = data.approval;
+                  onChange({ approval: option.id });
+                  void save({ approval: option.id }).then((ok) => { if (!ok) onChange({ approval: prev }); });
+                }}
                 className={`grid grid-cols-[18px_1fr] items-start gap-2.5 rounded-[10px] border px-3 py-[9px] text-left transition-[border-color,background-color,box-shadow,scale] duration-120 ease-out active:scale-[0.995] ${on ? "border-border-strong shadow-[0_0_0_3px_var(--color-active)]" : "border-border hover:bg-elevated"}`}
               >
                 <i className={`mt-0.5 size-4 rounded-full ${on ? "border-[5px] border-text" : "border-[1.5px] border-border-strong"}`} />
@@ -311,6 +387,15 @@ function Instructions({ workspaceId, data, onChange }: { workspaceId: string; da
   const t = useT();
   const save = useSave(workspaceId);
   const [text, setText] = useState(data.instructions);
+  const textRef = useRef(text);
+  const savedRef = useRef(data.instructions);
+  useEffect(() => { textRef.current = text; }, [text]);
+  useEffect(() => { savedRef.current = data.instructions; }, [data.instructions]);
+  useEffect(() => () => {
+    if (textRef.current.trim() !== savedRef.current) {
+      void updateMyAgentAction(workspaceId, { instructions: textRef.current });
+    }
+  }, [workspaceId]);
   return (
     <>
       <Head title={t("Instructions")} note={t("My agent follows these in every chat and every task you hand it, in this workspace.")} />
@@ -366,20 +451,31 @@ function Memory({ workspaceId, memories, onChange }: { workspaceId: string; memo
   ];
   const apply = async (work: Promise<{ ok: true; data: MemoryRowView[] } | { ok: false; error: string }>) => {
     setBusy(true);
-    const result = await work;
-    setBusy(false);
-    if (!result.ok) { toast(t(result.error)); return false; }
-    onChange(result.data);
-    router.refresh();
-    return true;
+    try {
+      const result = await work;
+      if (!result.ok) { toast(t(result.error)); return false; }
+      onChange(result.data);
+      router.refresh();
+      return true;
+    } catch {
+      toast(t("Could not save. Retry."));
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
   const forget = async (id: string) => {
     setBusy(true);
-    const result = await forgetMemoryAction(workspaceId, id);
-    setBusy(false);
-    if (!result.ok) return toast(t(result.error));
-    onChange(memories.filter((one) => one.id !== id));
-    router.refresh();
+    try {
+      const result = await forgetMemoryAction(workspaceId, id);
+      if (!result.ok) return toast(t(result.error));
+      onChange(memories.filter((one) => one.id !== id));
+      router.refresh();
+    } catch {
+      toast(t("Could not save. Retry."));
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <>
@@ -427,7 +523,7 @@ function Memory({ workspaceId, memories, onChange }: { workspaceId: string; memo
                   <div className="min-w-0">
                     {editing === one.id ? (
                       <input autoFocus defaultValue={one.body} className={INPUT}
-                        onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setEditing(null); } if (event.key === "Enter") event.currentTarget.blur(); }}
+                        onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setEditing(null); } if (event.key === "Enter" && !isImeKey(event)) event.currentTarget.blur(); }}
                         onBlur={async (event) => {
                           const next = event.currentTarget.value.trim();
                           setEditing(null);
@@ -436,7 +532,7 @@ function Memory({ workspaceId, memories, onChange }: { workspaceId: string; memo
                     ) : (
                       <p className={`text-body leading-[1.6] ${one.status === "done" || one.status === "dropped" ? "text-muted line-through" : "text-text"}`}>{one.body}</p>
                     )}
-                    <p className="mt-1 flex items-center gap-1.5 text-meta text-faint"><Icon size={12} aria-hidden />{one.source.kind === "you" ? t("Added by you") : one.source.label}</p>
+                    <p className="mt-1 flex items-center gap-1.5 text-meta text-faint"><Icon size={12} aria-hidden />{formatMemorySource(one.source, t)}</p>
                   </div>
                   <span suppressHydrationWarning className={`whitespace-nowrap pt-[3px] text-right text-meta tabular-nums ${when.soon ? "text-[#f2994a]" : "text-faint"}`}>{when.text}</span>
                   <Menu
@@ -600,15 +696,24 @@ function Automations({ workspaceId, list, onChange }: { workspaceId: string; lis
   const t = useT();
   const { toast } = useUI();
   const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
   const [detail, setDetail] = useState("");
   const [days, setDays] = useState(DAY_CHOICES[0]);
   const [at, setAt] = useState("09:00");
   const apply = async (work: ReturnType<typeof setPersonalAutomationAction>) => {
-    const result = await work;
-    if (!result.ok) { toast(t(result.error)); return false; }
-    onChange(result.data);
-    return true;
+    setBusy(true);
+    try {
+      const result = await work;
+      if (!result.ok) { toast(t(result.error)); return false; }
+      onChange(result.data);
+      return true;
+    } catch {
+      toast(t("Could not save. Retry."));
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
   const title = (one: PersonalAutomation) => `${formatAutomationSchedule(one.at, one.days, t)} · ${one.template ? t(one.name) : one.name}`;
   const detailText = (one: PersonalAutomation) => (one.detail ? (one.template ? t(one.detail) : one.detail) : "");
@@ -627,6 +732,7 @@ function Automations({ workspaceId, list, onChange }: { workspaceId: string; lis
           className="flex flex-col gap-2 rounded-[12px] border border-border-strong p-3"
           onSubmit={async (event) => {
             event.preventDefault();
+            if (busy || !name.trim()) return;
             if (await apply(addPersonalAutomationAction(workspaceId, { name, detail, at, days: days.days }))) { setAdding(false); setName(""); setDetail(""); }
           }}
         >
@@ -647,7 +753,7 @@ function Automations({ workspaceId, list, onChange }: { workspaceId: string; lis
               className="h-[26px] rounded-lg border border-border bg-bg px-2 text-small text-text outline-none focus:border-border-strong" />
             <span className="flex-1" />
             <button type="button" onClick={() => setAdding(false)} className="h-[30px] rounded-lg px-3 text-small text-muted hover:bg-active">{t("Cancel")}</button>
-            <button type="submit" disabled={!name.trim()} className="h-[30px] rounded-lg border border-border-strong px-3 text-small font-medium text-text disabled:opacity-45">{t("Add")}</button>
+            <button type="submit" disabled={busy || !name.trim()} className="h-[30px] rounded-lg border border-border-strong px-3 text-small font-medium text-text disabled:opacity-45">{t("Add")}</button>
           </div>
         </form>
       )}

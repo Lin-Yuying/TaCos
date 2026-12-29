@@ -1187,8 +1187,8 @@ export function parseEndpointTest(raw: string | null | undefined): EndpointTest 
 
 /** One person's APIs in the form one harness reads them. Null when it has none it can use. */
 export function keysForHarness(apis: OwnApi[], harness: HarnessId): HarnessKeys | null {
-  // agy signs in with Google only and has no way to take another API.
-  if (harness === "agy") return null;
+  // agy signs in with Google only and ACP does not consume TaCos model keys.
+  if (harness === "agy" || harness === "acp") return null;
   const keys: HarnessKeys = { env: {}, endpoints: [] };
   for (const api of apis) {
     // Claude Code runs only on an API in Anthropic's format; the key goes to that API's own address.

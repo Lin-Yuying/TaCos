@@ -569,6 +569,10 @@ export async function setAgentThreadProject(
       updatedAt: new Date().toISOString(),
     })
     .where(eq(agentThreads.id, threadId));
+  // Cwd includes projectId, so rebinding project invalidates cwd-scoped native sessions.
+  if (next !== thread.projectId) {
+    await getDb().delete(agentHarnessSessions).where(eq(agentHarnessSessions.threadId, threadId));
+  }
   return (await requireThreadRow(workspaceId,userId,threadId)).thread;
 }
 
@@ -910,15 +914,38 @@ export async function appendAgentMessage(input: {
 }
 
 export async function updateAgentMessage(messageId: string, content: string): Promise<void> {
-  await getDb().update(agentMessages).set({ content }).where(eq(agentMessages.id, messageId));
+  const db = getDb();
+  const [row] = await db
+    .select({ threadId: agentMessages.threadId })
+    .from(agentMessages)
+    .where(eq(agentMessages.id, messageId))
+    .limit(1);
+  await db.update(agentMessages).set({ content }).where(eq(agentMessages.id, messageId));
+  if (row?.threadId) {
+    await db
+      .update(agentThreads)
+      .set({ updatedAt: new Date().toISOString() })
+      .where(eq(agentThreads.id, row.threadId));
+  }
 }
 
 // A turn that produced no text at all (provider error, immediate cancel) leaves no reply
 // behind; an empty assistant bubble would just confuse the history.
 export async function removeAgentMessage(messageId: string): Promise<void> {
   const db = getDb();
+  const [row] = await db
+    .select({ threadId: agentMessages.threadId })
+    .from(agentMessages)
+    .where(eq(agentMessages.id, messageId))
+    .limit(1);
   await db.delete(agentSteps).where(eq(agentSteps.messageId, messageId));
   await db.delete(agentMessages).where(eq(agentMessages.id, messageId));
+  if (row?.threadId) {
+    await db
+      .update(agentThreads)
+      .set({ updatedAt: new Date().toISOString() })
+      .where(eq(agentThreads.id, row.threadId));
+  }
 }
 
 export async function appendAgentStep(input: {
@@ -930,7 +957,9 @@ export async function appendAgentStep(input: {
   status?: AgentStepRecord["status"];
 }): Promise<string> {
   const id = crypto.randomUUID();
-  await getDb().insert(agentSteps).values({
+  const now = new Date().toISOString();
+  const db = getDb();
+  await db.insert(agentSteps).values({
     id,
     threadId: input.threadId,
     messageId: input.messageId,
@@ -938,8 +967,9 @@ export async function appendAgentStep(input: {
     title: input.title,
     detail: input.detail ?? null,
     status: input.status ?? "running",
-    createdAt: new Date().toISOString(),
+    createdAt: now,
   });
+  await db.update(agentThreads).set({ updatedAt: now }).where(eq(agentThreads.id, input.threadId));
   return id;
 }
 
@@ -948,26 +978,40 @@ export async function finishAgentStep(
   status: AgentStepRecord["status"],
   detail?: string | null
 ): Promise<void> {
-  await getDb()
+  const db = getDb();
+  const [row] = await db
+    .select({ threadId: agentSteps.threadId })
+    .from(agentSteps)
+    .where(eq(agentSteps.id, stepId))
+    .limit(1);
+  await db
     .update(agentSteps)
     .set({ status, ...(detail !== undefined ? { detail } : {}) })
     .where(eq(agentSteps.id, stepId));
+  if (row?.threadId) {
+    await db
+      .update(agentThreads)
+      .set({ updatedAt: new Date().toISOString() })
+      .where(eq(agentThreads.id, row.threadId));
+  }
 }
 
 // Server turn path: store the harness the composer sent for this turn as last-used.
-// Never refuse a turn when the stored engine differs. Callers already authorize the thread.
+// Clears stale model/effort from the previous harness when engine actually changes.
 export async function setThreadEngine(threadId: string, engine: string, actorId?: string): Promise<void> {
   const next = engine.trim();
   if (!next) return;
-  if (actorId) {
-    const row = getDb().$client.prepare("SELECT created_by AS createdBy FROM agent_threads WHERE id = ?").get(threadId) as { createdBy: string } | undefined;
-    if (!row || row.createdBy !== actorId) {
-      throw new TacosError("Only the author can change this conversation", 403);
-    }
+  const row = getDb().$client
+    .prepare("SELECT created_by AS createdBy, engine FROM agent_threads WHERE id = ?")
+    .get(threadId) as { createdBy: string; engine: string } | undefined;
+  if (!row) return;
+  if (actorId && row.createdBy !== actorId) {
+    throw new TacosError("Only the author can change this conversation", 403);
   }
+  const pref = next === row.engine ? {} : { model: "", effort: "" };
   await getDb()
     .update(agentThreads)
-    .set({ engine: next, updatedAt: new Date().toISOString() })
+    .set({ engine: next, ...pref, updatedAt: new Date().toISOString() })
     .where(eq(agentThreads.id, threadId));
 }
 
@@ -1088,16 +1132,26 @@ export async function startTaskChat(
     }
   }
 
+  const { ensurePersonalAgent } = await import("./workspace-agents");
+  const personal = await ensurePersonalAgent(workspaceId, userId).catch(() => null);
+  const engine = personal ? (personal.source === "api" ? "api" : personal.engine || "codex") : "codex";
   const thread = await startAgentThread({
     workspaceId,
     projectId: task.projectId,
     visibility: "private",
-    engine: "codex",
+    engine,
+    model: personal?.model ?? "",
+    effort: personal?.effort ?? "",
+    approval: asApproval(personal?.approval),
     userId,
   });
   await db
     .update(agentThreads)
-    .set({ focusIssueId: task.id, title: `${task.identifier} ${task.title}`.slice(0, 120) })
+    .set({
+      focusIssueId: task.id,
+      title: `${task.identifier} ${task.title}`.slice(0, 120),
+      ...(personal?.id ? { agentId: personal.id } : {}),
+    })
     .where(eq(agentThreads.id, thread.id));
   const opened = await getAgentThread(workspaceId, userId, thread.id);
   if (!opened) throw new TacosError("Could not open the conversation", 500);

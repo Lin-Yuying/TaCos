@@ -26,7 +26,7 @@ function readChoices(key: string, url: string) {
     !!data && typeof data === "object" && "models" in data && Array.isArray(data.models),
     AbortSignal.timeout(17_000),
   ).then((data) => publish(key, {
-    models: data.models.length ? data.models : previous.models,
+    models: data.models.length || !data.stale ? data.models : previous.models,
     loading: false,
     stale: data.stale,
   })).catch(() => publish(key, { ...previous, loading: false, stale: true }))
@@ -39,8 +39,11 @@ export function useAgentModelChoices(workspace: string, scope: string, engine: A
   const getState = useCallback(() => cache.get(key) ?? empty, [key]);
   const state = useSyncExternalStore(subscribe, getState, () => empty);
   const refresh = useCallback(() => {
-    if (enabled && engine !== "api") readChoices(key, `/api/internal/${workspace}/agent/choices?engine=${engine}`);
+    if (enabled) readChoices(key, `/api/internal/${workspace}/agent/choices?engine=${engine}`);
   }, [enabled, engine, key, workspace]);
-  useEffect(() => { if (!cache.has(key)) refresh(); }, [key, refresh]);
+  useEffect(() => {
+    const cached = cache.get(key);
+    if (!cached || cached.stale) refresh();
+  }, [key, refresh]);
   return { ...state, refresh };
 }

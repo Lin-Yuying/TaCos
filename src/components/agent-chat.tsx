@@ -130,15 +130,16 @@ function HarnessDivider({ testId, parts }: { testId: string; parts: (string | nu
 function SavedHarnessDivider({ note }: { note: HarnessNote }) {
   const t = useT();
   const count = String(note.sent);
+  const label = t(HARNESS_LABEL[note.engine] ?? note.label);
   const sent = note.resumed
     ? note.sent ? t("continued its own session and got the {count} messages it missed", { count }) : t("continued its own session")
     : note.summary ? t("sent a summary and {count} earlier messages", { count }) : t("sent {count} earlier messages", { count });
-  return <HarnessDivider testId="harness-divider" parts={[t("{harness} answered from here", { harness: note.label }), accountText(t, note.account, note.label), sent]} />;
+  return <HarnessDivider testId="harness-divider" parts={[t("{harness} answered from here", { harness: label }), accountText(t, note.account, label), sent]} />;
 }
 
 function PendingHarnessDivider({ engine, model, preview }: { engine: string; model: string; preview: { resumed: boolean; missed: number } | null }) {
   const t = useT();
-  const label = HARNESS_LABEL[engine] ?? engine;
+  const label = t(HARNESS_LABEL[engine] ?? engine);
   const next = !preview
     ? null
     : preview.resumed
@@ -212,7 +213,7 @@ function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boole
         const running = run.some((step) => step.status === "running");
         return (
           <StepGroup key={run[0].key} run={run} live={live && index===runs.length-1}>
-            <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-meta tabular-nums text-faint transition-colors hover:bg-elevated hover:text-text">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-meta tabular-nums text-faint transition-colors hover:bg-elevated hover:text-text [&::-webkit-details-marker]:hidden">
               <ChevronRight size={12} className="shrink-0 text-faint transition-transform group-open/run:rotate-90" />
               <span>{t("{count} steps", { count: String(run.length) })}</span>
               {running && <Loader2 size={11} className="shrink-0 animate-spin text-faint" />}
@@ -272,37 +273,91 @@ function TurnError({ error }: { error: string }) {
   );
 }
 
-function StepLineContent({ step:source }: { step: AgentStepFrame }) {
-  const context=useContext(StepContext);
-  const [loaded,setLoaded]=useState<string|null|undefined>(undefined),[loadError,setLoadError]=useState<string|null>(null);
-  const step=loaded===undefined?source:{...source,detail:loaded??undefined};
-  const load=()=>{if(!source.detail&&source.detailAvailable&&loaded===undefined&&context)void loadAgentStepDetailAction(context.workspaceId,context.threadId,source.key).then(result=>{if(result.ok){setLoaded(result.data);setLoadError(null);}else setLoadError(result.error);});};
+function translateStepTitle(title: string, t: ReturnType<typeof useT>): string {
+  const compacted = /^Context compacted: (\d+) earlier messages summarized$/.exec(title);
+  if (compacted) return t("Context compacted: {count} earlier messages summarized", { count: compacted[1]! });
+  return t(title);
+}
+
+function StepLineContent({ step: source }: { step: AgentStepFrame }) {
+  const context = useContext(StepContext);
+  const [loaded, setLoaded] = useState<string | null | undefined>(undefined);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const step = loaded === undefined ? source : { ...source, detail: loaded ?? undefined };
+  const isTerminalError = step.status === "error" && step.title === "Agent turn failed";
+  const load = useCallback(() => {
+    if (!source.detail && source.detailAvailable && loaded === undefined && context) {
+      void loadAgentStepDetailAction(context.workspaceId, context.threadId, source.key)
+        .then((result) => {
+          if (result.ok) { setLoaded(result.data); setLoadError(null); }
+          else setLoadError(result.error);
+        })
+        .catch(() => setLoadError("Could not load details."));
+    }
+  }, [source.detail, source.detailAvailable, loaded, context, source.key]);
+  // Auto-load persisted terminal failure detail so the failure reason stays visible across reloads.
+  useEffect(() => {
+    if (isTerminalError && !source.detail && source.detailAvailable && loaded === undefined) {
+      load();
+    }
+  }, [isTerminalError, source.detail, source.detailAvailable, loaded, load]);
   const t = useT();
-  const [expanded,setExpanded]=useState(false);
+  const [expanded, setExpanded] = useState(false);
   if (step.kind === "thinking") {
     return (
-      <details className="group/step" data-testid="thinking-step" onToggle={event=>{setExpanded(event.currentTarget.open);if(event.currentTarget.open)load();}}>
-        <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-small leading-[18px] text-muted transition-colors hover:bg-elevated hover:text-text">
+      <details className="group/step" data-testid="thinking-step" onToggle={(event) => { setExpanded(event.currentTarget.open); if (event.currentTarget.open) load(); }}>
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-small leading-[18px] text-muted transition-colors hover:bg-elevated hover:text-text [&::-webkit-details-marker]:hidden">
           <Sparkles size={12} className="shrink-0 text-faint" />
           <span className="shrink-0">{t("Thinking")}</span>
           <span className="min-w-0 truncate text-faint">{step.title}</span>
         </summary>
-        {expanded&&<div className="mb-1 ml-5 mt-1 border-l border-border-soft pl-3 text-small text-muted">
-          <Markdown source={step.detail ?? step.title} />
-        </div>}
+        {expanded && (
+          <div className="mb-1 ml-5 mt-1 border-l border-border-soft pl-3 text-small text-muted">
+            {loadError ? <p className="text-danger">{t(loadError)}</p> : <Markdown source={step.detail ?? step.title} />}
+          </div>
+        )}
       </details>
+    );
+  }
+  if (isTerminalError) {
+    const reason = (loadError ?? stepDetail(step)).trim();
+    const [message, log] = reason ? reason.split(" Log: ") : ["", undefined];
+    return (
+      <div className="rounded-[10px] border border-danger/20 bg-danger/[0.04] px-3 py-2 text-small" data-testid="step-turn-failed">
+        <div className="flex items-center gap-1.5 font-medium text-danger">
+          <Info size={13} className="shrink-0" aria-hidden />
+          <span>{t("Agent turn failed")}</span>
+        </div>
+        {message && <p className="mt-1 break-words [overflow-wrap:anywhere] leading-relaxed text-danger/90">{translateTurnError(message, t)}</p>}
+        {log && <p className="mt-0.5 break-all text-caption text-faint">{t("Log: {path}", { path: log })}</p>}
+      </div>
     );
   }
   const Icon =
     step.kind === "command" ? Terminal : step.kind === "file" ? (/^(Edited|Wrote|Created)\b/.test(step.title) ? Pencil : FileText) : step.kind === "tool" ? Wrench : Info;
-  const detail = expanded?(loadError??stepDetail(step)):"";
+  const hasDetail = Boolean(step.detail || step.detailAvailable);
+  const detail = expanded ? (loadError ?? stepDetail(step)) : "";
   const failed = step.status === "error" || step.status === "denied";
+  const displayTitle = translateStepTitle(step.title, t);
+  if (!hasDetail) {
+    return (
+      <div className="flex items-center gap-1.5 rounded px-1 py-0.5 text-small leading-[18px] text-muted">
+        {step.status === "running" ? <LoaderCircle size={13} className="shrink-0 animate-spin text-muted" /> : <Icon size={13} className="shrink-0 text-muted" />}
+        <span className="min-w-0 truncate text-small leading-[18px]">{displayTitle}</span>
+        {failed && (
+          <span className="shrink-0 text-caption text-danger">
+            {t(step.status === "denied" ? "denied" : "failed")}
+          </span>
+        )}
+      </div>
+    );
+  }
   return (
-    <details className="group/step" onToggle={event=>{setExpanded(event.currentTarget.open);if(event.currentTarget.open)load();}}>
+    <details className="group/step" onToggle={(event) => { setExpanded(event.currentTarget.open); if (event.currentTarget.open) load(); }}>
       <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-small leading-[18px] text-muted transition-colors hover:bg-elevated [&::-webkit-details-marker]:hidden">
         {/* design-final p04/02: the step's icon, or a spinner while it runs; no mark once it is done. */}
-        {step.status === "running" ? <LoaderCircle size={13} className="shrink-0 text-muted" /> : <Icon size={13} className="shrink-0 text-muted" />}
-        <span className="min-w-0 truncate text-small leading-[18px]">{step.title}</span>
+        {step.status === "running" ? <LoaderCircle size={13} className="shrink-0 animate-spin text-muted" /> : <Icon size={13} className="shrink-0 text-muted" />}
+        <span className="min-w-0 truncate text-small leading-[18px]">{displayTitle}</span>
         {failed && (
           <span className="shrink-0 text-caption text-danger">
             {t(step.status === "denied" ? "denied" : "failed")}
@@ -310,7 +365,7 @@ function StepLineContent({ step:source }: { step: AgentStepFrame }) {
         )}
       </summary>
       {detail && (
-        <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-surface p-2 font-mono text-meta leading-relaxed text-muted">
+        <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md border border-border bg-surface p-2 font-mono text-meta leading-relaxed text-muted">
           {detail}
         </pre>
       )}
@@ -321,7 +376,7 @@ function StepLineContent({ step:source }: { step: AgentStepFrame }) {
 const StepLine=memo(StepLineContent);
 
 function isDestructiveOrCrossWorkspace(card: AgentApprovalCard): boolean {
-  if (/delete|remove|trash|purge|destroy|drop|revoke|reset|wipe/i.test(card.tool)) return true;
+  if (/delete|remove|trash|purge|destroy|drop|revoke|reset|wipe|forget/i.test(card.tool)) return true;
   if (/cross[-_ ]?workspace|workspaceId/i.test(card.params ?? "") && /other|external|cross/i.test(card.message)) return true;
   return false;
 }
@@ -418,7 +473,8 @@ function ProjectChip({
     <Menu
       width={240}
       align="left"
-      triggerClassName="flex h-7 items-center gap-1.5 rounded-[7px] px-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-50"
+      disabled={disabled}
+      triggerClassName="flex h-7 items-center gap-1.5 rounded-[7px] px-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:cursor-not-allowed disabled:opacity-50"
       trigger={
         <>
           <Folder size={13} className="shrink-0" />
@@ -498,10 +554,11 @@ function modelPrefFor(
   model: string,
   effort: string
 ): { model: string; effort: string } {
+  if (models.length === 0) return model ? { model, effort } : fallback;
   const picked = models.find((entry) => entry.slug === model);
-  // A catalogue missing or still loading is not permission to switch a saved model.
-  if (!picked) return model ? { model, effort } : fallback;
-  return { model, effort };
+  if (!picked) return fallback;
+  const validEffort = picked.efforts.some((level) => level.id === effort) ? effort : picked.defaultEffort;
+  return { model, effort: validEffort };
 }
 
 // Codex picks reasoning with a dot slider instead of a list; dragging snaps to a level.
@@ -515,15 +572,24 @@ function resetDay(at: string, locale: string) {
 
 function ComposerSubscription({ workspaceId, engine, inline }: { workspaceId: string; engine: AgentEngineId; inline?: boolean }) {
   const t = useT();
-  const locale = useLocale();
+  const locale = useLocale() === "zh" ? "zh-CN" : "en-US";
   const [info, setInfo] = useState<{ source: string; windows: { id: string; label: string; remainingPercent: number; resetsAt: string | null }[]; hint: string | null } | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
+    if (engine === "api") return;
     let cancelled = false;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setInfo(null);
-    void getHarnessSubscriptionAction(workspaceId, engine).then((result) => {
-      if (!cancelled && result.ok) setInfo(result.data);
-    });
+    setFailed(false);
+    void getHarnessSubscriptionAction(workspaceId, engine)
+      .then((result) => {
+        if (cancelled) return;
+        if (result.ok) setInfo(result.data);
+        else setFailed(true);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -536,7 +602,7 @@ function ComposerSubscription({ workspaceId, engine, inline }: { workspaceId: st
         .map(
           (window) =>
             `${window.label}: ${t("{percent}% left", { percent: String(Math.round(window.remainingPercent)) })}${
-              window.resetsAt ? ` · ${new Date(window.resetsAt).toLocaleString()}` : ""
+              window.resetsAt ? ` · ${new Date(window.resetsAt).toLocaleString(locale)}` : ""
             }`
         )
         .join("\n")
@@ -549,7 +615,7 @@ function ComposerSubscription({ workspaceId, engine, inline }: { workspaceId: st
         ? first.resetsAt
           ? t("Plan {percent}% left, resets {when}", { percent: String(Math.round(first.remainingPercent)), when: resetDay(first.resetsAt, locale) })
           : t("Plan {percent}% left", { percent: String(Math.round(first.remainingPercent)) })
-        : info ? t("Plan: not reported") : t("Plan…")}
+        : info || failed ? t("Plan: not reported") : t("Plan…")}
     </p>
   );
 }
@@ -592,15 +658,19 @@ function ChatHarnessChip({
   const efforts = picked?.efforts.map((level) => ({ ...level, label: t(level.label) })) ?? [];
   const effortLabel = efforts.find((level) => level.id === effort)?.label;
   const harness = engines.find((entry) => entry.id === value);
-  const label = [harness?.label ?? value, picked ? modelName(picked) : model || null, effortLabel ?? null].filter(Boolean).join(" · ");
+  const harnessText = t(harness?.label ?? HARNESS_LABEL[value] ?? value);
+  const label = [harnessText, picked ? modelName(picked) : model || null, effortLabel ?? null].filter(Boolean).join(" · ");
+  const readyEngines = engines.filter((entry) => entry.available);
+  const unreadyEngines = engines.filter((entry) => !entry.available);
   return (
     <Menu
       width={340}
-      maxHeight={340}
+      maxHeight={456}
       align="left"
+      disabled={disabled}
       className="min-w-0"
       onOpenChange={(open) => { if (open) choices.refresh(); }}
-      triggerClassName={`flex h-7 max-w-full items-center gap-1.5 rounded-[7px] px-2 text-small text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.98] ${disabled ? "pointer-events-none opacity-50" : ""}`}
+      triggerClassName="flex h-7 max-w-full items-center gap-1.5 rounded-[7px] px-2 text-small text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:enabled:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
       trigger={
         <span data-testid="composer-harness" className="flex min-w-0 items-center gap-1.5">
           <Cpu size={13} className="shrink-0" aria-hidden />
@@ -609,28 +679,39 @@ function ChatHarnessChip({
         </span>
       }
     >
-      {() => (
+      {(close) => (
         <div data-testid="composer-harness-menu">
           <MenuLabel>{t("Harness for this chat")}</MenuLabel>
-          {engines.map((entry) => (
-            <MenuItem key={entry.id} active={entry.id === value} disabled={!entry.available} onSelect={() => onEngine(entry.id)}>
+          {readyEngines.map((entry) => (
+            <MenuItem key={entry.id} active={entry.id === value} onSelect={() => onEngine(entry.id)}>
               <Terminal size={13} className="shrink-0 text-muted" aria-hidden />
-              <span className="min-w-0 flex-1 truncate text-left">{entry.label}</span>
+              <span className="min-w-0 flex-1 truncate text-left">{t(entry.label)}</span>
               <span className="shrink-0 text-small text-muted">
-                {entry.id === agentEngine ? t("My agent’s default") : !entry.available ? t("Not set up") : entry.source === "api" ? t("API") : entry.id === "acp" ? t("Desktop runner · ACP") : t("Desktop runner")}
+                {entry.id === agentEngine ? t("My agent’s default") : entry.source === "api" ? t("API") : entry.id === "acp" ? t("Desktop runner · ACP") : t("Desktop runner")}
               </span>
+            </MenuItem>
+          ))}
+          {unreadyEngines.map((entry) => (
+            <MenuItem key={entry.id} active={entry.id === value} disabled onSelect={() => onEngine(entry.id)}>
+              <Terminal size={13} className="shrink-0 text-faint" aria-hidden />
+              <span className="min-w-0 flex-1 truncate text-left">{t(entry.label)}</span>
+              <span className="shrink-0 text-small text-faint">{t("Not set up")}</span>
             </MenuItem>
           ))}
           <div className="-mx-1.5 my-1.5 h-px bg-border" />
           <MenuLabel>{t("Model")}</MenuLabel>
           {choices.loading && !list.length && <p role="status" className="px-2 py-1 text-small text-faint">{t("Loading…")}</p>}
           {choices.stale && <p className="px-2 py-1 text-small text-muted">{t("Could not refresh models. Your selection has not changed.")}</p>}
-          <div className="max-h-[144px] overflow-y-auto">
+          <div className="max-h-[210px] overflow-y-auto">
             {list.map((entry) => (
               <MenuItem
                 key={entry.slug}
                 active={entry.slug === model}
-                onSelect={() => onModel(entry.slug, entry.efforts.some((level) => level.id === effort) ? effort : entry.defaultEffort)}
+                onSelect={() => {
+                  const nextEffort = entry.efforts.some((level) => level.id === effort) ? effort : entry.defaultEffort;
+                  onModel(entry.slug, nextEffort);
+                  if (entry.efforts.length <= 1) close();
+                }}
               >
                 <span className="min-w-0 flex-1 truncate text-left">{modelName(entry)}</span>
                 {entry.slug === defaultModel && <span className="shrink-0 text-small text-muted">{t("Default")}</span>}
@@ -658,7 +739,7 @@ function ChatHarnessChip({
             </>
           )}
           <div className="-mx-1.5 my-1.5 h-px bg-border" />
-          <Link href={settingsHref(workspaceId, "general")} scroll={false} className="block rounded-[7px] px-2 py-1.5 text-small text-muted hover:bg-active hover:text-text">
+          <Link href={settingsHref(workspaceId, "general")} scroll={false} onClick={close} className="block rounded-[7px] px-2 py-1.5 text-small text-muted hover:bg-active hover:text-text">
             {t("Change the default in My agent settings")}
           </Link>
         </div>
@@ -675,10 +756,15 @@ const clock = (iso: string) => {
 // design-final p04/02: how the task's latest run stands, next to the task chip.
 function RunState({ run }: { run: NonNullable<MyAgentThreadView["run"]> }) {
   const t = useT();
-  const [now] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (run.status !== "running") return;
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [run.status]);
   const minutes = Math.max(1, Math.round((now - new Date(run.startedAt).getTime()) / 60_000));
   const body =
-    run.status === "running" ? <><LoaderCircle size={13} className="text-[#f2c94c]" aria-hidden />{t("Running")} · <span suppressHydrationWarning>{t("{count} min", { count: String(minutes) })}</span></>
+    run.status === "running" ? <><LoaderCircle size={13} className="animate-spin text-[#f2c94c]" aria-hidden />{t("Running")} · <span suppressHydrationWarning>{t("{count} min", { count: String(minutes) })}</span></>
     : run.status === "queued" ? <>{t("Queued")}</>
     : run.status === "failed" ? <span className="text-[#d93025]">{t("Failed")}</span>
     : run.status === "cancelled" ? <>{t("Stopped")}</>
@@ -968,7 +1054,7 @@ function Composer({
 
   // The "+" menu inserts at the caret instead of replacing an "@" the user typed.
   function insertSkillFromMenu(skill: AgentSkill) {
-    const at = caret.current;
+    const at = Math.min(caret.current, value.length);
     const needsSpace = at > 0 && !/\s/.test(value[at - 1]);
     writeToken(at, at, `${needsSpace ? " " : ""}@${skillToken(skill)} `);
   }
@@ -1086,7 +1172,7 @@ function Composer({
                   </span>
                 </span>
                 <span className="mt-1 shrink-0 rounded-full border border-border px-1.5 text-caption leading-4 text-faint">
-                  {skill.name.includes(":") ? "plugin" : skill.scope}
+                  {t(skill.name.includes(":") ? "plugin" : skill.scope)}
                 </span>
               </button>
             ))}
@@ -1156,6 +1242,8 @@ function Composer({
           caret.current = event.currentTarget.selectionStart ?? 0;
         }}
         onKeyDown={(event) => {
+          const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+          if (composing) return;
           if (mention && matches.length > 0) {
             if (event.key === "ArrowDown") {
               event.preventDefault();
@@ -1167,7 +1255,7 @@ function Composer({
               setActive((index) => (index - 1 + matches.length) % matches.length);
               return;
             }
-            if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing)) {
+            if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
               event.preventDefault();
               insertSkill(matches[active].skill);
               return;
@@ -1178,7 +1266,7 @@ function Composer({
               return;
             }
           }
-          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+          if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
             if (!busy || queueWhileBusy) submitComposer();
           }
@@ -1423,7 +1511,7 @@ function StartComposer({
               placeholder={t("Message My agent")}
               inputRef={inputRef}
               onNew={() => setText("")}
-              skills={skills}
+              skills={engine === "codex" ? skills : []}
               temporary={temporary}
               // Annotations 2026-12-05 (p04): the project sits inside the box on the left, the
               // harness and model under the box on the left.
@@ -1501,6 +1589,7 @@ export function AgentWorkspace({
   codexDefault,
   projects,
   threads,
+  hasMoreThreads = false,
   active,
   myAgent,
   rowStates,
@@ -1526,6 +1615,7 @@ export function AgentWorkspace({
   codexDefault: { model: string; effort: string };
   projects: ProjectOption[];
   threads: AgentThread[];
+  hasMoreThreads?: boolean;
   active: AgentThreadDetail | null;
 }) {
   const t = useT();
@@ -1560,6 +1650,8 @@ export function AgentWorkspace({
   if (temporaryFrom !== startTemporary) { setTemporaryFrom(startTemporary); setDraftTemporary(startTemporary); }
   const [draftVisibility, setDraftVisibility] = useState<"private" | "shared">("private");
   const [draftEngine, setDraftEngine] = useState<AgentEngineId>(defaultEngine);
+  const draftOverridden = useRef(false);
+  const startingRef = useRef(false);
   // design-final p16/01: on My agent's own harness a new chat starts with its model and effort.
   const modelPref = (engine: AgentEngineId, model = engine === myAgent.engine ? myAgent.model : "", effort = engine === myAgent.engine ? myAgent.effort : "") =>
     modelPrefFor(
@@ -1570,6 +1662,31 @@ export function AgentWorkspace({
     );
   const [draftModel, setDraftModel] = useState(() => modelPref(defaultEngine).model);
   const [draftEffort, setDraftEffort] = useState(() => modelPref(defaultEngine).effort);
+  // Sync New Chat defaults when My Agent settings change (unless the user manually switched for this draft).
+  useEffect(() => {
+    if (draftOverridden.current) return;
+    const pref = modelPref(defaultEngine);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDraftEngine(defaultEngine);
+    setDraftModel(pref.model);
+    setDraftEffort(pref.effort);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultEngine, myAgent.engine, myAgent.model, myAgent.effort]);
+  // Returning to New Chat resets any single-chat harness override back to My Agent's default.
+  const prevActiveId = useRef<string | null>(active?.id ?? null);
+  useEffect(() => {
+    const nextId = active?.id ?? null;
+    if (prevActiveId.current && !nextId) {
+      draftOverridden.current = false;
+      const pref = modelPref(defaultEngine);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setDraftEngine(defaultEngine);
+      setDraftModel(pref.model);
+      setDraftEffort(pref.effort);
+    }
+    prevActiveId.current = nextId;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.id]);
   const [draftApproval, setDraftApproval] = useState<AgentApproval>("ask");
   const codexReady = engines.some((option) => option.id === "codex" && option.available);
   const options = availableEngines(engines);
@@ -1629,6 +1746,7 @@ export function AgentWorkspace({
 
   function chooseEngine(engine: AgentEngineId) {
     if (engine === draftEngine) return;
+    draftOverridden.current = true;
     const { model, effort } = modelPref(engine);
     setDraftEngine(engine);
     setDraftModel(model);
@@ -1637,6 +1755,8 @@ export function AgentWorkspace({
 
 
   async function start(text: string, attachments: AgentAttachment[] = []) {
+    if (startingRef.current) return false;
+    startingRef.current = true;
     setStarting(true);
     setStartError(null);
     let result: Awaited<ReturnType<typeof startAgentThreadAction>>;
@@ -1653,11 +1773,13 @@ export function AgentWorkspace({
       // A server action from a page opened before the server restarted rejects here; without
       // this the composer would sit on a dead Stop button and look like it cannot send.
       setStartError("Could not reach the server. Reload the window and try again.");
+      startingRef.current = false;
       setStarting(false);
       return false;
     }
     if (!result.ok) {
       setStartError(result.error);
+      startingRef.current = false;
       setStarting(false);
       return false;
     }
@@ -1670,9 +1792,11 @@ export function AgentWorkspace({
       );
     } catch {
       setStartError("Could not save. Retry.");
+      startingRef.current = false;
       setStarting(false);
       return false;
     }
+    startingRef.current = false;
     router.push(`/${workspaceId}/agent?thread=${result.data.id}`);
     router.refresh();
     return true;
@@ -1715,6 +1839,7 @@ export function AgentWorkspace({
       {!sidebarClosed&&<ThreadSidebar onCollapse={()=>setSidebarClosed(true)}
         workspaceId={workspaceId}
         threads={threads}
+        hasMoreThreads={hasMoreThreads}
         projects={projects}
         activeId={active?.id}
         myAgent={myAgent}
@@ -1736,6 +1861,7 @@ export function AgentWorkspace({
             <ThreadSidebar
               workspaceId={workspaceId}
               threads={threads}
+              hasMoreThreads={hasMoreThreads}
               projects={projects}
               activeId={active?.id}
               myAgent={myAgent}
@@ -1801,6 +1927,7 @@ export function AgentWorkspace({
               busy={starting}
               error={startError}
               onModel={(model, effort) => {
+                draftOverridden.current = true;
                 setDraftModel(model);
                 setDraftEffort(effort);
               }}
@@ -1816,7 +1943,7 @@ export function AgentWorkspace({
           </>
         )}
       </section>
-      <MyAgentSettingsDialog workspaceId={workspaceId} engines={engines} />
+      <MyAgentSettingsDialog workspaceId={workspaceId} engines={[...engines, ...notSetUp]} />
     </div>
   );
 }
@@ -1890,9 +2017,11 @@ function Conversation({
     setSeenKey(serverKey);
     if (!busy) setHistory(previous=>{const refreshed=toUi(active),ids=new Set(refreshed.map(row=>row.id)),overlap=previous.messages.findIndex(row=>row.id===refreshed[0]?.id);return overlap<0?{messages:refreshed,historyCursor:active.historyCursor??null,restore:null}:{messages:[...previous.messages.slice(0,overlap).filter(row=>!ids.has(row.id)),...refreshed],historyCursor:previous.historyCursor,restore:null};});
   }
-  // Harness is a turn preference on this session. New chat creates a new session.
+  // Harness is a turn preference on this session. Fall back to defaultEngine if saved engine is unavailable.
   const [engine, setEngine] = useState<AgentEngineId>(() => {
-    return (AGENT_ENGINE_IDS as readonly string[]).includes(active.engine) ? active.engine as AgentEngineId : defaultEngine;
+    const saved = (AGENT_ENGINE_IDS as readonly string[]).includes(active.engine) ? (active.engine as AgentEngineId) : null;
+    if (saved && engines.some((entry) => entry.id === saved && entry.available)) return saved;
+    return defaultEngine;
   });
   const modelPref = (id: AgentEngineId, savedModel = "", savedEffort = "") =>
     modelPrefFor(
@@ -2041,9 +2170,12 @@ function Conversation({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialActive.id, initialActive.visibility, workspaceId]);
 
+  const followRef = useRef(follow);
+  const lastScrollTopRef = useRef(0);
+  useEffect(() => { followRef.current = follow; }, [follow]);
   useEffect(() => {
-    if(follow)bottom.current?.scrollIntoView({ block: "end" });
-  }, [messages,liveMessage, approval,follow]);
+    if (followRef.current) bottom.current?.scrollIntoView({ block: "end" });
+  }, [messages, liveMessage, approval]);
 
   const stepIndexes=useRef(new WeakMap<AgentStepFrame[],Map<string,number>>());
   const patchQueue=useRef<((message:UiMessage)=>UiMessage)[]>([]),patchFrame=useRef(0);
@@ -2089,7 +2221,9 @@ function Conversation({
         steps: [],
       },
     ]);
-    const initial:UiMessage={id:`streaming-${startedAt}`,role:"assistant",content:"",steps:[]};liveMessageRef.current=initial;setLiveMessage(initial);
+    const initial: UiMessage = { id: `streaming-${startedAt}`, role: "assistant", content: "", engine, steps: [] };
+    liveMessageRef.current = initial;
+    setLiveMessage(initial);
     const controller = new AbortController();
     abort.current = controller;
     let accepted = false;
@@ -2101,6 +2235,8 @@ function Conversation({
           action: "agent",
           threadId: active.id,
           engine,
+          model,
+          effort,
           text: message,
           attachments: attachments.length ? attachments.map((file) => file.id) : undefined,
         },
@@ -2222,7 +2358,13 @@ function Conversation({
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-        if (mountedRef.current) setError(payload?.error ?? "Could not send the answer");
+        if (mountedRef.current) {
+          if (response.status === 404) {
+            setApprovals((queue) => queue.filter((item) => item.requestId !== requestId));
+          } else {
+            setError(payload?.error ?? "Could not send the answer");
+          }
+        }
         return;
       }
       if (mountedRef.current) {
@@ -2238,24 +2380,41 @@ function Conversation({
 
   // design-final p04/02: a task run is stopped, or given an instruction for its current turn.
   const [stopping, setStopping] = useState(false);
+  const [steeringBusy, setSteeringBusy] = useState(false);
+  const steeringRef = useRef(false);
   const steerable = view?.kind === "task" && !!view.run && (view.run.status === "running" || view.run.status === "queued");
   async function stopRun() {
-    if (!view?.run) return;
+    if (!view?.run || stopping) return;
     if (!(await confirm(t("Stop this run?"), { body: t("My agent stops where it is. Its work so far stays in this conversation."), action: t("Stop"), tone: "danger" }))) return;
     setStopping(true);
-    const result = await stopAgentRunAction(workspaceId, view.run.id);
-    setStopping(false);
-    if (!result.ok) setError(result.error);
-    else router.refresh();
+    try {
+      const result = await stopAgentRunAction(workspaceId, view.run.id);
+      if (!result.ok) setError(result.error);
+      else router.refresh();
+    } catch {
+      setError("Could not stop the run. Retry.");
+    } finally {
+      setStopping(false);
+    }
   }
   async function steer(text: string) {
-    if (!view?.run || !text.trim()) return false;
-    const result = await addRunInstructionAction(workspaceId, view.run.id, text.trim());
-    if (!result.ok) { setError(result.error); return false; }
-    setError(null);
-    setInput("");
-    toast(t("Instruction added"));
-    return true;
+    if (!view?.run || !text.trim() || steeringRef.current) return false;
+    steeringRef.current = true;
+    setSteeringBusy(true);
+    try {
+      const result = await addRunInstructionAction(workspaceId, view.run.id, text.trim());
+      if (!result.ok) { setError(result.error); return false; }
+      setError(null);
+      setInput("");
+      toast(t("Instruction added"));
+      return true;
+    } catch {
+      setError("Could not send the instruction.");
+      return false;
+    } finally {
+      steeringRef.current = false;
+      setSteeringBusy(false);
+    }
   }
   async function changeProject(projectId:string){const result=await setAgentThreadProjectAction(workspaceId,active.id,projectId);if(!result.ok)setError(result.error);else router.refresh();}
   return (
@@ -2320,7 +2479,14 @@ function Conversation({
         </div>
       </header>
 
-      <div ref={chatScroll} onScroll={e=>{const element=e.currentTarget;setFollow(element.scrollHeight-element.scrollTop-element.clientHeight<80);}} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={chatScroll} onScroll={(e) => {
+        const element = e.currentTarget;
+        const scrolledUp = element.scrollTop < lastScrollTopRef.current - 4;
+        lastScrollTopRef.current = element.scrollTop;
+        const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 64;
+        if (scrolledUp && !atBottom) setFollow(false);
+        else if (atBottom) setFollow(true);
+      }} className="min-h-0 flex-1 overflow-y-auto">
         <div className={PAGE_INSET}>
         <div className="mx-auto flex w-full max-w-[680px] flex-col gap-6 pb-8 pt-9 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
           {messages.length === 0 && (
@@ -2338,7 +2504,7 @@ function Conversation({
                   <button
                     key={suggestion}
                     type="button"
-                    onClick={() => void send(suggestion)}
+                    onClick={() => void send(t(suggestion))}
                     className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors bg-bg text-text hover:bg-active"
                   >
                     {t(suggestion)}
@@ -2350,7 +2516,7 @@ function Conversation({
 
           {historyCursor&&<button disabled={loadingHistory} onClick={()=>void loadHistory()} className="text-small text-muted">{t(loadingHistory?"Loading…":"Load earlier messages")}</button>}
           <MessageList messages={messages} live={false} visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} onFork={forkAt} onEdit={editMessage} onCopy={toast}
-            system={view?.kind === "task" && view.identifier
+            system={historyCursor ? undefined : view?.kind === "task" && view.identifier
               ? <><User size={13} aria-hidden />{t("You assigned {task} to My agent", { task: view.identifier })} · <span suppressHydrationWarning>{clock(active.createdAt)}</span></>
               : view?.kind === "proactive" ? <><Sparkles size={13} aria-hidden />{messages[0]?.content}</> : undefined}/>
           {switchPending && answering !== lastReplyEngine && !liveMessage && <PendingHarnessDivider engine={answering} model={model} preview={preview} />}
@@ -2380,8 +2546,55 @@ function Conversation({
             </p>
           )}
           {sharedUnavailable && <TurnError error={t("Conversation not found")} />}
-          {error && <TurnError error={error} />}
-          {failedText!==null&&<div className="mb-2 flex gap-3 text-small"><button disabled={busy} onClick={()=>{setInput(failedText);box.current?.focus();}}>{t("Edit failed message")}</button>{failedAttachments.length>0&&<span>{failedAttachments.map(file=>file.name).join(", ")}</span>}{!failedAccepted&&<button disabled={busy} onClick={()=>void (async()=>{if(await confirm(t("Send this request again?"),{ body: t("Check the conversation first; the previous request may already have run."), action: t("Send again"), tone: "primary" }))await send(failedText,failedAttachments);})()}>{t("Retry")}</button>}{failedAccepted&&<span>{t("The request started. Review its results before sending another request.")}</span>}<button onClick={()=>void navigator.clipboard.writeText(failedText).then(()=>toast(t("Copied"))).catch(()=>toast(t("Could not copy the link")))}>{t("Copy")}</button></div>}
+          {error && !messages.at(-1)?.steps.some((step) => step.status === "error" && step.title === "Agent turn failed") && (
+            <TurnError error={error} />
+          )}
+          {failedText !== null && (
+            <div className="mb-2 flex flex-wrap items-center gap-1.5 text-small" data-testid="failed-turn-actions">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => { setInput(failedText); setFailedText(null); setFailedAttachments([]); setFailedAccepted(false); box.current?.focus(); }}
+                className="inline-flex h-7 items-center rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text disabled:opacity-50"
+              >
+                {t("Edit failed message")}
+              </button>
+              {failedAttachments.length > 0 && (
+                <span className="text-caption text-faint">{failedAttachments.map((file) => file.name).join(", ")}</span>
+              )}
+              {!failedAccepted ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void (async () => {
+                    if (await confirm(t("Send this request again?"), { body: t("Check the conversation first; the previous request may already have run."), action: t("Send again"), tone: "primary" })) {
+                      await send(failedText, failedAttachments);
+                    }
+                  })()}
+                  className="inline-flex h-7 items-center rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text disabled:opacity-50"
+                >
+                  {t("Retry")}
+                </button>
+              ) : (
+                <span className="text-caption text-faint">{t("The request started. Review its results before sending another request.")}</span>
+              )}
+              <button
+                type="button"
+                onClick={() => void navigator.clipboard.writeText(failedText).then(() => toast(t("Copied"))).catch(() => toast(t("Could not copy")))}
+                className="inline-flex h-7 items-center rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text"
+              >
+                {t("Copy")}
+              </button>
+              <button
+                type="button"
+                aria-label={t("Dismiss")}
+                onClick={() => { setFailedText(null); setFailedAttachments([]); setFailedAccepted(false); setError(null); }}
+                className="ml-auto grid size-7 place-items-center rounded-lg text-faint transition-colors hover:bg-active hover:text-text"
+              >
+                <X size={13} aria-hidden />
+              </button>
+            </div>
+          )}
           {queued.length > 0 && (
             <div className="mb-2 flex flex-col gap-1" data-testid="queued-messages">
               {queued.map((item) => (
@@ -2429,20 +2642,20 @@ function Conversation({
             onChange={setInput}
             onSubmit={steerable ? (text) => steer(text) : submit}
             queueWhileBusy={!turnTaken}
-            busy={steerable ? false : busy}
+            busy={steerable ? steeringBusy : busy}
             submitDisabled={turnTaken || sharedUnavailable}
             onStop={() => abort.current?.abort()}
             placeholder={steerable ? t("Add an instruction to this run, e.g. “Also test revoked keys”") : t("Message My agent")}
             inputRef={box}
             onNew={onNew}
-            skills={skills}
+            skills={engine === "codex" && !steerable ? skills : []}
             temporary={active.temporary}
             uploadsDisabled={steerable}
             actions={steerable ? undefined : (
               <>
                 <div data-agent-composer-project className="min-w-0">
                   {active.mine ? (
-                    <ProjectChip projects={projects} value={active.projectId} onChange={(projectId) => void changeProject(projectId)} />
+                    <ProjectChip projects={projects} value={active.projectId} onChange={(projectId) => void changeProject(projectId)} disabled={busy} />
                   ) : (
                     <span className="flex min-w-0 items-center gap-1.5 px-1 text-small text-muted">
                       <Folder size={13} className="shrink-0" />
@@ -2458,7 +2671,7 @@ function Conversation({
               </>
             )}
           />
-          <div className="mt-1.5 flex min-w-0 items-center gap-2">
+          <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             {/* Annotations 2026-12-05 (p04): the harness and model under the box on the left. */}
             {!steerable && (
               <div className="min-w-0">
@@ -2485,7 +2698,7 @@ function Conversation({
                       {t("Context ~{tokens}k", { tokens: String(Math.max(1, Math.round(contextTokens / 1000))) })}
                     </span>
                   )}
-                  {active.contextChars > 0 && <span className="px-1">·</span>}
+                  {active.contextChars > 0 && engine !== "api" && <span className="px-1">·</span>}
                   <ComposerSubscription workspaceId={workspaceId} engine={engine} inline />
                 </>
               )}
@@ -2505,8 +2718,9 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
  return <>{messages.map((message,index)=>{
             if (index === 0 && system && message.role === "user")
               return <p key={message.id} data-testid="thread-system-line" className="flex items-center justify-center gap-1.5 text-small text-muted">{system}</p>;
+            const synthetic = message.id.startsWith("local-") || message.id.startsWith("streaming-");
             const forkButton =
-              visibility === "shared" ? (
+              visibility === "shared" && !synthetic ? (
                 <button
                   type="button"
                   disabled={forkBusy === message.id}
@@ -2529,14 +2743,24 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                 )}
                 <UserMessageBody content={message.content} bubbleClass={"max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2.5 text-prose leading-[1.62]"} />
                 {forkButton}
-<div className="flex gap-3 text-meta text-faint opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100"><button disabled={busy} onClick={()=>{onEdit(message.content);}}>{t("Edit and resend")}</button><button onClick={()=>void navigator.clipboard.writeText(message.content).then(()=>onCopy(t("Copied"))).catch(()=>onCopy(t("Could not copy the link")))}>{t("Copy")}</button></div>
+                <div className="flex gap-3 text-meta text-faint opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100 [@media(hover:none)]:opacity-100">
+                  <button disabled={busy} onClick={() => { onEdit(splitAttachments(message.content).text); }}>{t("Edit and resend")}</button>
+                  <button onClick={() => void navigator.clipboard.writeText(message.content).then(() => onCopy(t("Copied"))).catch(() => onCopy(t("Could not copy")))}>{t("Copy")}</button>
+                </div>
               </div>
               </Fragment>
             ) : (
-              <div key={message.id} style={{contentVisibility:"auto",containIntrinsicSize:"auto 150px"}} className="min-w-0 text-prose leading-[1.68]">
+              <div key={message.id} style={{contentVisibility:"auto",containIntrinsicSize:"auto 150px"}} className="group/assistant min-w-0 text-prose leading-[1.68]">
                 {message.steps.length > 0 && <StepContext.Provider value={stepContext}><StepList steps={message.steps} live={live && index === messages.length - 1} /></StepContext.Provider>}
                 {message.content ? (
-                  <Markdown source={message.content} prose />
+                  <>
+                    <Markdown source={message.content} prose />
+                    {!live && (
+                      <div className="mt-1.5 flex gap-3 text-meta text-faint opacity-0 transition-opacity focus-within:opacity-100 group-hover/assistant:opacity-100 [@media(hover:none)]:opacity-100">
+                        <button type="button" onClick={() => void navigator.clipboard.writeText(message.content).then(() => onCopy(t("Copied"))).catch(() => onCopy(t("Could not copy")))}>{t("Copy")}</button>
+                      </div>
+                    )}
+                  </>
                 ) : live && index === messages.length - 1 ? (
                   <TurnStatus />
                 ) : null}

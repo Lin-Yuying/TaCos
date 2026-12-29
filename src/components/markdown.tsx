@@ -423,7 +423,7 @@ function renderInline(
         return (
           <code
             key={key}
-            className={`rounded-[5px] border border-border-soft bg-surface px-1.5 py-0.5 font-mono text-text ${prose ? "text-small" : "text-meta"}`}
+            className={`rounded-[5px] border border-border-soft bg-surface px-1.5 py-0.5 font-mono [overflow-wrap:anywhere] text-text ${prose ? "text-small" : "text-meta"}`}
           >
             {node.text}
           </code>
@@ -440,7 +440,7 @@ function renderInline(
           return <ProjectReferenceChip key={key} project={linkedProject} workspaceId={issues.projectLinks.workspaceId} />;
         const link = (
           <a key={key} href={node.href} target="_blank" rel="noopener noreferrer"
-            className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent">
+            className="text-accent underline decoration-accent/40 underline-offset-2 [overflow-wrap:anywhere] hover:decoration-accent">
             {node.text}
           </a>
         );

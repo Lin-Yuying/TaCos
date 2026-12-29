@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Bot, LoaderCircle, Search, SlidersHorizontal, Sparkles, SquarePen, X } from "lucide-react";
 import { ThreadMenu } from "@/components/thread-menu";
 import { useUI } from "@/components/ui-context";
-import { useT } from "@/components/i18n-context";
+import { useLocale, useT } from "@/components/i18n-context";
 import { useStoredJson } from "@/lib/use-stored-json";
 import {
   searchAgentThreadsAction,
@@ -28,6 +28,7 @@ const dayKey = (iso: string) => new Date(iso).toDateString();
 export function ThreadSidebar({
   workspaceId,
   threads,
+  hasMoreThreads = false,
   projects,
   activeId,
   variant = "docked",
@@ -39,6 +40,7 @@ export function ThreadSidebar({
   myAgent: MyAgentHeader;
   rowStates: Record<string, MyAgentRowState>;
   threads: AgentThread[];
+  hasMoreThreads?: boolean;
   projects: { id: string; name: string }[];
   activeId?: string;
   variant?: "docked" | "drawer";
@@ -50,12 +52,13 @@ export function ThreadSidebar({
   const states = { ...moreStates, ...rowStates };
   const settingsHref = useMyAgentSettingsHref();
   const t = useT(),
+    locale = useLocale() === "zh" ? "zh-CN" : "en-US",
     router = useRouter(),
     { scope, toast } = useUI();
   const [width, setWidth] = useStoredJson(`tacos.agent.sidebar.v2.${scope}`, 280),
     [query, setQuery] = useState(""),
     [older, setOlder] = useState<AgentThread[]>([]),
-    [historyOffset, setHistoryOffset] = useState<number | null>(0),
+    [historyOffset, setHistoryOffset] = useState<number | null>(hasMoreThreads ? 100 : null),
     [result, setResult] = useState<{
       query: string;
       items: AgentThread[];
@@ -170,7 +173,7 @@ export function ThreadSidebar({
     if (state.kind === "chat") return <>{project(thread)} · {at}</>;
     switch (state.state) {
       case "running":
-        return <><LoaderCircle size={11} className="mr-1 inline shrink-0 text-[#f2c94c]" aria-hidden />{t("Running")} · <span suppressHydrationWarning>{t("{count} min", { count: String(Math.max(1, Math.round((now - new Date(state.startedAt).getTime()) / 60_000))) })}</span> · {project(thread)}</>;
+        return <><LoaderCircle size={11} className="mr-1 inline shrink-0 animate-spin text-[#f2c94c]" aria-hidden />{t("Running")} · <span suppressHydrationWarning>{t("{count} min", { count: String(Math.max(1, Math.round((now - new Date(state.startedAt).getTime()) / 60_000))) })}</span> · {project(thread)}</>;
       case "queued":
         return <>{t("Queued")} · {project(thread)}</>;
       case "review":
@@ -195,18 +198,23 @@ export function ThreadSidebar({
             if (thread.unread)
               void setAgentThreadUnreadAction(workspaceId, thread.id, false).then((response) => {
                 if (!response.ok) toast(t(response.error));
-                else router.refresh();
+                else {
+                  setChanged((old) => ({ ...old, [thread.id]: response.data }));
+                  router.refresh();
+                }
               });
             onNavigate?.();
           }}
           className={`block rounded-[7px] px-2.5 py-[6px] outline-none focus-visible:ring-1 focus-visible:ring-border-strong ${thread.id === activeId ? "bg-active" : ""}`}
         >
           <span className="flex min-w-0 items-baseline gap-1.5">
-            {thread.unread && <span className="h-1.5 w-1.5 shrink-0 self-center rounded-full bg-accent" />}
+            {thread.unread && <><span className="h-1.5 w-1.5 shrink-0 self-center rounded-full bg-accent" aria-hidden /><span className="sr-only">{t("Unread")}</span></>}
             {state.kind === "proactive" && <Sparkles size={13} className="shrink-0 self-center text-muted" aria-hidden />}
             {state.kind === "task" && <span className="shrink-0 text-meta tabular-nums text-faint">{state.identifier}</span>}
             <span className={`min-w-0 flex-1 truncate text-small ${thread.id === activeId ? "font-medium text-text" : "text-text"}`}>
-              {state.kind === "task" ? thread.title.replace(`${state.identifier} `, "") : thread.title || t("New chat")}
+              {state.kind === "task"
+                ? (thread.title.startsWith(`${state.identifier} `) ? thread.title.slice(state.identifier.length + 1) : thread.title) || t("New chat")
+                : thread.title || t("New chat")}
             </span>
           </span>
           <span className="mt-0.5 flex min-w-0 items-center truncate text-meta tabular-nums text-faint">
@@ -231,8 +239,8 @@ export function ThreadSidebar({
   };
   // Running first, then queued; each oldest first, as the runner takes them.
   const startedOf = (thread: AgentThread) => { const state = stateOf(thread); return state.kind === "task" ? `${state.state === "running" ? 0 : 1}${state.startedAt}` : ""; };
-  const working = all.filter(isWorking).sort((a, b) => startedOf(a).localeCompare(startedOf(b)));
-  const waiting = all.filter(needsYou);
+  const working = all.filter((thread) => !thread.pinnedAt && isWorking(thread)).sort((a, b) => startedOf(a).localeCompare(startedOf(b)));
+  const waiting = all.filter((thread) => !thread.pinnedAt && needsYou(thread));
   const today = new Date(now).toDateString();
   const yesterday = new Date(now - 86_400_000).toDateString();
   const days = new Map<string, AgentThread[]>();
@@ -242,7 +250,7 @@ export function ThreadSidebar({
     days.set(key, [...(days.get(key) ?? []), thread]);
   }
   const dayLabel = (key: string) =>
-    key === today ? t("Today") : key === yesterday ? t("Yesterday") : new Date(key).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    key === today ? t("Today") : key === yesterday ? t("Yesterday") : new Date(key).toLocaleDateString(locale, { month: "short", day: "numeric" });
   return (
     <aside
       style={{
@@ -287,7 +295,7 @@ export function ThreadSidebar({
                 setQuery(e.target.value);
                 setError(null);
               }}
-              onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); setSearching(false); } }}
+              onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); setError(null); setSearching(false); } }}
               className="h-full w-full min-w-0 flex-1 border-0 bg-transparent p-0 text-inherit placeholder:text-faint focus:outline-none"
             />
           </label>
@@ -304,7 +312,7 @@ export function ThreadSidebar({
         )}
         <button
           type="button"
-          onClick={() => { if (searching) setQuery(""); setSearching(!searching); }}
+          onClick={() => { if (searching) { setQuery(""); setError(null); } setSearching(!searching); }}
           aria-label={t(searching ? "Close search" : "Search conversations")}
           title={t(searching ? "Close search" : "Search conversations")}
           className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-border text-muted transition-colors hover:bg-elevated hover:text-text"

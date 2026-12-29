@@ -49,10 +49,10 @@ function parse(text: string | null | undefined): ProactiveSettings {
   }
 }
 
-type AgentRow = { id: string; engine: string; name: string; proactive: string; enabled: number };
+type AgentRow = { id: string; engine: string; model: string; effort: string; name: string; proactive: string; enabled: number };
 
 function personalAgent(workspaceId: string, userId: string): AgentRow | undefined {
-  return sqlite().prepare(`SELECT id, engine, name, proactive, enabled FROM workspace_agents
+  return sqlite().prepare(`SELECT id, engine, model, effort, name, proactive, enabled FROM workspace_agents
     WHERE workspace_id = ? AND personal = 1 AND created_by = ?`).get(workspaceId, userId) as AgentRow | undefined;
 }
 
@@ -157,7 +157,16 @@ async function queueReadOnlyRun(input: { workspaceId: string; userId: string }, 
   if (!active) return "";
   const { startAgentThread, appendAgentMessage } = await import("@/lib/agent-threads");
   const engine = agent.engine || "codex";
-  const thread = await startAgentThread({ workspaceId: input.workspaceId, projectId: "", visibility: "private", engine, approval: "ask", userId: input.userId });
+  const thread = await startAgentThread({
+    workspaceId: input.workspaceId,
+    projectId: "",
+    visibility: "private",
+    engine,
+    model: agent.model || "",
+    effort: agent.effort || "",
+    approval: "ask",
+    userId: input.userId,
+  });
   sqlite().prepare("UPDATE agent_threads SET agent_id = ?, title = ? WHERE id = ?").run(agent.id, what.title, thread.id);
   const message = what.message;
   await appendAgentMessage({ threadId: thread.id, role: "user", content: message });
@@ -165,8 +174,8 @@ async function queueReadOnlyRun(input: { workspaceId: string; userId: string }, 
   // `proactive: 1` in the payload makes the run read-only (beginProactive keeps it); the hour's count skips automations.
   const payload: ProactivePayload & { proactive: 1 } & Record<string, unknown> = { kind: "proactive", harness: engine as ProactivePayload["harness"], agentId: agent.id, message, proactive: 1, ...what.extra };
   sqlite().prepare(`INSERT INTO agent_runs(id, user_id, workspace_id, thread_id, issue_id, payload, status, agent_id, source, model, proactive, created_at)
-    VALUES(?, ?, ?, ?, NULL, ?, 'queued', ?, 'runner', '', ?, ?)`).run(id, input.userId, input.workspaceId, thread.id, JSON.stringify(payload), agent.id,
-    what.extra.automation ? "automation" : "check", new Date().toISOString());
+    VALUES(?, ?, ?, ?, NULL, ?, 'queued', ?, 'runner', ?, ?, ?)`).run(id, input.userId, input.workspaceId, thread.id, JSON.stringify(payload), agent.id,
+    agent.model || "", what.extra.automation ? "automation" : "check", new Date().toISOString());
   const { wakeRunner } = await import("@/lib/runner/hub");
   wakeRunner(input.userId);
   return id;

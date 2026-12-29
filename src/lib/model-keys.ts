@@ -22,6 +22,7 @@ import {
   parseEndpointTest,
   pickDefaultChatModel,
   speaksAnthropic,
+  speaksOpenAi,
   testEndpoint,
   testEndpointModel,
   type AnthropicAuth,
@@ -335,7 +336,11 @@ export async function harnessesWithKeys(userId: string): Promise<HarnessId[]> {
   const allowed = (id: HarnessId) => HARNESS_META[id]?.authType !== "dual" || prefs[id]?.allowApi !== false;
   if (isServerMode()) return ((await runnerViewFor(userId)).capabilities?.keyed ?? []).filter(allowed);
   const apis = await readApis(userId);
-  return FIRST_CLASS_HARNESS_IDS.filter((id) => allowed(id) && keysForHarness(apis, id));
+  return FIRST_CLASS_HARNESS_IDS.filter((id) => {
+    if (!allowed(id)) return false;
+    const usableApis = id === "claude" ? apis : apis.filter((api) => speaksOpenAi(api));
+    return Boolean(keysForHarness(usableApis, id));
+  });
 }
 
 /**
@@ -344,10 +349,14 @@ export async function harnessesWithKeys(userId: string): Promise<HarnessId[]> {
  */
 export async function harnessViewFor(userId: string): Promise<[HarnessId[], DetectResult[] | undefined]> {
   if (!isServerMode()) return [await harnessesWithKeys(userId), undefined];
-  const { capabilities } = await runnerViewFor(userId);
+  const [{ capabilities }, prefs] = await Promise.all([runnerViewFor(userId), getPersonalHarnessPrefs(userId)]);
   // A runner older or newer than this server may report harnesses this server does not know.
-  const known = (id: string) => (FIRST_CLASS_HARNESS_IDS as readonly string[]).includes(id);
-  return [(capabilities?.keyed ?? []).filter(known), capabilities?.harnesses.filter((detect) => known(detect.id))];
+  const known = (id: string): id is HarnessId => (FIRST_CLASS_HARNESS_IDS as readonly string[]).includes(id);
+  const allowed = (id: HarnessId) => HARNESS_META[id]?.authType !== "dual" || prefs[id]?.allowApi !== false;
+  return [
+    (capabilities?.keyed ?? []).filter(known).filter(allowed),
+    capabilities?.harnesses.filter((detect) => known(detect.id)),
+  ];
 }
 
 export async function modelAccessFor(userId: string, harness?: HarnessId): Promise<ModelAccess> {

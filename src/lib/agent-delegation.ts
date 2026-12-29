@@ -18,6 +18,7 @@ import {
   appendAgentMessage,
   loadThreadForTurn,
   setAgentThreadApproval,
+  setAgentThreadModel,
   setThreadEngine,
   startAgentThread,
   taskChatOpeningMessage,
@@ -300,6 +301,7 @@ async function openDelegationThread(input: {
       .where(eq(agentThreads.id, threadId));
   }
   await setThreadEngine(threadId, input.agent.resolvedEngine);
+  await setAgentThreadModel(input.workspaceId, input.userId, threadId, input.agent.model ?? "", input.agent.effort ?? "").catch(() => {});
   await setAgentThreadApproval(input.workspaceId, input.userId, threadId, asAgentApproval(input.agent.approval)).catch(() => {});
   const messageId = await appendAgentMessage({
     threadId,
@@ -1003,6 +1005,8 @@ async function runApiDelegation(runId: string): Promise<void> {
         : {}),
     });
     const started = Date.now();
+    const { proxy } = await agentRuntime(row.workspaceId);
+    const resolvedModel = thread.model || endpoints[0].editModel;
     const events = runApiAgentTurn({
       workspaceId: row.workspaceId,
       userId: row.userId,
@@ -1010,10 +1014,11 @@ async function runApiDelegation(runId: string): Promise<void> {
       issueId: row.issueId,
       agentId: row.agentId,
       endpoints,
-      model: thread.model || endpoints[0].editModel,
+      model: resolvedModel,
       messages,
       grant,
       signal: abort.signal,
+      proxy,
       approvalWaitMs: APPROVAL_WAIT_MS,
       prelude: prepared.compacted
         ? [
@@ -1044,7 +1049,7 @@ async function runApiDelegation(runId: string): Promise<void> {
           workspaceId: row.workspaceId,
           userId: row.userId,
           engine: "api",
-          model: thread.model,
+          model: resolvedModel,
           source: "api",
           usage,
           runId: row.id,

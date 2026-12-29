@@ -52,6 +52,8 @@ export function toolRulesForThread(threadId: string, userId?: string): Record<st
   const row = sqlite().prepare(`SELECT a.id, a.personal, t.workspace_id AS workspaceId, t.created_by AS createdBy
     FROM agent_threads t LEFT JOIN workspace_agents a ON a.id = t.agent_id
     WHERE t.id = ?`).get(threadId) as { id: string | null; personal: number | null; workspaceId: string; createdBy: string } | undefined;
+  // Shared workspace agents follow their own approval mode, not the delegator's personal rules.
+  if (row && row.id && !row.personal) return {};
   let agentId: string | null = null;
   if (row && row.id && row.personal && (!userId || row.createdBy === userId)) {
     agentId = row.id;

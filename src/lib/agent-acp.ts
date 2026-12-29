@@ -1,9 +1,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { newApprovalRequestId } from "@/lib/agent-sessions";
+import fs from "node:fs";
+import { newApprovalRequestId, subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessions";
+import { findHarnessBinary } from "@/lib/harness/detect-bin";
 import { killProcessTree, sanitizedHarnessEnv } from "@/lib/harness/safe-fs";
 import type { ApprovalRequest, TurnEvent, TurnInput } from "@/lib/harness/types";
 import type { TurnLog } from "@/lib/harness/turn-log";
 import { thinkingStep } from "@/lib/harness/thinking";
+
+const PROXY_KEYS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
 
 // #79: one adapter for agents that speak the Agent Client Protocol (JSON-RPC over stdio).
 // It maps ACP sessions and permission requests onto the same TurnEvent and approval cards
@@ -94,7 +98,7 @@ function permissionOption(options: unknown): { allow: string | null; deny: strin
 }
 
 export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpLaunch | null = null): AsyncGenerator<TurnEvent> {
-  const binary = launch?.binary ?? (process.env.TACOS_ACP_BIN ?? "").trim();
+  const binary = launch?.binary ?? ((process.env.TACOS_ACP_BIN ?? "").trim() || findHarnessBinary("acp") || "");
   const label = launch?.label ?? "ACP agent";
   if (!binary) {
     yield { type: "error", message: launch ? `${label} is not installed on this machine.` : "No ACP agent is configured. Set TACOS_ACP_BIN to an ACP-compatible command." };
@@ -118,6 +122,20 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
     queue.push(event);
     wake?.();
   };
+  // Subscribe to TaCos MCP tool approval cards published by /api/agent/tools in local mode.
+  const unsubscribe = subscribeToolApprovals(input.sessionId, (card) => {
+    push({
+      type: "approval",
+      requestId: card.requestId,
+      tool: card.tool,
+      message: card.message,
+      description: card.description,
+      params: card.params,
+    });
+    void waitForAgentApproval(card.requestId, { signal: input.signal }).then((raw) => {
+      push({ type: "approval_done", requestId: card.requestId, decision: raw === "accept" ? "allow" : "deny" });
+    });
+  });
   // Thinking arrives in chunks; it becomes one row when something else follows it.
   let thought = "";
   let thoughts = 0;
@@ -130,17 +148,23 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
     if (finished) return;
     flushThought();
     finished = true;
+    unsubscribe();
     if (error) failure = error;
     wake?.();
   };
 
   try {
+    const childEnv = sanitizedHarnessEnv(process.env);
+    if (input.proxy) {
+      for (const key of PROXY_KEYS) childEnv[key] = input.proxy;
+    }
     child = spawn(binary, launch?.args ?? [], {
       cwd: input.cwd,
-      env: sanitizedHarnessEnv(process.env),
+      env: childEnv,
       stdio: ["pipe", "pipe", "pipe"],
     });
   } catch (err) {
+    unsubscribe();
     yield { type: "error", message: err instanceof Error ? err.message : "Could not start the ACP agent." };
     yield { type: "done" };
     return;
@@ -236,7 +260,19 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
 
   const sendPrompt = () => {
     prompting = true;
-    request(3, "session/prompt", { sessionId, prompt: [{ type: "text", text: promptText(input, launch, resumed) }] });
+    const blocks: Record<string, unknown>[] = [{ type: "text", text: promptText(input, launch, resumed) }];
+    for (const image of input.images ?? []) {
+      try {
+        blocks.push({
+          type: "image",
+          mimeType: image.mime,
+          data: fs.readFileSync(image.path).toString("base64"),
+        });
+      } catch {
+        // Ignore unreadable image file rather than failing the whole prompt.
+      }
+    }
+    request(3, "session/prompt", { sessionId, prompt: blocks });
   };
   // The generic entry has no model list, so only a built-in harness picks one.
   const afterMode = () => {
@@ -386,6 +422,7 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
     if (failure) yield { type: "error", message: failure };
     else yield { type: "done" };
   } finally {
+    unsubscribe();
     clearTimeout(timer);
     input.signal?.removeEventListener("abort", onAbort);
     killProcessTree(child);

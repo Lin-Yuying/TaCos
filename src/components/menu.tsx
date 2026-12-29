@@ -7,7 +7,7 @@ import { Check } from "lucide-react";
 type MenuHover = { enter: (event: PointerEvent) => void; leave: (event: PointerEvent) => void };
 const MenuHoverContext = createContext<MenuHover | null>(null);
 
-export function Menu({ trigger, children, align = "left", side = "bottom", sideOffset = 6, width = 200, maxHeight, offset = 0, triggerClassName, className, onOpenChange, open: controlledOpen, ariaLabel, triggerRef, openOnHover = false, menuPage }: {
+export function Menu({ trigger, children, align = "left", side = "bottom", sideOffset = 6, width = 200, maxHeight, offset = 0, triggerClassName, className, onOpenChange, open: controlledOpen, ariaLabel, triggerRef, openOnHover = false, menuPage, disabled = false }: {
   trigger: ReactNode | ((open: boolean) => ReactNode);
   children: (close: () => void) => ReactNode;
   align?: "left" | "right"; width?: number; maxHeight?: number; offset?: number;
@@ -20,6 +20,7 @@ export function Menu({ trigger, children, align = "left", side = "bottom", sideO
   triggerRef?: Ref<HTMLButtonElement>;
   openOnHover?: boolean;
   menuPage?: string | null;
+  disabled?: boolean;
 }) {
   const [uncontrolled, setUncontrolled] = useState(false);
   const open = controlledOpen ?? uncontrolled;
@@ -72,9 +73,9 @@ export function Menu({ trigger, children, align = "left", side = "bottom", sideO
       button.addEventListener("keydown", clear, { once: true });
     },
   };
-  return <Dropdown.Root open={open} onOpenChange={(next) => setOpen(next)} modal={false}>
-    <span ref={wrapper} className={className} onPointerEnter={openOnHover ? enter : undefined} onPointerLeave={openOnHover ? leave : undefined}>
-      <Dropdown.Trigger asChild><button ref={triggerRef} type="button" aria-label={ariaLabel}
+  return <Dropdown.Root open={disabled ? false : open} onOpenChange={(next) => { if (!disabled) setOpen(next); }} modal={false}>
+    <span ref={wrapper} className={className} onPointerEnter={openOnHover && !disabled ? enter : undefined} onPointerLeave={openOnHover && !disabled ? leave : undefined}>
+      <Dropdown.Trigger asChild disabled={disabled}><button ref={triggerRef} type="button" disabled={disabled} aria-label={ariaLabel}
         onPointerDown={openOnHover ? (event) => {
           if (event.button === 0 && open && openedByPointer.current) {
             event.preventDefault();
@@ -92,7 +93,7 @@ export function Menu({ trigger, children, align = "left", side = "bottom", sideO
       onInteractOutside={openOnHover ? (event) => {
         if (event.target instanceof Node && wrapper.current?.contains(event.target)) event.preventDefault();
       } : undefined}
-      side={side} align={align === "left" ? "start" : "end"} alignOffset={offset} sideOffset={sideOffset} collisionPadding={8}
+      side={side} align={align === "left" ? "start" : "end"} alignOffset={offset} sideOffset={sideOffset} collisionPadding={{ top: 56, right: 8, bottom: 8, left: 8 }}
       onKeyDown={(event) => {
         pickedByPointer.current = false;
         if (menuPage && event.key === "Tab") {

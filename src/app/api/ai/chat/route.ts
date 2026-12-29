@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DATA_DIR } from "@/db/client";
+import { DATA_DIR, getDb } from "@/db/client";
 import { requireWorkspace } from "@/lib/auth";
 import {
   agentContext,
@@ -12,7 +12,7 @@ import {
   openChatStream,
   withSnapshot,
 } from "@/lib/ai";
-import { AGENT_HARNESS_IDS, AI_EDIT_ACTIONS, type AgentHarnessId, type AiChatAction, type AiEngine } from "@/lib/ai-constants";
+import { AGENT_HARNESS_IDS, AI_EDIT_CHAR_LIMIT, AI_EDIT_ACTIONS, type AgentHarnessId, type AiChatAction, type AiEngine } from "@/lib/ai-constants";
 import { AGENT_TOOLS } from "@/lib/agent-tools";
 import {
   issueAgentToolGrant,
@@ -25,6 +25,8 @@ import {
   lastReplyEngine,
   loadThreadForTurn,
   releaseChatTurn,
+  removeAgentMessage,
+  setAgentThreadModel,
   setHarnessNote,
   setThreadEngine,
 } from "@/lib/agent-threads";
@@ -34,15 +36,14 @@ import { recordTurn } from "@/lib/agent-turn-record";
 import { runApiAgentTurn } from "@/lib/agent-api-loop";
 import { prepareApiHistory, prepareHarnessHistory } from "@/lib/agent-context";
 import { recordAgentUsage } from "@/lib/agent-usage";
-import type { ApiChatMessage } from "@/lib/agent-api-client";
+import { modelFor, type ApiChatMessage } from "@/lib/agent-api-client";
 import {
   codexDefaults,
   listCodexSkills,
   openCliStream,
-  requireCli,
   skillsInText,
 } from "@/lib/cli-agents";
-import { getHarnessAdapter, resolveTurnModel, turnEventsToSse } from "@/lib/harness";
+import { getHarnessAdapter, getPersonalHarnessPrefs, resolveTurnModel, turnEventsToSse } from "@/lib/harness";
 import { harnessKeysFor, harnessesWithKeys, modelAccessFor } from "@/lib/model-keys";
 import { orderAgentApiEndpoints, resolveAgentApiEndpoints } from "@/lib/agent-api-config";
 import { readyWithKeys } from "@/lib/harness/gate";
@@ -92,6 +93,8 @@ export async function POST(request: Request) {
       workspaceId?: string;
       action?: string;
       engine?: string;
+      model?: string;
+      effort?: string;
       threadId?: string;
       text?: string;
       instruction?: string;
@@ -115,21 +118,31 @@ export async function POST(request: Request) {
         ? (requested as AiEngine | AgentHarnessId)
         : runtime.engine;
 
-    // #79: when the desktop runner is away, a viewer with a model API still gets an
-    // answer from the built-in loop. Without one, the old "open your computer" refusal stays.
+    // #79: when the desktop runner is away during an Agent chat, a viewer with a model API
+    // still gets an answer from the built-in loop. Without one, the old refusal stays.
     let runnerOffline = false;
     if (engine !== "api" && isServerMode()) {
+      const prefs = await getPersonalHarnessPrefs(access.user.id);
+      if (prefs[engine]?.enabled === false) {
+        throw new TacosError(
+          `${engine} is turned off in Settings → Harness`,
+          400,
+          "Turn it on in Settings → Harness or pick another harness."
+        );
+      }
       let capabilities: Awaited<ReturnType<typeof requireRunnerOnline>> | null = null;
       try {
         capabilities = await requireRunnerOnline(access.user.id);
       } catch (err) {
+        if (action !== "agent") throw err;
         const endpoints = await resolveAgentApiEndpoints(access.user.id);
         if (endpoints.length === 0) throw err;
         runnerOffline = true;
       }
       if (capabilities) {
+        const keyed = await harnessesWithKeys(access.user.id);
         const found = capabilities.harnesses.find((detect) => detect.id === engine);
-        const detect = found && readyWithKeys(found, capabilities.keyed);
+        const detect = found && readyWithKeys(found, keyed);
         if (!detect?.ready) {
           throw new TacosError(
             `${detect?.label ?? engine} is not ready on your computer`,
@@ -139,21 +152,25 @@ export async function POST(request: Request) {
         }
       }
     } else if (engine !== "api") {
+      const prefs = await getPersonalHarnessPrefs(access.user.id);
+      if (prefs[engine]?.enabled === false) {
+        throw new TacosError(
+          `${engine} is turned off in Settings → Harness`,
+          400,
+          "Turn it on in Settings → Harness or pick another harness."
+        );
+      }
       // A harness needs its own subscription, signed in under the OS account that runs this
-      // server, or the viewer's own API.
+      // server, or the viewer's own API — and its CLI binary must be installed.
       const keyed = await harnessesWithKeys(access.user.id);
-      if (engine === "codex") {
-        if (!keyed.includes("codex")) requireCli(engine);
-      } else {
-        const adapter = getHarnessAdapter(engine);
-        const detect = adapter && readyWithKeys(adapter.detect(), keyed);
-        if (!adapter || !detect?.ready) {
-          throw new TacosError(
-            `${adapter?.label ?? engine} is not ready on this server`,
-            400,
-            detect?.hint ?? "Install or enable the harness in Settings → Harness."
-          );
-        }
+      const adapter = getHarnessAdapter(engine);
+      const detect = adapter && readyWithKeys(adapter.detect(), keyed);
+      if (!adapter || !detect?.ready) {
+        throw new TacosError(
+          `${adapter?.label ?? engine} is not ready on this server`,
+          400,
+          detect?.hint ?? "Install or enable the harness in Settings → Harness."
+        );
       }
     }
 
@@ -175,7 +192,22 @@ export async function POST(request: Request) {
       if (!message && attachmentIds.length === 0) {
         throw new TacosError("Type a message or attach a file", 400);
       }
+      if (message.length > AI_EDIT_CHAR_LIMIT) {
+        throw new TacosError("That message is too long for the agent", 400, "Split it into shorter turns.");
+      }
       const actorId = access.user.id;
+      if (engine === "api" || runnerOffline) {
+        const preEndpoints = await resolveAgentApiEndpoints(actorId);
+        if (preEndpoints.length === 0) {
+          throw new TacosError(
+            "The API agent needs a model API",
+            400,
+            isServerMode()
+              ? "This server has no API agent endpoint. Set TACOS_API_AGENT_BASE_URL and TACOS_API_AGENT_KEY."
+              : "Add your API key in Settings → Model API."
+          );
+        }
+      }
       const localCodex = engine === "codex" && !runnerOffline && !isServerMode();
       if (localCodex) {
         timing = codexChatTiming(requestStart);
@@ -183,11 +215,29 @@ export async function POST(request: Request) {
       }
       await claimChatTurn(threadId, actorId);
       let pendingToken: string | null = null;
+      let createdAssistantId: string | null = null;
+      let tempFileDir: string | null = null;
       try {
       timing?.mark("turn_claimed");
       // Read history again under the lock: the previous request can finish during preflight.
       const thread = await loadThreadForTurn(workspaceId, actorId, threadId);
-      if (thread.engine !== engine) await setThreadEngine(threadId, engine);
+      const isAuthor = thread.createdBy === actorId;
+      if (thread.engine !== engine) {
+        if (isAuthor) await setThreadEngine(threadId, engine, actorId);
+        thread.engine = engine;
+        thread.model = "";
+        thread.effort = "";
+      }
+      // Honor explicit model/effort sent with this turn so switching harness+model and hitting Enter never races.
+      if (typeof body.model === "string") {
+        const reqModel = body.model.trim();
+        const reqEffort = typeof body.effort === "string" ? body.effort.trim() : "";
+        if (reqModel !== thread.model || reqEffort !== thread.effort) {
+          if (isAuthor) await setAgentThreadModel(workspaceId, actorId, threadId, reqModel, reqEffort);
+          thread.model = reqModel;
+          thread.effort = reqEffort;
+        }
+      }
       const turnFiles = await bindTurnAttachments(workspaceId, actorId, threadId, attachmentIds);
       const storedMessage = messageWithAttachments(message, turnFiles);
       // A harness chosen while the runner is away is answered by the built-in API agent.
@@ -195,6 +245,7 @@ export async function POST(request: Request) {
       const previousEngine = await lastReplyEngine(threadId);
       const userMessageId = await appendAgentMessage({ threadId, role: "user", content: storedMessage, authorId: actorId });
       const assistantId = await appendAgentMessage({ threadId, role: "assistant", content: "", engine: answering });
+      createdAssistantId = assistantId;
       // H11: a turn on another harness than the last reply opens with a divider in the chat.
       const noteSwitch = (model: string | null | undefined, sent: number, opts: { resumed?: boolean; summary?: boolean } = {}) =>
         previousEngine && previousEngine !== answering
@@ -252,11 +303,28 @@ export async function POST(request: Request) {
         omitted: earlier?.omitted,
         context: workspaceContext,
       });
+      // Inject My Agent's standing instructions so they apply to direct chats too, not just delegations.
+      const standingRow = getDb().$client
+        .prepare(
+          `SELECT COALESCE(
+            (SELECT a.instructions FROM agent_threads t JOIN workspace_agents a ON a.id = t.agent_id WHERE t.id = ?),
+            (SELECT instructions FROM workspace_agents WHERE workspace_id = ? AND personal = 1 AND created_by = ? LIMIT 1)
+          ) AS instructions`
+        )
+        .get(threadId, workspaceId, actorId) as { instructions?: string | null } | undefined;
+      const standing = standingRow?.instructions?.trim();
+      if (standing && messages[0]?.role === "system") {
+        messages[0] = {
+          role: "system",
+          content: `${messages[0].content}\n\nYour standing instructions for this workspace:\n${standing}`,
+        };
+      }
 
       const turn = { threadId, messageId: assistantId };
       const flatPrompt = flattenMessages(messages);
       timing?.mark("context_ready");
       const fileDir = path.join(os.tmpdir(), `tacos-attached-${assistantId}`);
+      tempFileDir = fileDir;
       const endTurn = (also?: () => void | Promise<void>) => async () => {
         try {
           await also?.();
@@ -297,7 +365,8 @@ export async function POST(request: Request) {
       // the same per-turn grant and approval cards as a harness. A harness selected while
       // the desktop runner is away falls through here too.
       if (engine === "api" || runnerOffline) {
-        const endpoints = orderAgentApiEndpoints(await resolveAgentApiEndpoints(actorId), thread.model);
+        const preferredModel = runnerOffline ? "" : thread.model;
+        const endpoints = orderAgentApiEndpoints(await resolveAgentApiEndpoints(actorId), preferredModel);
         if (endpoints.length === 0) {
           throw new TacosError(
             "The API agent needs a model API",
@@ -307,12 +376,13 @@ export async function POST(request: Request) {
               : "Add your API key in Settings → Model API."
           );
         }
+        const resolvedApiModel = modelFor(endpoints[0], preferredModel);
         const prepared = await prepareApiHistory({
           workspaceId,
           userId: actorId,
           threadId,
           endpoints,
-          model: thread.model,
+          model: resolvedApiModel,
           signal: request.signal,
         });
         const system = messages.find((entry) => entry.role === "system")?.content ?? "";
@@ -328,9 +398,20 @@ export async function POST(request: Request) {
             entry.role === "user" || entry.role === "assistant"
         );
         apiMessages.push(...apiHistory);
-        if (apiMessages.at(-1)?.role !== "user") apiMessages.push({ role: "user", content: storedMessage });
+        // Inline readable text/code attachments for the API agent so it actually sees their contents.
+        let apiTurnMessage = storedMessage;
+        if (turnFiles.length > 0) {
+          const copied = copyTurnFiles(turnFiles, fileDir);
+          const attached = attachTurnFiles("pi", { system, body: storedMessage }, copied);
+          if (attached.prompt.body) apiTurnMessage = attached.prompt.body;
+        }
+        if (apiMessages.at(-1)?.role !== "user") {
+          apiMessages.push({ role: "user", content: apiTurnMessage });
+        } else if (apiTurnMessage !== storedMessage) {
+          apiMessages[apiMessages.length - 1] = { role: "user", content: apiTurnMessage };
+        }
         // The history ends with the message being answered; the rest is what was sent before it.
-        await noteSwitch(thread.model || endpoints[0].editModel, Math.max(0, apiHistory.length - (apiHistory.at(-1)?.role === "user" ? 1 : 0)), {
+        await noteSwitch(resolvedApiModel, Math.max(0, apiHistory.length - (apiHistory.at(-1)?.role === "user" ? 1 : 0)), {
           summary: Boolean(prepared.summary),
         });
         // The snapshot rides on the message being answered, after the cached history.
@@ -346,55 +427,49 @@ export async function POST(request: Request) {
           neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
         });
         pendingToken = apiGrant.token;
+        const preludeSteps: HarnessTurnEvent[] = [];
+        if (runnerOffline) {
+          preludeSteps.push({
+            type: "step",
+            id: `runner-fallback-${assistantId}`,
+            kind: "info",
+            title: "Your computer is offline. This turn ran on the built-in API agent.",
+            status: "done",
+          });
+        }
+        if (prepared.compacted) {
+          preludeSteps.push({
+            type: "step",
+            id: `context-compaction-${assistantId}`,
+            kind: "info",
+            title: `Context compacted: ${prepared.compacted} earlier messages summarized`,
+            status: "done",
+          });
+        } else if (prepared.warning) {
+          preludeSteps.push({
+            type: "step",
+            id: `context-warning-${assistantId}`,
+            kind: "info",
+            title: prepared.warning,
+            status: "error",
+          });
+        }
         const events = runApiAgentTurn({
           workspaceId,
           userId: actorId,
           threadId,
           endpoints,
-          model: thread.model || endpoints[0].editModel,
+          model: resolvedApiModel,
           messages: apiMessages,
           grant: apiGrant,
           signal: request.signal,
           proxy: runtime.proxy,
-          prelude: runnerOffline
-            ? [
-                {
-                  type: "step",
-                  id: `runner-fallback-${assistantId}`,
-                  kind: "info",
-                  title: "Your computer is offline. This turn ran on the built-in API agent.",
-                  status: "done",
-                },
-                ...(prepared.compacted
-                  ? [
-                      {
-                        type: "step" as const,
-                        id: `context-compaction-${assistantId}`,
-                        kind: "info" as const,
-                        title: `Context compacted: ${prepared.compacted} earlier messages summarized`,
-                        status: "done" as const,
-                      },
-                    ]
-                  : []),
-              ]
-            : prepared.compacted
-            ? [
-                {
-                  type: "step",
-                  id: `context-compaction-${assistantId}`,
-                  kind: "info",
-                  title: `Context compacted: ${prepared.compacted} earlier messages summarized`,
-                  status: "done",
-                },
-              ]
-            : prepared.warning
-              ? [{ type: "step", id: `context-warning-${assistantId}`, kind: "info", title: prepared.warning, status: "error" }]
-              : [],
+          prelude: preludeSteps,
         });
         return new Response(
           recordTurn(turnEventsToSse(events), {
             ...turn,
-            onUsage: usageFor("api", "api", thread.model || endpoints[0].editModel),
+            onUsage: usageFor("api", "api", resolvedApiModel),
             onEnd: endTurn(() => revokeAgentToolGrant(apiGrant.token)),
           }),
           { headers: STREAM_HEADERS }
@@ -481,19 +556,21 @@ export async function POST(request: Request) {
       // makes a missing adapter name its own engine, and each passes the delete-tool guard.
       const mapDecision = (value: "accept" | "decline"): HarnessApprovalDecision =>
         value === "accept" ? "allow" : "deny";
+      const defaults = engine === "codex" ? codexDefaults() : { model: "", effort: "" };
+      const resolvedModel = turnModel.model || defaults.model || null;
+      const resolvedEffort = turnModel.effort || (!turnModel.model ? defaults.effort : "") || null;
       const runHarness = (
         adapter: ReturnType<typeof getHarnessAdapter>,
         extra: { neverAutoApproveTools: string[] }
       ) => {
         if (!adapter) throw new TacosError(`${engine} harness is not registered`, 500);
-        const defaults = engine === "codex" ? codexDefaults() : { model: "", effort: "" };
         return adapter.openTurn({
           sessionId: threadId,
           cwd,
           prompt,
           images,
-          model: turnModel.model || defaults.model || null,
-          effort: turnModel.effort || defaults.effort || null,
+          model: resolvedModel,
+          effort: resolvedEffort,
           approval: thread.approval,
           skills: skills.length > 0 ? skills : undefined,
           autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
@@ -531,7 +608,7 @@ export async function POST(request: Request) {
         new Response(
           recordTurn(turnEventsToSse(events), {
             ...turn,
-            onUsage: usageFor("runner", engine, thread.model),
+            onUsage: usageFor("runner", engine, resolvedModel || thread.model),
             onSession: trackSession,
             onComplete: markSession,
             onEnd: endTurn(grant ? () => revokeAgentToolGrant(grant.token) : undefined),
@@ -590,6 +667,8 @@ export async function POST(request: Request) {
       throw new TacosError(`Agent turns for ${engine} are not wired yet`, 400);
       } catch (err) {
         if (pendingToken) revokeAgentToolGrant(pendingToken);
+        if (createdAssistantId) await removeAgentMessage(createdAssistantId).catch(() => {});
+        if (tempFileDir) fs.rmSync(tempFileDir, { recursive: true, force: true });
         await releaseChatTurn(threadId, actorId);
         throw err;
       }

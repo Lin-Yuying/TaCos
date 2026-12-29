@@ -1046,17 +1046,17 @@ async function runAgentTool(
     case "edit_doc": {
       const id = str(args.id);
       if (!id) throw new TacosError("Document id is required — call get_doc first");
+      const page = await getPage(ctx.workspaceId, id, ctx.userId);
+      if (!page) throw new TacosError(`Document "${id}" not found`, 404);
+      if (ctx.allowPrivateDocs === false && !page.shared) {
+        throw new TacosError(`Document "${id}" not found`, 404);
+      }
       if (!Array.isArray(args.edits) && typeof args.markdown === "string") {
         const markdown = args.markdown;
         if (!markdown.trim()) throw new TacosError("The new document is empty");
         // updatePage applies the person's own page permissions to the agent's write.
         const replaced = await updatePage(ctx.workspaceId, id, ctx.userId, { doc: markdown }, { via: "mcp" });
         return { text: `Replaced document "${replaced.title}" (${markdown.length} characters)` };
-      }
-      const page = await getPage(ctx.workspaceId, id, ctx.userId);
-      if (!page) throw new TacosError(`Document "${id}" not found`, 404);
-      if (ctx.allowPrivateDocs === false && !page.shared) {
-        throw new TacosError(`Document "${id}" not found`, 404);
       }
       const edits = (Array.isArray(args.edits) ? args.edits : []).map((raw) => {
         const edit = asRecord(raw);
@@ -1073,6 +1073,10 @@ async function runAgentTool(
     case "undo_doc_edit": {
       const id = str(args.id);
       if (!id) throw new TacosError("Document id is required");
+      const existing = await getPage(ctx.workspaceId, id, ctx.userId);
+      if (!existing || (ctx.allowPrivateDocs === false && !existing.shared)) {
+        throw new TacosError(`Document "${id}" not found`, 404);
+      }
       const page = await undoAgentEdit(ctx.workspaceId, id, ctx.userId, { via: "mcp" });
       return { text: `Took back the latest edit to "${page.title}"` };
     }

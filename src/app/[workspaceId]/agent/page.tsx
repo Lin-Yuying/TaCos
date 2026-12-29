@@ -89,9 +89,10 @@ async function AgentContent({
       fast: false,
     }));
   }
-  // Agent opens when Settings has at least one enabled+ready harness (H-P3-16), when the
-  // viewer has a model API for the built-in agent (#79), or when there is a chat to read.
-  const ready = gate.agentAllowed || engines.some((engine) => engine.id === "api") || threads.length > 0 || Boolean(active);
+  // Agent opens when Settings has at least one enabled+ready engine (harness, ACP, or built-in API),
+  // or when there is a chat to read.
+  const ready = gate.agentAllowed || engines.some((engine) => engine.available) || threads.length > 0 || Boolean(active);
+  const hasMoreThreads = threads.filter((thread) => !thread.pinnedAt).length >= 100;
   return (
     <AgentWorkspace
       workspaceId={workspaceId}
@@ -112,6 +113,7 @@ async function AgentContent({
         color: project.color,
       }))}
       threads={threads}
+      hasMoreThreads={hasMoreThreads}
       active={active}
       myAgent={myAgent}
       activeView={active ? myAgentThreadView(workspaceId, user.id, active.id) : null}

@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { CodexModel } from "@/lib/ai-constants";
 import { EFFORT_LABELS, listCodexModels } from "@/lib/cli-agents";
+import { isAnthropicHost } from "@/lib/model-endpoint";
 import { findHarnessBinary } from "./detect-bin";
 import type { HarnessId, HarnessKeys, ModelOption } from "./types";
 
@@ -182,10 +183,14 @@ function toComposerModel(model: ModelOption): CodexModel {
 export type ModelAccess = { endpoints: HarnessKeys["endpoints"]; signedIn: HarnessId[] };
 
 async function composerModels(id: HarnessId, access: ModelAccess): Promise<CodexModel[]> {
-  // agy runs only on its own Google sign-in; a person's own APIs cannot reach it.
+  // agy runs only on its own Google sign-in; ACP brings its own backend and models.
   if (id === "agy") return access.signedIn.includes(id) ? (await listHarnessModels("agy")).map(toComposerModel) : [];
-  // Claude Code runs only on APIs in Anthropic's format (see keysForHarness).
-  const endpoints = id === "claude" ? access.endpoints.filter((endpoint) => endpoint.anthropic) : access.endpoints;
+  if (id === "acp") return [];
+  // Claude Code runs only on Anthropic-format APIs; OpenAI harnesses skip Anthropic's official host.
+  const endpoints =
+    id === "claude"
+      ? access.endpoints.filter((endpoint) => endpoint.anthropic)
+      : access.endpoints.filter((endpoint) => !isAnthropicHost(endpoint.baseUrl));
   const own = endpoints.flatMap((endpoint) =>
     endpoint.models.map((model) =>
       toComposerModel({
@@ -226,6 +231,9 @@ export async function resolveTurnModel(
   const entry = model ? list.find((candidate) => candidate.slug === model) : undefined;
   if (entry) return { model, effort: entry.efforts.some((level) => level.id === effort) ? effort || null : null };
   // Without a subscription there is no harness default: the first of the person's own APIs runs it.
-  if (!access.signedIn.includes(id) && list[0]?.slug) return { model: list[0].slug, effort: null };
+  if (!access.signedIn.includes(id) && list[0]?.slug) {
+    const resolvedEffort = list[0].efforts.some((level) => level.id === effort) ? effort || null : null;
+    return { model: list[0].slug, effort: resolvedEffort };
+  }
   return { model: null, effort: !model && id === "codex" ? effort || null : null };
 }

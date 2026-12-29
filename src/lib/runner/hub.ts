@@ -259,30 +259,35 @@ export async function claimRun(userId: string, signal: AbortSignal, slots=1): Pr
         .where(and(eq(agentRuns.id, row.id), eq(agentRuns.status, "queued"),capacity(userId,slots)));
       if (taken.changes === 0) continue;
       // A handed-off task has been waiting for this moment, so its prompt reads the task as it is now.
-      let payload = JSON.parse(row.payload) as RunPayload;
-      if (payload.kind === "delegation") {
-        const { beginDelegation } = await import("@/lib/agent-delegation");
-        const started = await beginDelegation(row);
-        if (!started) continue;
-        payload = started;
-      } else if (payload.kind === "proactive") {
-        const { beginProactive } = await import("@/lib/org/proactive");
-        const started = await beginProactive(row);
-        if (!started) continue;
-        payload = started;
-      } else if (row.issueId && !hub().live.has(row.id)) {
-        const { beginHandoff } = await import("@/lib/agent-handoff");
-        const started = await beginHandoff(row);
-        if (!started) continue;
-        payload = started;
+      try {
+        let payload = JSON.parse(row.payload) as RunPayload;
+        if (payload.kind === "delegation") {
+          const { beginDelegation } = await import("@/lib/agent-delegation");
+          const started = await beginDelegation(row);
+          if (!started) continue;
+          payload = started;
+        } else if (payload.kind === "proactive") {
+          const { beginProactive } = await import("@/lib/org/proactive");
+          const started = await beginProactive(row);
+          if (!started) continue;
+          payload = started;
+        } else if (row.issueId && !hub().live.has(row.id)) {
+          const { beginHandoff } = await import("@/lib/agent-handoff");
+          const started = await beginHandoff(row);
+          if (!started) continue;
+          payload = started;
+        }
+        const toolToken = await grantFor(row, payload);
+        const live = hub().live.get(row.id);
+        if (live) {
+          live.toolToken = toolToken;
+          live.lastContact = Date.now();
+        }
+        return { id: row.id, workspaceId: row.workspaceId, payload, toolToken };
+      } catch (err) {
+        await finishRun(row.id, "failed", err instanceof Error ? err.message : "Failed to start run").catch(() => {});
+        continue;
       }
-      const toolToken = await grantFor(row, payload);
-      const live = hub().live.get(row.id);
-      if (live) {
-        live.toolToken = toolToken;
-        live.lastContact = Date.now();
-      }
-      return { id: row.id, workspaceId: row.workspaceId, payload, toolToken };
     }
     const left = deadline - Date.now();
     if (left <= 0) return null;

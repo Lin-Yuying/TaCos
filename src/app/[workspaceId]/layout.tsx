@@ -32,6 +32,7 @@ import { NewIssueDialog } from "@/components/new-issue-dialog";
 import { NewProjectDialog } from "@/components/new-project-dialog";
 import { CommandPalette } from "@/components/command-palette";
 import { aiReady } from "@/lib/ai";
+import { resolveAgentApiEndpoints } from "@/lib/agent-api-config";
 import { hasAgentThreads } from "@/lib/agent-threads";
 import { getPersonalHarnessGate, getPersonalHarnessPrefs } from "@/lib/harness";
 import { harnessViewFor } from "@/lib/model-keys";
@@ -79,6 +80,7 @@ export default async function WorkspaceLayout({
     harnessGate,
     locale,
     hasThreads,
+    apiEndpoints,
     openTasks,
     reviewTasks,
     agentState,
@@ -95,6 +97,7 @@ export default async function WorkspaceLayout({
     getPersonalHarnessGate(...(await harnessViewFor(user.id)), await getPersonalHarnessPrefs(user.id)),
     resolveLocale(user),
     hasAgentThreads(workspaceId, user.id),
+    resolveAgentApiEndpoints(user.id),
     countOpenTasks(workspaceId, user.id),
     reviewRequestCount(workspaceId, user.id),
     myAgentState(workspaceId, user.id),
@@ -123,7 +126,7 @@ export default async function WorkspaceLayout({
           members={members}
           pages={pages}
           joinInvite={joinInvite}
-          agentAllowed={harnessGate.agentAllowed || hasThreads}
+          agentAllowed={harnessGate.agentAllowed || apiEndpoints.length > 0 || hasThreads}
           openTasks={openTasks}
           reviewTasks={reviewTasks}
           agentState={agentState}

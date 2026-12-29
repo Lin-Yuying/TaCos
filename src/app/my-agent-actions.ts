@@ -130,7 +130,7 @@ export async function myAgentSettingsAction(workspaceId: string): Promise<Action
     const agent = await ensurePersonalAgent(workspaceId, user.id);
     return {
       name: agent.name,
-      engine: agent.engine,
+      engine: agent.source === "api" ? "api" : agent.engine,
       model: agent.model,
       effort: agent.effort,
       approval: agent.approval,
@@ -150,7 +150,11 @@ export async function updateMyAgentAction(
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
     const agent = await ensurePersonalAgent(workspaceId, user.id);
-    await updateAgent({ workspaceId, userId: user.id, agentId: agent.id, patch });
+    const nextPatch =
+      patch.engine !== undefined
+        ? { ...patch, source: patch.engine === "api" ? "api" : "harness" }
+        : patch;
+    await updateAgent({ workspaceId, userId: user.id, agentId: agent.id, patch: nextPatch });
     refresh(workspaceId);
     return null;
   });

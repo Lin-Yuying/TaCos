@@ -249,7 +249,7 @@ export function AgentSettingsSection({ workspaceId, viewerId, agents: initial, t
                 <input value={draft.description} maxLength={500} onChange={(e) => setDraft({ ...draft, description: e.target.value })} placeholder={t("What this agent is for")} className={SETTINGS_INPUT} data-testid="agent-purpose" /></label>
               <div className="grid grid-cols-2 gap-3">
                 <label><span className={LABEL}>{t("Harness")}</span>
-                  <select value={draft.engine} onChange={(e) => setDraft({ ...draft, engine: e.target.value })} className={SETTINGS_SELECT} data-testid="agent-engine">
+                  <select value={draft.engine} onChange={(e) => setDraft({ ...draft, engine: e.target.value, model: "" })} className={SETTINGS_SELECT} data-testid="agent-engine">
                     {AGENT_HARNESS_IDS.map((id) => <option key={id} value={id}>{t(HARNESS_LABEL[id] ?? id)} · {!serverMode ? t("on this computer") : draft.managerId === viewerId ? t("on your computer") : t("on {name}’s computer", { name: (people.get(draft.managerId)?.displayName ?? "").split(/\s+/)[0] })}</option>)}
                     <option value="api">{t("Built-in API agent")} · {t("runs on the server")}</option>
                   </select></label>

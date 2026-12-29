@@ -72,6 +72,8 @@ export type AiEditRequest = {
   context?: string;
   history?: AiChatTurn[];
   engine?: AiEngine | AgentHarnessId | string;
+  model?: string;
+  effort?: string;
   attachments?: string[];
 };
 
@@ -144,19 +146,25 @@ export async function streamAiEdit(
     }
   };
 
-  while (!done) {
-    const { value, done: finished } = await reader.read();
-    if (finished) break;
-    buffer += decoder.decode(value, { stream: true });
-    let boundary = buffer.indexOf("\n\n");
-    while (boundary >= 0 && !done) {
-      const event = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
-      consume(event);
-      boundary = buffer.indexOf("\n\n");
+  try {
+    while (!done) {
+      const { value, done: finished } = await reader.read();
+      if (finished) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0 && !done) {
+        const event = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        consume(event);
+        boundary = buffer.indexOf("\n\n");
+      }
     }
+    buffer += decoder.decode().replace(/\r\n/g, "\n");
+    if (!done && buffer.trim()) consume(buffer);
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  if (!done && buffer.trim()) consume(buffer);
   if (!full.trim() && !sawFrame) throw new Error("The AI returned an empty response");
   return full;
 }

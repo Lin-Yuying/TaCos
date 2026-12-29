@@ -332,13 +332,17 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
         const result = await executeAgentTool(ctx, call.name, parsed.value);
         const content = toolResult(result.text);
         messages.push({ role: "tool", tool_call_id: call.id, content });
+        const detail =
+          call.name === "remember"
+            ? JSON.stringify({ arguments: parsed.value, result: content.slice(0, 2_000) }).slice(0, 4_000)
+            : content.slice(0, 4_000);
         yield {
           type: "step",
           id: call.id,
           kind: "tool",
           title: `tacos.${call.name}`,
           status: result.isError ? "error" : "done",
-          detail: content.slice(0, 4_000),
+          detail,
         };
       } catch (err) {
         const content = err instanceof Error ? err.message : "The tool failed.";

@@ -106,18 +106,15 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
 
   // Decision 8: OpenCode reads the brief from AGENTS.md in the --dir folder.
   writeBriefFile(input.cwd, "opencode", input.prompt.system);
-  const args = ["run", "--format", "json", "--thinking", "--auto", "--dir", input.cwd];
-  // #79: reuse OpenCode's own session when one was saved. Without it, OpenCode starts a
-  // fresh session and TaCos replays the thread history in the prompt.
-  if (input.nativeSessionId) args.push("--session", input.nativeSessionId);
-  args.push(messageText(input));
-  for (const image of input.images ?? []) args.splice(1, 0, "--file", image.path);
-  if (input.model) {
-    args.splice(1, 0, "--model", input.model);
-  }
-  if (input.effort) {
-    args.splice(1, 0, "--variant", input.effort);
-  }
+  const buildArgs = (resumeSession: string | null) => {
+    const next = ["run", "--format", "json", "--thinking", "--auto", "--dir", input.cwd];
+    if (resumeSession) next.push("--session", resumeSession);
+    next.push(resumeSession ? messageText(input) : (input.prompt.body?.trim() || "Hello"));
+    for (const image of input.images ?? []) next.splice(1, 0, "--file", image.path);
+    if (input.model) next.splice(1, 0, "--model", input.model);
+    if (input.effort) next.splice(1, 0, "--variant", input.effort);
+    return next;
+  };
 
   const queue: TurnEvent[] = [];
   let queuedBytes=0;
@@ -170,55 +167,68 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
     wake?.();
   };
 
-  try {
-    child = spawn(binary, args, {
-      cwd: input.cwd,
-      env: buildEnv(input),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (err) {
-    finish(err instanceof Error ? err.message : "Could not start OpenCode.");
-  }
+  const start = (resumeSession: string | null) => {
+    stderr = "";
+    announcedSession = resumeSession ?? "";
+    let proc: ChildProcess;
+    try {
+      proc = spawn(binary, buildArgs(resumeSession), {
+        cwd: input.cwd,
+        env: buildEnv(input),
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      child = proc;
+    } catch (err) {
+      finish(err instanceof Error ? err.message : "Could not start OpenCode.");
+      return;
+    }
 
-  const timer = setTimeout(() => finish("OpenCode took longer than its time limit."), input.timeoutMs ?? TURN_TIMEOUT_MS);
+    if (proc.stdout) {
+      let buffer = "";
+      proc.stdout.setEncoding("utf8");
+      proc.stdout.on("data", (chunk: string) => {
+        buffer += chunk;
+        let index = buffer.indexOf("\n");
+        while (index >= 0) {
+          const line = buffer.slice(0, index).trim();
+          buffer = buffer.slice(index + 1);
+          if (line) handleLine(line);
+          if (finished) return;
+          index = buffer.indexOf("\n");
+        }
+      });
+    } else {
+      finish("OpenCode did not provide a stream.");
+      return;
+    }
 
-  if (child?.stdout) {
-    let buffer = "";
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      buffer += chunk;
-      let index = buffer.indexOf("\n");
-      while (index >= 0) {
-        const line = buffer.slice(0, index).trim();
-        buffer = buffer.slice(index + 1);
-        if (line) handleLine(line);
-        if (finished) return;
-        index = buffer.indexOf("\n");
+    if (proc.stderr) {
+      proc.stderr.setEncoding("utf8");
+      proc.stderr.on("data", (chunk: string) => {
+        stderr = `${stderr}${chunk}`.slice(-4_000);
+        if (log) { proc.stderr?.pause(); void log?.write(chunk).finally(() => proc.stderr?.resume()); }
+      });
+    }
+
+    proc.on("error", (err) => finish(`Could not start OpenCode: ${err.message}`));
+    // "close", not "exit": the last lines of stdout can still be on their way when it exits.
+    proc.on("close", (code) => {
+      if (finished) return;
+      // If resuming a stale OpenCode session failed before any output, retry once with a fresh session.
+      if (code !== 0 && resumeSession && !sawText) {
+        start(null);
+        return;
       }
-    });
-  } else if (child) {
-    finish("OpenCode did not provide a stream.");
-  }
-
-  if (child?.stderr) {
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => {
-      stderr = `${stderr}${chunk}`.slice(-4_000);
-      if(log){child?.stderr?.pause();void log?.write(chunk).finally(()=>child?.stderr?.resume());}
-    });
-  }
-
-  child?.on("error", (err) => finish(`Could not start OpenCode: ${err.message}`));
-  // "close", not "exit": the last lines of stdout can still be on their way when it exits.
-  child?.on("close", (code) => {
-    if (!finished) {
       const detail = stderr.trim()
         ? stderr.trim().split("\n").slice(-3).join(" ")
         : `OpenCode exited with code ${code ?? "unknown"}.`;
       // `opencode run` has no closing event of its own; a clean exit is how a turn ends.
       finish(code === 0 ? undefined : detail);
-    }
-  });
+    });
+  };
+
+  const timer = setTimeout(() => finish("OpenCode took longer than its time limit."), input.timeoutMs ?? TURN_TIMEOUT_MS);
+  start(input.nativeSessionId ?? null);
 
   function handleLine(line: string) {
     let message: {
@@ -369,12 +379,14 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
   try {
   while (true) {
     while (queue.length > 0) {
-      const event = queue.shift()!;queuedBytes-=Buffer.byteLength(JSON.stringify(event));if(queuedBytes<256*1024)child?.stdout?.resume();
+      const event = queue.shift()!;
+      queuedBytes -= Buffer.byteLength(JSON.stringify(event));
+      if (queuedBytes < 256 * 1024) (child as ChildProcess | null)?.stdout?.resume();
       yield event;
       if (event.type === "done" || event.type === "error") {
         clearTimeout(timer);
         unsubscribe();
-        child?.kill();
+        (child as ChildProcess | null)?.kill();
         return;
       }
     }

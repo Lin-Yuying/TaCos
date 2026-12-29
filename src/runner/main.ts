@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AgentSkill } from "@/lib/ai-constants";
 import { codexDefaults, listCodexSkills, openCliStream, skillsInText } from "@/lib/cli-agents";
-import { clearHarnessDetectCache, warmHarnessDetectCache } from "@/lib/harness/detect-bin";
+import { clearHarnessDetectCache, getCustomHarnessBins, warmHarnessDetectCache } from "@/lib/harness/detect-bin";
 import { readyWithKeys, signedInHarnesses } from "@/lib/harness/gate";
 import { listComposerModels, resolveTurnModel, type ModelAccess } from "@/lib/harness/models";
 import { codexSubscription } from "@/lib/harness/adapters/codex-subscription";
@@ -20,7 +20,7 @@ import { writeRunSkills } from "@/lib/harness/run-skills";
 import { turnTimer, writeTurnTiming, type TurnTimer } from "@/lib/harness/turn-timing";
 import type { TurnEvent } from "@/lib/harness/types";
 import { BACKGROUND_LIMITS, guardTurn, NO_TOTAL_LIMIT_MS } from "@/lib/harness/watchdog";
-import { keysForHarness, proxiedEndpointFetch } from "@/lib/model-endpoint";
+import { isAnthropicHost, keysForHarness, proxiedEndpointFetch } from "@/lib/model-endpoint";
 import type { ClaimedRun, EditPayload, HarnessRecipePayload, HarnessUpdatesPayload, RunnerCapabilities, TurnPayload } from "@/lib/runner/protocol";
 import { readConfig } from "./keys";
 
@@ -60,7 +60,7 @@ async function capabilities(): Promise<RunnerCapabilities> {
   const keyed = FIRST_CLASS_HARNESS_IDS.filter((id) => keysForHarness(config.endpoints, id));
   // #79: ACP is opt-in and stays out of the five Settings rows, but a server still needs
   // to know this computer can run it.
-  const harnesses = [...listHarnessDetect(), ...((process.env.TACOS_ACP_BIN ?? "").trim() ? [acpAdapter.detect()] : [])];
+  const harnesses = [...listHarnessDetect(), ...(((process.env.TACOS_ACP_BIN ?? "").trim() || getCustomHarnessBins().acp) ? [acpAdapter.detect()] : [])];
   const ready = harnesses.map((detect) => readyWithKeys(detect, keyed)).filter((d) => d.ready).map((d) => d.id);
   const value: RunnerCapabilities = {
     harnesses,
@@ -227,7 +227,7 @@ async function* turnEvents(
     prompt: attached.prompt,
     images: attached.images,
     model: turnModel.model || defaults.model || null,
-    effort: turnModel.effort || defaults.effort || null,
+    effort: turnModel.effort || (!turnModel.model ? defaults.effort : "") || null,
     approval: payload.approval,
     readOnly: payload.readOnly,
     isolateAmbientMcp: payload.harness === "codex",
@@ -309,24 +309,40 @@ async function* editEvents(payload: EditPayload, abort: AbortController): AsyncG
     yield { type: "error", message: "Add your API key in Settings → Model API." };
     return;
   }
+  if (isAnthropicHost(api.baseUrl)) {
+    yield { type: "error", message: "Anthropic's official API does not support OpenAI chat/completions. Pick an OpenAI-compatible API in Settings → Model API." };
+    return;
+  }
   const proxy = config.proxy || payload.proxy;
-  const response = await proxiedEndpointFetch(
-    `${api.baseUrl}/chat/completions`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${api.apiKey}` },
-      body: JSON.stringify({
-        model: config.editModel,
-        messages: payload.messages,
-        stream: true,
-        temperature: payload.temperature ?? 0.4,
-        max_tokens: payload.maxTokens ?? 2_500,
-        ...(payload.json ? { response_format: { type: "json_object" } } : {}),
-      }),
-      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(API_TIMEOUT_MS)]),
-    },
-    { allowLoopback: true, proxy }
-  );
+  const runEdit = (reasoningCompat: boolean) =>
+    proxiedEndpointFetch(
+      `${api.baseUrl}/chat/completions`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${api.apiKey}` },
+        body: JSON.stringify({
+          model: config.editModel,
+          messages: payload.messages,
+          stream: true,
+          ...(reasoningCompat
+            ? { max_completion_tokens: payload.maxTokens ?? 2_500 }
+            : { temperature: payload.temperature ?? 0.4, max_tokens: payload.maxTokens ?? 2_500 }),
+          ...(payload.json ? { response_format: { type: "json_object" } } : {}),
+        }),
+        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(API_TIMEOUT_MS)]),
+      },
+      { allowLoopback: true, proxy }
+    );
+  let response = await runEdit(false);
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 300);
+    if (response.status === 400 && /max_completion_tokens|unsupported[_\s-]*parameter.*(max_tokens|temperature)/i.test(detail)) {
+      response = await runEdit(true);
+    } else {
+      yield { type: "error", message: `AI provider error (${response.status}) ${detail}`.trim() };
+      return;
+    }
+  }
   if (!response.ok || !response.body) {
     const detail = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 300);
     yield { type: "error", message: `AI provider error (${response.status}) ${detail}`.trim() };

@@ -2,8 +2,9 @@ import crypto from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { ensureAgentMember, getDb } from "@/db/client";
 import { projects, users, workspaceAgents, workspaceMembers } from "@/db/schema";
-import { getPersonalHarnessGate } from "@/lib/harness";
-import { harnessViewFor } from "@/lib/model-keys";
+import { getHarnessAdapter, getPersonalHarnessGate, getPersonalHarnessPrefs } from "@/lib/harness";
+import { readyWithKeys } from "@/lib/harness/gate";
+import { harnessesWithKeys, harnessViewFor } from "@/lib/model-keys";
 import { resolveAgentApiEndpoints } from "@/lib/agent-api-config";
 import { runnerViewFor } from "@/lib/runner/hub";
 import { isServerMode } from "@/lib/server-mode";
@@ -98,17 +99,29 @@ async function availability(workspaceId: string, userId: string, source: AgentSo
         };
   }
   if (isServerMode()) {
-    const { online, capabilities } = await runnerViewFor(userId);
+    const [{ online, capabilities }, keyed] = await Promise.all([
+      runnerViewFor(userId),
+      harnessesWithKeys(userId),
+    ]);
     const found = capabilities?.harnesses.find((item) => item.id === engine);
     if (!online || !capabilities) {
       return { available: false, hint: "Open TaCos on your computer to run this agent." };
     }
-    if (!found?.ready && !capabilities.keyed.includes(engine as never)) {
-      return { available: false, hint: found?.hint ?? "This harness is not ready on your computer." };
+    const status = found ? readyWithKeys(found, keyed) : null;
+    if (!status?.ready) {
+      return { available: false, hint: status?.hint ?? found?.hint ?? "This harness is not ready on your computer." };
     }
     return { available: true, hint: null };
   }
-  const gate = getPersonalHarnessGate(...(await harnessViewFor(userId)));
+  const prefs = await getPersonalHarnessPrefs(userId);
+  if (engine === "acp") {
+    const adapter = getHarnessAdapter("acp");
+    const detect = adapter?.detect();
+    return prefs.acp?.enabled !== false && detect?.ready
+      ? { available: true, hint: null }
+      : { available: false, hint: detect?.hint ?? "Install or set up this harness in Settings → Harness." };
+  }
+  const gate = getPersonalHarnessGate(...(await harnessViewFor(userId)), prefs);
   const found = gate.enabledReady.find((row) => row.id === engine);
   return found
     ? { available: true, hint: null }
