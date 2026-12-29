@@ -18,7 +18,7 @@ export function FavoriteStar({ kind, favorite, disabled, onToggle }: {
     data-task-favorite={kind === "task" ? state : undefined}
     aria-pressed={favorite} aria-label={label} title={label}
     disabled={disabled} onClick={onToggle}
-    className={`${ICON_BTN} !size-7 shrink-0 self-center focus-visible:outline-2 focus-visible:outline-accent`}>
+    className={`${ICON_BTN} !size-7 shrink-0 self-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring`}>
     <Star size={15} color={favorite ? FAVORITE_COLOR : undefined} fill={favorite ? FAVORITE_COLOR : "none"} aria-hidden />
   </button>;
 }

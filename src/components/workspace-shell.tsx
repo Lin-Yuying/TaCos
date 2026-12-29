@@ -218,10 +218,10 @@ function SidebarNav({
   const t = useT();
   const pathname = usePathname();
   const inboxTab = useSearchParams().get("tab");
-  // Review requests live in the Inbox, so its number is unread notices plus reviews waiting.
-  const inboxCount = (unread ?? 0) + reviewTasks;
   const onInbox = pathname.endsWith("/notifications") || pathname.endsWith("/review");
   const onReview = onInbox && (inboxTab === "review" || pathname.endsWith("/review"));
+  // Review requests live in the Inbox; `unread` from the poll excludes overlapping review notices.
+  const inboxCount = (unread ?? 0) + reviewTasks;
   const { setProjectComposerOpen } = useUI();
   // Docs starts collapsed, as on every page of the design; a member's own toggles are kept.
   const [collapsed, setCollapsed] = useState<string[]>(["documents"]);
@@ -358,7 +358,7 @@ function SidebarNav({
                 href={`/${workspaceId}/docs/${page.id}`}
                 active={pathname === `/${workspaceId}/docs/${page.id}`}
                 icon={<DocRowIcon icon={page.icon} />} pinned={page.pinned}>
-                {page.title}
+                {!page.title || page.title === "Untitled" ? t("Untitled") : /^Untitled (\d+)$/.test(page.title) ? `${t("Untitled")} ${page.title.slice(9)}` : page.title}
               </PinnableRow>
             ))}
             {(sidebar.docs.total > sidebar.docs.rows.length || allDocs) &&
@@ -401,8 +401,8 @@ function SidebarNav({
         {t("Inbox")}
       </NavItem>
       {/* Annotation p01-1 (2026-12-05): Review as a branch of the Inbox, opening its Review tab.
-          Like that tab, it shows only while something waits for your review. */}
-      {(reviewTasks > 0 || onReview) && <NavItem
+          Keep hidden when zero so switching Inbox tabs never shifts the sidebar rows. */}
+      {reviewTasks > 0 && <NavItem
         href={`/${workspaceId}/notifications?tab=review`}
         active={onReview}
         testId="sidebar-inbox-review"
@@ -448,6 +448,7 @@ function SidebarNav({
 // a notification updates both without a second request each.
 function useUnreadNotifications(workspaceId: string) {
   const [count, setCount] = useState<number | null>(null);
+  const [reviews, setReviews] = useState<number | null>(null);
   // The same poll reports who is online for the sidebar footer.
   const [online, setOnline] = useState<SidebarData["online"] | null>(null);
 
@@ -462,7 +463,9 @@ function useUnreadNotifications(workspaceId: string) {
         const res=await fetch(`/api/internal/${workspaceId}/notifications?countOnly=1`,{signal:request.signal,cache:"no-store"});
         if (!res.ok) return;
         const data=await res.json();
-        if (active && typeof data.unread === "number") setCount(data.unread);
+        if (active && typeof data.nonReviewUnread === "number") setCount(data.nonReviewUnread);
+        else if (active && typeof data.unread === "number") setCount(data.unread);
+        if (active && typeof data.reviews === "number") setReviews(data.reviews);
         if (active && Array.isArray(data.online)) setOnline(data.online);
       } catch { /* retry on the next visible tick */ }
       finally {window.clearTimeout(timeout);request=null;}
@@ -478,7 +481,7 @@ function useUnreadNotifications(workspaceId: string) {
     };
   }, [workspaceId]);
 
-  return { count, online };
+  return { count, reviews, online };
 }
 
 function switcherButton(open: boolean) {
@@ -1063,7 +1066,10 @@ function tabMeta(
   if (docPage) {
     const page = pages.find((candidate) => candidate.id === docPage[1]);
     return page
-      ? { label: page.title, icon: <span>{page.icon ?? <FileText size={13} />}</span> }
+      ? {
+          label: !page.title || page.title === "Untitled" ? t("Untitled") : /^Untitled (\d+)$/.test(page.title) ? `${t("Untitled")} ${page.title.slice(9)}` : page.title,
+          icon: <span>{page.icon ?? <FileText size={13} />}</span>,
+        }
       : { label: t("Not found"), icon: <FileText size={13} /> };
   }
   if (pathname === `/${workspace.id}/docs`) return { label: t("Documents"), icon: <FileText size={13} /> };
@@ -1421,10 +1427,10 @@ function TabBar({
         // name stays where it sits above Search, with the toggle that brings the sidebar back.
         style={{ width: narrow ? undefined : rail ? Math.max(sidebarWidth, 100) : sidebarWidth }}
         data-rail={rail ? "true" : undefined}
-        className={`group/winleft app-windowbar-left relative z-10 flex shrink-0 items-center self-stretch pl-4 pr-2.5 ${narrow ? "max-w-[320px]" : ""} ${!sidebarDragging ? "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" : ""}`}
+        className={`group/winleft app-windowbar-left relative z-10 flex shrink-0 items-center self-stretch pl-3 pr-2 ${narrow ? "max-w-[320px]" : ""} ${!sidebarDragging ? "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" : ""}`}
       >
         {!rail && <WorkspaceSwitcher workspace={workspace} workspaces={workspaces} onInvite={onInvite} />}
-        {!rail && <span className="min-w-2 flex-1" />}
+        {!rail && <span className="min-w-1 flex-1" />}
         {onToggleRail && <button
           type="button"
           onClick={onToggleRail}
@@ -1595,7 +1601,8 @@ export function WorkspaceShell({
     commit: commitSidebar,
     toggle: toggleRail,
   } = useSidebarWidth();
-  const { count: unread, online } = useUnreadNotifications(workspace.id);
+  const { count: unread, reviews: liveReviews, online } = useUnreadNotifications(workspace.id);
+  const activeReviewTasks = liveReviews ?? reviewTasks;
   // p21/02: below 860 px the sidebar opens over the page and closes on navigation or the scrim.
   const [drawer, setDrawer] = useState(false);
   const [drawerPath, setDrawerPath] = useState(pathname);
@@ -1733,7 +1740,7 @@ export function WorkspaceShell({
               workspaces={workspaces}
               sidebar={{ ...sidebar, online: online ?? sidebar.online }}
               unread={unread}
-              reviewTasks={reviewTasks}
+              reviewTasks={activeReviewTasks}
               agentState={agentState}
               hidden={hiddenSections}
               agentAllowed={agentAllowed}

@@ -196,7 +196,7 @@ export function DocsIndex({
           ) : depth > 0 ? <span /> : <span className="grid place-items-center">{icon(page)}</span>}
           <span className="flex min-w-0 items-center gap-2" style={depth > 0 ? { paddingLeft: 22 * depth } : undefined}>
             {depth > 0 && <span className="grid w-4 shrink-0 place-items-center">{icon(page)}</span>}
-            <span className="truncate">{page.title}</span>
+            <span className="truncate">{!page.title || page.title === "Untitled" ? t("Untitled") : /^Untitled (\d+)$/.test(page.title) ? `${t("Untitled")} ${page.title.slice(9)}` : page.title}</span>
           </span>
           <span data-doc-where className={`flex min-w-0 items-center gap-1.5 text-small text-faint ${WIDE}`}>{where(page)}</span>
           <span data-doc-editor className={`flex min-w-0 items-center gap-1.5 text-small text-faint ${WIDE}`}>{editor(page, 18, owners)}</span>
@@ -328,7 +328,7 @@ export function DocsIndex({
                 <Link key={page.id} href={`/${workspaceId}/docs/${page.id}`} data-doc-recent={page.id}
                   className="flex min-h-[120px] min-w-0 flex-col gap-2 rounded-xl border border-border p-3.5 transition-colors hover:bg-surface">
                   <span className="grid size-7 place-items-center rounded-lg bg-surface text-muted [&>svg]:size-[15px]">{page.icon ? <span className="text-body leading-none">{page.icon}</span> : <FileText aria-hidden />}</span>
-                  <span className="line-clamp-2 text-body leading-[1.45] text-text">{page.title}</span>
+                  <span className="line-clamp-2 text-body leading-[1.45] text-text">{!page.title || page.title === "Untitled" ? t("Untitled") : /^Untitled (\d+)$/.test(page.title) ? `${t("Untitled")} ${page.title.slice(9)}` : page.title}</span>
                   <span className="mt-auto flex min-w-0 items-center gap-1.5 text-meta tabular-nums text-faint">
                     {editor(page, 18)}<span className="shrink-0">· {editedWords(page.updatedAt, locale, t)}</span>
                   </span>

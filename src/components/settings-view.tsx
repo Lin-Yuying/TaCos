@@ -202,7 +202,7 @@ function HarnessAccount({
     return (
       <span>
         {t("API only")} ·{" "}
-        {id === "claude" ? t("Needs an API in Anthropic's format.") : t("Needs an API.")}
+        {id === "claude" ? t("Needs an API in Anthropic's format") : t("Needs an API")}
       </span>
     );
   }
@@ -1353,10 +1353,21 @@ export function SettingsView({
             const meta = HARNESS_META[row.id];
             const probe = harnessProbes[row.id];
             const showSetupGuide = setupGuideId === row.id && !row.installed && meta.installMode === "manual";
-            const canUpgrade = (isAdmin || serverMode) && row.installed && (row.updateAvailable || (row.id === "agy" && meta.installMode === "manual"));
+            const brokenBinary = row.installed && row.error === "version_unreadable";
+            const usableApiCount =
+              row.id === "agy"
+                ? 0
+                : modelKeysState.view.endpoints.filter((endpoint) =>
+                    harnessesFor(endpoint).includes(HARNESS_LABEL_BY_ID[row.id])
+                  ).length;
+            const effectiveReady =
+              row.ready &&
+              !brokenBinary &&
+              !(row.id === "claude" && modelKeysState.onThisComputer === true && usableApiCount === 0);
+            const canUpgrade = (isAdmin || serverMode) && row.installed && (row.updateAvailable || brokenBinary || (row.id === "agy" && meta.installMode === "manual"));
             const parsedVersion = row.version?.match(/\d+\.\d+[\w.+-]*/)?.[0] ?? "";
             return (
-              <div key={row.id} className={`rounded-[9px] px-3 py-2.5 transition-colors hover:bg-surface ${!row.enabled ? "opacity-60" : ""}`} data-testid="harness-row">
+              <div key={row.id} className={`rounded-[9px] px-3 py-2.5 transition-colors hover:bg-surface ${!row.enabled || !row.installed ? "opacity-75" : ""}`} data-testid="harness-row">
                 <div className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-3">
                   <span className="grid size-7 place-items-center rounded-lg border border-border bg-surface text-muted"><Terminal size={15} aria-hidden /></span>
                   <div className="min-w-0">
@@ -1364,6 +1375,11 @@ export function SettingsView({
                       <span className="text-body text-text">{row.label}</span>
                       {row.installed && parsedVersion && (
                         <span className="font-mono text-meta tabular-nums text-faint">{t("Version {version}", { version: parsedVersion })}</span>
+                      )}
+                      {brokenBinary && (
+                        <span className="inline-flex items-center rounded bg-danger/10 px-1.5 py-px text-caption text-danger">
+                          {t("version_unreadable")}
+                        </span>
                       )}
                       {row.updateAvailable ? (
                         <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-elevated px-1.5 py-px text-caption tabular-nums text-muted">
@@ -1378,7 +1394,7 @@ export function SettingsView({
                         endpoints={modelKeysState.view.endpoints}
                         known={modelKeysState.onThisComputer === true}
                         installed={row.installed}
-                        ready={row.ready}
+                        ready={effectiveReady}
                         allowApi={row.allowApi !== false}
                         subSignedIn={Boolean(row.subSignedIn)}
                       />
@@ -1386,7 +1402,7 @@ export function SettingsView({
                         workspaceId={workspace.id}
                         harnessId={row.id}
                         compact
-                        enabled={row.installed && meta.supportsSubscription}
+                        enabled={row.installed && !brokenBinary && meta.supportsSubscription}
                       />
                     </p>
                   </div>
@@ -1402,29 +1418,34 @@ export function SettingsView({
                         {harnessBusy === `${row.id}:install` ? t("Installing…") : t("Install")}
                       </button>
                     )}
-                    {row.installed && !row.ready && meta.authType === "api_only" && (
+                    {brokenBinary && (isAdmin || serverMode) && meta.installMode === "npm" && (
+                      <button type="button" disabled={Boolean(harnessBusy) || runnerOffline} onClick={() => void runHarnessRecipe(row.id, "upgrade")} className={SETTINGS_GHOST_BTN}>
+                        {harnessBusy === `${row.id}:upgrade` ? t("Upgrading…") : t("Reinstall")}
+                      </button>
+                    )}
+                    {row.installed && !brokenBinary && !effectiveReady && meta.authType === "api_only" && (
                       <button type="button" onClick={() => jumpToModelApi(row.label)} className={SETTINGS_GHOST_BTN}>
                         {t("Add API")}
                       </button>
                     )}
-                    {row.installed && !row.ready && meta.authType !== "api_only" && meta.loginCommand && (
+                    {row.installed && !brokenBinary && !effectiveReady && meta.authType !== "api_only" && meta.loginCommand && (
                       <button type="button" disabled={runnerOffline} onClick={() => void openLogin(row.id)} className={SETTINGS_GHOST_BTN}>
                         {t("Sign in")}
                       </button>
                     )}
-                    {canUpgrade && !(row.installed && !row.ready) && (
+                    {canUpgrade && !brokenBinary && !(row.installed && !effectiveReady) && (
                       <button type="button" disabled={Boolean(harnessBusy) || runnerOffline} onClick={() => void runHarnessRecipe(row.id, "upgrade")} className={SETTINGS_GHOST_BTN}>
                         {harnessBusy === `${row.id}:upgrade` ? t("Upgrading…") : t("Upgrade")}
                       </button>
                     )}
                     </span>
-                    <span className="inline-flex min-w-[56px] items-center justify-end gap-1.5 whitespace-nowrap text-small text-muted">
-                      <i className={`inline-block size-[7px] rounded-full ${!row.enabled ? "bg-[#8a8f98]" : row.ready ? "bg-[#4cb782]" : row.installed ? "bg-[#f2994a]" : "bg-[#8a8f98]"}`} aria-hidden />
-                      {!row.enabled ? t("Disabled") : row.ready ? t("Ready") : row.installed ? t("Not set up") : t("Not installed")}
+                    <span className="inline-flex min-w-[74px] items-center justify-end gap-1.5 whitespace-nowrap text-small text-muted">
+                      <i className={`inline-block size-[7px] rounded-full ${!row.enabled || !row.installed ? "bg-[#8a8f98]" : effectiveReady ? "bg-[#4cb782]" : brokenBinary ? "bg-danger" : "bg-[#f2994a]"}`} aria-hidden />
+                      {!row.installed ? t("Not installed") : !row.enabled ? t("Disabled") : effectiveReady ? t("Ready") : brokenBinary ? t("Unavailable") : t("Not set up")}
                     </span>
                     <Switch
-                      checked={row.enabled}
-                      disabled={Boolean(harnessBusy)}
+                      checked={row.installed ? row.enabled : false}
+                      disabled={Boolean(harnessBusy) || !row.installed}
                       onChange={(checked) => void saveHarnessPref(row.id, { enabled: checked })}
                       label={t("Enable {name}", { name: row.label })}
                     />
@@ -1820,6 +1841,7 @@ export function SettingsView({
                       <input
                         type="checkbox"
                         checked={newKeyScopes.read}
+                        className="size-3.5 accent-[var(--color-text)]"
                         onChange={(e) =>
                           setNewKeyScopes((old) =>
                             e.target.checked ? { ...old, read: true } : { read: false, write: false }
@@ -1832,6 +1854,7 @@ export function SettingsView({
                       <input
                         type="checkbox"
                         checked={newKeyScopes.write}
+                        className="size-3.5 accent-[var(--color-text)]"
                         onChange={(e) =>
                           setNewKeyScopes((old) =>
                             e.target.checked ? { read: true, write: true } : { ...old, write: false }
@@ -1878,6 +1901,7 @@ export function SettingsView({
                     <input
                       type="radio"
                       name="new-key-projects"
+                      className="size-3.5 accent-[var(--color-text)]"
                       checked={newKeyProjectMode === "all"}
                       onChange={() => setNewKeyProjectMode("all")}
                     />
@@ -1887,6 +1911,7 @@ export function SettingsView({
                     <input
                       type="radio"
                       name="new-key-projects"
+                      className="size-3.5 accent-[var(--color-text)]"
                       checked={newKeyProjectMode === "selected"}
                       onChange={() => setNewKeyProjectMode("selected")}
                     />
@@ -1901,6 +1926,7 @@ export function SettingsView({
                         <label key={project.id} className="flex items-center gap-1.5 text-small text-text">
                           <input
                             type="checkbox"
+                            className="size-3.5 accent-[var(--color-text)]"
                             checked={newKeyProjectIds.includes(project.id)}
                             onChange={(e) =>
                               setNewKeyProjectIds((old) =>

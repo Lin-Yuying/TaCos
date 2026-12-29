@@ -41,7 +41,7 @@ export const BTN_PRIMARY = `${CONTROL} h-[30px] rounded-lg border border-accent 
 export const BTN_GHOST = `${CONTROL} h-[30px] rounded-lg px-2.5 text-small text-muted hover:bg-elevated hover:text-text`;
 export const ICON_BTN = "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap transition-[color,background-color,border-color,opacity,scale] duration-120 ease-out active:enabled:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50 size-[30px] rounded-lg text-muted hover:bg-elevated hover:text-text";
 export const CHIP = `${CONTROL} h-[26px] rounded-[7px] border border-border bg-bg px-2 text-small text-muted hover:bg-active hover:text-text`;
-export const SEARCH_FIELD = "search-field flex h-[30px] min-w-0 items-center gap-[7px] rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-text focus-within:shadow-[0_0_0_3px_rgba(13,13,13,0.08)]";
+export const SEARCH_FIELD = "search-field flex h-[30px] min-w-0 items-center gap-[7px] rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-border-strong focus-within:shadow-[0_0_0_3px_var(--color-active)]";
 // Project task/document tabs keep matching toolbar anchors when switching tabs.
 export const PROJECT_TOOLBAR_TITLE = "mr-1.5 flex min-w-0 shrink-0 items-center gap-2 @min-[860px]:min-w-[120px]";
 export const PROJECT_TOOLBAR_SEARCH = `${SEARCH_FIELD} !h-[34px] w-[clamp(118px,23cqw,240px)] min-w-0`;

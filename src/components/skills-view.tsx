@@ -274,7 +274,7 @@ function NewSkillDialog({ workspaceId, agents, onClose }: { workspaceId: string;
           <span className="text-small text-faint">{error ? <span className="text-[#d93025]">{error}</span> : t("Used from the next run that starts after saving")}</span>
           <span className="flex-1" />
           <button type="button" onClick={onClose} className={GHOST_BTN}>{t("Cancel")}</button>
-          <button type="button" disabled={busy} onClick={() => void create()} className={`${PRIMARY_BTN} disabled:opacity-50`}>{t("Create skill")}</button>
+          <button type="button" disabled={busy || !name.trim()} onClick={() => void create()} className={`${PRIMARY_BTN} disabled:opacity-40`}>{t("Create skill")}</button>
         </>
       )}>
       <div className="flex flex-col gap-3.5 pt-1" data-new-skill>

@@ -1186,8 +1186,16 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
     const snapshot = current.state.doc;
     const text = snapshot.textBetween(from, to, "\n", " ").trim();
     if (!text) return null;
-    const rect = current.view.coordsAtPos(from);
-    return { from, to, text, snapshot, x: Math.max(8, rect.left), y: Math.max(8, rect.top - 39) };
+    const startRect = current.view.coordsAtPos(from);
+    const endRect = current.view.coordsAtPos(to);
+    return {
+      from,
+      to,
+      text,
+      snapshot,
+      x: Math.max(8, startRect.left),
+      y: Math.max(12, Math.max(startRect.bottom, endRect.bottom) + 12),
+    };
   }
 
   function taskFromDocument(current: Editor, workspace: string) {
@@ -1353,36 +1361,41 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
           editor={editor}
           pluginKey={documentSelectionMenu}
           shouldShow={({ editor: current, state, view, element }) =>
-            !selectionPointerDown.current && !contextAt &&
+            !selectionPointerDown.current && !contextAt && !selectionAi &&
             !state.selection.empty &&
             !current.isActive("codeBlock") &&
             !current.isActive("image") &&
             (view.hasFocus() || element.contains(document.activeElement))
           }
-          className={`max-w-[calc(100vw-16px)] ${SELECTION_TOOLBAR_CLASS}`}
-          data-doc-selection-toolbar role="toolbar" aria-label={t("Selection formatting")}
-          style={contextAt ? { display: "none" } : undefined}
+          style={contextAt || selectionAi ? { display: "none" } : undefined}
         >
-          {/* Annotation p09-4 (2026-12-05): the selection menu as redesigned in 3.0.0. */}
-          {editable && <SelectionFormatActions onFormat={(style) => formatSelection(editor, style)}
-            active={(style) => editor.isActive(style)} onTurn={(turn) => turnSelection(editor, turn)}
-            linkControl={<SelectionStyleButtons editor={editor} />} />}
-          {(editable || onComment) && <span className="mx-0.5 h-3.5 w-px bg-border" aria-hidden />}
-          {editable && workspaceId && <SelectionTool label={t("Create task from selection")} onClick={() => taskFromDocument(editor, workspaceId)}>
-            <SquareArrowOutUpRight size={14} />
-          </SelectionTool>}
-          {editable && workspaceId && aiReady && <SelectionTool label={t("Edit with AI")} onClick={() => setSelectionAi(chosenPassage(editor))}>
-            <MousePointer2 size={14} />
-          </SelectionTool>}
-          {onComment && <SelectionTool label={t("Comment on selection")} onClick={() => {
-            const { from, to } = editor.state.selection;
-            commentOn(editor, from, to);
-          }}><MessageSquare size={14} /></SelectionTool>}
-          {editable && editor.isActive("table") && (
-            <>
-              <span className="mx-0.5 h-4 w-px bg-border" />
-              <TableEditButtons editor={editor} />
-            </>
+          {!contextAt && !selectionAi && (
+            <div
+              className={`max-w-[calc(100vw-16px)] ${SELECTION_TOOLBAR_CLASS}`}
+              data-doc-selection-toolbar role="toolbar" aria-label={t("Selection formatting")}
+            >
+              {/* Annotation p09-4 (2026-12-05): the selection menu as redesigned in 3.0.0. */}
+              {editable && <SelectionFormatActions onFormat={(style) => formatSelection(editor, style)}
+                active={(style) => editor.isActive(style)} onTurn={(turn) => turnSelection(editor, turn)}
+                linkControl={<SelectionStyleButtons editor={editor} />} />}
+              {(editable || onComment) && <span className="mx-0.5 h-3.5 w-px bg-border" aria-hidden />}
+              {editable && workspaceId && <SelectionTool label={t("Create task from selection")} onClick={() => taskFromDocument(editor, workspaceId)}>
+                <SquareArrowOutUpRight size={14} />
+              </SelectionTool>}
+              {editable && workspaceId && aiReady && <SelectionTool label={t("Edit with AI")} onClick={() => setSelectionAi(chosenPassage(editor))}>
+                <MousePointer2 size={14} />
+              </SelectionTool>}
+              {onComment && <SelectionTool label={t("Comment on selection")} onClick={() => {
+                const { from, to } = editor.state.selection;
+                commentOn(editor, from, to);
+              }}><MessageSquare size={14} /></SelectionTool>}
+              {editable && editor.isActive("table") && (
+                <>
+                  <span className="mx-0.5 h-4 w-px bg-border" />
+                  <TableEditButtons editor={editor} />
+                </>
+              )}
+            </div>
           )}
         </BubbleMenu>
       )}

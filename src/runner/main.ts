@@ -65,6 +65,7 @@ async function capabilities(): Promise<RunnerCapabilities> {
   const value: RunnerCapabilities = {
     harnesses,
     keyed,
+    signedIn: signedInHarnesses(),
     models: await listComposerModels(ready, accessFor(keysForHarness(config.endpoints, "pi"))),
     skills: await listCodexSkills(),
     editModel: config.editProvider ? config.editModel : null,

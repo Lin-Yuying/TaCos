@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import { getAiSettingsView, listAgentHarnessOptions } from "@/lib/ai";
 import { getPersonalHarnessGate, getPersonalHarnessPrefs } from "@/lib/harness";
+import { signedInHarnesses } from "@/lib/harness/gate";
 import { harnessViewFor } from "@/lib/model-keys";
 import { agentApiModels } from "@/lib/agent-api-config";
 import { runnerViewFor } from "@/lib/runner/hub";
@@ -105,7 +106,12 @@ async function AgentContent({
       modelsByEngine={modelsByEngine}
       skills={computer?.skills ?? []}
       loadLocalSkills={!isServerMode()}
-      codexDefault={isServerMode() ? (computer?.codexDefaults ?? { model: "", effort: "" }) : codexDefaults()}
+      serverMode={isServerMode()}
+      codexDefault={
+        isServerMode()
+          ? (computer?.signedIn?.includes("codex") ? (computer?.codexDefaults ?? { model: "", effort: "" }) : { model: "", effort: "" })
+          : (signedInHarnesses().includes("codex") ? codexDefaults() : { model: "", effort: "" })
+      }
       projects={projects.map((project) => ({
         id: project.id,
         name: project.name,

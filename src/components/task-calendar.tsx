@@ -34,7 +34,7 @@ const locales = [zhLocale];
 const traySelector = "[data-unscheduled-task]";
 
 function CalendarTodayNumber({ number }: { number: string }) {
-  return <span data-calendar-today-number className="inline-grid size-6 place-items-center rounded-full border-2 border-danger font-medium text-text">{number}</span>;
+  return <span data-calendar-today-number className="inline-grid size-6 place-items-center rounded-full bg-text font-medium text-bg">{number}</span>;
 }
 
 /** Tasks without dates stay within reach while the month scrolls above them. */

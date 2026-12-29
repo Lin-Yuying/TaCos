@@ -61,7 +61,7 @@ export function NewProjectDialog({ workspaceId, members, currentUserId }: {
   }, [projectComposerOpen, workspaceId, currentUserId]);
 
   if (!projectComposerOpen) return null;
-  const key = customKey ?? suggestProjectKey(name.trim() || "Project", taken);
+  const key = customKey ?? suggestProjectKey(name.trim(), taken);
   const keyProblem = customKey !== null ? projectKeyError(customKey) ?? (taken.includes(customKey) ? "Another project already uses this prefix" : null) : null;
   const lead = members.find((person) => person.id === leadId);
   const chosen = members.filter((person) => memberIds.includes(person.id));

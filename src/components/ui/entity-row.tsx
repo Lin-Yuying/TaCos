@@ -121,7 +121,7 @@ export function EntityRow({ kind, id, title, children, placement = "reserve", in
         if (event.key === "Enter") { event.preventDefault(); void save(); }
         if (event.key === "Escape") { event.preventDefault(); setEditing(false); setError(null); }
       }}
-      className="absolute inset-0 h-full w-full min-w-0 rounded-sm bg-bg p-0 text-inherit outline-none ring-1 ring-border-strong focus:ring-accent"
+      className="absolute inset-0 h-full w-full min-w-0 rounded-sm bg-bg p-0 text-inherit outline-none ring-1 ring-border-strong focus:ring-2 focus:ring-focus-ring"
     />
   ) : null;
   return <>{moveOpen&&<MoveDocument workspaceId={workspaceId} id={id} onClose={()=>setMoveOpen(false)}/>}<Context.Root onOpenChange={(open) => { if (open) void inspect(); }}>

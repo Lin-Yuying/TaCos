@@ -9,7 +9,7 @@ import type { WatchScopeType } from "@/lib/constants";
 import type { WatchState } from "@/lib/watchers";
 
 function followButtonClass(following: boolean) {
-  return `inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-small font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent aria-disabled:cursor-wait ${following
+  return `inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-small font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring aria-disabled:cursor-wait ${following
     ? "border border-border-strong bg-elevated px-2 text-text hover:bg-active"
     : "w-7 text-muted hover:bg-elevated hover:text-text"}`;
 }
@@ -42,7 +42,7 @@ export function TaskFollowButton({ following, muted, busy, onToggle, scope = "is
       title={t(following ? "Unfollow" : "Follow")}
       onClick={() => { if (!busy) onToggle(); }}
       className={iconOnly
-        ? `inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-elevated hover:text-text focus-visible:outline-2 focus-visible:outline-accent aria-disabled:cursor-wait ${following ? "text-text" : "text-muted"}`
+        ? `inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-elevated hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring aria-disabled:cursor-wait ${following ? "text-text" : "text-muted"}`
         : followButtonClass(following)}
     >
       {iconOnly

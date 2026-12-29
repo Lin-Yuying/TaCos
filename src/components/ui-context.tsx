@@ -76,7 +76,8 @@ const LAYOUT_KEY = "tacos.issues.layout";
 const EMPTY_TASK_FAVORITES: TaskFavorite[] = [];
 
 export type ToastAction = { label: string; run: () => void | Promise<void> };
-export type ToastOptions = { icon?: ReactNode };
+export type ToastOptions = { icon?: ReactNode; tag?: string };
+export const TOAST_DISMISS = "tacos:toast-dismiss";
 type UIState = {
   scope: string;
   entityShareOrigin?: string;
@@ -280,7 +281,7 @@ export function UIProvider({
   const rememberLayoutDefault = useCallback((next: IssueLayout) => {
     setLayoutState((current) => current ?? next);
   }, [setLayoutState]);
-  const [toasts, setToasts] = useState<{ id: number; message: string; action?: ToastAction; icon?: ReactNode; leaving?: boolean }[]>([]);
+  const [toasts, setToasts] = useState<{ id: number; message: string; action?: ToastAction; icon?: ReactNode; tag?: string; leaving?: boolean }[]>([]);
   const toastSeq = useRef(0);
   const [storageFull, setStorageFull] = useState(false);
 
@@ -291,10 +292,23 @@ export function UIProvider({
     }, 135);
   }, []);
 
+  useEffect(() => {
+    const onDismiss = (event: Event) => {
+      const tag = (event as CustomEvent<{ tag?: string }>).detail?.tag;
+      if (!tag) return;
+      setToasts((prev) => prev.filter((entry) => entry.tag !== tag));
+    };
+    window.addEventListener(TOAST_DISMISS, onDismiss);
+    return () => window.removeEventListener(TOAST_DISMISS, onDismiss);
+  }, []);
+
   const toast = useCallback((message: string, action?: ToastAction, options?: ToastOptions) => {
     const id = ++toastSeq.current;
-    setToasts((prev) => [...prev, { id, message, action, icon: options?.icon }].slice(-3));
-    window.setTimeout(() => dismissToast(id), action ? 12000 : 5000);
+    setToasts((prev) => [
+      ...(options?.tag ? prev.filter((entry) => entry.tag !== options.tag) : prev),
+      { id, message, action, icon: options?.icon, tag: options?.tag },
+    ].slice(-3));
+    window.setTimeout(() => dismissToast(id), action ? 8000 : 5000);
   }, [dismissToast]);
 
   function setLayout(next: IssueLayout) { setLayoutState(next); }
@@ -375,6 +389,9 @@ export function UIProvider({
       if (detail?.action === "new-task") {
         event.preventDefault();
         setComposerOpen(true);
+      } else if (detail?.action === "open-settings") {
+        event.preventDefault();
+        router.push(`/${workspaceId}/settings`);
       }
     };
     window.addEventListener("tacos:desktop-action", onDesktopAction);

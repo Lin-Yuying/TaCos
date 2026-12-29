@@ -9,8 +9,19 @@ import { PageHead } from "@/components/ui/page-head";
 // Hash values double as deep links (#labels, #plugins, #page-templates).
 const SETTINGS_PAGES = ["profile", "general", "members", "labels", "page-templates", "plugins", "shared-agents", "agent", "model-api", "access", "usage", "advanced"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
-// Sections that live inside a page (design-final p15): the hash opens the page and scrolls to them.
-const SECTION_PAGE: Record<string, SettingsPage> = { visibility: "general", danger: "general", projects: "advanced", cycles: "advanced", automations: "advanced" };
+// Sections and common hash aliases that map to a settings page.
+const SECTION_PAGE: Record<string, SettingsPage> = {
+  visibility: "general",
+  danger: "general",
+  projects: "advanced",
+  cycles: "advanced",
+  automations: "advanced",
+  "rest-mcp": "access",
+  mcp: "access",
+  harness: "agent",
+  api: "model-api",
+  agents: "shared-agents",
+};
 
 // Browsers without the Navigation API report a pushState by nothing at all, so one shared
 // timer watches the hash for them while a settings page is open.

@@ -56,6 +56,7 @@ export type EndpointTest = {
   message: string;
   modelsCount?: number | null;
   modelTested?: string;
+  staleModels?: string[];
   openai?: ChannelTest;
   anthropic?: ChannelTest;
 };
@@ -86,7 +87,7 @@ export type EndpointProbeOptions = {
 };
 
 /** The key a model server on this computer gets when it asks for none (Ollama, LM Studio). */
-export const LOCAL_KEY = "local";
+export const LOCAL_KEY = "__tacos_local_no_key__";
 
 const NON_CHAT_MODEL_RE =
   /(^|[/:_-])(embedding|embed|bge|e5-|text-similarity|whisper|tts|speech|transcribe|audio-preview|realtime|dall-e|gpt-image|imagen|flux|stable-diffusion|sdxl|cogview|wanx|midjourney|sora|veo|seedance|moderation|omni-moderation|rerank|babbage-002|davinci-002)($|[/:_.-])/i;
@@ -544,6 +545,24 @@ async function answersMessagesWith(
     }
     if (isQuotaError(response.status, reason)) {
       return { verdict: "rejected", status: response.status, error: describeHttpError(response.status, text, { kind: "messages" }) };
+    }
+    if (response.ok) {
+      // Local Anthropic-compatible servers (e.g. llama-server) can accept `{}` and immediately
+      // return HTTP 200 `{ type: "message", content: [...] }` instead of a 400 validation error.
+      try {
+        const okBody = JSON.parse(text) as { type?: unknown; content?: unknown; error?: unknown };
+        if (
+          okBody &&
+          typeof okBody === "object" &&
+          okBody.type !== "error" &&
+          !okBody.error &&
+          (okBody.type === "message" || Array.isArray(okBody.content))
+        ) {
+          return { verdict: "yes", status: response.status };
+        }
+      } catch {
+        // Fall through to non-Anthropic handling below.
+      }
     }
     if (response.status !== 400 && response.status !== 422) {
       return { verdict: "no", status: response.status, error: describeHttpError(response.status, text, { kind: "messages" }) };
@@ -1025,25 +1044,16 @@ export async function testEndpointModel(
 
   if (isAnthropicOnly || anthropicUrl || api.anthropic) {
     const messagesUrl = anthropicUrl ? `${anthropicUrl}/v1/messages` : `${baseUrl}/messages`;
-    let auth: AnthropicAuth = api.anthropicAuth === "bearer" ? "bearer" : "api-key";
-    if (isAnthropicOnly) {
-      auth = "api-key";
-      anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, auth, model, options);
-    } else if (anthropicUrl) {
-      const checked = await checkAnthropicAuth(anthropicUrl, api.apiKey, options);
-      if (!checked.ok) {
-        anthropic = { ok: false, ms: null, model, message: checked.error };
-      } else {
-        auth = checked.auth;
-        anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, auth, model, options);
-      }
-    } else {
-      anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, auth, model, options);
-      if (!anthropic.ok && (anthropic.status === 401 || anthropic.status === 403)) {
-        const alt: AnthropicAuth = auth === "api-key" ? "bearer" : "api-key";
-        const retry = await probeAnthropicMessages(messagesUrl, api.apiKey, alt, model, options);
-        if (retry.ok) anthropic = retry;
-      }
+    const primaryAuth: AnthropicAuth = isAnthropicOnly
+      ? "api-key"
+      : api.anthropicAuth === "bearer"
+        ? "bearer"
+        : "api-key";
+    anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, primaryAuth, model, options);
+    if (!isAnthropicOnly && !anthropic.ok && (anthropic.status === 401 || anthropic.status === 403)) {
+      const alt: AnthropicAuth = primaryAuth === "api-key" ? "bearer" : "api-key";
+      const retry = await probeAnthropicMessages(messagesUrl, api.apiKey, alt, model, options);
+      if (retry.ok) anthropic = retry;
     }
   }
 
@@ -1095,11 +1105,22 @@ export async function testEndpoint(
   }
 
   const modelsCount = listed.result === "ok" ? listed.models.length : null;
+  const liveModels = listed.result === "ok" ? listed.models : [];
   const configuredModels = (api.models ?? []).map((m) => m.trim()).filter(Boolean);
-  const candidateModels = configuredModels.length > 0 ? configuredModels : listed.models;
-  const preferredModel =
-    (api.model?.trim() && !isLikelyNonChatModel(api.model.trim()) ? api.model.trim() : "") ||
-    pickDefaultChatModel(candidateModels);
+  const staleModels = liveModels.length > 0 ? configuredModels.filter((m) => !liveModels.includes(m)) : [];
+  const liveConfigured = liveModels.length > 0 ? configuredModels.filter((m) => liveModels.includes(m)) : configuredModels;
+  const candidateModels =
+    liveConfigured.length > 0
+      ? liveConfigured
+      : configuredModels.length > 0
+        ? configuredModels
+        : liveModels;
+  const requestedModel = api.model?.trim() ?? "";
+  const requestedIsUsable =
+    Boolean(requestedModel) &&
+    !isLikelyNonChatModel(requestedModel) &&
+    (liveModels.length === 0 || liveModels.includes(requestedModel));
+  const preferredModel = (requestedIsUsable ? requestedModel : "") || pickDefaultChatModel(candidateModels);
 
   if (!preferredModel) {
     return {
@@ -1119,28 +1140,46 @@ export async function testEndpoint(
 
   if (!isAnthropicOnly) {
     openai = await probeOpenAiChat(baseUrl, api.apiKey, preferredModel, options);
+    if (!openai.ok && isModelUnavailableError(openai.status ?? 0, openai.message)) {
+      const otherSaved = candidateModels.find((m) => m !== preferredModel && !isLikelyNonChatModel(m));
+      if (otherSaved) {
+        const retry = await probeOpenAiChat(baseUrl, api.apiKey, otherSaved, options);
+        if (retry.ok) openai = retry;
+      } else if (liveConfigured.length === 0 && configuredModels.length > 0 && liveModels.length > 0) {
+        // All saved models disappeared from `/models`; probe one live model so we can distinguish
+        // a dead account/gateway from merely stale saved model names.
+        const liveFallback = pickDefaultChatModel(liveModels);
+        if (liveFallback && liveFallback !== preferredModel) {
+          const fallbackProbe = await probeOpenAiChat(baseUrl, api.apiKey, liveFallback, options);
+          if (fallbackProbe.ok) {
+            openai = {
+              ...openai,
+              message: `Saved model "${preferredModel}" is no longer available on this API (live model "${liveFallback}" works — edit this API to update its models)`,
+            };
+          } else if (
+            isAuthError(fallbackProbe.status ?? 0, fallbackProbe.message) ||
+            isQuotaError(fallbackProbe.status ?? 0, fallbackProbe.message)
+          ) {
+            openai = fallbackProbe;
+          }
+        }
+      }
+    }
   }
 
   if (isAnthropicOnly || anthropicUrl || api.anthropic) {
     const anthModel = pickAnthropicTestModel(candidateModels, preferredModel);
     const messagesUrl = anthropicUrl ? `${anthropicUrl}/v1/messages` : `${baseUrl}/messages`;
-    if (isAnthropicOnly) {
-      anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, "api-key", anthModel, options);
-    } else if (anthropicUrl) {
-      const authCheck = await checkAnthropicAuth(anthropicUrl, api.apiKey, options);
-      if (!authCheck.ok) {
-        anthropic = { ok: false, ms: null, model: anthModel, message: authCheck.error };
-      } else {
-        anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, authCheck.auth, anthModel, options);
-      }
-    } else {
-      const auth: AnthropicAuth = api.anthropicAuth === "bearer" ? "bearer" : "api-key";
-      anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, auth, anthModel, options);
-      if (!anthropic.ok && (anthropic.status === 401 || anthropic.status === 403)) {
-        const alt: AnthropicAuth = auth === "api-key" ? "bearer" : "api-key";
-        const retry = await probeAnthropicMessages(messagesUrl, api.apiKey, alt, anthModel, options);
-        if (retry.ok) anthropic = retry;
-      }
+    const primaryAuth: AnthropicAuth = isAnthropicOnly
+      ? "api-key"
+      : api.anthropicAuth === "bearer"
+        ? "bearer"
+        : "api-key";
+    anthropic = await probeAnthropicMessages(messagesUrl, api.apiKey, primaryAuth, anthModel, options);
+    if (!isAnthropicOnly && !anthropic.ok && (anthropic.status === 401 || anthropic.status === 403)) {
+      const alt: AnthropicAuth = primaryAuth === "api-key" ? "bearer" : "api-key";
+      const retry = await probeAnthropicMessages(messagesUrl, api.apiKey, alt, anthModel, options);
+      if (retry.ok) anthropic = retry;
     }
   }
 
@@ -1170,6 +1209,7 @@ export async function testEndpoint(
     message,
     modelsCount,
     modelTested: isAnthropicOnly ? anthropic?.model : openai?.model ?? preferredModel,
+    ...(staleModels.length > 0 ? { staleModels } : {}),
     openai,
     anthropic,
   };

@@ -250,13 +250,26 @@ function paneTime(iso: string, t: T): string {
   if (label === t("Yesterday")) return `${t("Yesterday")} ${clock(date)}`;
   return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${clock(date)}`;
 }
-/** How long a review has waited: "35m", "14h", "2d". */
-function waited(iso: string): string {
+/** How long a review has waited: "35m", "14h", "2d" (localized). */
+function waited(iso: string, t: T): string {
   const minutes = Math.max(1, Math.round((Date.now() - Date.parse(iso)) / 60_000));
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60) return t("{n}m", { n: minutes });
   const hours = Math.round(minutes / 60);
-  return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
+  return hours < 48 ? t("{n}h", { n: hours }) : t("{n}d", { n: Math.round(hours / 24) });
 }
+
+const PREF_DESCRIPTIONS: Record<string, string> = {
+  assigned: "When someone assigns a task to you",
+  comments: "New comments and replies on tasks or projects you follow",
+  mentions: "When someone @mentions you or your agent",
+  reviews: "Tasks or agent runs waiting for your review decision",
+  claims: "When a followed task is claimed, released, or handed over",
+  blockers: "When a blocker is reported on a task you follow",
+  handoff: "Agent approval requests, completions, failures, and squad limits",
+  reminders: "Scheduled reminders before a task is due",
+  views: "Tasks added to or completed in views you subscribe to",
+  automations: "Notifications triggered by workspace automations",
+};
 
 function snoozePresets(t: T) {
   const now = new Date();
@@ -792,6 +805,15 @@ export function NotificationsView({
             <p className="m-0 max-w-[360px] text-body leading-[1.6] text-muted">{t("When a task you assigned, or an agent you manage, finishes a run, it lands here with the result.")}</p>
           </div>
         </>
+      ) : empty && view === "all" && show === "everything" && !initialQuery ? (
+        <>
+          <div className="border-b border-border">{tabs}</div>
+          <div className="flex flex-1 flex-col items-center pt-[176px] text-center" data-inbox-all-empty>
+            <OtterMark className="mb-4 size-[72px] opacity-90" />
+            <p className="m-0 mb-1.5 text-lead font-semibold">{t("No notifications yet")}</p>
+            <p className="m-0 max-w-[360px] text-body leading-[1.6] text-muted">{t("Mentions, assignments, reviews, and agent updates will show up here.")}</p>
+          </div>
+        </>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-[400px_minmax(0,1fr)]">
           <div className="flex min-h-0 flex-col border-r border-border">
@@ -830,7 +852,7 @@ export function NotificationsView({
             <div className="flex shrink-0 gap-3 px-5 py-3 text-caption text-faint max-[600px]:hidden" data-inbox-keys>
               {view === "review"
                 ? <><span><Kbd>A</Kbd>{t("Approve")}</span><span><Kbd>R</Kbd>{t("Request changes")}</span><span><Kbd>J</Kbd><Kbd>K</Kbd>{t("Next")}</span></>
-                : <><span><Kbd>↑</Kbd><Kbd>↓</Kbd>{t("Move")}</span><span><Kbd>⏎</Kbd>{t("Post")}</span><span><Kbd>E</Kbd>{t("Open task")}</span></>}
+                : <><span><Kbd>↑</Kbd><Kbd>↓</Kbd>{t("Move")}</span><span><Kbd>⏎</Kbd>{t("Reply")}</span><span><Kbd>E</Kbd>{t("Open task")}</span></>}
             </div>
           </div>
           {renderPane()}
@@ -843,11 +865,21 @@ export function NotificationsView({
             <h2 className="m-0 text-lead font-semibold text-text">{t("Notification preferences")}</h2>
             <button type="button" aria-label={t("Close")} onClick={() => setPrefsOpen(false)} className={ICON}><X /></button>
           </div>
-          <div className="flex flex-col gap-2.5 px-4 py-3.5 text-body">
+          <div className="flex flex-col gap-3 px-4 py-3.5 text-body">
             {eventGroups.map((group) => (
-              <label key={group.id} className="flex cursor-pointer items-center gap-2.5 text-text">
-                <input type="checkbox" checked={prefs[group.id] !== false} onChange={(event) => void savePrefs({ ...prefs, [group.id]: event.target.checked })} />
-                {t(group.label)}
+              <label key={group.id} className="flex cursor-pointer items-start gap-2.5 text-text">
+                <input
+                  type="checkbox"
+                  checked={prefs[group.id] !== false}
+                  onChange={(event) => void savePrefs({ ...prefs, [group.id]: event.target.checked })}
+                  className="mt-0.5 size-4 shrink-0 rounded border-border accent-[var(--color-text)]"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-body text-text">{t(group.label)}</span>
+                  {PREF_DESCRIPTIONS[group.id] && (
+                    <span className="block text-caption leading-snug text-faint">{t(PREF_DESCRIPTIONS[group.id])}</span>
+                  )}
+                </span>
               </label>
             ))}
           </div>
@@ -863,7 +895,16 @@ export function NotificationsView({
           <div className="max-h-[60dvh] divide-y divide-border overflow-y-auto">
             {mutes.length === 0 ? (
               <p className="m-0 px-4 py-4 text-body text-faint">{t("Nothing muted.")}</p>
-            ) : (
+            ) : empty && view === "all" && show === "everything" && !initialQuery ? (
+        <>
+          <div className="border-b border-border">{tabs}</div>
+          <div className="flex flex-1 flex-col items-center pt-[176px] text-center" data-inbox-all-empty>
+            <OtterMark className="mb-4 size-[72px] opacity-90" />
+            <p className="m-0 mb-1.5 text-lead font-semibold">{t("No notifications yet")}</p>
+            <p className="m-0 max-w-[360px] text-body leading-[1.6] text-muted">{t("Mentions, assignments, reviews, and agent updates will show up here.")}</p>
+          </div>
+        </>
+      ) : (
               mutes.map((muteRow) => (
                 <div key={`${muteRow.scopeType}:${muteRow.scopeId}`} className="flex items-center gap-2 px-4 py-2">
                   <span className="min-w-0 flex-1 truncate text-body text-text">{muteRow.label || muteRow.scopeId}</span>
@@ -971,7 +1012,7 @@ export function NotificationsView({
           <div className="truncate text-small leading-5 text-text"><span className="font-semibold">{review.actor.name}</span> · {review.title}</div>
           <div className="mt-0.5 truncate text-meta leading-[18px] text-faint">{review.identifier} · {reason}</div>
         </div>
-        <span className="text-caption leading-5 tabular-nums text-faint" suppressHydrationWarning>{waited(review.since)}</span>
+        <span className="text-caption leading-5 tabular-nums text-faint" suppressHydrationWarning>{waited(review.since, t)}</span>
       </div>
     );
   }
@@ -1113,7 +1154,16 @@ export function NotificationsView({
                 ) : <span className="text-small text-faint">{t("Decided")}</span>}
               </div>
             </div>
-          ) : (
+          ) : empty && view === "all" && show === "everything" && !initialQuery ? (
+        <>
+          <div className="border-b border-border">{tabs}</div>
+          <div className="flex flex-1 flex-col items-center pt-[176px] text-center" data-inbox-all-empty>
+            <OtterMark className="mb-4 size-[72px] opacity-90" />
+            <p className="m-0 mb-1.5 text-lead font-semibold">{t("No notifications yet")}</p>
+            <p className="m-0 max-w-[360px] text-body leading-[1.6] text-muted">{t("Mentions, assignments, reviews, and agent updates will show up here.")}</p>
+          </div>
+        </>
+      ) : (
             <div className="mt-2 overflow-hidden rounded-xl border border-border" data-inbox-card="approval">
               {card.cards.length === 0 && <div className="px-4 py-3.5 text-body leading-[1.7] text-faint">{t("Nothing is waiting any more: the request was answered or timed out.")}</div>}
               {card.cards.map((request) => (

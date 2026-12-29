@@ -20,6 +20,7 @@ import type { DelegationPanel } from "@/lib/agent-delegation";
 import { AGENT_APPROVALS } from "@/lib/ai-constants";
 import { useT } from "@/components/i18n-context";
 import { Menu } from "@/components/menu";
+import { translateApprovalMessage } from "@/lib/org/candidate-i18n";
 import { AdvanceButton } from "./advance-button";
 import type { FlatDetail } from "./types";
 
@@ -115,6 +116,12 @@ function shownStateOf(panel: DelegationPanel): ShownState {
   return declared(run?.status) ?? declared(panel.status) ?? "idle";
 }
 
+export type InlineApprovalState = {
+  agentName: string;
+  runId: string;
+  cards: NonNullable<DelegationPanel["run"]>["pending"];
+};
+
 // #79: a task delegated to a named or personal agent. The human assignees stay in charge;
 // approve / request changes / retry all live here.
 export function DelegationRow({
@@ -123,12 +130,16 @@ export function DelegationRow({
   currentUserId,
   onClaimed,
   onFinished,
+  onApprovalChange,
+  refreshSignal = 0,
 }: {
   workspaceId: string;
   detail: FlatDetail;
   currentUserId: string;
   onClaimed: () => void;
   onFinished: () => void;
+  onApprovalChange?: (state: InlineApprovalState | null) => void;
+  refreshSignal?: number;
 }) {
   const t = useT();
   const issueId = detail.id;
@@ -148,9 +159,11 @@ export function DelegationRow({
   const openRef = useRef(false);
   const agentIdRef = useRef(agentId);
   const onFinishedRef = useRef(onFinished);
+  const onApprovalChangeRef = useRef(onApprovalChange);
   useEffect(() => {
     agentIdRef.current = agentId;
     onFinishedRef.current = onFinished;
+    onApprovalChangeRef.current = onApprovalChange;
   });
 
   const take = useCallback((next: DelegationPanel) => {
@@ -159,6 +172,15 @@ export function DelegationRow({
     if (wasOpen.current && !isOpen) onFinishedRef.current();
     wasOpen.current = isOpen;
     setPanelState({ issueId, data: next });
+    if (next.run && next.run.pending.length > 0) {
+      onApprovalChangeRef.current?.({
+        agentName: next.agent?.name ?? "Agent",
+        runId: next.run.runId,
+        cards: next.run.pending,
+      });
+    } else {
+      onApprovalChangeRef.current?.(null);
+    }
     if (!agentIdRef.current) {
       const first = next.agents.find((agent) => agent.available) ?? next.agents[0];
       if (first) setAgentId(first.id);
@@ -209,7 +231,7 @@ export function DelegationRow({
       if (generationRef.current === gen) generationRef.current += 1;
       if (timer) clearTimeout(timer);
     };
-  }, [workspaceId, issueId, take]);
+  }, [workspaceId, issueId, take, refreshSignal]);
 
   async function act(action: () => Promise<Awaited<ReturnType<typeof getDelegationAction>>>) {
     if (busyRef.current) return;
@@ -324,7 +346,7 @@ export function DelegationRow({
     <>
       {run?.pending.map((card) => (
         <div key={card.requestId} className="flex flex-col gap-1 rounded-md border border-border p-2" data-delegation-card>
-          <span className="text-text">{card.message}</span>
+          <span className="text-text">{translateApprovalMessage(card.message, t)}</span>
           {card.params !== undefined && (
             <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-caption text-muted">
               {JSON.stringify(card.params, null, 2)}

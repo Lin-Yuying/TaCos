@@ -26,7 +26,10 @@ import { BlockerReport } from "./blocker-report";
 import { ClaimActions } from "./claim-row";
 import { ENTITY_RENAMED } from "@/lib/ui/entity-actions";
 import { SourceChatRow } from "./source-chat-row";
-import { DelegationRow } from "./delegation-row";
+import { Bot } from "lucide-react";
+import { answerDelegationAction } from "@/app/agent-actions";
+import { translateApprovalMessage } from "@/lib/org/candidate-i18n";
+import { DelegationRow, type InlineApprovalState } from "./delegation-row";
 import { DescriptionSection } from "./description";
 import { ChangelogButton } from "./changelog";
 import { CommentsSection } from "./comments";
@@ -105,6 +108,9 @@ function IssuePanel({
   useEffect(()=>{if(!detail||!requestedComment||locatedComment.current===requestedComment)return;const target=scrollRef.current?.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(requestedComment)}"]`);if(target){locatedComment.current=requestedComment;target.scrollIntoView({block:"center"});target.focus();}},[requestedComment,detail]);
   // A handed-off task just ended, and its result is a new comment.
   const [finished, setFinished] = useState(0);
+  const [approvalState, setApprovalState] = useState<InlineApprovalState | null>(null);
+  const [approvalBusy, setApprovalBusy] = useState<string | null>(null);
+  const [delegationRefresh, setDelegationRefresh] = useState(0);
   const onAgentFinished = useCallback(() => setFinished((count) => count + 1), []);
   const { toast, confirm, taskFavorites, setTaskFavorite } = useUI();
   const [favoriteBusy, setFavoriteBusy] = useState(false);
@@ -220,7 +226,7 @@ function IssuePanel({
         detail: { id: result.data, identifier: detail.identifier, title: detail.title },
       })
     );
-    toast(t("Task deleted — it is in Trash"), {label:t("Undo"),run:async()=>{const result=await restoreIssueAction(workspaceId,id);if(!result.ok)toast(t(result.error));}});
+    toast(t("Task deleted — it is in Trash"), {label:t("Undo"),run:async()=>{const result=await restoreIssueAction(workspaceId,id);if(!result.ok)toast(t(result.error));}}, { tag: `issue-deleted:${detail.id}` });
     onClose();
   }
 
@@ -252,15 +258,20 @@ function IssuePanel({
   const canChangeStatus = approved && detail.assignees.some(
     (assignee) => assignee.id === currentUserId
   );
-  // U-11: the newest marked review comment is the review state shown in the panel; the
-  // publish gate (pending/approved) is the fallback when nobody has reviewed yet.
+  // U-11: the newest marked review comment is the review state shown in the panel; when an agent
+  // delegation run is waiting for review on an otherwise approved task, show it as pending review
+  // rather than misleadingly displaying "Approved".
   const latestReview = [...comments].reverse().find((item) => item.reviewState && !item.deletedAt);
-  const reviewStatus =
-    latestReview?.reviewState === "approve"
-      ? ("approved" as const)
-      : latestReview?.reviewState === "changes_requested"
-        ? ("changes_requested" as const)
-        : detail.reviewStatus;
+  const delegationReview = detail.delegationStatus === "review" && detail.reviewStatus === "approved";
+  const reviewStatus = delegationReview
+    ? ("pending" as const)
+    : detail.delegationStatus === "changes_requested" && !latestReview
+      ? ("changes_requested" as const)
+      : latestReview?.reviewState === "approve"
+        ? ("approved" as const)
+        : latestReview?.reviewState === "changes_requested"
+          ? ("changes_requested" as const)
+          : detail.reviewStatus;
   // Keep the panel calm for ordinary approved tasks: the review bar appears only when
   // something is waiting on a decision or a review thread already exists.
   const showReview =
@@ -300,6 +311,8 @@ function IssuePanel({
             currentUserId={currentUserId}
             onClaimed={() => setDetail((task) => task ? { ...task, claimedBy: currentUserId } : task)}
             onFinished={onAgentFinished}
+            onApprovalChange={setApprovalState}
+            refreshSignal={delegationRefresh}
           />
         ) : undefined}
         watch={<WatchControl key={detail.id} workspaceId={workspaceId} scopeType="issue" scopeId={detail.id} iconOnly />}
@@ -402,6 +415,60 @@ function IssuePanel({
             />
           </div>
         )}
+        {approvalState && approvalState.cards.length > 0 && (
+          <div className="mt-4 space-y-2 rounded-lg border border-border-strong bg-surface p-3" data-testid="task-inline-approval">
+            <div className="flex items-center gap-2 text-small font-medium text-text">
+              <Bot size={14} className="shrink-0 text-muted" aria-hidden />
+              <span>{t("{agent} needs your approval", { agent: approvalState.agentName })}</span>
+            </div>
+            {approvalState.cards.map((card) => (
+              <div key={card.requestId} className="flex flex-col gap-2 rounded-md border border-border bg-bg p-2.5 text-small">
+                <span className="text-text">{translateApprovalMessage(card.message, t)}</span>
+                {card.params !== undefined && (
+                  <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded bg-surface p-2 text-caption text-muted">
+                    {JSON.stringify(card.params, null, 2)}
+                  </pre>
+                )}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={approvalBusy === card.requestId}
+                    onClick={async () => {
+                      setApprovalBusy(card.requestId);
+                      try {
+                        const res = await answerDelegationAction(workspaceId, detail.id, approvalState.runId, card.requestId, true);
+                        if (!res.ok) setError(res.error);
+                        setDelegationRefresh((n) => n + 1);
+                      } finally {
+                        setApprovalBusy(null);
+                      }
+                    }}
+                    className="inline-flex h-[30px] items-center justify-center rounded-lg bg-accent px-3 text-small font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
+                  >
+                    {t("Allow")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={approvalBusy === card.requestId}
+                    onClick={async () => {
+                      setApprovalBusy(card.requestId);
+                      try {
+                        const res = await answerDelegationAction(workspaceId, detail.id, approvalState.runId, card.requestId, false);
+                        if (!res.ok) setError(res.error);
+                        setDelegationRefresh((n) => n + 1);
+                      } finally {
+                        setApprovalBusy(null);
+                      }
+                    }}
+                    className="inline-flex h-[30px] items-center justify-center rounded-lg border border-border bg-bg px-3 text-small text-text transition-colors hover:bg-active disabled:opacity-40"
+                  >
+                    {t("Deny")}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         {showReview && (
           <div className="mt-4">
             <ReviewRow
@@ -409,7 +476,12 @@ function IssuePanel({
               issueId={detail.id}
               status={reviewStatus}
               members={members}
+              delegation={delegationReview}
               onSaved={(next) => setDetail({ ...next.issue, comments: next.comments, events: next.events, children: next.children, dependencies: next.dependencies, blocked: next.blocked })}
+              onDelegationReviewed={() => {
+                setDelegationRefresh((n) => n + 1);
+                onAgentFinished();
+              }}
               onError={setError}
             />
           </div>

@@ -10,6 +10,7 @@ import { mentionText } from "@/lib/mentions";
 import { readJson } from "@/lib/ui/request";
 import type { Member } from "@/lib/issues";
 import type { Candidate, MentionCandidates } from "@/lib/org/assignees";
+import { translateCandidateName, translateCandidateNote } from "@/lib/org/candidate-i18n";
 
 type Pick = { key: string; text: string; candidate: Candidate; dim?: boolean };
 type Group = { title: string | null; picks: Pick[] };
@@ -122,8 +123,8 @@ export function TaskComposer({
                     onMouseEnter={() => setPick(at)}
                     className={`flex h-8 w-full items-center gap-2.5 whitespace-nowrap rounded-[6px] px-2 text-left transition-colors duration-75 ${at === pick ? "bg-active" : ""} ${choice.dim ? "text-muted" : "text-text"}`}>
                     {candidate.kind === "squad" ? <SquadFace size={20} /> : candidate.kind === "agent" ? <AgentFace size={20} /> : <AssigneeAvatar displayName={candidate.name} avatar={candidate.avatar} size={20} />}
-                    <span className="min-w-0 truncate">{candidate.name}</span>
-                    {candidate.note && <span className="ml-auto pl-3 text-small text-faint">{candidate.note}</span>}
+                    <span className="min-w-0 truncate">{translateCandidateName(candidate, t)}</span>
+                    {candidate.note && <span className="ml-auto pl-3 text-small text-faint">{translateCandidateNote(candidate.note, t)}</span>}
                   </button>
                 );
               })}

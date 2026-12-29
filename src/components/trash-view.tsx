@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { useUI } from "@/components/ui-context";
+import { TOAST_DISMISS, useUI } from "@/components/ui-context";
 import { entityHref } from "@/lib/ui/entity-actions";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FileText, Trash2, Undo2 } from "lucide-react";
@@ -63,7 +63,10 @@ export function TrashView({
     try {
       const result = await action();
       if (!result.ok) { setErrors((previous) => ({ ...previous, [id]: result.error ?? "Could not save. Retry." })); return; }
-      if (restored) toast(t("Restored “{name}”", { name: restored.name }), { label: t("Open"), run: () => router.push(restored.href) }, { icon: <Undo2 /> });
+      if (restored) {
+        window.dispatchEvent(new CustomEvent(TOAST_DISMISS, { detail: { tag: `issue-deleted:${id}` } }));
+        toast(t("Restored “{name}”", { name: restored.name }), { label: t("Open"), run: () => router.push(restored.href) }, { icon: <Undo2 /> });
+      }
       router.refresh();
     } catch { setErrors((previous) => ({ ...previous, [id]: "Could not save. Retry." })); }
     finally { running.current.delete(id); setBusy([...running.current]); }

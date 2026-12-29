@@ -483,6 +483,8 @@ export function IssueLayout({
       )}
       {layout === "calendar" ? (
         <TaskCalendar workspaceId={workspaceId} issues={shown} />
+      ) : layout === "board" && grouping === "status" && !view.filters.some(isActiveFilter) ? (
+        <IssueBoard issues={shown} workspaceId={workspaceId} currentUserId={currentUserId} manualOrder={isManualOrder(effectiveView)} groups={groups} grouping={grouping} properties={visibleProperties} selection={selection} />
       ) : shown.length === 0 ? (
         <EmptyState
           className="flex-none pt-[150px]"

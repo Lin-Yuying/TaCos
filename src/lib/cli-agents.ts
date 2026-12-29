@@ -102,6 +102,20 @@ function readJson(file: string): Record<string, unknown> | null {
   }
 }
 
+function binaryWorks(binary: string): boolean {
+  try {
+    const out = execFileSync(binary, ["--version"], {
+      encoding: "utf8",
+      timeout: 4_000,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
+    }).trim();
+    return Boolean(out);
+  } catch {
+    return false;
+  }
+}
+
 function codexStatus(): CliEngineStatus {
   const binary = findBinary("codex");
   const base: CliEngineStatus = {
@@ -115,6 +129,10 @@ function codexStatus(): CliEngineStatus {
     hint: binary ? LOGIN_HINT.codex : INSTALL_HINT.codex,
   };
   if (!binary) return base;
+  if (!binaryWorks(binary)) {
+    base.hint = INSTALL_HINT.codex;
+    return base;
+  }
   const auth = readJson(path.join(HOME, ".codex", "auth.json"));
   const tokens = auth?.tokens as Record<string, unknown> | undefined;
   if (typeof tokens?.access_token === "string" && tokens.access_token) {
@@ -144,6 +162,10 @@ function piStatus(): CliEngineStatus {
     hint: binary ? LOGIN_HINT.pi : INSTALL_HINT.pi,
   };
   if (!binary) return base;
+  if (!binaryWorks(binary)) {
+    base.hint = INSTALL_HINT.pi;
+    return base;
+  }
   const auth = readJson(path.join(HOME, ".pi", "agent", "auth.json"));
   const providers = auth
     ? Object.entries(auth)
@@ -671,13 +693,18 @@ function errorText(value: unknown): string {
 }
 
 function stderrTail(stderr: string, fallback: string): string {
-  const tail = stderr
+  const lines = stderr
     .split("\n")
     .map((line) => line.trim())
-    .filter(Boolean)
-    .slice(-3)
-    .join(" ");
-  return tail || fallback;
+    .filter(Boolean);
+  if (lines.length === 0) return fallback;
+  const errorLine = lines.find((line) => /^(?:[A-Za-z]*Error|FATAL|panic|thread '.*' panicked):/i.test(line));
+  if (errorLine) return errorLine.slice(0, 280);
+  const meaningful = lines.filter(
+    (line) => !/^at\s+/.test(line) && !/^Node\.js\s+v\d/.test(line) && !/^file:\/\/\//.test(line) && !/^\^+$/.test(line)
+  );
+  const tail = (meaningful.length > 0 ? meaningful : lines).slice(-3).join(" ");
+  return (tail || fallback).slice(0, 280);
 }
 
 // Codex says "Reconnecting..." when its stream drops; on its own that tells the user

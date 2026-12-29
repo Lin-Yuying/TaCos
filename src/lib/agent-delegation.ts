@@ -1034,10 +1034,26 @@ async function runApiDelegation(runId: string): Promise<void> {
           ? [{ type: "step", id: `context-warning-${row.id}`, kind: "info", title: prepared.warning, status: "error" }]
           : [],
     });
+    const notifyWorkspaceId = row.workspaceId;
+    const notifyUserId = row.userId;
+    const notifyIssueId = row.issueId;
+    const notifyIdentifier = detail.issue.identifier;
     async function* watched(): AsyncGenerator<TurnEvent> {
       for await (const event of events) {
         if (event.type === "delta") text += event.text;
         if (event.type === "error") failure = event.message;
+        // Notify the manager's Inbox whenever a delegated API agent pauses for write approval,
+        // matching writeBackRunner so background runs never sit silently until timeout.
+        if (event.type === "approval" && notifyIssueId) {
+          await notify({
+            workspaceId: notifyWorkspaceId,
+            userId: notifyUserId,
+            issueId: notifyIssueId,
+            type: "handoff_waiting",
+            body: notifyIdentifier,
+            data: { task: notifyIdentifier },
+          }).catch(() => {});
+        }
         yield event;
       }
     }

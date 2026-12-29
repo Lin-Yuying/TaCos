@@ -264,7 +264,7 @@ export function ModelKeysSection({
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; tone: "ok" | "warn" } | null>(null);
   const store = useMemo(() => keyStore(workspaceId, serverMode), [workspaceId, serverMode]);
 
   function begin(next: typeof mode) {
@@ -347,15 +347,17 @@ export function ModelKeysSection({
     }
     setView(result.data.view);
     begin("list");
-    setNotice(
-      result.data.verified
+    const isUnverified = !result.data.verified && !(!form.key.trim() && form.id);
+    setNotice({
+      tone: isUnverified ? "warn" : "ok",
+      text: result.data.verified
         ? t("Saved. Click Test to verify real model responses.")
         : !form.key.trim() && form.id
           ? t("Saved.")
           : serverMode
             ? t("Saved, not verified: the API could not be reached from this computer.")
-            : t("Saved, not verified: the API could not be reached from this server.")
-    );
+            : t("Saved, not verified: the API could not be reached from this server."),
+    });
     onChanged?.();
     router.refresh();
   }
@@ -529,7 +531,7 @@ export function ModelKeysSection({
       const names = failed.map((item) => candidates?.find((candidate) => candidate.ref === item.ref)?.label ?? item.ref);
       setError(t("Could not import: {names}. {reason}", { names: names.join(", "), reason: formatProbeError(t, failed[0].error) }));
     } else {
-      setNotice(t("{count} imported.", { count: picked.length }));
+      setNotice({ tone: "ok", text: t("{count} imported.", { count: picked.length }) });
     }
     setMode("list");
     onChanged?.();
@@ -553,7 +555,7 @@ export function ModelKeysSection({
   const status = error ? (
     <span role="alert" className="text-small text-danger">{formatProbeError(t, error)}</span>
   ) : notice ? (
-    <span className="text-small text-[#17694a]">{notice}</span>
+    <span className={`text-small ${notice.tone === "warn" ? "text-[#b45309]" : "text-[#17694a]"}`}>{notice.text}</span>
   ) : null;
 
   const returnBanner = addIntent && onBackToHarness ? (
@@ -649,6 +651,8 @@ export function ModelKeysSection({
 
   if (mode === "form") {
     const preset = form.preset;
+    const offeredSet = offered ? new Set(offered) : null;
+    const staleSelected = offeredSet ? form.models.filter((m) => !offeredSet.has(m)) : [];
     const listed = [...new Set([...form.models, ...(offered ?? [])])];
     const query = modelSearch.trim().toLowerCase();
     const visibleModels = listed.filter((model) => {
@@ -715,6 +719,22 @@ export function ModelKeysSection({
                       data-testid="model-endpoint-test-selected"
                     >
                       {busy === "models-batch" ? t("Testing…") : t("Test selected")}
+                    </button>
+                  )}
+                  {staleSelected.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((old) => ({
+                          ...old,
+                          models: old.models.filter((m) => offeredSet!.has(m)),
+                        }))
+                      }
+                      disabled={Boolean(busy)}
+                      className="inline-flex h-[30px] items-center gap-1 rounded-lg border border-[#d97706]/40 bg-[#d97706]/5 px-2.5 text-small text-[#b45309] transition-colors hover:bg-[#d97706]/10 disabled:opacity-40"
+                      data-testid="model-endpoint-remove-stale"
+                    >
+                      {t("Remove unavailable ({count})", { count: staleSelected.length })}
                     </button>
                   )}
                   {listed.length > 0 && (
@@ -821,12 +841,14 @@ export function ModelKeysSection({
                           const testResult = modelTests[model];
                           const testingThis = busy === `model:${model}`;
                           const nonChat = isNonChatModel(model);
+                          const stale = Boolean(offeredSet && !offeredSet.has(model));
                           return (
                             <div key={model} className="py-1.5">
                               <div className="flex items-center gap-2">
                                 <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                                   <input
                                     type="checkbox"
+                                    className="size-3.5 accent-[var(--color-text)]"
                                     checked={form.models.includes(model)}
                                     onChange={(event) =>
                                       setForm({
@@ -837,7 +859,12 @@ export function ModelKeysSection({
                                       })
                                     }
                                   />
-                                  <span className="truncate font-mono text-small text-text" title={model}>{model}</span>
+                                  <span className={`truncate font-mono text-small ${stale ? "text-muted line-through" : "text-text"}`} title={model}>{model}</span>
+                                  {stale && (
+                                    <span className="shrink-0 rounded bg-[#d97706]/10 px-1.5 py-0.5 text-caption text-[#b45309]">
+                                      {t("Not listed")}
+                                    </span>
+                                  )}
                                   {nonChat && (
                                     <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-caption text-faint">
                                       {t("Non-chat")}
@@ -900,7 +927,7 @@ export function ModelKeysSection({
               {status}
               <span className="flex-1" />
               <button type="button" onClick={() => begin(form.id ? "list" : "pick")} disabled={busy === "save"} className={SETTINGS_GHOST_BTN}>{form.id ? t("Cancel") : t("Back")}</button>
-              <button type="button" onClick={() => void save()} disabled={busy === "save" || !form.baseUrl.trim() || (!form.id && !localAddress(form.baseUrl) && !form.key.trim())} className={SETTINGS_PRIMARY_BTN}>
+              <button type="button" onClick={() => void save()} disabled={Boolean(busy) || !form.baseUrl.trim() || (!form.id && !localAddress(form.baseUrl) && !form.key.trim())} className={SETTINGS_PRIMARY_BTN}>
                 {busy === "save" ? t("Saving…") : t("Save")}
               </button>
             </div>
@@ -959,14 +986,21 @@ export function ModelKeysSection({
                     ) : (
                       <span className={partial ? "text-[#b45309]" : "text-danger"}>
                         <i className={`mr-1.5 inline-block size-[7px] rounded-full align-middle ${partial ? "bg-[#d97706]" : "bg-danger"}`} aria-hidden />
-                        {partial
-                          ? t("Partially available: {reason}", { reason: formatProbeError(t, last.message) })
-                          : t("Test failed: {reason}", { reason: formatProbeError(t, last.message) })}
+                        {last.openai && last.anthropic
+                          ? (partial ? t("Partially available") : t("Test failed"))
+                          : partial
+                            ? t("Partially available: {reason}", { reason: formatProbeError(t, last.message) })
+                            : t("Test failed: {reason}", { reason: formatProbeError(t, last.message) })}
                         <span className="text-faint"> · {shortTimestamp(last.at)}</span>
                       </span>
                     )
                   ) : t("Not tested yet")}
                 </div>
+                {last?.staleModels && last.staleModels.length > 0 && (
+                  <div className="mt-1 text-caption text-[#b45309]" data-testid="model-endpoint-stale">
+                    {t("{count} saved model(s) not listed by /models — edit to update", { count: last.staleModels.length })}
+                  </div>
+                )}
                 {last && last.openai && last.anthropic && (
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5" data-testid="model-endpoint-channels">
                     <ChannelBadge name="OpenAI" result={last.openai} t={t} />

@@ -91,6 +91,7 @@ import {
 import type { AgentApproval, AgentThread, AgentThreadDetail, HarnessNote } from "@/lib/agent-threads";
 import { HARNESS_LABEL, harnessAccount } from "@/lib/org/harness-labels";
 import type { MyAgentHeader, MyAgentRowState, MyAgentThreadView } from "@/lib/org/my-agent";
+import { translateApprovalMessage } from "@/lib/org/candidate-i18n";
 import type { Status } from "@/lib/issues";
 import { addRunInstructionAction, dismissSuggestionAction, forgetMemoryAction, letItDoItAction, stopAgentRunAction } from "@/app/my-agent-actions";
 import { interpolate, useLocale, useT } from "@/components/i18n-context";
@@ -414,8 +415,8 @@ function ApprovalPanel({
           {card.tool}
         </span>
       </div>
-      <p className="mt-1.5 break-words [overflow-wrap:anywhere] text-small leading-relaxed text-muted">{card.message}</p>
-      {card.description && <p className="mt-1 break-words [overflow-wrap:anywhere] text-small leading-relaxed text-faint">{card.description}</p>}
+      <p className="mt-1.5 break-words [overflow-wrap:anywhere] text-small leading-relaxed text-muted">{translateApprovalMessage(card.message, t)}</p>
+      {card.description && <p className="mt-1 break-words [overflow-wrap:anywhere] text-small leading-relaxed text-faint">{t(card.description)}</p>}
       {card.params && (
         <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md border border-border bg-bg p-2 font-mono text-caption leading-relaxed text-muted">
           {card.params}
@@ -634,6 +635,7 @@ function ChatHarnessChip({
   effort,
   onModel,
   disabled,
+  serverMode = false,
 }: {
   workspaceId: string;
   engines: AgentHarnessOption[];
@@ -646,6 +648,7 @@ function ChatHarnessChip({
   effort: string;
   onModel: (model: string, effort: string) => void;
   disabled?: boolean;
+  serverMode?: boolean;
 }) {
   const t = useT();
   const settingsHref = useMyAgentSettingsHref();
@@ -687,7 +690,13 @@ function ChatHarnessChip({
               <Terminal size={13} className="shrink-0 text-muted" aria-hidden />
               <span className="min-w-0 flex-1 truncate text-left">{t(entry.label)}</span>
               <span className="shrink-0 text-small text-muted">
-                {entry.id === agentEngine ? t("My agent’s default") : entry.source === "api" ? t("API") : entry.id === "acp" ? t("Desktop runner · ACP") : t("Desktop runner")}
+                {entry.id === agentEngine
+                  ? t("My agent’s default")
+                  : entry.source === "api"
+                    ? t("API")
+                    : entry.id === "acp"
+                      ? t(serverMode ? "Desktop runner · ACP" : "Local · ACP")
+                      : t(serverMode ? "Desktop runner" : "Local")}
               </span>
             </MenuItem>
           ))}
@@ -1454,8 +1463,10 @@ function StartComposer({
   onTemporary,
   onStart,
   workspaceId,
+  serverMode = false,
 }: {
   workspaceId: string;
+  serverMode?: boolean;
   projects: ProjectOption[];
   engines: AgentHarnessOption[];
   agentEngine: string;
@@ -1537,6 +1548,7 @@ function StartComposer({
                 effort={effort}
                 onModel={onModel}
                 disabled={busy}
+                serverMode={serverMode}
               />
             </ComposerContext>
             {!text.trim() && !busy && (
@@ -1586,6 +1598,7 @@ export function AgentWorkspace({
   modelsByEngine,
   skills: initialSkills,
   loadLocalSkills,
+  serverMode = false,
   codexDefault,
   projects,
   threads,
@@ -1612,6 +1625,7 @@ export function AgentWorkspace({
   modelsByEngine: ModelsByEngine;
   skills: AgentSkill[];
   loadLocalSkills: boolean;
+  serverMode?: boolean;
   codexDefault: { model: string; effort: string };
   projects: ProjectOption[];
   threads: AgentThread[];
@@ -1894,6 +1908,7 @@ export function AgentWorkspace({
             view={activeView}
             engines={[...engines, ...notSetUp]}
             agentEngine={myAgent.engine}
+            serverMode={serverMode}
             onOpenSidebar={() => setDrawer(true)}
             onNew={() => router.push(`/${workspaceId}/agent`)}
           />
@@ -1938,6 +1953,7 @@ export function AgentWorkspace({
               onTemporary={setDraftTemporary}
               onEngine={chooseEngine}
               workspaceId={workspaceId}
+              serverMode={serverMode}
               onStart={start}
             />
           </>
@@ -1963,6 +1979,7 @@ function Conversation({
   view,
   engines,
   agentEngine,
+  serverMode = false,
 }: {
   workspaceId: string;
   viewerId: string;
@@ -1972,6 +1989,7 @@ function Conversation({
   /** Every harness for the chip's menu, ready or not. */
   engines: AgentHarnessOption[];
   agentEngine: string;
+  serverMode?: boolean;
   projects: ProjectOption[];
   options: AgentHarnessOption[];
   modelsByEngine: ModelsByEngine;
@@ -2687,6 +2705,7 @@ function Conversation({
                   effort={effort}
                   onModel={(nextModel, nextEffort) => void changeModel(nextModel, nextEffort)}
                   disabled={!active.mine}
+                  serverMode={serverMode}
                 />
               </div>
             )}

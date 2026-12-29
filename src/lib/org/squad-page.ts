@@ -120,7 +120,7 @@ export function squadCandidates(workspaceId: string, viewerId: string): { candid
   return {
     candidates: [
       ...shared.map((agent): SquadCandidate => ({ userId: agent.user_id, kind: "agent", name: agent.name, avatar: agent.avatar, agentId: agent.id, managerName: agent.manager_name })),
-      ...people.filter((person) => person.id !== viewerId).map((person): SquadCandidate => ({ userId: person.id, kind: "person", name: person.display_name, avatar: person.avatar, agentId: null, managerName: null })),
+      ...people.map((person): SquadCandidate => ({ userId: person.id, kind: "person", name: person.display_name, avatar: person.avatar, agentId: null, managerName: null })),
       ...(mine ? [{ userId: mine.user_id, kind: "personal" as const, name: "My agent", avatar: mine.avatar, agentId: mine.id, managerName: null }] : []),
     ],
     leaders: shared.map((agent) => ({ agentId: agent.id, name: agent.name })),

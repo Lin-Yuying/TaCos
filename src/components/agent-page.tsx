@@ -507,14 +507,26 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
         </label>
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1.5"><span className={LABEL}>{t("Harness")}</span>
-            <Select label={t("Harness")} width={280} value={<span className="truncate">{harnessText(chosen)}</span>}>
-              {(close) => [...HARNESS_CHOICES, "api" as const].map((id) => (
-                <MenuItem key={id} active={chosen === id} onSelect={() => {
-                  if (id === "api") setSource("api"); else { setSource("harness"); setEngine(id); }
-                  if (id !== chosen) setModel("");
-                  close();
-                }}>{harnessText(id)}</MenuItem>
-              ))}
+            <Select label={t("Harness")} width={310} value={<span className="truncate">{harnessText(chosen)}</span>}>
+              {(close) => [...HARNESS_CHOICES, "api" as const].map((id) => {
+                const installed = id === "api" || (setup.installedHarnesses ?? []).includes(id);
+                const unavailable = !installed && (!serverMode || managerId === viewerId);
+                return (
+                  <MenuItem
+                    key={id}
+                    active={chosen === id}
+                    disabled={unavailable && chosen !== id}
+                    onSelect={() => {
+                      if (id === "api") setSource("api"); else { setSource("harness"); setEngine(id); }
+                      if (id !== chosen) setModel("");
+                      close();
+                    }}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{harnessText(id)}</span>
+                    {unavailable && <span className="shrink-0 text-small text-faint">{t("Not installed")}</span>}
+                  </MenuItem>
+                );
+              })}
             </Select>
           </div>
           <div className="flex flex-col gap-1.5"><span className={LABEL}>{t("Model")}</span>

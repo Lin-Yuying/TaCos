@@ -45,6 +45,13 @@ export function CycleSettingsSection({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const dirty =
+    enabled !== settings.enabled ||
+    durationWeeks !== settings.durationWeeks ||
+    startDay !== settings.startDay ||
+    cooldownWeeks !== settings.cooldownWeeks ||
+    upcomingCount !== settings.upcomingCount ||
+    autoAdd !== settings.autoAdd;
   const today = todayDay();
   const preview = cycles
     .filter((cycle) => cycle.endsAt >= today)
@@ -91,6 +98,7 @@ export function CycleSettingsSection({
             checked={enabled}
             disabled={!isAdmin}
             onChange={(event) => setEnabled(event.target.checked)}
+            className="size-3.5 accent-[var(--color-text)]"
             data-testid="cycle-settings-enabled"
           />
           {t("Enable cycles")}
@@ -159,7 +167,7 @@ export function CycleSettingsSection({
           checked={autoAdd}
           disabled={!isAdmin || !enabled}
           onChange={(event) => setAutoAdd(event.target.checked)}
-          className="mt-1"
+          className="mt-1 size-3.5 accent-[var(--color-text)]"
           data-testid="cycle-auto-add"
         />
         <span>
@@ -207,7 +215,11 @@ export function CycleSettingsSection({
             type="button"
             onClick={save}
             disabled={saving}
-            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white transition-[color,background-color,opacity,scale] duration-120 ease-out hover:bg-accent-hover active:enabled:scale-[0.98] disabled:opacity-50"
+            className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small font-medium transition-[color,background-color,border-color,opacity,scale] duration-120 ease-out active:enabled:scale-[0.98] disabled:opacity-50 ${
+              dirty
+                ? "bg-accent text-white hover:bg-accent-hover"
+                : "border border-border bg-bg text-text hover:bg-active"
+            }`}
             data-testid="cycle-save"
           >
             {saving ? t("Saving…") : t("Save cycles")}

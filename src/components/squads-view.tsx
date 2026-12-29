@@ -556,13 +556,26 @@ function SquadSettingsDialog({ workspaceId, squad, candidates, leaders, onClose 
         )}
         <div className="flex flex-col gap-1.5">
           <span className={LABEL}>{t("Leader")}</span>
-          <Menu width={560} ariaLabel={t("Leader")} triggerClassName={`${FIELD} w-full text-left`} trigger={<><AgentFace size={20} />{leaderName}<span className="flex-1" /><ChevronDown size={14} className="text-faint" /></>}>
-            {(close) => leaders.map((leader) => (
-              <MenuItem key={leader.agentId} active={leader.agentId === draft.leaderAgentId} onSelect={() => { setDraft({ ...draft, leaderAgentId: leader.agentId }); close(); }}>
-                <AgentFace size={20} />{leader.name}
-              </MenuItem>
-            ))}
-          </Menu>
+          {leaders.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-border bg-surface px-3 py-2.5 text-small text-muted" data-squad-no-leader>
+              <span>{t("Create a shared agent first — every squad needs one as its leader.")}</span>
+              <button
+                type="button"
+                onClick={() => { onClose(); router.push(`/${workspaceId}/team?tab=agents`); }}
+                className="inline-flex h-7 shrink-0 items-center rounded-md border border-border-strong bg-bg px-2.5 text-small font-medium text-text hover:bg-active"
+              >
+                {t("Go to Shared agents")}
+              </button>
+            </div>
+          ) : (
+            <Menu width={560} ariaLabel={t("Leader")} triggerClassName={`${FIELD} w-full text-left`} trigger={<><AgentFace size={20} />{leaderName}<span className="flex-1" /><ChevronDown size={14} className="text-faint" /></>}>
+              {(close) => leaders.map((leader) => (
+                <MenuItem key={leader.agentId} active={leader.agentId === draft.leaderAgentId} onSelect={() => { setDraft({ ...draft, leaderAgentId: leader.agentId }); close(); }}>
+                  <AgentFace size={20} />{leader.name}
+                </MenuItem>
+              ))}
+            </Menu>
+          )}
           <span className={HINT}>{t("Only a shared agent can lead. The leader routes tasks with @mentions and never does the work itself.")}</span>
         </div>
         <div className="flex flex-col gap-1.5">

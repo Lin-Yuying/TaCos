@@ -19,7 +19,7 @@ import { harnessViewFor, resolveEditConfig } from "./model-keys";
 import { resolveAgentApiEndpoints } from "./agent-api-config";
 import { requireRunnerOnline, runnerViewFor, startRun } from "./runner/hub";
 import { turnEventsToSse } from "./harness/sse";
-import { isAnthropicHost, proxiedEndpointFetch } from "@/lib/model-endpoint";
+import { isAnthropicHost, LOCAL_KEY, proxiedEndpointFetch } from "@/lib/model-endpoint";
 import { isServerMode } from "./server-mode";
 
 const MAX_PROMPT = AI_EDIT_CHAR_LIMIT;
@@ -93,7 +93,7 @@ export async function aiEngineOptions(workspaceId: string, userId: string): Prom
     {
       id: "api",
       label: edit?.model || "API key",
-      detail: edit ? `••••${edit.apiKey.slice(-4)}` : null,
+      detail: edit ? (edit.apiKey === LOCAL_KEY ? null : `••••${edit.apiKey.slice(-4)}`) : null,
       available: Boolean(edit),
       hint: "Add your API key in Settings → Model API.",
     },

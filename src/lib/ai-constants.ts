@@ -14,6 +14,7 @@ export type EndpointTestView = {
   message: string;
   modelsCount?: number | null;
   modelTested?: string;
+  staleModels?: string[];
   openai?: ChannelTestView;
   anthropic?: ChannelTestView;
 };

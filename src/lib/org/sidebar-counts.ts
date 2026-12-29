@@ -1,6 +1,6 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, ne, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { agentRuns, workspaceAgents } from "@/db/schema";
+import { agentRuns, notifications, workspaceAgents } from "@/db/schema";
 import { pendingApprovalsForThread } from "@/lib/agent-sessions";
 import { pendingRunApprovals } from "@/lib/runner/hub";
 
@@ -14,6 +14,40 @@ export async function reviewRequestCount(workspaceId: string, userId: string): P
   // The same list Inbox › Review shows, so the two numbers never disagree.
   const { inboxReviewCount } = await import("@/lib/org/inbox");
   return inboxReviewCount(workspaceId, userId);
+}
+
+/**
+ * Deduplicated Inbox badge count: unread notifications PLUS pending review items, without
+ * double-counting a pending review task that also has an unread delegation_review / review_request
+ * notification for the same issue.
+ */
+export async function inboxBadgeCounts(workspaceId: string, userId: string): Promise<{ unread: number; reviews: number; total: number }> {
+  const { inboxReviews } = await import("@/lib/org/inbox");
+  const { unreadNotificationCount } = await import("@/lib/issues");
+  const [reviews, unread] = await Promise.all([
+    inboxReviews(workspaceId, userId),
+    unreadNotificationCount(workspaceId, userId),
+  ]);
+  if (reviews.length === 0 || unread === 0) {
+    return { unread, reviews: reviews.length, total: unread + reviews.length };
+  }
+  const reviewIssueIds = new Set(reviews.map((row) => row.issueId));
+  const now = new Date().toISOString();
+  const overlapRows = getDb()
+    .select({ issueId: notifications.issueId })
+    .from(notifications)
+    .where(and(
+      eq(notifications.workspaceId, workspaceId),
+      eq(notifications.userId, userId),
+      eq(notifications.state, "unread"),
+      isNull(notifications.deletedAt),
+      or(isNull(notifications.snoozedUntil), lte(notifications.snoozedUntil, now)),
+      inArray(notifications.type, ["delegation_review", "review_request"]),
+      ne(notifications.issueId, ""),
+    ))
+    .all();
+  const overlap = overlapRows.filter((row) => reviewIssueIds.has(row.issueId)).length;
+  return { unread, reviews: reviews.length, total: Math.max(reviews.length, unread + reviews.length - overlap) };
 }
 
 /**

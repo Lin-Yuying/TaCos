@@ -38,7 +38,9 @@ export function AgentUsageSection({ usage }: { usage: AgentUsageSummary }) {
         <div className="mt-1 space-y-0.5">
         {usage.byAgent.map((row) => (
           <div key={row.agentId ?? "direct"} className="flex items-center gap-2 rounded-[8px] px-3 py-2 text-small transition-colors hover:bg-surface">
-            <span className="min-w-0 flex-1 truncate text-text">{row.agentName}</span>
+            <span className="min-w-0 flex-1 truncate text-text">
+              {row.agentName === "Direct chat" ? t("Direct chat") : row.agentName === "Agent" ? t("Agent") : row.agentName}
+            </span>
             <span className="tabular-nums text-muted">{row.runs}</span>
             <span className="w-24 text-right tabular-nums text-text">
               {formatTokens(row.usage.totalTokens)}

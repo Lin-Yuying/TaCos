@@ -63,9 +63,9 @@ export function AiEditPanel({
   const [action, setAction] = useState<AiEditAction | null>(null);
   const [instruction, setInstruction] = useState("");
   const [error, setError] = useState<string | null>(null);
-  // The panel only mounts after a click, so reading the saved model here cannot cause a
-  // hydration mismatch. Codex is the fallback because it spends the CLI login, not the key.
-  const [engine, setEngine] = useState<AiEngine>(() => readEngineCookie() ?? "codex");
+  // Default to the user's configured Model API edit model ("api") so inline edits honor
+  // Settings → Model API; fall back to an available CLI engine only when no API edit model exists.
+  const [engine, setEngine] = useState<AiEngine>(() => readEngineCookie() ?? "api");
   const [engines, setEngines] = useState<AgentEngineOption[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -88,7 +88,7 @@ export function AiEditPanel({
         setEngine((prev) =>
           options.some((option) => option.id === prev)
             ? prev
-            : (options.find((option) => option.id === "codex")?.id ?? options[0]?.id ?? prev)
+            : (options.find((option) => option.id === "api")?.id ?? options[0]?.id ?? prev)
         );
       })
       .catch(() => {

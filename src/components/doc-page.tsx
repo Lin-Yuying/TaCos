@@ -588,7 +588,7 @@ export function DocPageView({
         ) : (
           <Link href={`/${workspaceId}/docs`} aria-label={t("Back")} title={t("Back")} className="hidden size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-text max-[600px]:flex"><ArrowLeft size={15} /></Link>
         )}
-        <h1 className="hidden min-w-0 flex-1 truncate text-lead font-semibold text-text max-[600px]:block">{title || t("Untitled")}</h1>
+        <h1 className="hidden min-w-0 flex-1 truncate text-lead font-semibold text-text max-[600px]:block">{!title || title === "Untitled" ? t("Untitled") : /^Untitled (\d+)$/.test(title) ? `${t("Untitled")} ${title.slice(9)}` : title}</h1>
         {/* design-final p09/02: Documents › project › parent pages › this document. */}
         <nav data-doc-breadcrumb className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-body text-faint max-[600px]:hidden">
           <Link href={docsBack} onClick={(event) => {
@@ -611,7 +611,7 @@ export function DocPageView({
             </span>
           ))}
           <ChevronRight size={14} aria-hidden className="shrink-0 text-border-strong" />
-          <b data-doc-current-title className="min-w-0 truncate font-semibold text-text">{title || t("Untitled")}</b>
+          <b data-doc-current-title className="min-w-0 truncate font-semibold text-text">{!title || title === "Untitled" ? t("Untitled") : /^Untitled (\d+)$/.test(title) ? `${t("Untitled")} ${title.slice(9)}` : title}</b>
           {!shared && <Lock size={13} aria-label={t("Private")} className="shrink-0 text-faint" />}
         </nav>
         <div data-testid="doc-header-actions" className="ml-auto flex shrink-0 items-center gap-1">
@@ -919,9 +919,9 @@ export function DocPageView({
             </Menu>
             ) : <span className="text-display">{icon}</span>)}
             <div className={`relative min-w-0 max-w-full shrink rounded-md font-semibold text-text ${compact ? "text-heading" : "text-display"}`}>
-              <span aria-hidden="true" className="invisible block min-w-0 overflow-hidden whitespace-pre">{title || t("Title")}</span>
+              <span aria-hidden="true" className="invisible block min-w-0 overflow-hidden whitespace-pre">{(title === "Untitled" ? "" : title) || t("Untitled")}</span>
               <input
-                value={title}
+                value={title === "Untitled" ? "" : title}
                 onChange={(event) => setTitle(event.target.value)}
                 onBlur={() => void saveTitle()}
                 onKeyDown={(event) => {
@@ -932,7 +932,7 @@ export function DocPageView({
                 readOnly={!canEdit}
                 aria-label={t("Document title")}
                 className="absolute inset-0 min-w-0 w-full rounded-md bg-transparent font-[inherit] placeholder:text-faint hover:bg-elevated/40 focus:bg-bg focus:outline-none"
-                placeholder={t("Title")}
+                placeholder={t("Untitled")}
               />
             </div>
           </div>

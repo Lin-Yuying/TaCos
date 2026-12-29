@@ -12,6 +12,9 @@ const API_ONLY: HarnessId[] = ["pi", "claude"];
  */
 export function readyWithKeys<T extends DetectResult>(detect: T, keyed: HarnessId[]): T {
   if (!detect.installed) return detect;
+  // A broken CLI binary (e.g. missing native dependency / failed --version) cannot run even
+  // when the viewer has a model API key.
+  if (!detect.version || detect.error === "version_unreadable") return detect;
   if (keyed.includes(detect.id)) return { ...detect, ready: true, error: null, hint: null };
   if (!API_ONLY.includes(detect.id)) return detect;
   const hint =

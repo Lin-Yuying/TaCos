@@ -172,7 +172,7 @@ export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: s
                 : section === "general" ? <General workspaceId={workspaceId} engines={engines} data={data} onChange={patch} />
                 : section === "instructions" ? <Instructions workspaceId={workspaceId} data={data} onChange={patch} />
                 : section === "memory" ? <Memory workspaceId={workspaceId} memories={data.memories} onChange={(memories) => patch({ memories })} />
-                : section === "rules" ? <Rules workspaceId={workspaceId} rules={data.rules} onChange={(rules) => patch({ rules })} />
+                : section === "rules" ? <Rules workspaceId={workspaceId} rules={data.rules} approval={data.approval} onChange={(rules) => patch({ rules })} />
                 : <>
                     <Proactive workspaceId={workspaceId} value={data.proactive} onChange={(proactive) => patch({ proactive })} />
                     <Automations workspaceId={workspaceId} list={data.automations} onChange={(automations) => patch({ automations })} />
@@ -569,21 +569,24 @@ const RULE_ROWS: Record<RuleGroupView["id"], { title: string; note: string; tool
   comments: { title: "Comment and mention", note: "Teammates get a notification", tools: "add_comment" },
 };
 
-function Rules({ workspaceId, rules, onChange }: { workspaceId: string; rules: RuleGroupView[]; onChange: (next: RuleGroupView[]) => void }) {
+function Rules({ workspaceId, rules, approval, onChange }: { workspaceId: string; rules: RuleGroupView[]; approval: string; onChange: (next: RuleGroupView[]) => void }) {
   const t = useT();
   const { toast } = useUI();
+  const inheritedDefault: "allow" | "ask" = approval === "ask" ? "ask" : "allow";
   const rule = (id: RuleGroupView["id"]) => {
     const group = rules.find((one) => one.id === id);
     const row = RULE_ROWS[id];
+    const effective = group?.rule ?? inheritedDefault;
+    const inherited = !group?.rule;
     return (
-      <RuleRow title={t(row.title)} note={t(row.note)} tools={row.tools}>
+      <RuleRow title={t(row.title)} note={inherited ? `${t(row.note)} · ${t("Inherited from General")}` : t(row.note)} tools={row.tools}>
         <div role="radiogroup" aria-label={t(row.title)} data-testid={`rule-${id}`} className="inline-flex gap-px rounded-lg bg-elevated p-0.5">
           {(["allow", "ask", "deny"] as const).map((value) => {
-            const on = group?.rule === value;
+            const on = effective === value;
             return (
               <button key={value} type="button" role="radio" aria-checked={on}
                 onClick={async () => {
-                  if (on) return;
+                  if (group?.rule === value) return;
                   const result = await setMyAgentRuleAction(workspaceId, id, value);
                   if (!result.ok) toast(t(result.error));
                   else onChange(result.data);

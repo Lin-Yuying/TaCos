@@ -116,11 +116,14 @@ export type AgentSetup = {
   isAdmin: boolean;
   /** The squad it leads or is in (p23/02 side card). */
   squad: { id: string; name: string; leader: boolean } | null;
+  /** Harness ids whose CLI is installed and healthy on the target computer. */
+  installedHarnesses: string[];
 };
 
-function blankAgent(viewerId: string): import("@/lib/workspace-agents").AgentView {
+function blankAgent(viewerId: string, installedHarnesses: string[]): import("@/lib/workspace-agents").AgentView {
+  const defaultHarness = installedHarnesses.includes("codex") ? "codex" : installedHarnesses[0];
   return {
-    id: "", name: "", description: "", source: "harness", engine: "codex", model: "", effort: "", approval: "ask", instructions: "",
+    id: "", name: "", description: "", source: defaultHarness ? "harness" : "api", engine: defaultHarness ?? "api", model: "", effort: "", approval: "ask", instructions: "",
     projectIds: [], enabled: true, personal: false, createdBy: viewerId, createdByName: "", mine: true,
     managerId: viewerId, managerName: null, paused: false, formerManagerName: null, managerLeftAt: null,
     canManage: true, available: true, availabilityHint: null,
@@ -132,8 +135,14 @@ export async function agentSetup(workspaceId: string, viewerId: string, agentId:
   const { agentSkills, listSkills } = await import("@/lib/org/skills");
   const { listMembers } = await import("@/lib/issues");
   const { isWorkspaceAdmin, workspaceRole } = await import("@/lib/org/roles");
-  // "" is New agent: a blank Codex agent the viewer manages.
-  const agent = agentId ? await getAgentView(workspaceId, viewerId, agentId) : blankAgent(viewerId);
+  const { isServerMode } = await import("@/lib/server-mode");
+  const { listHarnessDetect } = await import("@/lib/harness/registry");
+  const viewerCaps = isServerMode() ? (await runnerViewFor(viewerId)).capabilities : null;
+  const viewerInstalled = (isServerMode() ? (viewerCaps?.harnesses ?? []) : listHarnessDetect())
+    .filter((d) => d.installed && Boolean(d.version))
+    .map((d) => d.id);
+  // "" is New agent: defaults to a working local harness or built-in API agent.
+  const agent = agentId ? await getAgentView(workspaceId, viewerId, agentId) : blankAgent(viewerId, viewerInstalled);
   if (!agent) return null;
   const db = getDb().$client;
   const extra = db.prepare("SELECT former_manager_id FROM workspace_agents WHERE id = ?").get(agentId) as { former_manager_id: string | null } | undefined;
@@ -163,6 +172,9 @@ export async function agentSetup(workspaceId: string, viewerId: string, agentId:
   const ws = db.prepare(`SELECT m.role, w.created_by FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.user_id = ?`)
     .get(workspaceId, viewerId) as { role: string; created_by: string | null } | undefined;
   const waiting = (db.prepare("SELECT count(*) AS n FROM agent_runs WHERE agent_id = ? AND status = 'queued'").get(agentId) as { n: number }).n;
+  const installedHarnesses = isServerMode()
+    ? (managerCaps?.harnesses ?? viewerCaps?.harnesses ?? []).filter((d) => d.installed && Boolean(d.version)).map((d) => d.id)
+    : viewerInstalled;
   return {
     agent,
     formerManagerId,
@@ -174,5 +186,6 @@ export async function agentSetup(workspaceId: string, viewerId: string, agentId:
     waiting,
     squad: agentId ? agentSquads(workspaceId).get(agentId) ?? null : null,
     isAdmin: ws ? isWorkspaceAdmin(workspaceRole(viewerId, ws.role, ws.created_by)) : false,
+    installedHarnesses,
   };
 }

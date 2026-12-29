@@ -11,7 +11,7 @@ import { useT } from "@/components/i18n-context";
  */
 export const DIALOG_LABEL = "text-small text-faint";
 export const DIALOG_ROW = "flex h-9 items-center gap-2.5 rounded-[9px] border border-border px-2.5 text-body";
-export const DIALOG_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border-strong bg-bg px-3 text-small font-medium text-text transition-[color,background-color,border-color,opacity,scale] duration-120 ease-out hover:bg-active active:enabled:scale-[0.98] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30";
+export const DIALOG_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-3 text-small font-medium text-text transition-[color,background-color,border-color,opacity,scale] duration-120 ease-out hover:bg-active active:enabled:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
 export const DIALOG_TEXT_BTN = "inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-active hover:text-text active:enabled:scale-[0.97] [&>svg]:size-3.5";
 
 export function DialogFrame({ open = true, onClose, from, title, children, footer, width = 520, top = 90 }: {
@@ -33,7 +33,12 @@ export function DialogFrame({ open = true, onClose, from, title, children, foote
         <Dialog.Overlay className="tacos-scrim fixed inset-0 z-[60] bg-[var(--color-scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
-          onEscapeKeyDown={(event) => event.stopPropagation()}
+          onEscapeKeyDown={(event) => {
+            event.stopPropagation();
+            if (document.querySelector('[data-radix-popper-content-wrapper], [role="menu"][data-state="open"]')) {
+              event.preventDefault();
+            }
+          }}
           style={{ width, top }}
           className="tacos-dialog fixed left-1/2 z-[70] flex max-h-[calc(100dvh-120px)] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] bg-bg shadow-[var(--shadow-dialog)]"
         >
@@ -65,7 +70,7 @@ export function Switch({ checked, onChange, label, disabled = false }: { checked
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-[background-color,scale] duration-150 ease-out active:enabled:scale-[0.96] disabled:opacity-45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 ${checked ? "bg-text" : "bg-border-strong"}`}
+      className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-[background-color,scale] duration-150 ease-out active:enabled:scale-[0.96] disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${checked ? "bg-control-accent" : "bg-border-strong"}`}
     >
       <span className={`absolute left-[2px] top-[2px] size-[14px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,.2)] transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${checked ? "translate-x-[12px]" : "translate-x-0"}`} />
     </button>

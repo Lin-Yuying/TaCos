@@ -16,9 +16,9 @@ import type { TimelineEntry } from "./comments";
 const RUNNING = "#f2c94c";
 const LIVE = new Set(["queued", "running"]);
 
-function minutes(from: string, to: string | null): string {
+function minutes(from: string, to: string | null, t: ReturnType<typeof useT>): string {
   const value = Math.max(1, Math.round(((to ? new Date(to).getTime() : Date.now()) - new Date(from).getTime()) / 60_000));
-  return value < 60 ? `${value} min` : `${Math.round(value / 60)} h`;
+  return value < 60 ? t("{n} min", { n: value }) : t("{n} h", { n: Math.round(value / 60) });
 }
 
 /** One line of Activity that is not a comment: a 28px face, then the sentence (`.ev` + `.evline`). */
@@ -86,7 +86,7 @@ export function useActivity({ events, runs, comments, squad, workspaceId, curren
       key: `run-${run.id}`,
       // What is going on now comes after what happened (design-final p02/01).
       at: `9998-${run.createdAt}`,
-      node: <Line face={<AgentFace size={28} />} at={minutes(run.createdAt, null)}>
+      node: <Line face={<AgentFace size={28} />} at={minutes(run.createdAt, null, t)}>
         <LoaderCircle size={14} aria-hidden className="mr-1 inline-block align-[-2px]" style={{ color: RUNNING }} />
         <b>{run.agentName}</b> {t(run.status === "queued" ? "is waiting to run" : "is running")}
       </Line>,
@@ -121,7 +121,7 @@ export function useActivity({ events, runs, comments, squad, workspaceId, curren
     return <>
       <div className="mt-1.5 ml-10 flex items-center gap-2 rounded-[10px] border border-border px-2.5 py-2 text-small text-muted" data-comment-run={run.status}>
         {live && <LoaderCircle size={14} aria-hidden className="shrink-0 animate-spin" style={{ color: RUNNING }} />}
-        <span className="min-w-0 truncate">{before}<b className="font-medium text-text">{run.agentName}</b>{after} · {minutes(run.createdAt, run.finishedAt)}</span>
+        <span className="min-w-0 truncate">{before}<b className="font-medium text-text">{run.agentName}</b>{after} · {minutes(run.createdAt, run.finishedAt, t)}</span>
         <span className="flex-1" />
         <Link href={href} className="inline-flex h-6 shrink-0 items-center rounded-[7px] px-2 text-small text-muted hover:bg-elevated hover:text-text">{t("Open run")}</Link>
       </div>

@@ -10,6 +10,8 @@ export type RunnerCapabilities = {
   skills: AgentSkill[];
   // Harnesses this person can run on their own APIs.
   keyed: HarnessId[];
+  // Harnesses signed into their own subscription on this computer.
+  signedIn?: HarnessId[];
   // The model that answers inline edits, when this computer has an API for them.
   editModel: string | null;
   codexDefaults?: { model: string; effort: string };

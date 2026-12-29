@@ -232,7 +232,7 @@ function CyclesTab({
       ) : <span className={`${SMALL_ICON} opacity-30`} aria-hidden><ChevronLeft /></span>}
       <Menu width={300} align="right" ariaLabel={t("Pick a cycle")}
         triggerClassName="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-small text-muted transition-colors hover:bg-active hover:text-text"
-        trigger={<>{current ? `${current.name} · ${formatDayRange(current.startsAt, current.endsAt, locale)}` : t("Pick a cycle")}<ChevronDown size={12} className="text-faint" aria-hidden /></>}>
+        trigger={<>{current ? `${formatCycleName(current.name, t)} · ${formatDayRange(current.startsAt, current.endsAt, locale)}` : t("Pick a cycle")}<ChevronDown size={12} className="text-faint" aria-hidden /></>}>
         {(close) => (
           <div data-testid="cycle-list">
             {grouped.map((group) => (
@@ -242,7 +242,7 @@ function CyclesTab({
                   <Link key={cycle.id} href={cycleHref(cycle.id)} scroll={false} onClick={close}
                     data-testid={`cycle-row-${cycle.number}`} aria-current={cycle.id === selectedCycleId ? "true" : undefined}
                     className={`flex items-baseline gap-2 rounded-md px-2 py-1.5 text-small transition-colors hover:bg-active ${cycle.id === selectedCycleId ? "bg-active" : ""}`}>
-                    <span className="truncate text-text">{cycle.name}</span>
+                    <span className="truncate text-text">{formatCycleName(cycle.name, t)}</span>
                     <span className="truncate text-caption text-faint">{formatDayRange(cycle.startsAt, cycle.endsAt, locale)}</span>
                     <span className="ml-auto shrink-0 text-caption tabular-nums text-faint">{cycle.progress.done}/{cycle.progress.total - cycle.progress.canceled}</span>
                   </Link>
@@ -295,6 +295,10 @@ function CyclesTab({
       )}
     </>
   );
+}
+
+function formatCycleName(name: string, t: ReturnType<typeof useT>): string {
+  return /^Cycle (\d+)$/.test(name) ? t("Cycle {n}", { n: name.slice(6) }) : name;
 }
 
 const TASK_GROUPS: Status[] = STATUS_ORDER;
@@ -359,7 +363,7 @@ function CycleDetailPanel({
       onError(result.error);
       return;
     }
-    onToast(t("Added {count} tasks to {cycle}.", { count: result.data.moved, cycle: cycle.name }));
+    onToast(t("Added {count} tasks to {cycle}.", { count: result.data.moved, cycle: formatCycleName(cycle.name, t) }));
     setPicked(new Set());
     setQuery("");
     onAddOpen(false);
@@ -417,7 +421,7 @@ function CycleDetailPanel({
 
       <aside className="w-[340px] shrink-0 overflow-y-auto border-l border-border-soft px-5 pb-8 pt-[18px]" data-testid="cycle-side">
         <div className="flex items-baseline gap-2.5">
-          <h2 className="text-title font-semibold text-text">{cycle.name}</h2>
+          <h2 className="text-title font-semibold text-text">{formatCycleName(cycle.name, t)}</h2>
           {cycle.status === "active" && <span className="text-meta tabular-nums text-faint">{t("Day {day} of {days}", { day: dayOf, days })}</span>}
         </div>
         <div className="mt-4 grid grid-cols-3 overflow-hidden rounded-[10px] border border-border-soft" data-testid="cycle-progress">

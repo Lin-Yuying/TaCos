@@ -73,8 +73,8 @@ const server = http.createServer(async (req, res) => {
       // Relay returns HTTP 200 with an embedded error object!
       return send(200, { error: { message: "无可用渠道" } });
     }
-    if (parsed.model === "missing-model") {
-      return send(404, { error: { message: "The model `missing-model` does not exist" } });
+    if (parsed.model === "missing-model" || parsed.model === "missing-model-unlisted") {
+      return send(404, { error: { message: `The model \`${parsed.model}\` does not exist` } });
     }
     return send(200, { choices: [{ message: { role: "assistant", content: "hi" } }] });
   }
@@ -122,6 +122,18 @@ const server = http.createServer(async (req, res) => {
     if (apiKey) return send(401, { type: "error", error: { type: "authentication_error" } });
     return send(401, {});
   }
+  // Local llama-server style Anthropic endpoint: accepts `{}` and returns HTTP 200 `{ type: "message" }`.
+  if (req.url === "/llama-anthropic/v1/messages") {
+    return send(200, { id: "msg_local_1", type: "message", content: [{ type: "thinking", thinking: "ok" }] });
+  }
+  if (req.url === "/llama-anthropic/v1/models") {
+    return send(200, { data: [{ id: "qwen4-heretic" }] });
+  }
+  if (req.url === "/llama-anthropic/v1/chat/completions") {
+    return send(200, { choices: [{ message: { role: "assistant", content: "hi" } }] });
+  }
+
+  // /strict/v1/messages returns 401.
   if (req.url === "/strict/v1/messages") return send(401, { type: "error", error: { type: "authentication_error" } });
   // /dead/v1/messages is 404 (used to falsely pass via anthropicAuthFor fallback!)
   send(404, { error: { message: "not found" } });
@@ -252,7 +264,39 @@ async function main() {
   assert(!oneBad.ok && /unavailable/i.test(oneBad.message), `per-model test catches unavailable model (${JSON.stringify(oneBad)})`);
 
   assert((await endpoint.listServiceModels({ baseUrl: `${remote}/v1`, apiKey: KEY })).length === 8, "every model the service lists");
-  console.log("ok   real inference Test, false-positive traps, draft /v1 discovery, and per-model testing");
+
+  // Local llama-server Anthropic HTTP 200 `{}` probe + user-typed key "local" vs LOCAL_KEY + stale models intersection.
+  const llamaChecked = await endpoint.checkEndpointInput({
+    label: "Local Qwen",
+    baseUrl: `${remote}/llama-anthropic/v1`,
+    anthropicUrl: `${remote}/llama-anthropic`,
+    key: "local",
+    models: "qwen4-heretic",
+  });
+  assert(llamaChecked.verified && llamaChecked.anthropic && llamaChecked.key === "local" && (endpoint.LOCAL_KEY as string) !== "local", `local llama-server HTTP 200 Anthropic probe must verify and keep user key "local" (${JSON.stringify(llamaChecked)})`);
+  const llamaTest = await endpoint.testEndpoint({
+    baseUrl: `${remote}/llama-anthropic/v1`,
+    anthropicUrl: `${remote}/llama-anthropic`,
+    apiKey: "local",
+    anthropic: true,
+    models: ["qwen4-heretic"],
+  });
+  assert(llamaTest.ok && llamaTest.openai?.ok && llamaTest.anthropic?.ok, `llama-server dual-channel test passes (${JSON.stringify(llamaTest)})`);
+
+  // Stale saved model + live saved model intersection (e.g. sub2api): skips stale model, passes with live model, reports staleModels.
+  const mixedStale = await endpoint.testEndpoint({ baseUrl: `${remote}/v1`, apiKey: KEY, models: ["removed-old-model", "model-a"] });
+  assert(mixedStale.ok && mixedStale.modelTested === "model-a" && mixedStale.staleModels?.join(",") === "removed-old-model", `mixed stale/live models prefer live intersection (${JSON.stringify(mixedStale)})`);
+  const allStale = await endpoint.testEndpoint({ baseUrl: `${remote}/v1`, apiKey: KEY, models: ["missing-model-unlisted"] });
+  assert(!allStale.ok && /no longer available|unavailable/i.test(allStale.message) && allStale.staleModels?.includes("missing-model-unlisted"), `all-stale models fail with clear update hint (${JSON.stringify(allStale)})`);
+
+  // Broken harness binary (version_unreadable) must NEVER be marked ready by readyWithKeys.
+  const { readyWithKeys } = await import("../src/lib/harness/gate");
+  const brokenCodex = readyWithKeys(
+    { id: "codex", label: "Codex", installed: true, binary: "/usr/local/bin/codex", version: null, ready: false, error: "version_unreadable", hint: "broken" },
+    ["codex"]
+  );
+  assert(!brokenCodex.ready && brokenCodex.error === "version_unreadable", `broken binary must stay not-ready even when keyed (${JSON.stringify(brokenCodex)})`);
+  console.log("ok   real inference Test, llama-server HTTP 200 Anthropic, stale-model intersection, broken-CLI guard");
 
   // 6. Both stores keep the Anthropic address, the last Test, and import by ref.
   process.env.HOME = home;

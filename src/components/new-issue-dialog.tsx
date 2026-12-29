@@ -36,10 +36,11 @@ import { STATUS_ORDER, type Priority, type Status, type ReminderPreset } from "@
 import type { TaskField } from "@/lib/task-view";
 import type { Label, Project } from "@/lib/issues";
 import type { AssigneeCandidates, Candidate } from "@/lib/org/assignees";
+import { translateCandidateName, translateCandidateNote } from "@/lib/org/candidate-i18n";
 import { useT } from "@/components/i18n-context";
 
 /** The kit's `.chip`: a 26px bordered pill in the row under the description. */
-const CHIP = "inline-flex h-[26px] max-w-[220px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-[9px] text-small text-text transition-colors hover:bg-elevated focus-visible:outline-2 focus-visible:outline-accent [&_svg]:shrink-0";
+const CHIP = "inline-flex h-[26px] max-w-[220px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-[9px] text-small text-text transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring [&_svg]:shrink-0";
 const CHIP_ICON = "text-muted";
 /** The kit's `.tb`: a 28px text button. */
 const TEXT_BUTTON = "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2 text-small text-muted transition-colors hover:bg-elevated hover:text-text";
@@ -323,16 +324,17 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
   const assigneeChip: ReactNode = squad
     ? <><SquadFace size={18} /><span className="truncate">{squad.name}</span></>
     : chosen.length === 1
-      ? <><Face candidate={chosen[0]} size={18} /><span className="truncate">{chosen[0].name}</span></>
+      ? <><Face candidate={chosen[0]} size={18} /><span className="truncate">{translateCandidateName(chosen[0], t)}</span></>
       : chosen.length > 1
         ? <><Users size={13} className={CHIP_ICON} /><span className="truncate">{t("{count} assignees", { count: chosen.length })}</span></>
         : <><User size={13} className={CHIP_ICON} />{t("Assignee")}</>;
 
   return (
     <Modal open={composerOpen} onClose={() => {if(!busy)setComposerOpen(false);}} title={t("New task")} bare
-      className="!top-[110px] max-w-[680px] !rounded-[14px] max-[600px]:h-dvh max-[600px]:max-h-dvh max-[600px]:w-screen max-[600px]:max-w-none max-[600px]:rounded-none">
-      <fieldset disabled={busy} data-testid="new-task-dialog">
+      className="!top-[110px] max-w-[680px] overflow-x-hidden !rounded-[14px] max-[600px]:h-dvh max-[600px]:max-h-dvh max-[600px]:w-screen max-[600px]:max-w-none max-[600px]:rounded-none">
+      <fieldset disabled={busy} data-testid="new-task-dialog" className="min-w-0 w-full">
         <div
+          className="min-w-0 overflow-x-hidden"
           onKeyDown={(e) => {
             if (!e.defaultPrevented && (e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
               e.preventDefault();
@@ -496,10 +498,9 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
             </div>
           )}
           {!aiOpen && draftedFrom && (
-            <div className={AID} data-testid="new-task-drafted">
+            <div className={`${AID} min-w-0 max-w-full overflow-hidden`} data-testid="new-task-drafted">
               <Sparkles size={14} aria-hidden className="shrink-0" />
-              <span className="min-w-0 truncate">{t("Drafted from “{sentence}”", { sentence: draftedFrom })}</span>
-              <span className="flex-1" />
+              <span className="min-w-0 flex-1 truncate">{t("Drafted from “{sentence}”", { sentence: draftedFrom })}</span>
               <button type="button" onClick={() => void aiDraft(draftedFrom)} disabled={aiBusy || !aiReady} className={`${TEXT_BUTTON} !h-6 shrink-0 disabled:opacity-40`}>
                 {aiBusy ? <LoaderCircle size={14} className="animate-spin" /> : <RotateCcw size={14} aria-hidden />}{t("Redo")}
               </button>
@@ -564,8 +565,8 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
                             choose(candidate.kind === "squad" ? { kind: "squad", id: candidate.id } : { kind: "users", ids: [candidate.id] });
                           }}>
                             <span className="-mx-0.5 flex"><Face candidate={candidate} size={20} /></span>
-                            <span className="shrink-0">{candidate.name}</span>
-                            {candidate.note && <span className="ml-auto min-w-0 truncate pl-3 text-small text-faint">{candidate.note}</span>}
+                            <span className="shrink-0">{translateCandidateName(candidate, t)}</span>
+                            {candidate.note && <span className="ml-auto min-w-0 truncate pl-3 text-small text-faint">{translateCandidateNote(candidate.note, t)}</span>}
                           </MenuItem>
                         );
                       })}
@@ -638,7 +639,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
             <span className="flex-1" />
             <label className="inline-flex cursor-pointer items-center gap-2 text-small text-muted">
               <input type="checkbox" role="switch" checked={continueCreating} onChange={event=>setContinueCreating(event.target.checked)} className="peer sr-only"/>
-              <span aria-hidden className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-accent ${continueCreating ? "bg-text" : "bg-border-strong"}`}>
+              <span aria-hidden className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${continueCreating ? "bg-control-accent" : "bg-border-strong"}`}>
                 <span className={`absolute top-0.5 size-3.5 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,.2)] transition-[left] ${continueCreating ? "left-[14px]" : "left-0.5"}`} />
               </span>
               {t("Create and continue")}

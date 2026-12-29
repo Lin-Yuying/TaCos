@@ -103,13 +103,18 @@ function errorText(value: unknown): string {
 }
 
 function stderrTail(stderr: string, fallback: string): string {
-  const tail = stderr
+  const lines = stderr
     .split("\n")
     .map((line) => line.trim())
-    .filter(Boolean)
-    .slice(-3)
-    .join(" ");
-  return tail || fallback;
+    .filter(Boolean);
+  if (lines.length === 0) return fallback;
+  const errorLine = lines.find((line) => /^(?:[A-Za-z]*Error|FATAL|panic|thread '.*' panicked):/i.test(line));
+  if (errorLine) return errorLine.slice(0, 280);
+  const meaningful = lines.filter(
+    (line) => !/^at\s+/.test(line) && !/^Node\.js\s+v\d/.test(line) && !/^file:\/\/\//.test(line) && !/^\^+$/.test(line)
+  );
+  const tail = (meaningful.length > 0 ? meaningful : lines).slice(-3).join(" ");
+  return (tail || fallback).slice(0, 280);
 }
 
 function connectionHint(message: string): string {

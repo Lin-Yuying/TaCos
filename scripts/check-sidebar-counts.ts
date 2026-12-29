@@ -13,11 +13,11 @@ function assert(ok: unknown, message: string): asserts ok {
 
 async function main() {
   const { getDb, closeDb } = await import("../src/db/client");
-  const { agentRuns, issues, users, workspaceMembers } = await import("../src/db/schema");
+  const { agentRuns, issues, notifications, users, workspaceMembers } = await import("../src/db/schema");
   const { eq, and } = await import("drizzle-orm");
   const { countPendingReview } = await import("../src/lib/issues");
   const { createAgent, ensurePersonalAgent } = await import("../src/lib/workspace-agents");
-  const { reviewRequestCount, myAgentState } = await import("../src/lib/org/sidebar-counts");
+  const { reviewRequestCount, inboxBadgeCounts, myAgentState } = await import("../src/lib/org/sidebar-counts");
   const { publishToolApproval, answerAgentApproval } = await import("../src/lib/agent-sessions");
 
   const db = getDb();
@@ -49,7 +49,28 @@ async function main() {
   assert(await reviewRequestCount(ws, alex.id) === published + 1, "someone else's personal agent run is not Alex's to review");
   assert(await reviewRequestCount(ws, sam.id) === published + 2, "Sam's own personal agent run is Sam's to review");
 
-  // 2. My agent: queued and running runs count; one waiting on an approval reads "needs you".
+  // 2. Deduplicated Inbox badge count: a pending review run plus an unread delegation_review notice
+  // on the same task counts once instead of twice, while unrelated unread notices still add cleanly.
+  db.insert(notifications).values({
+    id: crypto.randomUUID(), workspaceId: ws, userId: alex.id, issueId: tasks[0].id,
+    type: "delegation_review", body: "Needs review", state: "unread", createdAt: now,
+  }).run();
+  const dedupOne = await inboxBadgeCounts(ws, alex.id);
+  assert(
+    dedupOne.reviews === published + 1 && dedupOne.total === dedupOne.unread + dedupOne.reviews - 1,
+    `overlapping delegation_review must not double-count: ${JSON.stringify(dedupOne)}`
+  );
+  db.insert(notifications).values({
+    id: crypto.randomUUID(), workspaceId: ws, userId: alex.id, issueId: tasks[1].id,
+    type: "commented", body: "Comment", state: "unread", createdAt: now,
+  }).run();
+  const dedupTwo = await inboxBadgeCounts(ws, alex.id);
+  assert(
+    dedupTwo.total === dedupOne.total + 1,
+    `non-overlapping unread notice adds +1: ${JSON.stringify(dedupTwo)}`
+  );
+
+  // 3. My agent: queued and running runs count; one waiting on an approval reads "needs you".
   assert((await myAgentState(ws, sam.id)).running === 0, "nothing running yet");
   run(tasks[3].id, mine.id, sam.id, "queued", null);
   run(tasks[0].id, mine.id, sam.id, "running", null, "thread-ask");

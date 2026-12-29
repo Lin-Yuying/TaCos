@@ -686,8 +686,16 @@ function buildMenu() {
       submenu: [
         ...(isMac ? [{ role: "about" }, { type: "separator" }] : []),
         {
-          label: "TaCos Server…",
+          label: "Settings…",
           accelerator: "CmdOrCtrl+,",
+          click: async () => {
+            const handled = await dispatchDesktopAction("open-settings");
+            if (!handled) void showSetup();
+          },
+        },
+        {
+          label: "TaCos Server…",
+          accelerator: "CmdOrCtrl+Shift+,",
           click: () => void showSetup(),
         },
         {
