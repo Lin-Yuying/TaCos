@@ -107,16 +107,22 @@ const sidebar = read("src/components/thread-sidebar.tsx");
 assert.ok(sidebar.includes("bg-bg"), "ThreadSidebar must sit on white surface inside content card");
 assert.ok(sidebar.includes("h-[52px]") && sidebar.includes("border-b border-border"), "ThreadSidebar header aligns with 52px chat header");
 assert.ok(sidebar.includes("my-agent-sidebar-collapse"), "ThreadSidebar must expose collapse button");
-assert.ok(sidebar.includes("@[780px]:flex"), "ThreadSidebar must collapse to drawer below 780px content width");
+assert.ok(sidebar.includes("@[640px]:flex"), "ThreadSidebar stays docked down to 640px content width alongside the 56px workspace rail");
+assert.ok(sidebar.includes("<AgentQuotaStrip"), "ThreadSidebar docks real multi-harness quota strip at bottom");
+assert.ok(sidebar.includes("my-agent-group-toggle"), "ThreadSidebar supports grouping conversations by project");
 
 const agentChat = read("src/components/agent-chat.tsx");
 assert.ok(agentChat.includes('<span data-testid="composer-subscription"'), "inline subscription chip must be a span matching meta scale");
 assert.ok(agentChat.includes("<TurnStatus inline />"), "live turn must keep running indicator visible after prose arrives");
 assert.ok(agentChat.includes("max-h-[208px]"), "expanded step group must stay height-bounded");
 assert.ok(agentChat.includes("{active.temporary && ("), "Temporary toggle must not show on saved non-temporary chats");
+assert.ok(agentChat.includes("<PermissionModeChip"), "unified composer must expose real write approval mode switcher");
+assert.ok(agentChat.includes("<ContextRing"), "unified composer must render circular context meter");
+assert.ok(agentChat.includes("<AgentInspector"), "My Agent workspace must expose toggleable right context inspector");
 
 const shell = read("src/components/workspace-shell.tsx");
 assert.ok(shell.includes("const TAB_MIN_WIDTH = 112;"), "tab bar overflow threshold must prevent 2-char truncation");
 assert.ok(shell.includes("shortLabel"), "short tab labels must be protected from shrinking into single characters");
+assert.ok(shell.includes("useSidebarWidth(onAgentRoute)"), "WorkspaceShell must auto-fold to 56px icon rail on /agent mid-width windows");
 
 console.log("check-typography-and-agent-ui: pass");

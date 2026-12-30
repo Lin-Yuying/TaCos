@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getTableColumns, sql, and, asc, desc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import { splitAttachments } from "./agent-attachments.shared";
 import { extractStepPreview } from "./agent-step-format";
 import { agentHarnessSessions, agentMessages, agentSteps, agentThreadFlags, agentThreads, issues, projects, users } from "@/db/schema";
 import { claimIssue, findVisibleIssueRow, getProject, listIssues, TacosError, type Status } from "./issues";
@@ -45,6 +46,8 @@ export type AgentThread = {
   temporary: boolean;
   /** The agent the chat is with: the person's own agent for a chat they start on My agent. */
   agentId: string | null;
+  /** Plain-text snippet of the most recent non-empty message for sidebar preview rows. */
+  lastPreview?: string;
 };
 
 export type AgentStepRecord = {
@@ -116,6 +119,20 @@ function asStepStatus(value: string): AgentStepRecord["status"] {
 function titleFrom(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > MAX_TITLE ? `${flat.slice(0, MAX_TITLE - 1)}…` : flat;
+}
+
+function previewFromMessage(content: string): string {
+  const { text, files } = splitAttachments(content);
+  const plain = text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[*_~>#]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (plain) return plain.length > 96 ? `${plain.slice(0, 95)}…` : plain;
+  if (files.length > 0) return files.map((file) => file.name).join(", ").slice(0, 96);
+  return "";
 }
 
 function visibleTo(userId: string) {
@@ -255,6 +272,26 @@ export async function listAgentThreads(
     countByThread.set(row.threadId, Number(row.count));
     charsByThread.set(row.threadId, Number(row.chars));
   }
+  const threadIds = rows.map((row) => row.thread.id);
+  const previewByThread = new Map<string, string>();
+  if (threadIds.length > 0) {
+    const marks = threadIds.map(() => "?").join(",");
+    const latestRows = db.$client
+      .prepare(
+        `SELECT thread_id AS threadId, substr(content, 1, 320) AS content
+         FROM (
+           SELECT thread_id, content,
+                  ROW_NUMBER() OVER (PARTITION BY thread_id ORDER BY created_at DESC, id DESC) AS rn
+           FROM agent_messages
+           WHERE thread_id IN (${marks}) AND length(trim(content)) > 0
+         )
+         WHERE rn = 1`
+      )
+      .all(...threadIds) as { threadId: string; content: string }[];
+    for (const item of latestRows) {
+      previewByThread.set(item.threadId, previewFromMessage(item.content));
+    }
+  }
   return rows.map(({ thread, ...rest }) =>
     threadRow(
       thread,
@@ -263,6 +300,7 @@ export async function listAgentThreads(
         turnUserId: thread.turnUserId ?? null,
         turnUserName: thread.turnUserId ? (turnNames.get(thread.turnUserId) ?? null) : null,
         contextChars: charsByThread.get(thread.id) ?? 0,
+        lastPreview: previewByThread.get(thread.id) ?? "",
       },
       userId,
       countByThread.get(thread.id) ?? 0
@@ -289,6 +327,7 @@ function threadRow(
     turnUserId: string | null;
     turnUserName: string | null;
     contextChars: number;
+    lastPreview?: string;
   },
   userId: string,
   messageCount: number
@@ -320,6 +359,7 @@ function threadRow(
     turnUserName: meta.turnUserName ?? null,
     temporary: Boolean(thread.temporary),
     agentId: thread.agentId ?? null,
+    lastPreview: meta.lastPreview ?? "",
   };
 }
 
@@ -783,7 +823,7 @@ export async function forkAgentThreadFromMessage(
   messageId: string
 ): Promise<AgentThread> {
   const { thread, messages } = await requireThreadRow(workspaceId, userId, threadId, "all");
-  if (thread.visibility !== "shared") {
+  if (thread.visibility !== "shared" && thread.createdBy !== userId) {
     throw new TacosError("Only a shared chat can be forked here", 400);
   }
   const end = messages.findIndex((message) => message.id === messageId);
@@ -802,6 +842,7 @@ export async function forkAgentThreadFromMessage(
     effort: thread.effort,
     approval: thread.approval,
     userId,
+    agentId: thread.createdBy === userId ? thread.agentId : null,
   });
 
   for (const message of slice) {

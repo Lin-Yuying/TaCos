@@ -1,5 +1,6 @@
 import { getDb } from "@/db/client";
-import { ensurePersonalAgent } from "@/lib/workspace-agents";
+import { asAgentApproval, ensurePersonalAgent } from "@/lib/workspace-agents";
+import type { AgentApproval } from "@/lib/agent-threads";
 import { listSuggestions, proactiveSettings, type Suggestion } from "@/lib/org/proactive";
 import { runnerPlace } from "@/lib/org/agent-page";
 import { isServerMode } from "@/lib/server-mode";
@@ -17,6 +18,8 @@ export type MyAgentHeader = {
   /** The model and reasoning effort new chats start with (design-final p16/01); empty is the harness default. */
   model: string;
   effort: string;
+  /** Default write approval posture from My agent settings. */
+  approval: AgentApproval;
   /** "Mac", "PC", "Linux computer" or null when no computer has reported. */
   device: string | null;
   online: boolean;
@@ -42,7 +45,17 @@ export async function myAgentHeader(workspaceId: string, userId: string): Promis
   const engine = agent.engine || "codex";
   // On a server the agent runs on the person's computer through the desktop runner; locally it is this computer.
   const place = isServerMode() ? await runnerPlace(userId, engine) : { device: DEVICE[process.platform] ?? "computer", online: true };
-  return { agentId: agent.id, name: "My agent", engine, model: agent.model, effort: agent.effort, device: place.device, online: place.online, proactive: proactiveSettings(workspaceId, userId).on };
+  return {
+    agentId: agent.id,
+    name: "My agent",
+    engine,
+    model: agent.model,
+    effort: agent.effort,
+    approval: asAgentApproval(agent.approval),
+    device: place.device,
+    online: place.online,
+    proactive: proactiveSettings(workspaceId, userId).on,
+  };
 }
 
 export function myAgentRowStates(threadIds: string[]): Record<string, MyAgentRowState> {

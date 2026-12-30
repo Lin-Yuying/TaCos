@@ -12,6 +12,9 @@ import { agentApiModels } from "@/lib/agent-api-config";
 import { runnerViewFor } from "@/lib/runner/hub";
 import { isServerMode } from "@/lib/server-mode";
 import { listProjects } from "@/lib/issues";
+import { listPageMetadata } from "@/lib/pages";
+import { listMemories } from "@/lib/org/memories";
+import { listSuggestions } from "@/lib/org/proactive";
 import {
   ENGINE_COOKIE,
   type AgentEngineId,
@@ -70,12 +73,15 @@ async function AgentContent({
   const computer = isServerMode() ? (await runnerViewFor(user.id)).capabilities : undefined;
   const sp = await searchParams;
   const threadId = typeof sp.thread === "string" ? sp.thread : "";
-  const [projects, threads, apiModels, active] = await Promise.all([
+  const [projects, threads, apiModels, active, memories, pages] = await Promise.all([
     listProjects(workspaceId, user.id),
     listAgentThreads(workspaceId, user.id),
     agentApiModels(user.id),
     threadId ? getAgentThreadPage(workspaceId, user.id, threadId).catch(() => null) : null,
+    listMemories(workspaceId, user.id).catch(() => []),
+    listPageMetadata(workspaceId, user.id).catch(() => []),
   ]);
+  const openSuggestions = listSuggestions(workspaceId, user.id).filter((item) => item.status === "open").slice(0, 6);
   // The viewer's own API settings are local data. Harness catalogues are fetched
   // by engine after navigation; none of their CLI probes gates reading a thread.
   const modelsByEngine: Partial<Record<AgentEngineId, CodexModel[]>> = {};
@@ -117,7 +123,21 @@ async function AgentContent({
         name: project.name,
         key: project.key,
         color: project.color,
+        icon: project.icon ?? null,
       }))}
+      pages={pages.map((page) => ({
+        id: page.id,
+        title: page.title,
+        projectId: page.projectId ?? null,
+      }))}
+      memories={memories.map((memory) => ({
+        id: memory.id,
+        kind: memory.kind,
+        body: memory.body,
+        status: memory.status,
+        dueAt: memory.dueAt,
+      }))}
+      openSuggestions={openSuggestions}
       threads={threads}
       hasMoreThreads={hasMoreThreads}
       active={active}

@@ -785,9 +785,18 @@ const SIDEBAR_RAIL_MAX = SIDEBAR_MIN - 1;
 // SIDEBAR_MIN and the full sidebar above it — so a single drag can cross from one to the
 // other. Each look still remembers its own width, so the header button and a reload put
 // the column back the way that mode was left instead of dumping you at the boundary.
-function useSidebarWidth() {
+function useSidebarWidth(autoRail = false) {
   const [width, setWidth] = useState(SIDEBAR_DEFAULT);
   const [available,setAvailable]=useState<number|null>(null);
+  // Transient per-visit override so entering My Agent on mid-width windows (e.g. 960px–1279px)
+  // folds the far-left nav into a 56px icon rail to keep the docked conversation list + wide chat
+  // together, without overwriting the user's normal sidebar preference for Docs/Tasks.
+  const [autoRailOverride, setAutoRailOverride] = useState<"expanded" | "rail" | null>(null);
+  const prevAutoRail = useRef(autoRail);
+  if (prevAutoRail.current !== autoRail) {
+    prevAutoRail.current = autoRail;
+    if (autoRailOverride !== null) setAutoRailOverride(null);
+  }
   useEffect(()=>{const measure=()=>setAvailable(document.documentElement.clientWidth);const observer=new ResizeObserver(measure);observer.observe(document.documentElement);measure();return()=>observer.disconnect();},[]);
   const lastFull = useRef(SIDEBAR_DEFAULT);
   const lastRail = useRef(SIDEBAR_RAIL);
@@ -843,11 +852,20 @@ function useSidebarWidth() {
     [remember]
   );
 
+  const autoRailActive = autoRail && available !== null && available < 1440 && available >= SIDEBAR_FORCE_RAIL_BELOW;
+
   // The header button jumps between the two looks rather than stepping pixels. Collapsing
   // always lands on the minimum rail: "collapse" reads as "get out of the way", so a rail
   // that was once dragged wide enough to show labels must not come back instead. Expanding
   // still restores the width the full sidebar was left at.
   const toggle = useCallback(() => {
+    if (autoRailActive) {
+      setAutoRailOverride((prev) => {
+        const currentlyRail = prev === "rail" || (prev === null && true);
+        return currentlyRail ? "expanded" : "rail";
+      });
+      return;
+    }
     setWidth((current) => {
       const compact = current >= SIDEBAR_MIN;
       if (!compact) {
@@ -858,11 +876,14 @@ function useSidebarWidth() {
       remember(SIDEBAR_RAIL, true);
       return SIDEBAR_RAIL;
     });
-  }, [remember]);
+  }, [remember, autoRailActive]);
 
   // Too narrow for a sidebar beside the page: it becomes a drawer, so nothing may change or save the width.
   const forced=available!==null&&available<SIDEBAR_FORCE_RAIL_BELOW;
-  const rendered=available===null?width:forced?SIDEBAR_DEFAULT:Math.min(width,Math.max(SIDEBAR_RAIL_MIN,available-SIDEBAR_CONTENT_MIN));
+  const effectiveWidth = autoRailActive
+    ? (autoRailOverride === "expanded" ? Math.max(SIDEBAR_MIN, lastFull.current) : SIDEBAR_RAIL)
+    : width;
+  const rendered=available===null?effectiveWidth:forced?SIDEBAR_DEFAULT:Math.min(effectiveWidth,Math.max(SIDEBAR_RAIL_MIN,available-SIDEBAR_CONTENT_MIN));
   return { width:rendered, rail: !forced && rendered < SIDEBAR_MIN, forced, resize, commit, toggle };
 }
 
@@ -1438,7 +1459,7 @@ function TabBar({
           aria-label={narrow ? t("Show sidebar") : rail ? t("Expand sidebar") : t("Collapse to icons")}
           aria-expanded={!rail && !narrow}
           data-sidebar-toggle
-          className={`${ICON_BTN} ${rail ? "absolute right-0 top-1/2 -translate-y-1/2 opacity-0 focus-visible:opacity-100 group-hover/winleft:opacity-100" : ""}`}
+          className={`${ICON_BTN} ${rail ? "absolute right-1 top-1/2 -translate-y-1/2 opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100" : ""}`}
         >
           <PanelLeft size={16} />
         </button>}
@@ -1597,6 +1618,9 @@ export function WorkspaceShell({
     };
   }, [router, workspace.id]);
   // One width, two looks, like ChatGPT: under SIDEBAR_MIN the column is the icon rail.
+  // On the My Agent page at mid-widths (< 1280px), fold cleanly to the 56px icon rail so
+  // the docked 256px conversation list and spacious chat column stay side by side.
+  const onAgentRoute = pathname === `/${workspace.id}/agent`;
   const {
     width: sidebarWidth,
     rail,
@@ -1604,7 +1628,7 @@ export function WorkspaceShell({
     resize: resizeSidebar,
     commit: commitSidebar,
     toggle: toggleRail,
-  } = useSidebarWidth();
+  } = useSidebarWidth(onAgentRoute);
   const { count: unread, reviews: liveReviews, online } = useUnreadNotifications(workspace.id);
   const activeReviewTasks = liveReviews ?? reviewTasks;
   // p21/02: below 860 px the sidebar opens over the page and closes on navigation or the scrim.
