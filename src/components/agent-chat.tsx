@@ -1,5 +1,5 @@
 "use client";
-import { HEADER_INSET, PAGE_INSET } from "@/lib/page-chrome";
+import { HEADER_INSET } from "@/lib/page-chrome";
 
 import { loadAgentHistoryAction,loadAgentStepDetailAction } from "@/app/agent-actions";
 import { ThreadSidebar } from "@/components/thread-sidebar";
@@ -94,6 +94,8 @@ import type { AgentApproval, AgentThread, AgentThreadDetail, HarnessNote } from 
 import { HARNESS_LABEL, harnessAccount } from "@/lib/org/harness-labels";
 import type { MyAgentHeader, MyAgentRowState, MyAgentThreadView } from "@/lib/org/my-agent";
 import { translateApprovalMessage } from "@/lib/org/candidate-i18n";
+import { formatPersonalAutomationTitle } from "@/lib/org/personal-automation-text";
+import { formatAgentStep, groupAgentSteps, type GroupedStepItem, type StepIconKind } from "@/lib/agent-step-format";
 import type { Status } from "@/lib/issues";
 import { addRunInstructionAction, dismissSuggestionAction, forgetMemoryAction, letItDoItAction, stopAgentRunAction } from "@/app/my-agent-actions";
 import { interpolate, useLocale, useT } from "@/components/i18n-context";
@@ -173,6 +175,7 @@ function toUi(thread: AgentThreadDetail | null): UiMessage[] {
       key: step.id,
       kind: step.kind,
       title: step.title,
+      target: step.target,
       detail: step.detail ?? undefined,
       detailAvailable:step.detailAvailable,
       status: step.status,
@@ -193,8 +196,8 @@ function stepDetail(step: AgentStepFrame): string {
   }
 }
 
-// Thinking keeps its own rows. Runs of tools and commands fold into one group, open while the
-// turn is on its last run and shut once something follows; a group the user opens stays open.
+// Thinking keeps its own rows. Runs of tools and commands fold into one bounded group, open while
+// the turn is on its last run and shut once something follows; a group the user opens stays open.
 function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boolean }) {
   const t = useT();
   const runs: AgentStepFrame[][] = [];
@@ -208,18 +211,29 @@ function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boole
     else runs.push([step]);
   }
   return (
-    <div className="mb-2 space-y-0.5">
+    <div className="mb-2.5 space-y-0.5">
       {runs.map((run, index) => {
-        // design-final p04/02: a short run reads as its lines; a long one folds.
-        if (run.length <= 4) return run.map((step) => <StepLine key={step.key} step={step} />);
+        if (run[0].kind === "thinking") return run.map((step) => <StepLine key={step.key} step={step} />);
+        const grouped = groupAgentSteps(run, t);
+        // Short runs read directly as Craft Agents lines; longer runs fold into a bounded rail.
+        if (run.length <= 4 && grouped.length <= 4) {
+          return grouped.map((entry) => <StepLine key={entry.key} step={entry.step} group={entry} />);
+        }
         const failed = run.filter((step) => step.status === "error" || step.status === "denied").length;
         const running = run.some((step) => step.status === "running");
+        const activeStep = [...run].reverse().find((step) => step.status === "running");
+        const activeLabel = activeStep ? formatAgentStep(activeStep, t) : null;
         return (
-          <StepGroup key={run[0].key} run={run} live={live && index===runs.length-1}>
+          <StepGroup key={run[0].key} grouped={grouped} live={live && index === runs.length - 1}>
             <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-meta tabular-nums text-faint transition-colors hover:bg-elevated hover:text-text [&::-webkit-details-marker]:hidden">
               <ChevronRight size={12} className="shrink-0 text-faint transition-transform group-open/run:rotate-90" />
-              <span>{t("{count} steps", { count: String(run.length) })}</span>
-              {running && <Loader2 size={11} className="shrink-0 animate-spin text-faint" />}
+              <span className="shrink-0">{t("{count} steps", { count: String(run.length) })}</span>
+              {running && (
+                <>
+                  <Loader2 size={11} className="shrink-0 animate-spin text-muted" />
+                  {activeLabel && <span className="min-w-0 truncate text-faint">{activeLabel.action}{activeLabel.target ? ` · ${activeLabel.target}` : ""}</span>}
+                </>
+              )}
               {failed > 0 && (
                 <span className="shrink-0 text-caption text-danger">
                   {t("{count} failed", { count: String(failed) })}
@@ -233,13 +247,41 @@ function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boole
   );
 }
 
-const StepList=memo(StepListContent);
-function StepGroup({run,live,children}:{run:AgentStepFrame[];live:boolean;children:ReactNode}){
- const [opened,setOpened]=useState<boolean|null>(null);const open=opened??live;
- return <details className="group/run" open={open} onToggle={event=>{if(event.currentTarget.open!==open)setOpened(event.currentTarget.open);}}>{children}{open&&<div className="ml-3 space-y-0.5">{run.map(step=><StepLine key={step.key} step={step}/>)}</div>}</details>;
+const StepList = memo(StepListContent);
+function StepGroup({ grouped, live, children }: { grouped: GroupedStepItem[]; live: boolean; children: ReactNode }) {
+  const [opened, setOpened] = useState<boolean | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const open = opened ?? live;
+  useEffect(() => {
+    if (live && open && listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    }
+  }, [live, open, grouped.length]);
+  return (
+    <details
+      className="group/run"
+      open={open}
+      onToggle={(event) => {
+        if (event.currentTarget.open !== open) setOpened(event.currentTarget.open);
+      }}
+    >
+      {children}
+      {open && (
+        <div
+          ref={listRef}
+          data-testid="step-group-list"
+          className="ml-2 mt-1 max-h-[208px] space-y-0.5 overflow-y-auto border-l border-border pl-2.5 pr-1"
+        >
+          {grouped.map((entry) => (
+            <StepLine key={entry.key} step={entry.step} group={entry} />
+          ))}
+        </div>
+      )}
+    </details>
+  );
 }
-const StepContext=createContext<{workspaceId:string;threadId:string}|null>(null);
-function TurnStatus() {
+const StepContext = createContext<{ workspaceId: string; threadId: string } | null>(null);
+function TurnStatus({ inline = false }: { inline?: boolean }) {
   const t = useT();
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
@@ -247,8 +289,12 @@ function TurnStatus() {
     return () => clearInterval(timer);
   }, []);
   return (
-    <span className="text-small tabular-nums text-faint" data-testid="turn-status">
-      {seconds > 0 ? t("Thinking… {seconds}s", { seconds: String(seconds) }) : t("Thinking…")}
+    <span
+      className={`inline-flex items-center gap-1.5 tabular-nums text-faint ${inline ? "mt-2 text-meta" : "text-small"}`}
+      data-testid="turn-status"
+    >
+      <Loader2 size={12} className="shrink-0 animate-spin text-muted" aria-hidden />
+      <span>{seconds > 0 ? t("Thinking… {seconds}s", { seconds: String(seconds) }) : t("Thinking…")}</span>
     </span>
   );
 }
@@ -276,13 +322,18 @@ function TurnError({ error }: { error: string }) {
   );
 }
 
-function translateStepTitle(title: string, t: ReturnType<typeof useT>): string {
-  const compacted = /^Context compacted: (\d+) earlier messages summarized$/.exec(title);
-  if (compacted) return t("Context compacted: {count} earlier messages summarized", { count: compacted[1]! });
-  return t(title);
+function StepIcon({ kind }: { kind: StepIconKind }) {
+  switch (kind) {
+    case "search": return <Search size={12} className="shrink-0 text-faint" />;
+    case "read": return <FileText size={12} className="shrink-0 text-faint" />;
+    case "write": return <Pencil size={12} className="shrink-0 text-faint" />;
+    case "command": return <Terminal size={12} className="shrink-0 text-faint" />;
+    case "info": return <Info size={12} className="shrink-0 text-faint" />;
+    default: return <Wrench size={12} className="shrink-0 text-faint" />;
+  }
 }
 
-function StepLineContent({ step: source }: { step: AgentStepFrame }) {
+function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?: GroupedStepItem }) {
   const context = useContext(StepContext);
   const [loaded, setLoaded] = useState<string | null | undefined>(undefined);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -312,7 +363,7 @@ function StepLineContent({ step: source }: { step: AgentStepFrame }) {
         <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-small leading-[18px] text-muted transition-colors hover:bg-elevated hover:text-text [&::-webkit-details-marker]:hidden">
           <Sparkles size={12} className="shrink-0 text-faint" />
           <span className="shrink-0">{t("Thinking")}</span>
-          <span className="min-w-0 truncate text-faint">{step.title}</span>
+          <span className="min-w-0 truncate text-meta text-faint">{step.title}</span>
         </summary>
         {expanded && (
           <div className="mb-1 ml-5 mt-1 border-l border-border-soft pl-3 text-small text-muted">
@@ -336,36 +387,51 @@ function StepLineContent({ step: source }: { step: AgentStepFrame }) {
       </div>
     );
   }
-  const Icon =
-    step.kind === "command" ? Terminal : step.kind === "file" ? (/^(Edited|Wrote|Created)\b/.test(step.title) ? Pencil : FileText) : step.kind === "tool" ? Wrench : Info;
+  // Re-format once step detail loads so persisted `tacos.call_tool` rows unwrap cleanly on expand too.
+  const display = loaded !== undefined || !group ? formatAgentStep(step, t) : group.display;
+  const repeatCount = group?.items.length ?? 1;
   const hasDetail = Boolean(step.detail || step.detailAvailable);
   const detail = expanded ? (loadError ?? stepDetail(step)) : "";
   const failed = step.status === "error" || step.status === "denied";
-  const displayTitle = translateStepTitle(step.title, t);
+  const rowContent = (
+    <>
+      {step.status === "running"
+        ? <LoaderCircle size={12} className="shrink-0 animate-spin text-muted" />
+        : <StepIcon kind={display.iconKind} />}
+      <span className={`shrink-0 text-small leading-[18px] ${step.status === "running" ? "text-text" : "text-muted"}`}>
+        {display.action}
+      </span>
+      {display.target && (
+        <span
+          className={`min-w-0 truncate text-meta leading-[18px] text-faint ${display.monoTarget ? "font-mono" : ""}`}
+          title={display.target}
+        >
+          {display.target}
+        </span>
+      )}
+      {repeatCount > 1 && (
+        <span className="shrink-0 rounded bg-elevated px-1 text-caption tabular-nums text-faint">
+          ×{repeatCount}
+        </span>
+      )}
+      {failed && (
+        <span className="ml-auto shrink-0 text-caption text-danger">
+          {t(step.status === "denied" ? "denied" : "failed")}
+        </span>
+      )}
+    </>
+  );
   if (!hasDetail) {
     return (
-      <div className="flex items-center gap-1.5 rounded px-1 py-0.5 text-small leading-[18px] text-muted">
-        {step.status === "running" ? <LoaderCircle size={13} className="shrink-0 animate-spin text-muted" /> : <Icon size={13} className="shrink-0 text-muted" />}
-        <span className="min-w-0 truncate text-small leading-[18px]">{displayTitle}</span>
-        {failed && (
-          <span className="shrink-0 text-caption text-danger">
-            {t(step.status === "denied" ? "denied" : "failed")}
-          </span>
-        )}
+      <div className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5" data-testid="agent-step-line">
+        {rowContent}
       </div>
     );
   }
   return (
-    <details className="group/step" onToggle={(event) => { setExpanded(event.currentTarget.open); if (event.currentTarget.open) load(); }}>
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-small leading-[18px] text-muted transition-colors hover:bg-elevated [&::-webkit-details-marker]:hidden">
-        {/* design-final p04/02: the step's icon, or a spinner while it runs; no mark once it is done. */}
-        {step.status === "running" ? <LoaderCircle size={13} className="shrink-0 animate-spin text-muted" /> : <Icon size={13} className="shrink-0 text-muted" />}
-        <span className="min-w-0 truncate text-small leading-[18px]">{displayTitle}</span>
-        {failed && (
-          <span className="shrink-0 text-caption text-danger">
-            {t(step.status === "denied" ? "denied" : "failed")}
-          </span>
-        )}
+    <details className="group/step" data-testid="agent-step-line" onToggle={(event) => { setExpanded(event.currentTarget.open); if (event.currentTarget.open) load(); }}>
+      <summary className="flex min-w-0 cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:bg-elevated [&::-webkit-details-marker]:hidden">
+        {rowContent}
       </summary>
       {detail && (
         <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md border border-border bg-surface p-2 font-mono text-meta leading-relaxed text-muted">
@@ -612,8 +678,16 @@ function ComposerSubscription({ workspaceId, engine, inline }: { workspaceId: st
     : info?.hint
       ? t(info.hint)
       : t("This harness does not report plan usage.");
-  return (
-    <p data-testid="composer-subscription" title={title} className={inline ? "text-small tabular-nums text-muted" : "px-2 py-1 text-small tabular-nums text-faint"}>
+  return inline ? (
+    <span data-testid="composer-subscription" title={title} className="text-meta tabular-nums text-faint">
+      {first
+        ? first.resetsAt
+          ? t("Plan {percent}% left, resets {when}", { percent: String(Math.round(first.remainingPercent)), when: resetDay(first.resetsAt, locale) })
+          : t("Plan {percent}% left", { percent: String(Math.round(first.remainingPercent)) })
+        : info || failed ? t("Plan: not reported") : t("Plan…")}
+    </span>
+  ) : (
+    <p data-testid="composer-subscription" title={title} className="px-2 py-1 text-small tabular-nums text-faint">
       {first
         ? first.resetsAt
           ? t("Plan {percent}% left, resets {when}", { percent: String(Math.round(first.remainingPercent)), when: resetDay(first.resetsAt, locale) })
@@ -1379,7 +1453,7 @@ function Composer({
             type="button"
             disabled={busy && !queueWhileBusy}
             onClick={() => fileInput.current?.click()}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40"
             aria-label={t("Attach files")}
             title={t("Attach files")}
           >
@@ -1390,7 +1464,7 @@ function Composer({
               width={260}
               align="left"
               ariaLabel={t("Attach files or skills")}
-              triggerClassName="flex h-7 w-7 items-center justify-center rounded-full text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.94]"
+              triggerClassName="flex h-7 w-7 items-center justify-center rounded-[7px] text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.94]"
               trigger={<Plus size={15} />}
             >
               {(close) => (
@@ -1591,7 +1665,7 @@ function StartComposer({
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className={`flex flex-1 flex-col items-center justify-center pb-[126px] pt-6 ${PAGE_INSET}`}>
+      <div className="flex flex-1 flex-col items-center justify-center px-[clamp(16px,4cqw,32px)] pb-[126px] pt-6">
         <div className="w-full max-w-[680px]" data-testid="agent-start">
           <h1 className="text-center text-heading font-semibold text-text">
             {t(temporary ? "Temporary chat" : "What should we work on?")}
@@ -1745,6 +1819,7 @@ export function AgentWorkspace({
   // This component stays mounted across threads, so New chat would come back still busy.
   if (starting && active) setStarting(false);
   const [drawer, setDrawer] = useState(false);
+  const [runningThreadId, setRunningThreadId] = useState<string | null>(null);
   const {scope}=useUI();
   const [sidebarClosed,setSidebarClosed]=useStoredJson(`tacos.agent.sidebar.closed.${scope}`,false);
   // design-final p04/01: a new chat starts in no project, on My agent's own harness.
@@ -1940,12 +2015,13 @@ export function AgentWorkspace({
 
   return (
     <div className="relative @container flex h-full min-h-0 w-full bg-bg">
-      {!sidebarClosed&&<ThreadSidebar onCollapse={()=>setSidebarClosed(true)}
+      {!sidebarClosed && <ThreadSidebar onCollapse={() => setSidebarClosed(true)}
         workspaceId={workspaceId}
         threads={threads}
         hasMoreThreads={hasMoreThreads}
         projects={projects}
         activeId={active?.id}
+        runningThreadId={runningThreadId}
         myAgent={myAgent}
         rowStates={rowStates}
         onNavigate={() => setDrawer(false)}
@@ -1954,20 +2030,21 @@ export function AgentWorkspace({
       {/* Narrow windows drop the docked sidebar; the panel button in each header opens
           this copy of it instead so conversations stay reachable. */}
       {drawer && (
-        <div className="absolute inset-0 z-30 flex @[620px]:hidden">
+        <div className="absolute inset-0 z-30 flex @[780px]:hidden">
           <button
             type="button"
             aria-label={t("Close conversations")}
             onClick={() => setDrawer(false)}
             className="absolute inset-0 bg-black/15"
           />
-          <div className="relative flex h-full">
+          <div className="relative flex h-full shadow-lg">
             <ThreadSidebar
               workspaceId={workspaceId}
               threads={threads}
               hasMoreThreads={hasMoreThreads}
               projects={projects}
               activeId={active?.id}
+              runningThreadId={runningThreadId}
               myAgent={myAgent}
               rowStates={rowStates}
               variant="drawer"
@@ -1977,8 +2054,7 @@ export function AgentWorkspace({
         </div>
       )}
 
-      <section className="flex min-w-0 flex-1 flex-col" aria-label={t("My agent")}>
-        {sidebarClosed&&<button className="self-start px-3 py-1 text-small text-muted max-[600px]:hidden" onClick={()=>{setSidebarClosed(false);setDrawer(true);}}>{t("Show conversations")}</button>}
+      <section className="@container flex min-w-0 flex-1 flex-col" aria-label={t("My agent")}>
         {active ? (
           // Keyed by thread so switching conversations starts from that thread's own state
           // instead of carrying the previous one's messages across.
@@ -1999,23 +2075,38 @@ export function AgentWorkspace({
             engines={[...engines, ...notSetUp]}
             agentEngine={myAgent.engine}
             serverMode={serverMode}
+            sidebarClosed={sidebarClosed}
+            onShowSidebar={() => setSidebarClosed(false)}
             onOpenSidebar={() => setDrawer(true)}
+            onBusyChange={(isBusy) => setRunningThreadId((current) => isBusy ? active.id : current === active.id ? null : current)}
             onNew={() => router.push(`/${workspaceId}/agent`)}
           />
         ) : (
           <>
-            <header className="relative flex h-12 shrink-0 items-center justify-center px-4 max-[600px]:h-11 max-[600px]:justify-start max-[600px]:border-b max-[600px]:border-border max-[600px]:px-3">
+            <header className="relative flex h-[52px] shrink-0 items-center justify-center px-4 max-[600px]:h-11 max-[600px]:justify-start max-[600px]:border-b max-[600px]:border-border max-[600px]:px-3">
               <h1 className="hidden min-w-0 flex-1 truncate text-lead font-semibold max-[600px]:block">{t("New chat")}</h1>
               <button
                 type="button"
                 onClick={() => setDrawer(true)}
-                className="absolute left-2 top-2 flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-text @[620px]:hidden max-[600px]:static"
+                className="absolute left-3 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[780px]:hidden max-[600px]:static max-[600px]:translate-y-0"
                 title={t("Conversations")}
                 aria-label={t("Conversations")}
               >
                 <PanelLeft size={15} className="max-[600px]:hidden" />
                 <List size={15} className="hidden max-[600px]:block" />
               </button>
+              {sidebarClosed && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarClosed(false)}
+                  data-testid="my-agent-sidebar-expand"
+                  className="absolute left-3 top-1/2 hidden h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[780px]:flex"
+                  title={t("Show conversations")}
+                  aria-label={t("Show conversations")}
+                >
+                  <PanelLeft size={15} />
+                </button>
+              )}
             </header>
             <StartComposer
               projects={projects}
@@ -2064,7 +2155,10 @@ function Conversation({
   skills,
   codexDefault,
   defaultEngine,
+  sidebarClosed = false,
+  onShowSidebar,
   onOpenSidebar,
+  onBusyChange,
   onNew,
   view,
   engines,
@@ -2087,7 +2181,10 @@ function Conversation({
   codexDefault: { model: string; effort: string };
   defaultEngine: AgentEngineId;
   codexReady: boolean;
+  sidebarClosed?: boolean;
+  onShowSidebar?: () => void;
   onOpenSidebar: () => void;
+  onBusyChange?: (busy: boolean) => void;
   onNew: () => void;
 }) {
   const t = useT();
@@ -2113,6 +2210,11 @@ function Conversation({
   useEffect(()=>{if(!historyRestore)return;const frame=requestAnimationFrame(()=>{if(chatScroll.current)chatScroll.current.scrollTop+=chatScroll.current.scrollHeight-historyRestore.beforeHeight;});return()=>cancelAnimationFrame(frame);},[historyRestore]);
   const [input, setInput] = useDraft("agent", active.id, "");
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    onBusyChange?.(busy);
+    return () => { onBusyChange?.(false); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, active.id]);
   // Messages sent while a turn runs wait here and go out one by one once it ends, as in Codex.
   const [queued, setQueued] = useState<{ key: number; text: string; attachments: AgentAttachment[] }[]>([]);
   // H-COLLAB-13: a live refresh brings new server messages (another member's turn).
@@ -2532,15 +2634,31 @@ function Conversation({
           <button
             type="button"
             onClick={onOpenSidebar}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-text @[620px]:hidden max-[600px]:order-last"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[780px]:hidden max-[600px]:order-last"
             title={t("Conversations")}
             aria-label={t("Conversations")}
           >
             <PanelLeft size={15} className="max-[600px]:hidden" />
             <List size={15} className="hidden max-[600px]:block" />
           </button>
-          <h1 className="max-w-[320px] truncate text-body font-semibold text-text max-[600px]:max-w-none max-[600px]:flex-1 max-[600px]:text-lead" title={view?.taskTitle ?? active.title}>
-            {view?.kind === "task" && view.taskTitle ? view.taskTitle : active.title || t("Untitled conversation")}
+          {sidebarClosed && onShowSidebar && (
+            <button
+              type="button"
+              onClick={onShowSidebar}
+              data-testid="my-agent-sidebar-expand"
+              className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[780px]:flex"
+              title={t("Show conversations")}
+              aria-label={t("Show conversations")}
+            >
+              <PanelLeft size={15} />
+            </button>
+          )}
+          <h1 className="max-w-[360px] truncate text-body font-semibold text-text max-[600px]:max-w-none max-[600px]:flex-1 max-[600px]:text-lead" title={view?.taskTitle ?? (view?.kind === "proactive" ? formatPersonalAutomationTitle(active.title, t) : active.title)}>
+            {view?.kind === "task" && view.taskTitle
+              ? view.taskTitle
+              : view?.kind === "proactive"
+                ? formatPersonalAutomationTitle(active.title, t) || t("Untitled conversation")
+                : active.title || t("Untitled conversation")}
           </h1>
           {view?.kind === "task" && view.identifier && (
             <Link href={`/${workspaceId}/issue/${view.identifier}`} data-testid="run-task-chip" className="ml-1.5 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] border border-border px-2 text-meta tabular-nums text-muted hover:bg-elevated max-[600px]:hidden">
@@ -2595,8 +2713,8 @@ function Conversation({
         if (scrolledUp && !atBottom) setFollow(false);
         else if (atBottom) setFollow(true);
       }} className="min-h-0 flex-1 overflow-y-auto">
-        <div className={PAGE_INSET}>
-        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-6 pb-8 pt-9 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
+        <div className="px-[clamp(16px,4cqw,32px)]">
+        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-6 pb-8 pt-8 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
           {messages.length === 0 && (
             <div className="pt-16 text-center">
               <h1 className="text-display font-semibold text-text">
@@ -2645,7 +2763,7 @@ function Conversation({
         </div>
       </div>
 
-      <div className={`shrink-0 pb-4 max-[600px]:border-t max-[600px]:border-border max-[600px]:py-2 ${PAGE_INSET}`}>
+      <div className="shrink-0 px-[clamp(16px,4cqw,32px)] pb-4 max-[600px]:border-t max-[600px]:border-border max-[600px]:py-2">
         <div className="mx-auto w-full max-w-[680px]">
           {!follow&&<button className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small mb-2 border border-border bg-bg text-text hover:bg-active" onClick={()=>{setFollow(true);bottom.current?.scrollIntoView({block:"end"});}}>{t("Jump to latest")}</button>}
           {turnTaken && active.turnUserName && (
@@ -2772,15 +2890,17 @@ function Conversation({
                     </span>
                   )}
                 </div>
-                <TemporaryToggle
-                  value={active.temporary}
-                  // A chat is temporary from its start: switching opens a new chat of the other kind.
-                  onChange={(next) => router.push(`/${workspaceId}/agent${next ? "?temporary=1" : ""}`)}
-                />
+                {active.temporary && (
+                  <TemporaryToggle
+                    value={active.temporary}
+                    // A chat is temporary from its start: switching opens a new chat of the other kind.
+                    onChange={(next) => router.push(`/${workspaceId}/agent${next ? "?temporary=1" : ""}`)}
+                  />
+                )}
               </>
             )}
           />
-          <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
             {/* Annotations 2026-12-05 (p04): the harness and model under the box on the left. */}
             {!steerable && (
               <div className="min-w-0">
@@ -2860,11 +2980,12 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
               </div>
               </Fragment>
             ) : (
-              <div key={message.id} style={{contentVisibility:"auto",containIntrinsicSize:"auto 150px"}} className="group/assistant min-w-0 text-prose leading-[1.68]">
+              <div key={message.id} style={{contentVisibility:"auto",containIntrinsicSize:"auto 150px"}} className="group/assistant min-w-0 text-prose leading-[1.68] [&_strong]:font-semibold">
                 {message.steps.length > 0 && <StepContext.Provider value={stepContext}><StepList steps={message.steps} live={live && index === messages.length - 1} /></StepContext.Provider>}
                 {message.content ? (
                   <>
                     <Markdown source={message.content} prose />
+                    {live && index === messages.length - 1 && <TurnStatus inline />}
                     {!live && (
                       <div className="mt-1.5 flex gap-3 text-meta text-faint opacity-0 transition-opacity focus-within:opacity-100 group-hover/assistant:opacity-100 [@media(hover:none)]:opacity-100">
                         <button type="button" onClick={() => void navigator.clipboard.writeText(message.content).then(() => onCopy(t("Copied"))).catch(() => onCopy(t("Could not copy")))}>{t("Copy")}</button>

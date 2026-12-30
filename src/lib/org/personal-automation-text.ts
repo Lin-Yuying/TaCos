@@ -36,3 +36,37 @@ export function formatAutomationSchedule(
   if (sorted.join() === "1,2,3,4,5") return t("Weekdays at {time}", { time });
   return `${sorted.map((day) => t(WEEKDAY_NAMES[day])).join(", ")} ${time}`;
 }
+
+/**
+ * Localizes stored English personal-automation thread titles such as
+ * `"Every day at 9:00, sort my Inbox"` while leaving custom user titles intact.
+ */
+export function formatPersonalAutomationTitle(
+  title: string,
+  t: (text: string, vars?: Record<string, string | number>) => string
+): string {
+  const trimmed = title.trim();
+  const everyDay = /^Every day at (\d{1,2}:\d{2}),\s*(.+)$/.exec(trimmed);
+  if (everyDay) {
+    return t("{schedule}, {task}", {
+      schedule: t("Every day at {time}", { time: everyDay[1]! }),
+      task: t(everyDay[2]!),
+    });
+  }
+  const weekdays = /^Weekdays at (\d{1,2}:\d{2}),\s*(.+)$/.exec(trimmed);
+  if (weekdays) {
+    return t("{schedule}, {task}", {
+      schedule: t("Weekdays at {time}", { time: weekdays[1]! }),
+      task: t(weekdays[2]!),
+    });
+  }
+  const byDays = /^((?:Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)(?:,\s*(?:Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday))*)\s+(\d{1,2}:\d{2}),\s*(.+)$/.exec(trimmed);
+  if (byDays) {
+    const localizedDays = byDays[1]!.split(/,\s*/).map((day) => t(day)).join(", ");
+    return t("{schedule}, {task}", {
+      schedule: `${localizedDays} ${byDays[2]!}`,
+      task: t(byDays[3]!),
+    });
+  }
+  return title;
+}

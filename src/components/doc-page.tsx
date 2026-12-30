@@ -13,7 +13,7 @@ import type { Editor } from "@tiptap/react";
 import { documentMarkdown, markdownToDocument } from "@/lib/editor/document-markdown";
 import { useDraft } from "@/lib/ui/draft-store";
 import { useRouter,useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   History,
   FileText,
@@ -818,20 +818,25 @@ export function DocPageView({
           </div>
         </div>
       )}
-      <div data-document-scroll className={`@container min-w-0 flex-1 overflow-y-auto ${preview && !compact ? "hidden" : ""}`}>
+      <div data-document-scroll className={`@container min-w-0 flex-1 overflow-y-auto overflow-x-hidden ${preview && !compact ? "hidden" : ""}`}>
         {finding && (
           <div className="sticky top-2 z-30 flex h-0 justify-end pr-4">
             <div><DocFindBar editor={activeEditor} onClose={() => setFinding(false)} /></div>
           </div>
         )}
         {/* A pane is measured by its own width, not the window's, so the reading
-            margins it would use on a full tab would leave no text at all. */}
+            margins scale smoothly down to 24px without ever dropping to 0 or overflowing. */}
         <div
           data-reading-sheet="document"
           data-doc-reading-column
           data-comments-open={side === "comments" ? "" : undefined}
           className="doc-reading group/sheet mx-auto w-full pt-7 max-[600px]:pt-0.5"
-          style={{ ...READING_PAGE_STYLE, paddingInline: compact ? undefined : READING_PAD, maxWidth: readingWidth === null ? undefined : readingWidth + 2 * READING_PAD }}
+          style={{
+            ...READING_PAGE_STYLE,
+            "--doc-pad-x": compact ? "clamp(24px, 5cqw, 40px)" : `${READING_PAD}px`,
+            paddingInline: "var(--doc-pad-x)",
+            maxWidth: readingWidth === null ? undefined : readingWidth + 2 * READING_PAD,
+          } as CSSProperties}
         >
           <input
             ref={coverInput}
@@ -917,7 +922,7 @@ export function DocPageView({
               )}
             </Menu>
             ) : <span className="text-display">{icon}</span>)}
-            <div className={`relative min-w-0 max-w-full shrink rounded-md font-semibold text-text ${compact ? "text-heading" : "text-display"}`}>
+            <div className={`relative min-w-0 max-w-full shrink rounded-md font-semibold text-text ${compact ? "text-[26px] leading-[1.2] tracking-[-0.026em]" : "text-display"}`}>
               <span aria-hidden="true" className="invisible block min-w-0 overflow-hidden whitespace-pre">{(title === "Untitled" ? "" : title) || t("Untitled")}</span>
               <input
                 value={title === "Untitled" ? "" : title}

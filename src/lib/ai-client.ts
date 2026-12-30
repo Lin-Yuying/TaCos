@@ -45,6 +45,7 @@ export type AgentStepFrame = {
   key: string;
   kind: "command" | "file" | "tool" | "info" | "thinking";
   title: string;
+  target?: string;
   detail?: string;
   detailAvailable?:boolean;
   status: "running" | "done" | "error" | "denied";

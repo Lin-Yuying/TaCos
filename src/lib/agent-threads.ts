@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getTableColumns, sql, and, asc, desc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import { extractStepPreview } from "./agent-step-format";
 import { agentHarnessSessions, agentMessages, agentSteps, agentThreadFlags, agentThreads, issues, projects, users } from "@/db/schema";
 import { claimIssue, findVisibleIssueRow, getProject, listIssues, TacosError, type Status } from "./issues";
 
@@ -50,6 +51,7 @@ export type AgentStepRecord = {
   id: string;
   kind: "command" | "file" | "tool" | "info" | "thinking";
   title: string;
+  target?: string;
   detail: string | null;
   detailAvailable?:boolean;
   status: "running" | "done" | "error" | "denied";
@@ -384,16 +386,24 @@ async function requireThreadRow(
     .limit(typeof history === "number"?history:-1);
   if(typeof history === "number")messages.reverse();
   const steps = [];
-  if(history!=="none"&&stepMode!=="none")for(let at=0;at<messages.length;at+=500)steps.push(...await db.select({...getTableColumns(agentSteps),detail:stepMode==="summary"?sql<string|null>`NULL`:agentSteps.detail,detailAvailable:sql<number>`length(${agentSteps.detail})>0`}).from(agentSteps)
+  if(history!=="none"&&stepMode!=="none")for(let at=0;at<messages.length;at+=500)steps.push(...await db.select({
+    ...getTableColumns(agentSteps),
+    detail: stepMode === "summary" ? sql<string|null>`NULL` : agentSteps.detail,
+    detailPreview: stepMode === "summary" ? sql<string|null>`substr(${agentSteps.detail}, 1, 512)` : agentSteps.detail,
+    detailAvailable: sql<number>`length(${agentSteps.detail})>0`,
+  }).from(agentSteps)
     .where(inArray(agentSteps.messageId,messages.slice(at,at+500).map(message=>message.id)))
     .orderBy(asc(agentSteps.createdAt),asc(agentSteps.id)));
   const stepsByMessage = new Map<string, AgentStepRecord[]>();
   for (const step of steps) {
+    const kind = asStepKind(step.kind);
+    const preview = extractStepPreview(kind, step.title, step.detailPreview);
     const list = stepsByMessage.get(step.messageId) ?? [];
     list.push({
       id: step.id,
-      kind: asStepKind(step.kind),
-      title: step.title,
+      kind,
+      title: preview.title,
+      target: preview.target,
       detail: step.detail ?? null,
       detailAvailable:Boolean(step.detailAvailable),
       status: asStepStatus(step.status),

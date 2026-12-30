@@ -433,25 +433,28 @@ html[data-desktop] .app-auth-menu {
   white-space: pre-wrap;
 }
 .document-editor .ProseMirror > * + * { margin-block-start: var(--markdown-row-gap); }
-/* design-final p09/02 + Cuvii typography refinement: a document page reads at 16px / 1.78
-   (680px ≈ 40ic CJK / 65ch EN) with asymmetric heading proximity (loose above, tight below)
-   and optically balanced 14px inline code (0.875x of 16px). */
-.doc-reading .document-editor .ProseMirror { --markdown-row-gap: 12px; --markdown-list-gutter: 22px; padding: 0; font-size: var(--text-lead); line-height: 1.78; letter-spacing: 0; }
-html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.72; letter-spacing: -0.008em; }
-.doc-reading .document-editor .ProseMirror > h1:not(:first-child) { margin-block-start: 34px; }
+/* design-final p09/02 + Cuvii typography refinement: a document page reads at 16px / 1.76
+   (680px ≈ 40ic CJK / 65ch EN) with inner-tight outer-loose rhythm (16px paragraph gap >
+   ~12px line leading, loose above / tight below headings), restrained strong weight (600),
+   and proportionally scaled 0.875em inline code (14px in 16px prose, 12px inside 13px tables). */
+.doc-reading .document-editor .ProseMirror { --markdown-row-gap: 16px; --markdown-list-gutter: 22px; padding: 0; font-size: var(--text-lead); line-height: 1.76; letter-spacing: 0; }
+html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.7; letter-spacing: -0.008em; }
+.doc-reading .document-editor .ProseMirror > h1:not(:first-child) { margin-block-start: 36px; }
 .doc-reading .document-editor .ProseMirror > h2:not(:first-child) { margin-block-start: 30px; }
 .doc-reading .document-editor .ProseMirror > h3:not(:first-child) { margin-block-start: 24px; }
 .doc-reading .document-editor .ProseMirror > :is(h4, h5, h6):not(:first-child) { margin-block-start: 22px; }
 .doc-reading .document-editor .ProseMirror > :is(h1, h2, h3) + * { margin-block-start: 8px; }
-.doc-reading .document-editor .ProseMirror > :is(h4, h5, h6) + * { margin-block-start: 5px; }
+.doc-reading .document-editor .ProseMirror > :is(h4, h5, h6) + * { margin-block-start: 6px; }
 .doc-reading .document-editor .ProseMirror :is(h4, h5, h6) { font-size: var(--text-lead); line-height: 1.45; letter-spacing: -0.012em; }
-.doc-reading .document-editor .ProseMirror :not(pre) > code { font-size: 14px; }
-.doc-reading .document-editor .ProseMirror li + li { margin-block-start: 0; }
+.doc-reading .document-editor .ProseMirror :not(pre) > code { font-size: 0.875em; }
+.doc-reading .document-editor .ProseMirror table :not(pre) > code { font-size: 12px; }
+.doc-reading .document-editor .ProseMirror :is(strong, b) { font-weight: 600; }
+.doc-reading .document-editor .ProseMirror li + li { margin-block-start: 4px; }
 .doc-reading .document-editor .ProseMirror li { min-height: 0; }
 /* With the comments panel open the threads are listed there, so the margin counts step aside. */
 .doc-reading[data-comments-open] [data-testid="doc-comment-count"] { display: none; }
-/* The 28px comment gutter sits in the page padding, so the text keeps its full 680px. */
-.doc-reading .document-editor[data-comment-gutter] { margin-right: -28px; }
+/* The 28px comment gutter sits inside the page padding without ever overflowing the scroll container. */
+.doc-reading .document-editor[data-comment-gutter] { margin-right: calc(-1 * min(28px, max(0px, var(--doc-pad-x, 40px) - 10px))); }
 .document-editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; text-wrap: balance; }
 .document-editor .ProseMirror h1 { font-size: var(--text-heading); line-height: var(--text-heading--line-height); letter-spacing: -0.024em; }
 .document-editor .ProseMirror h2 { font-size: var(--text-title); line-height: var(--text-title--line-height); letter-spacing: -0.02em; }
@@ -538,7 +541,7 @@ html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.72; 
 .document-editor .ProseMirror pre .hljs-number { color: var(--color-code-number); }
 .document-editor .ProseMirror pre .hljs-comment,
 .document-editor .ProseMirror pre .hljs-doctag { color: var(--color-code-comment); }
-.document-editor .ProseMirror :not(pre) > code { border-radius: 5px; border: 1px solid var(--color-border-soft); background: var(--color-surface); padding: 1px 5px; font-family: var(--font-mono); font-size: 12px; }
+.document-editor .ProseMirror :not(pre) > code { border-radius: 5px; border: 1px solid var(--color-border-soft); background: var(--color-surface); padding: 1px 5px; font-family: var(--font-mono); font-size: 0.875em; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .document-editor .ProseMirror a { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
 .document-editor .ProseMirror a[data-entity-reference] { color: var(--color-text); text-decoration: none; cursor: pointer; }
 .document-editor .ProseMirror a[data-page-ref],
@@ -555,9 +558,10 @@ html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.72; 
   border-color: rgba(36, 91, 219, 0.45);
   box-shadow: 0 0 0 2px var(--color-focus-ring);
 }
-.document-editor .ProseMirror table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; table-layout: fixed; }
+.document-editor .ProseMirror .tableWrapper { overflow-x: auto; max-width: 100%; }
+.document-editor .ProseMirror table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.55; font-variant-numeric: tabular-nums; table-layout: auto; }
 .document-editor .ProseMirror th,
-.document-editor .ProseMirror td { border: 1px solid var(--color-border-soft); border-bottom-color: var(--color-border); padding: 6px 10px; text-align: left; vertical-align: top; }
+.document-editor .ProseMirror td { border: 1px solid var(--color-border-soft); border-bottom-color: var(--color-border); padding: 7px 10px; text-align: left; vertical-align: top; overflow-wrap: break-word; }
 .document-editor .ProseMirror th { background: var(--color-surface); font-size: 12px; font-weight: 500; color: var(--color-muted); }
 .document-editor .ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; pointer-events: none; color: var(--color-faint); }
 

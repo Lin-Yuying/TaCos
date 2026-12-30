@@ -203,11 +203,18 @@ function stepFromItem(item: CodexItem, completed: boolean): Extract<TurnEvent, {
   if (item.type === "mcpToolCall") {
     const refused =
       item.status === "failed" && /\brejected\b|\bdenied\b|\bdeclined\b/i.test(errorText(item.error));
+    const args = item.arguments && typeof item.arguments === "object" && !Array.isArray(item.arguments)
+      ? (item.arguments as Record<string, unknown>)
+      : null;
+    const rawTool = typeof item.tool === "string" ? item.tool : "tool";
+    const innerTool = rawTool === "call_tool" && typeof args?.name === "string" && args.name.trim()
+      ? args.name.trim()
+      : rawTool;
     return {
       type: "step",
       id,
       kind: "tool",
-      title: `${item.server ?? "mcp"}.${item.tool ?? "tool"}`,
+      title: `${item.server ?? "mcp"}.${innerTool}`,
       detail: JSON.stringify({
         arguments: item.arguments ?? null,
         result: item.result ?? null,

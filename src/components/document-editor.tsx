@@ -52,7 +52,7 @@ import type { Member } from "@/lib/issues";
 import { canTurnBlock, turnBlock, type BlockTurn } from "@/lib/editor/block-turn";
 import { incrementalMarkdown } from "@/lib/editor/incremental-markdown";
 import { documentMarkdown, markdownToDocument } from "@/lib/editor/document-markdown";
-import { outlineHeadings } from "@/lib/doc-outline";
+import { headingSlug, outlineHeadings } from "@/lib/doc-outline";
 import { anchorFromSelection, anchorRanges } from "@/lib/editor/anchors";
 import type { DocAnchor } from "@/lib/doc-anchor";
 import { entityLinkMarkView } from "@/lib/editor/task-link";
@@ -917,6 +917,36 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
         return true;
       },
       handleDOMEvents: {
+        click: (view, event) => {
+          if (event.button !== 0 || event.defaultPrevented) return false;
+          const anchor = (event.target as Element | null)?.closest("a[href]") as HTMLAnchorElement | null;
+          if (!anchor || anchor.hasAttribute("data-entity-reference") || anchor.hasAttribute("data-page-ref") || anchor.hasAttribute("data-issue-ref")) return false;
+          const rawHref = anchor.getAttribute("href")?.trim() ?? "";
+          if (rawHref.startsWith("#") && rawHref.length > 1) {
+            if (!view.state.selection.empty) return false;
+            const rawId = rawHref.slice(1);
+            let decoded = rawId;
+            try { decoded = decodeURIComponent(rawId); } catch { /* keep rawId */ }
+            const scopeRoot = view.dom.closest("[data-document-root]") ?? view.dom.ownerDocument;
+            const target =
+              scopeRoot.querySelector<HTMLElement>(`[data-doc-heading="${CSS.escape(decoded)}"]`) ??
+              scopeRoot.querySelector<HTMLElement>(`[data-doc-heading="${CSS.escape(headingSlug(decoded))}"]`);
+            if (!target) return false;
+            event.preventDefault();
+            target.scrollIntoView({ behavior: "smooth", block: "start" });
+            target.classList.add("doc-heading-flash");
+            window.setTimeout(() => target.classList.remove("doc-heading-flash"), 1600);
+            return true;
+          }
+          if (event.metaKey || event.ctrlKey) {
+            const safe = documentLinkHref(rawHref);
+            if (!safe) return false;
+            event.preventDefault();
+            window.open(safe, "_blank", "noopener,noreferrer");
+            return true;
+          }
+          return false;
+        },
         mousedown: (view, event) => {
           if (event.button !== 0) return false;
           if (event.target !== view.dom) {

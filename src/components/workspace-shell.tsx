@@ -1076,7 +1076,7 @@ function tabMeta(
   return { label: t("Tasks"), icon: <List size={13} /> };
 }
 
-const TAB_MIN_WIDTH = 96;
+const TAB_MIN_WIDTH = 112;
 const TAB_ROOM_DEFAULT = 8;
 // How long a tab takes to slide open or shut.
 const TAB_SLIDE_MS = 160;
@@ -1448,12 +1448,16 @@ function TabBar({
         {shownTabs.map((key) => {
           const { label, icon } = tabMeta(key, workspace, projects, members, pages, t, agents, skills, squads);
           const isActive = sameTab(key, current);
+          const shortLabel = [...label].length <= 4;
+          const sizing = isActive
+            ? (shortLabel ? "shrink-0 max-w-[184px]" : "min-w-[116px] max-w-[184px]")
+            : (shortLabel ? "shrink-0 max-w-[168px]" : "min-w-[84px] max-w-[168px]");
           return (
             <ContextMenu.Root key={tabIdentity(key)}><ContextMenu.Trigger asChild><div
               style={leaving.includes(key) ? { minWidth: 0, maxWidth: 0, paddingLeft: 0, paddingRight: 0, opacity: 0, overflow: "hidden", pointerEvents: "none" } : undefined}
               onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
               onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); closeTab(key); } }}
-              className={`app-tab group flex h-[30px] min-w-[64px] max-w-[168px] items-center gap-1.5 rounded-lg px-2.5 text-small transition-[min-width,max-width,padding,opacity,background-color,color] duration-160 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${fresh.includes(key) ? "app-tab-enter" : ""} ${
+              className={`app-tab group flex h-[30px] ${sizing} items-center gap-1.5 rounded-lg px-2.5 text-small transition-[min-width,max-width,padding,opacity,background-color,color] duration-160 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${fresh.includes(key) ? "app-tab-enter" : ""} ${
                 isActive
                   ? "bg-bg text-text shadow-[0_0_0_1px_var(--color-border)]"
                   : "text-muted hover:bg-elevated"

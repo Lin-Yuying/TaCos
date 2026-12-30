@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, LoaderCircle, Search, SlidersHorizontal, Sparkles, SquarePen, X } from "lucide-react";
+import { Bot, LoaderCircle, PanelLeftClose, Search, SlidersHorizontal, Sparkles, SquarePen, X } from "lucide-react";
 import { ThreadMenu } from "@/components/thread-menu";
 import { useUI } from "@/components/ui-context";
 import { useLocale, useT } from "@/components/i18n-context";
@@ -13,6 +13,7 @@ import {
 } from "@/app/agent-actions";
 import type { AgentThread } from "@/lib/agent-threads";
 import type { MyAgentHeader, MyAgentRowState } from "@/lib/org/my-agent";
+import { formatPersonalAutomationTitle } from "@/lib/org/personal-automation-text";
 import { useMyAgentSettingsHref } from "@/components/my-agent-settings";
 
 const hhmm = (iso: string) => {
@@ -31,8 +32,10 @@ export function ThreadSidebar({
   hasMoreThreads = false,
   projects,
   activeId,
+  runningThreadId = null,
   variant = "docked",
   onNavigate,
+  onCollapse,
   myAgent,
   rowStates,
 }: {
@@ -43,6 +46,7 @@ export function ThreadSidebar({
   hasMoreThreads?: boolean;
   projects: { id: string; name: string }[];
   activeId?: string;
+  runningThreadId?: string | null;
   variant?: "docked" | "drawer";
   onNavigate?: () => void;
   onCollapse?: () => void;
@@ -55,7 +59,7 @@ export function ThreadSidebar({
     locale = useLocale() === "zh" ? "zh-CN" : "en-US",
     router = useRouter(),
     { scope, toast } = useUI();
-  const [width, setWidth] = useStoredJson(`tacos.agent.sidebar.v2.${scope}`, 280),
+  const [width, setWidth] = useStoredJson(`tacos.agent.sidebar.v3.${scope}`, 268),
     [query, setQuery] = useState(""),
     [older, setOlder] = useState<AgentThread[]>([]),
     [historyOffset, setHistoryOffset] = useState<number | null>(hasMoreThreads ? 100 : null),
@@ -170,7 +174,12 @@ export function ThreadSidebar({
     const at = <span suppressHydrationWarning>{hhmm(thread.updatedAt)}</span>;
     if (state.kind === "proactive")
       return <>{t(state.suggestions === 1 ? "1 suggestion" : "{count} suggestions", { count: String(state.suggestions) })} · {t("read only")} · {at}</>;
-    if (state.kind === "chat") return <>{project(thread)} · {at}</>;
+    if (state.kind === "chat") {
+      if (runningThreadId === thread.id) {
+        return <><LoaderCircle size={11} className="mr-1 inline shrink-0 animate-spin text-muted" aria-hidden />{t("Running")}{thread.projectName ? <> · {thread.projectName}</> : null}</>;
+      }
+      return thread.projectName ? <>{thread.projectName} · {at}</> : at;
+    }
     switch (state.state) {
       case "running":
         return <><LoaderCircle size={11} className="mr-1 inline shrink-0 animate-spin text-[#f2c94c]" aria-hidden />{t("Running")} · <span suppressHydrationWarning>{t("{count} min", { count: String(Math.max(1, Math.round((now - new Date(state.startedAt).getTime()) / 60_000))) })}</span> · {project(thread)}</>;
@@ -205,7 +214,7 @@ export function ThreadSidebar({
               });
             onNavigate?.();
           }}
-          className={`block rounded-[7px] px-2.5 py-[6px] outline-none focus-visible:ring-1 focus-visible:ring-border-strong ${thread.id === activeId ? "bg-active" : ""}`}
+          className={`block rounded-[7px] px-2.5 py-[6px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-border-strong ${thread.id === activeId ? "bg-active" : "hover:bg-surface"}`}
         >
           <span className="flex min-w-0 items-baseline gap-1.5">
             {thread.unread && <><span className="h-1.5 w-1.5 shrink-0 self-center rounded-full bg-accent" aria-hidden /><span className="sr-only">{t("Unread")}</span></>}
@@ -214,7 +223,9 @@ export function ThreadSidebar({
             <span className={`min-w-0 flex-1 truncate text-small ${thread.id === activeId ? "font-medium text-text" : "text-text"}`}>
               {state.kind === "task"
                 ? (thread.title.startsWith(`${state.identifier} `) ? thread.title.slice(state.identifier.length + 1) : thread.title) || t("New chat")
-                : thread.title || t("New chat")}
+                : state.kind === "proactive"
+                  ? formatPersonalAutomationTitle(thread.title, t) || t("New chat")
+                  : thread.title || t("New chat")}
             </span>
           </span>
           <span className="mt-0.5 flex min-w-0 items-center truncate text-meta tabular-nums text-faint">
@@ -254,36 +265,50 @@ export function ThreadSidebar({
   return (
     <aside
       style={{
-        width: variant === "drawer" ? 264 : Math.max(200, Math.min(480, width)),
+        width: variant === "drawer" ? 264 : Math.max(212, Math.min(420, width)),
       }}
-      className={`relative h-full shrink-0 flex-col border-r border-border bg-surface ${variant === "drawer" ? "flex" : "hidden @[620px]:flex"}`}
+      className={`relative h-full shrink-0 flex-col border-r border-border bg-bg ${variant === "drawer" ? "flex" : "hidden @[780px]:flex"}`}
     >
-      <div className="flex items-center gap-2.5 px-4 pb-2 pt-[18px]" data-testid="my-agent-header">
-        <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[9px] border border-border bg-bg text-muted">
-          <Bot size={17} aria-hidden />
+      <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border px-3" data-testid="my-agent-header">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border border-border-soft bg-surface text-muted">
+          <Bot size={15} aria-hidden />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-body font-semibold text-text">{t("My agent")}</span>
-          <span className="mt-0.5 block truncate text-meta text-faint" title={`${myAgent.device ? (myAgent.online ? t("On your {device}", { device: t(myAgent.device) }) : t("Your {device} is offline", { device: t(myAgent.device) })) : t("No computer connected")} · ${t(myAgent.proactive ? "Proactive on" : "Proactive off")}`}>
+          <span className="block truncate text-body font-semibold leading-tight text-text">{t("My agent")}</span>
+          <span className="mt-0.5 block truncate text-caption leading-tight text-faint" title={`${myAgent.device ? (myAgent.online ? t("On your {device}", { device: t(myAgent.device) }) : t("Your {device} is offline", { device: t(myAgent.device) })) : t("No computer connected")} · ${t(myAgent.proactive ? "Proactive on" : "Proactive off")}`}>
             {myAgent.device ? (myAgent.online ? t("On your {device}", { device: t(myAgent.device) }) : t("Your {device} is offline", { device: t(myAgent.device) })) : t("No computer connected")}
             {" · "}{t(myAgent.proactive ? "Proactive on" : "Proactive off")}
           </span>
         </span>
-        <Link
-          href={settingsHref(workspaceId, "general")}
-          scroll={false}
-          onClick={onNavigate}
-          data-testid="my-agent-settings-open"
-          aria-label={t("My agent settings")}
-          title={t("My agent settings")}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-elevated hover:text-text"
-        >
-          <SlidersHorizontal size={15} />
-        </Link>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Link
+            href={settingsHref(workspaceId, "general")}
+            scroll={false}
+            onClick={onNavigate}
+            data-testid="my-agent-settings-open"
+            aria-label={t("My agent settings")}
+            title={t("My agent settings")}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text"
+          >
+            <SlidersHorizontal size={14} />
+          </Link>
+          {variant === "docked" && onCollapse && (
+            <button
+              type="button"
+              onClick={onCollapse}
+              data-testid="my-agent-sidebar-collapse"
+              aria-label={t("Hide conversations")}
+              title={t("Hide conversations")}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text"
+            >
+              <PanelLeftClose size={14} />
+            </button>
+          )}
+        </div>
       </div>
-      <div className="flex items-center gap-2 px-2 pb-1 pt-2">
+      <div className="flex items-center gap-1.5 px-3 pb-1.5 pt-2.5">
         {searching ? (
-          <label className="flex h-[30px] min-w-0 flex-1 cursor-text items-center gap-2 rounded-[8px] border border-border-strong px-2 text-small text-text">
+          <label className="flex h-[30px] min-w-0 flex-1 cursor-text items-center gap-2 rounded-[8px] border border-border-strong bg-bg px-2 text-small text-text">
             <Search size={14} className="shrink-0 text-muted" aria-hidden="true" />
             <input
               autoFocus
@@ -304,7 +329,7 @@ export function ThreadSidebar({
             data-testid="agent-new-chat"
             href={`/${workspaceId}/agent`}
             onClick={onNavigate}
-            className="flex h-[30px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-bg text-small text-text transition-colors hover:bg-elevated"
+            className="flex h-[30px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-bg text-small text-text transition-colors hover:bg-active"
           >
             <SquarePen size={13} className="shrink-0" />
             {t("New chat")}
@@ -315,12 +340,12 @@ export function ThreadSidebar({
           onClick={() => { if (searching) { setQuery(""); setError(null); } setSearching(!searching); }}
           aria-label={t(searching ? "Close search" : "Search conversations")}
           title={t(searching ? "Close search" : "Search conversations")}
-          className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-border text-muted transition-colors hover:bg-elevated hover:text-text"
+          className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] border border-border bg-bg text-muted transition-colors hover:bg-active hover:text-text"
         >
           {searching ? <X size={14} /> : <Search size={14} />}
         </button>
       </div>
-      <nav className="flex min-h-0 flex-1 flex-col overflow-auto px-2 pb-3">
+      <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto px-2 pb-3">
         {error && (
           <p role="alert" className="text-small text-danger">
             {t(error)}
@@ -394,14 +419,14 @@ export function ThreadSidebar({
           aria-valuenow={width}
           aria-label={t("Resize conversations")}
           className="group absolute inset-y-0 -right-1 z-10 flex w-2 cursor-col-resize touch-none items-center justify-center focus-visible:outline-none"
-          onDoubleClick={() => setWidth(280)}
+          onDoubleClick={() => setWidth(268)}
           onKeyDown={(e) => {
             if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
               e.preventDefault();
               setWidth(
                 Math.max(
-                  200,
-                  Math.min(480, width + (e.key === "ArrowRight" ? 10 : -10)),
+                  212,
+                  Math.min(420, width + (e.key === "ArrowRight" ? 10 : -10)),
                 ),
               );
             }
@@ -413,7 +438,7 @@ export function ThreadSidebar({
             target.setPointerCapture(e.pointerId);
             const move = (event: PointerEvent) =>
               setWidth(
-                Math.max(200, Math.min(480, initial + event.clientX - start)),
+                Math.max(212, Math.min(420, initial + event.clientX - start)),
               );
             const end = () => {
               target.removeEventListener("pointermove", move);
