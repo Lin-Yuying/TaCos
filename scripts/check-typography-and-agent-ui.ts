@@ -144,7 +144,7 @@ assert.ok(agentChat.includes("buildAssistantTimeline("), "assistant turns must i
 assert.ok(agentChat.includes("!hasRunningStep"), "live turn must not duplicate Thinking spinner while a tool step is actively running");
 assert.ok(!agentChat.includes("max-h-[208px]"), "expanded step group must not introduce a nested scrollbar");
 assert.ok(!agentChat.includes("max-h-[210px]"), "model picker must not introduce a nested scrollbar");
-assert.ok(agentChat.includes("scrollContent={false}") && agentChat.includes('data-testid="composer-harness-models"'), "harness/model popover must pin engine header and scroll only the model list");
+assert.ok(agentChat.includes("scrollContent={false}") && agentChat.includes("padded={false}") && agentChat.includes('data-testid="composer-harness-models"') && agentChat.includes("nativeEffortLabel"), "harness/model popover must use 1A two-column layout with pinned native effort pills and single-scroll model list");
 assert.ok(!agentChat.includes("Jump to message"), "right-side black minimap rail must be removed");
 assert.ok(agentChat.includes("{active.temporary && ("), "Temporary toggle must not show on saved non-temporary chats");
 assert.ok(agentChat.includes("<PermissionModeChip"), "unified composer must expose real write approval mode switcher");
@@ -166,5 +166,7 @@ assert.ok(shell.includes("const TAB_MIN_WIDTH = 112;"), "tab bar overflow thresh
 assert.ok(shell.includes("shortLabel"), "short tab labels must be protected from shrinking into single characters");
 assert.ok(shell.includes("app-tabstrip") && shell.includes("py-1"), "tab strip vertical padding prevents active tab border clipping");
 assert.ok(shell.includes("useSidebarWidth(onAgentRoute)"), "WorkspaceShell must auto-fold to 56px icon rail on /agent mid-width windows");
+assert.ok(shell.includes("Math.max(sidebarWidth, 120)") && shell.includes("<PanelLeftOpen"), "collapsed top-left rail must keep 120px safe clearance from macOS traffic lights with PanelLeftOpen");
+assert.ok(globals.includes("min-width: 120px;"), "globals.css collapsed desktop rail min-width must be 120px");
 
 console.log("check-typography-and-agent-ui: pass");

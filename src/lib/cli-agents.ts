@@ -204,9 +204,10 @@ export const EFFORT_LABELS: Record<string, string> = {
   low: "Low",
   medium: "Medium",
   high: "High",
-  xhigh: "Extra High",
+  xhigh: "XHigh",
   max: "Max",
   ultra: "Ultra",
+  persistent: "Persistent",
 };
 
 let modelCache: Cached<CodexModel[]> | null = null;

@@ -48,7 +48,8 @@ import {
   UserPlus,
   Users,
   LoaderCircle,
-  PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
   X,
   GripVertical,
   RotateCcw,
@@ -1446,7 +1447,8 @@ function TabBar({
       <div
         // Annotations 2026-12-05 (p21): with the sidebar hidden in a narrow window, the workspace
         // name stays where it sits above Search, with the toggle that brings the sidebar back.
-        style={{ width: narrow ? undefined : rail ? Math.max(sidebarWidth, 100) : sidebarWidth }}
+        // Folded to the 56px rail, reserve 120px so the expand button sits cleanly past macOS traffic lights (14..74px).
+        style={{ width: narrow ? undefined : rail ? Math.max(sidebarWidth, 120) : sidebarWidth }}
         data-rail={rail ? "true" : undefined}
         className={`group/winleft app-windowbar-left relative z-10 flex shrink-0 items-center gap-1 overflow-hidden self-stretch pl-3 pr-2 ${narrow ? "max-w-[320px]" : ""} ${!sidebarDragging ? "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" : ""}`}
       >
@@ -1464,7 +1466,7 @@ function TabBar({
           data-sidebar-toggle
           className={`${ICON_BTN} shrink-0 ${rail ? "absolute right-1 top-1/2 -translate-y-1/2 opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100" : ""}`}
         >
-          <PanelLeft size={16} />
+          {rail || narrow ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
         </button>}
       </div>
 

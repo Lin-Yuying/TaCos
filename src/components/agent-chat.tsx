@@ -100,6 +100,7 @@ import {
 import {
   AGENT_APPROVALS,
   AGENT_ENGINE_IDS,
+  nativeEffortLabel,
   type AgentEngineId,
   type AgentHarnessOption,
   type AgentSkill,
@@ -818,7 +819,7 @@ function ComposerSubscription({
       <div
         data-testid="composer-subscription"
         title={title}
-        className="flex items-center justify-between gap-2 px-2 py-1 text-caption tabular-nums text-faint"
+        className="-mx-1.5 mt-1.5 flex items-center justify-between gap-2 border-t border-border-soft px-3.5 pt-1.5 pb-0.5 text-caption tabular-nums text-faint"
       >
         <span className="truncate">{summary}</span>
         <button
@@ -882,12 +883,16 @@ function ChatHarnessChip({
   const picked = list.find((entry) => entry.slug === model);
   const modelName = (entry: CodexModel) =>
     !entry.slug ? t(entry.label) : value === "codex" && !entry.slug.includes("/") ? prettyModel(entry.label) : entry.label;
-  const efforts = picked?.efforts.map((level) => ({ ...level, label: t(level.label) })) ?? [];
-  const effortLabel = efforts.find((level) => level.id === effort)?.label;
+  const efforts = picked?.efforts.map((level) => ({ ...level, label: nativeEffortLabel(level) })) ?? [];
+  const effortLabel = efforts.find((level) => level.id === effort)?.label ?? (effort ? nativeEffortLabel(effort) : undefined);
   const harness = engines.find((entry) => entry.id === value);
-  const harnessText = t(harness?.label ?? HARNESS_LABEL[value] ?? value);
+  const shortEngineLabel = (entry: { id: AgentEngineId; label?: string }) => {
+    const raw = t(entry.label ?? HARNESS_LABEL[entry.id] ?? entry.id);
+    return raw === "DeepSeek Harness" ? "DeepSeek" : raw;
+  };
+  const harnessText = harness ? shortEngineLabel(harness) : t(HARNESS_LABEL[value] ?? value);
   const displayModel = picked ? modelName(picked) : model ? formatFallbackModelName(model, value) : null;
-  const label = [harnessText, displayModel, effortLabel ?? null].filter(Boolean).join(" · ");
+  const label = [harnessText, displayModel, effort && effortLabel ? effortLabel : null].filter(Boolean).join(" · ");
   const readyEngines = engines.filter((entry) => entry.available);
   const unreadyEngines = engines.filter((entry) => !entry.available);
   const normLabel = (text: string) => text.trim().toLowerCase().replace(/[-_\s]+/g, " ");
@@ -910,6 +915,7 @@ function ChatHarnessChip({
   const subscriptionModels = [...subscriptionByName.values()];
   const customApiModels = list.filter((entry) => entry.slug.startsWith("endpoint-"));
   const showModelGroups = subscriptionModels.length > 0 && customApiModels.length > 0;
+  const visibleModelCount = showModelGroups ? subscriptionModels.length + customApiModels.length : list.length;
 
   const renderModelRow = (entry: CodexModel, showEndpointSource: boolean, close: () => void) => (
     <MenuItem
@@ -923,7 +929,7 @@ function ChatHarnessChip({
     >
       <span className="min-w-0 flex-1 truncate text-left">{modelName(entry)}</span>
       {showEndpointSource && entry.description ? (
-        <span className="max-w-[110px] shrink-0 truncate text-caption text-faint">{entry.description}</span>
+        <span className="max-w-[96px] shrink-0 truncate text-caption text-faint">{entry.description}</span>
       ) : entry.slug === defaultModel && entry.slug ? (
         <span className="shrink-0 text-caption text-faint">{t("Default")}</span>
       ) : null}
@@ -932,9 +938,10 @@ function ChatHarnessChip({
 
   return (
     <Menu
-      width={320}
-      maxHeight={480}
+      width={448}
+      maxHeight={468}
       scrollContent={false}
+      padded={false}
       align={align}
       disabled={disabled}
       className="min-w-0"
@@ -950,78 +957,119 @@ function ChatHarnessChip({
     >
       {(close) => (
         <div data-testid="composer-harness-menu" className="flex min-h-0 flex-1 flex-col">
-          <div className="shrink-0">
-            <SectionLabel>{t("Engine for this chat")}</SectionLabel>
-            <div className="flex flex-wrap gap-1 px-1 pb-1.5">
-              {readyEngines.map((entry) => {
-                const selected = entry.id === value;
-                const isDefault = entry.id === agentEngine;
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => onEngine(entry.id)}
-                    className={`inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors ${
-                      selected
-                        ? "bg-active font-medium text-text ring-1 ring-border-strong/50"
-                        : "text-muted hover:bg-surface hover:text-text"
-                    }`}
-                  >
-                    <HarnessGlyph engine={entry.id} size={12} />
-                    <span className="truncate">{t(entry.label)}</span>
-                    {isDefault && <span className="text-caption font-normal text-faint">· {t("Default")}</span>}
-                  </button>
-                );
-              })}
+          <div className="flex min-h-0 flex-1">
+            {/* Left rail: vertical engine list */}
+            <div className="flex w-[136px] shrink-0 flex-col border-r border-border-soft bg-[#fafafa] p-1.5 sm:w-[144px]">
+              <SectionLabel>{t("Engine for this chat")}</SectionLabel>
+              <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain">
+                {readyEngines.map((entry) => {
+                  const selected = entry.id === value;
+                  const isDefault = entry.id === agentEngine;
+                  const fullLabel = t(entry.label);
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      aria-pressed={selected}
+                      title={fullLabel}
+                      onClick={() => onEngine(entry.id)}
+                      className={`flex h-8 w-full items-center gap-2 rounded-[7px] px-2 text-left text-small transition-colors ${
+                        selected
+                          ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(13,13,13,0.06)] ring-1 ring-black/[0.06]"
+                          : "text-muted hover:bg-elevated/70 hover:text-text"
+                      }`}
+                    >
+                      <HarnessGlyph engine={entry.id} size={13} />
+                      <span className="min-w-0 flex-1 truncate">{shortEngineLabel(entry)}</span>
+                      {isDefault && (
+                        <span className="shrink-0 rounded bg-elevated px-1 py-px text-[10px] font-normal text-faint">
+                          {t("Default")}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="-mx-1.5 my-1 h-px bg-border-soft" />
-            <SectionLabel>{t("Model")}</SectionLabel>
+            {/* Right pane: single-scroll model list + native reasoning effort + subscription */}
+            <div className="flex min-w-0 flex-1 flex-col p-1.5">
+              <div className="flex shrink-0 items-center justify-between px-2 pb-1 pt-1">
+                <span className="text-caption font-medium text-faint">{t("Model")}</span>
+                {visibleModelCount > 0 && (
+                  <span className="text-caption tabular-nums text-faint">
+                    {t("{count} available", { count: visibleModelCount })}
+                  </span>
+                )}
+              </div>
+
+              <div data-testid="composer-harness-models" className="tacos-fade-bottom min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2">
+                {choices.loading && !list.length && <p role="status" className="px-2 py-1 text-small text-faint">{t("Loading…")}</p>}
+                {choices.stale && <p className="px-2 py-1 text-small text-muted">{t("Could not refresh models. Your selection has not changed.")}</p>}
+                {showModelGroups ? (
+                  <>
+                    <p className="px-2 pb-0.5 pt-1 text-caption text-faint">{t("Subscription models")}</p>
+                    {subscriptionModels.map((entry) => renderModelRow(entry, false, close))}
+                    <p className="px-2 pb-0.5 pt-2 text-caption text-faint">{t("Custom API")}</p>
+                    {customApiModels.map((entry) => renderModelRow(entry, true, close))}
+                  </>
+                ) : (
+                  list.map((entry) => renderModelRow(entry, entry.slug.startsWith("endpoint-"), close))
+                )}
+              </div>
+
+              <div className="shrink-0">
+                {efforts.length > 1 && (
+                  <>
+                    <div className="-mx-1.5 my-1.5 h-px bg-border-soft" />
+                    <div className="flex items-center justify-between px-2 pb-1 pt-0.5">
+                      <span className="text-caption font-medium text-faint">{t("Reasoning effort")}</span>
+                      <span className="font-mono text-caption text-faint">{effortLabel || "Default"}</span>
+                    </div>
+                    {efforts.length <= 4 ? (
+                      <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-1 mb-1 flex rounded-[7px] bg-elevated p-0.5">
+                        {efforts.map((level) => (
+                          <button
+                            key={level.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={level.id === effort}
+                            onClick={() => onModel(model, level.id)}
+                            className={`min-w-0 flex-1 rounded-[6px] px-2 py-1 text-meta transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)]" : "text-muted hover:text-text"}`}
+                          >
+                            {level.label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-1 mb-1 flex flex-wrap gap-1 rounded-[8px] bg-[#f5f5f5] p-1">
+                        {efforts.map((level) => (
+                          <button
+                            key={level.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={level.id === effort}
+                            onClick={() => onModel(model, level.id)}
+                            className={`h-6 rounded-[6px] px-2 text-meta leading-none transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.06]" : "text-muted hover:bg-bg/70 hover:text-text"}`}
+                          >
+                            {level.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <ComposerSubscription workspaceId={workspaceId} engine={value} hideWhenUnreported />
+              </div>
+            </div>
           </div>
 
-          <div data-testid="composer-harness-models" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            {choices.loading && !list.length && <p role="status" className="px-2 py-1 text-small text-faint">{t("Loading…")}</p>}
-            {choices.stale && <p className="px-2 py-1 text-small text-muted">{t("Could not refresh models. Your selection has not changed.")}</p>}
-            {showModelGroups ? (
-              <>
-                <p className="px-2 pb-0.5 pt-1 text-caption text-faint">{t("Subscription models")}</p>
-                {subscriptionModels.map((entry) => renderModelRow(entry, false, close))}
-                <p className="px-2 pb-0.5 pt-2 text-caption text-faint">{t("Custom API")}</p>
-                {customApiModels.map((entry) => renderModelRow(entry, true, close))}
-              </>
-            ) : (
-              list.map((entry) => renderModelRow(entry, entry.slug.startsWith("endpoint-"), close))
-            )}
-          </div>
-
-          <div className="shrink-0">
-            {efforts.length > 1 && (
-              <>
-                <div className="-mx-1.5 my-1.5 h-px bg-border-soft" />
-                <SectionLabel>{t("Reasoning effort")}</SectionLabel>
-                <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-1 mb-1 flex rounded-[7px] bg-elevated p-0.5">
-                  {efforts.map((level) => (
-                    <button
-                      key={level.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={level.id === effort}
-                      onClick={() => onModel(model, level.id)}
-                      className={`min-w-0 flex-1 truncate rounded-[6px] px-1.5 py-1 text-small transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-sm" : "text-muted hover:text-text"}`}
-                    >
-                      {level.label}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-
-            <div className="-mx-1.5 my-1.5 h-px bg-border-soft" />
-            <ComposerSubscription workspaceId={workspaceId} engine={value} hideWhenUnreported />
-            <Link href={settingsHref(workspaceId, "general")} scroll={false} onClick={close} className="block rounded-[7px] px-2 py-1.5 text-small text-muted transition-colors hover:bg-active hover:text-text">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border-soft bg-[#fcfcfc] px-2.5 py-1.5">
+            <Link href={settingsHref(workspaceId, "general")} scroll={false} onClick={close} className="truncate text-meta text-muted transition-colors hover:text-text">
               {unreadyEngines.length > 0 ? t("Configure more engines…") : t("Change the default in My agent settings")}
             </Link>
+            <span className="shrink-0 text-caption text-faint">{t("This chat only")}</span>
           </div>
         </div>
       )}

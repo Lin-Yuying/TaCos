@@ -12,7 +12,7 @@ import { Switch } from "@/components/ui/dialog-frame";
 import { useLocale, useT } from "@/components/i18n-context";
 import { useUI } from "@/components/ui-context";
 import { useAgentModelChoices } from "@/lib/ui/agent-model-choices";
-import type { AgentEngineId, AgentHarnessOption, CodexModel } from "@/lib/ai-constants";
+import { nativeEffortLabel, type AgentEngineId, type AgentHarnessOption, type CodexModel } from "@/lib/ai-constants";
 import { HARNESS_LABEL } from "@/lib/org/harness-labels";
 import { PER_HOUR_CHOICES, type ProactiveSettings } from "@/lib/org/proactive-choices";
 import type { MemoryRowView } from "@/lib/org/my-agent";
@@ -338,9 +338,9 @@ function ModelSelect({ workspaceId, engine, available, model, effort, onPick }: 
   const list: CodexModel[] = choices.models ?? [];
   const picked = list.find((entry) => entry.slug === model);
   const name = (entry: CodexModel) => !entry.slug ? t(entry.label) : engine === "codex" && !entry.slug.includes("/") ? prettyModel(entry.label) : entry.label;
-  const efforts = picked?.efforts ?? [];
-  const effortLabel = efforts.find((level) => level.id === effort)?.label;
-  const label = model ? [picked ? name(picked) : model, effortLabel ? t(effortLabel) : null].filter(Boolean).join(" · ") : t("Harness default");
+  const efforts = picked?.efforts.map((level) => ({ ...level, label: nativeEffortLabel(level) })) ?? [];
+  const effortLabel = efforts.find((level) => level.id === effort)?.label ?? (effort ? nativeEffortLabel(effort) : undefined);
+  const label = model ? [picked ? name(picked) : model, effort && effortLabel ? effortLabel : null].filter(Boolean).join(" · ") : t("Harness default");
   return (
     <Menu
       width={300}
@@ -366,15 +366,29 @@ function ModelSelect({ workspaceId, engine, available, model, effort, onPick }: 
           {efforts.length > 1 && (
             <>
               <div className="-mx-1.5 my-1.5 h-px bg-border" />
-              <p className="px-2 pb-1 pt-1.5 text-small text-muted">{t("Reasoning effort")}</p>
-              <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-1 mb-1 flex rounded-[7px] bg-elevated p-0.5">
-                {efforts.map((level) => (
-                  <button key={level.id} type="button" role="radio" aria-checked={level.id === effort} onClick={() => onPick(model, level.id)}
-                    className={`min-w-0 flex-1 truncate rounded-[6px] px-1.5 py-1 text-small transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-sm" : "text-muted hover:text-text"}`}>
-                    {t(level.label)}
-                  </button>
-                ))}
+              <div className="flex items-center justify-between px-2 pb-1 pt-1.5">
+                <p className="text-small text-muted">{t("Reasoning effort")}</p>
+                <span className="font-mono text-caption text-faint">{effortLabel || "Default"}</span>
               </div>
+              {efforts.length <= 4 ? (
+                <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-1 mb-1 flex rounded-[7px] bg-elevated p-0.5">
+                  {efforts.map((level) => (
+                    <button key={level.id} type="button" role="radio" aria-checked={level.id === effort} onClick={() => onPick(model, level.id)}
+                      className={`min-w-0 flex-1 rounded-[6px] px-2 py-1 text-meta transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-sm" : "text-muted hover:text-text"}`}>
+                      {level.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-1 mb-1 flex flex-wrap gap-1 rounded-[8px] bg-[#f5f5f5] p-1">
+                  {efforts.map((level) => (
+                    <button key={level.id} type="button" role="radio" aria-checked={level.id === effort} onClick={() => onPick(model, level.id)}
+                      className={`h-6 rounded-[6px] px-2 text-meta leading-none transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.06]" : "text-muted hover:bg-bg/70 hover:text-text"}`}>
+                      {level.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>

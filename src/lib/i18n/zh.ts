@@ -3425,6 +3425,8 @@ const zh: Record<string, string> = {
   "Automatic update failed — use Download latest to install over the existing app.": "自动更新失败，请点击「下载最新版」手动覆盖安装。",
   "Version {version} is available — click the update badge in the top bar.": "检测到新版本 {version}，请点击顶部更新按钮安装。",
   "Update check started. If nothing appears, use Download latest.": "已触发更新检查；如未弹出更新提示，可点击「下载最新版」手动安装。",
+  "{count} available": "{count} 个可用",
+  "This chat only": "仅作用于当前对话",
   "Fetch models": "获取模型列表",
   "Fetching models…": "正在获取模型…",
   "Test selected": "检测已选模型",

@@ -259,10 +259,15 @@ html[data-desktop] .app-windowbar .app-windowbar-left {
   -webkit-app-region: drag;
 }
 
-/* Folded to the 56 px rail (design-final p25/04): the tabs start right after the window
-   controls, at 100 px; the expand button sits over the gap and shows on hover. */
+/* Folded to the 56 px rail: traffic lights occupy 14..74 px, so reserve 120 px
+   (12 px breathing gap + 30 px expand button + 4 px margin) before the tabs start. */
 html[data-desktop] .app-windowbar .app-windowbar-left[data-rail] {
-  min-width: 100px;
+  min-width: 120px;
+}
+
+.tacos-fade-bottom {
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 14px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 14px), transparent 100%);
 }
 
 html[data-desktop] .app-windowbar .app-windowbar-left > * {

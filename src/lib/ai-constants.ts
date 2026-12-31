@@ -181,3 +181,25 @@ export const AI_EDIT_ACTIONS: { id: AiEditAction; label: string }[] = [
   { id: "translate-en", label: "Translate to English" },
   { id: "translate-zh", label: "Translate to Chinese" },
 ];
+
+/** Native harness reasoning-effort labels, kept verbatim across locales so levels like High / XHigh / Max / Ultra / Persistent stay unambiguous. */
+export const NATIVE_EFFORT_LABELS: Record<string, string> = {
+  "": "Default",
+  none: "None",
+  off: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "XHigh",
+  max: "Max",
+  ultra: "Ultra",
+  persistent: "Persistent",
+};
+
+export function nativeEffortLabel(level: { id: string; label?: string } | string): string {
+  const id = (typeof level === "string" ? level : level.id).trim().toLowerCase();
+  if (id in NATIVE_EFFORT_LABELS) return NATIVE_EFFORT_LABELS[id];
+  const fallback = typeof level === "string" ? level : level.label || level.id;
+  return fallback;
+}
