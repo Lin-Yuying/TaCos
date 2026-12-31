@@ -1808,7 +1808,7 @@ export function WorkspaceShell({
           />}
         </aside>
 
-        <main data-workspace-content className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip rounded-xl">
+        <main data-workspace-content className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-clip ${onAgentRoute ? "bg-surface pb-2 pr-2 max-[600px]:p-0" : "rounded-xl"}`}>
           <ConnectionBanner />
           <DetailLayout detail={<><IssuePanelHost workspaceId={workspace.id} currentUserId={user.id} /><DocPanelHost workspaceId={workspace.id} /></>}>
             {children}

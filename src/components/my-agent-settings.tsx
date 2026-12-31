@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Bot, Brain, Check, ChevronDown, CircleDot, Ellipsis, FileText, Lock, MessageSquare, Pencil, Plus, Settings, ShieldCheck, Sparkles, X,
 } from "lucide-react";
+import { AgentFace } from "@/components/team-view";
 import { Menu, MenuItem } from "@/components/menu";
 import { Switch } from "@/components/ui/dialog-frame";
 import { useLocale, useT } from "@/components/i18n-context";
@@ -119,7 +120,7 @@ export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: s
     { id: "instructions", label: t("Instructions"), icon: <FileText size={14} /> },
     { id: "memory", label: t("Memory"), icon: <Brain size={14} />, note: data ? String(data.memories.length) : undefined },
     { id: "rules", label: t("Rules"), icon: <ShieldCheck size={14} /> },
-    { id: "proactive", label: t("Proactive"), icon: <Sparkles size={14} />, note: data ? t(data.proactive.on ? "On" : "Off") : undefined },
+    { id: "proactive", label: t("Proactive"), icon: <Bot size={14} />, note: data ? t(data.proactive.on ? "On" : "Off") : undefined },
   ];
 
   return (
@@ -134,7 +135,7 @@ export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: s
           className="tacos-dialog fixed left-1/2 top-12 z-[70] outline-none flex max-h-[calc(100dvh-72px)] w-[820px] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] bg-bg shadow-[var(--shadow-dialog)]"
         >
           <div className="flex h-12 shrink-0 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
-            <span className="grid size-5 place-items-center rounded-[6px] border border-border bg-surface text-muted"><Bot size={12} aria-hidden /></span>
+            <AgentFace size={20} />
             <Dialog.Title className="m-0 text-small font-medium text-text">{t("My agent")}</Dialog.Title>
             <span>· {t("settings")}</span>
             <span className="flex-1" />

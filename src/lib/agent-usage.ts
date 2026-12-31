@@ -95,6 +95,41 @@ export async function usageForThread(threadId: string): Promise<UsageTotals> {
   return totalsOf(rows);
 }
 
+export type LatestThreadUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  engine: string;
+  model: string;
+  createdAt: string;
+};
+
+/** Latest harness-reported token measurement for a thread's context window watermark. */
+export async function latestUsageForThread(threadId: string): Promise<LatestThreadUsage | null> {
+  const [row] = await getDb()
+    .select({
+      inputTokens: agentUsage.inputTokens,
+      outputTokens: agentUsage.outputTokens,
+      cachedTokens: agentUsage.cachedTokens,
+      engine: agentUsage.engine,
+      model: agentUsage.model,
+      createdAt: agentUsage.createdAt,
+    })
+    .from(agentUsage)
+    .where(eq(agentUsage.threadId, threadId))
+    .orderBy(desc(agentUsage.createdAt))
+    .limit(1);
+  if (!row || (!row.inputTokens && !row.outputTokens)) return null;
+  return {
+    inputTokens: finiteNonNeg(row.inputTokens),
+    outputTokens: finiteNonNeg(row.outputTokens),
+    cachedTokens: finiteNonNeg(row.cachedTokens),
+    engine: row.engine,
+    model: row.model,
+    createdAt: row.createdAt,
+  };
+}
+
 export async function usageForIssue(issueId: string): Promise<UsageTotals> {
   const rows = await getDb().select().from(agentUsage).where(eq(agentUsage.issueId, issueId));
   return totalsOf(rows);

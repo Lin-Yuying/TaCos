@@ -313,8 +313,17 @@ export async function addSuggestion(ctx: { workspaceId: string; userId: string; 
   const now = new Date().toISOString();
   sqlite().prepare(`INSERT INTO agent_suggestions(id, workspace_id, user_id, agent_id, run_id, thread_id, issue_id, title, detail, because, status, created_at)
     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`).run(id, ctx.workspaceId, ctx.userId, run.agent_id, run.id, ctx.threadId ?? null, task.issue.id, title, detail, (input.because ?? "").trim().slice(0, 300), now);
+  // Privately bind the proactive conversation to the target task's project (never exposes
+  // this private agent thread on the team-shared project page) and surface it as unread.
+  if (ctx.threadId) {
+    if (task.issue.projectId) {
+      sqlite().prepare(`UPDATE agent_threads SET project_id = ? WHERE id = ? AND (project_id IS NULL OR project_id = '')`).run(task.issue.projectId, ctx.threadId);
+    }
+    sqlite().prepare(`INSERT INTO agent_thread_flags(thread_id, user_id, pinned_at, unread) VALUES(?, ?, NULL, 1)
+      ON CONFLICT(thread_id, user_id) DO UPDATE SET unread = 1`).run(ctx.threadId, ctx.userId);
+  }
   await notify({ workspaceId: ctx.workspaceId, userId: ctx.userId, issueId: task.issue.id, type: "agent_suggestion", body: title,
-    data: { suggestionId: id, actorName: "My agent", title, detail } as never });
+    data: { suggestionId: id, threadId: ctx.threadId ?? undefined, actorName: "My agent", suggestion: title, title, detail } as never });
   return toSuggestion(sqlite().prepare("SELECT * FROM agent_suggestions WHERE id = ?").get(id) as Record<string, unknown>);
 }
 

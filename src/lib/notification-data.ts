@@ -24,6 +24,9 @@ export type NotificationData = {
   // Agent org: a mention of the reader's personal agent, forwarded to the reader.
   agentName?: string;
   suggestion?: string;
+  suggestionId?: string;
+  detail?: string;
+  threadId?: string;
 };
 
 export function parseNotificationData(raw: string | null | undefined): NotificationData | null {
@@ -32,7 +35,7 @@ export function parseNotificationData(raw: string | null | undefined): Notificat
     const value = JSON.parse(raw) as unknown;
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const data: NotificationData = {};
-    for (const key of ["actorName", "title", "task", "date", "workspaceName", "ownerName", "viewName", "statusLabel", "ruleName", "note", "commentId", "projectId", "replyToId", "replyToName", "decision", "agentName", "suggestion"] as const) {
+    for (const key of ["actorName", "title", "task", "date", "workspaceName", "ownerName", "viewName", "statusLabel", "ruleName", "note", "commentId", "projectId", "replyToId", "replyToName", "decision", "agentName", "suggestion", "suggestionId", "detail", "threadId"] as const) {
       const item = (value as Record<string, unknown>)[key];
       if (typeof item === "string" && item) data[key] = item;
     }

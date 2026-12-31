@@ -17,6 +17,7 @@ import { listMemories } from "@/lib/org/memories";
 import { listSuggestions } from "@/lib/org/proactive";
 import { buildProjectBrief } from "@/lib/project-brief";
 import { estimateTextTokens } from "@/lib/agent-context.shared";
+import { latestUsageForThread } from "@/lib/agent-usage";
 import {
   ENGINE_COOKIE,
   type AgentEngineId,
@@ -83,11 +84,16 @@ async function AgentContent({
     listMemories(workspaceId, user.id).catch(() => []),
     listPageMetadata(workspaceId, user.id).catch(() => []),
   ]);
-  const activeProjectBriefTokens = active?.projectId
-    ? await buildProjectBrief({ workspaceId, projectId: active.projectId, viewerId: user.id })
-        .then((brief) => (brief ? estimateTextTokens(brief.text) : 0))
-        .catch(() => 0)
-    : 0;
+  const [activeProjectBriefTokens, activeLatestUsage] = active
+    ? await Promise.all([
+        active.projectId
+          ? buildProjectBrief({ workspaceId, projectId: active.projectId, viewerId: user.id })
+              .then((brief) => (brief ? estimateTextTokens(brief.text) : 0))
+              .catch(() => 0)
+          : Promise.resolve(0),
+        latestUsageForThread(active.id).catch(() => null),
+      ])
+    : [0, null];
   const openSuggestions = listSuggestions(workspaceId, user.id).filter((item) => item.status === "open").slice(0, 6);
   // The viewer's own API settings are local data. Harness catalogues are fetched
   // by engine after navigation; none of their CLI probes gates reading a thread.
@@ -111,6 +117,7 @@ async function AgentContent({
     <AgentWorkspace
       workspaceId={workspaceId}
       viewerId={user.id}
+      viewer={{ displayName: user.displayName, avatar: user.avatar }}
       ready={ready}
       engines={engines}
       notSetUp={(gate.enabledNotReady ?? []).filter((row) => !engines.some((engine) => engine.id === row.id))
@@ -149,6 +156,7 @@ async function AgentContent({
       hasMoreThreads={hasMoreThreads}
       active={active}
       activeProjectBriefTokens={activeProjectBriefTokens}
+      activeLatestUsage={activeLatestUsage}
       myAgent={myAgent}
       activeView={active ? myAgentThreadView(workspaceId, user.id, active.id) : null}
       startTemporary={sp.temporary === "1"}

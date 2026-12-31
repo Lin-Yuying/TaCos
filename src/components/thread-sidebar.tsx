@@ -5,22 +5,23 @@ import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ChevronDown,
-  ChevronRight,
   Clock,
   Folder,
   LoaderCircle,
   PanelLeftClose,
+  Plus,
   Search,
   SlidersHorizontal,
-  Sparkles,
-  SquarePen,
   X,
 } from "lucide-react";
 import { ThreadMenu } from "@/components/thread-menu";
 import { ProjectIcon } from "@/components/icons";
+import { AgentFace } from "@/components/team-view";
+import { AssigneeAvatar } from "@/components/issue-table";
 import { useUI } from "@/components/ui-context";
 import { useLocale, useT } from "@/components/i18n-context";
 import { useStoredJson } from "@/lib/use-stored-json";
+import { usePrimaryModifier } from "@/lib/ui/platform";
 import {
   searchAgentThreadsAction,
   setAgentThreadUnreadAction,
@@ -35,17 +36,26 @@ const hhmm = (iso: string) => {
   const at = new Date(iso);
   return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
 };
-const dayKey = (iso: string) => new Date(iso).toDateString();
+
+export type SidebarViewer = {
+  displayName: string;
+  avatar: string | null;
+};
 
 /**
- * Clean, quiet docked conversation sidebar for My agent:
- * - 48px single-line header aligned with the chat header, using soft hairline borders.
- * - Uniform 2-line conversation cards: semantic status icons instead of verbose text,
- *   no incomprehensible mini engine stamps, and hover "..." cleanly replacing the time slot.
- * - Clear chronological vs. by-project grouping toggle with explicit group icons & counts.
+ * 1:1 Golden Ratio (246px + 56px rail = 302px = 23.6% of 1280px) docked conversation sidebar:
+ * - Seamless bg-surface (#f9f9f9) shell with borderless 48px header (Search + Collapse only).
+ * - Prominent 34px "+ New chat ⌘N" primary action button.
+ * - Three lifecycle buckets: Ongoing (white elevated cards, with quiet By project toggle) ->
+ *   Recent (unified 7-day list) -> Earlier · N (collapsible disclosure).
+ * - Identity marks: TaCos AgentFace (Bot squircle) for agent-initiated threads vs user's own
+ *   circular AssigneeAvatar for user-initiated threads; project icon anchored on line 2.
+ * - Top-right timestamp fades out cleanly on hover so ThreadMenu's "..." occupies the exact slot.
+ * - Quiet bottom "Agent settings" footer aligned with the left workspace rail Settings icon.
  */
 export function ThreadSidebar({
   workspaceId,
+  viewer,
   threads,
   hasMoreThreads = false,
   projects,
@@ -57,6 +67,7 @@ export function ThreadSidebar({
   rowStates,
 }: {
   workspaceId: string;
+  viewer?: SidebarViewer;
   myAgent: MyAgentHeader;
   rowStates: Record<string, MyAgentRowState>;
   threads: AgentThread[];
@@ -75,11 +86,12 @@ export function ThreadSidebar({
   const [moreStates, setMoreStates] = useState<Record<string, MyAgentRowState>>({});
   const states = { ...moreStates, ...rowStates };
   const settingsHref = useMyAgentSettingsHref();
+  const modifier = usePrimaryModifier();
   const t = useT(),
     locale = useLocale() === "zh" ? "zh-CN" : "en-US",
     router = useRouter(),
     { scope, toast } = useUI();
-  const [width, setWidth] = useStoredJson(`tacos.agent.sidebar.v3.${scope}`, 256),
+  const [width, setWidth] = useStoredJson(`tacos.agent.sidebar.v4.${scope}`, 246),
     [groupByProject, setGroupByProject] = useStoredJson(`tacos.agent.sidebar.groupByProject.${scope}`, false),
     [query, setQuery] = useState(""),
     [older, setOlder] = useState<AgentThread[]>([]),
@@ -105,6 +117,7 @@ export function ThreadSidebar({
       return Object.keys(next).length === Object.keys(old).length ? old : next;
     });
   }, [threads]);
+
   const sequence = useRef(0),
     running = useRef(false);
   const [attempt, setAttempt] = useState(0);
@@ -141,6 +154,7 @@ export function ThreadSidebar({
       sequence.current++;
     };
   }, [workspaceId, query, attempt]);
+
   async function more() {
     if (running.current) return;
     const offset = query ? result?.nextOffset : historyOffset;
@@ -180,6 +194,7 @@ export function ThreadSidebar({
       setBusy(false);
     }
   }
+
   useEffect(() => {
     const refresh = (event: Event) => {
       const detail = (event as CustomEvent<{ id: string; thread?: AgentThread | null }>).detail;
@@ -204,18 +219,6 @@ export function ThreadSidebar({
     return () => window.removeEventListener("tacos:thread-changed", refresh);
   }, []);
 
-  const all = [
-    ...new Map(
-      [...older, ...threads, ...Object.values(changed).filter((thread): thread is AgentThread => Boolean(thread))]
-        .filter((thread) => changed[thread.id] !== null)
-        .map((thread) => [thread.id, thread])
-    ).values(),
-  ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const pinned = all
-    .filter((thread) => thread.pinnedAt)
-    .sort((a, b) => (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? ""));
-
-  const now = Date.now();
   const stateOf = (thread: AgentThread): MyAgentRowState => states[thread.id] ?? { kind: "chat" };
   const isLiveChat = (thread: AgentThread) => runningThreadId === thread.id;
   const isWorking = (thread: AgentThread) => {
@@ -226,7 +229,31 @@ export function ThreadSidebar({
     const state = stateOf(thread);
     return state.kind === "task" && state.state === "review";
   };
+  // Hide silent 0-suggestion read-only proactive checks unless currently open or explicitly pinned,
+  // eliminating "0 suggestions · read only" noise.
+  const isQuietProactiveNoise = (thread: AgentThread) => {
+    const state = stateOf(thread);
+    return (
+      state.kind === "proactive" &&
+      state.suggestions === 0 &&
+      !thread.pinnedAt &&
+      !thread.unread &&
+      thread.id !== activeId &&
+      thread.messageCount <= 2
+    );
+  };
 
+  const all = [
+    ...new Map(
+      [...older, ...threads, ...Object.values(changed).filter((thread): thread is AgentThread => Boolean(thread))]
+        .filter((thread) => changed[thread.id] !== null)
+        .map((thread) => [thread.id, thread])
+    ).values(),
+  ]
+    .filter((thread) => !isQuietProactiveNoise(thread))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+  const now = Date.now();
   const timeLabel = (iso: string) => {
     const d = new Date(iso);
     const todayStr = new Date(now).toDateString();
@@ -236,9 +263,20 @@ export function ThreadSidebar({
     return d.toLocaleDateString(locale, { month: "short", day: "numeric" });
   };
 
-  const row = (thread: AgentThread) => {
+  const isOngoingThread = (thread: AgentThread) => {
+    const state = stateOf(thread);
+    return (
+      Boolean(thread.pinnedAt) ||
+      isWorking(thread) ||
+      needsYou(thread) ||
+      (state.kind === "proactive" && (state.suggestions > 0 || thread.unread))
+    );
+  };
+
+  const row = (thread: AgentThread, elevatedOngoing = false) => {
     const state = stateOf(thread);
     const live = isLiveChat(thread);
+    const isAgentInitiated = state.kind === "proactive";
     const title =
       state.kind === "task"
         ? (thread.title.startsWith(`${state.identifier} `)
@@ -248,10 +286,8 @@ export function ThreadSidebar({
           ? formatPersonalAutomationTitle(thread.title, t) || t("New chat")
           : thread.title || t("New chat");
 
-    // Icon-first status indicator in the top-right slot (no verbose "Running" text).
-    // Fades out smoothly on row hover/menu-open so "..." occupies the exact same position.
     let rightSlot: React.ReactNode = (
-      <span suppressHydrationWarning className="text-caption tabular-nums text-faint">
+      <span suppressHydrationWarning className="text-meta tabular-nums text-faint">
         {timeLabel(thread.updatedAt)}
       </span>
     );
@@ -299,19 +335,36 @@ export function ThreadSidebar({
 
     const previewText =
       state.kind === "proactive"
-        ? `${t(state.suggestions === 1 ? "1 suggestion" : "{count} suggestions", { count: String(state.suggestions) })} · ${t("read only")}`
+        ? thread.lastPreview ||
+          (state.suggestions > 0
+            ? t(state.suggestions === 1 ? "1 suggestion" : "{count} suggestions", {
+                count: String(state.suggestions),
+              })
+            : "")
         : state.kind === "task" && state.state === "failed" && state.error
           ? state.error
           : thread.lastPreview || (thread.messageCount === 0 ? t("New chat") : "");
 
-    const showInlineProject = Boolean(thread.projectName) && !groupByProject;
+    const showProjectOnLine2 = Boolean(thread.projectName) && !groupByProject;
+    const isActive = thread.id === activeId;
+    const cardCls = elevatedOngoing
+      ? `border border-border-soft bg-bg shadow-[0_1px_2px_rgba(13,13,13,0.025)] transition-[border-color,box-shadow,background-color] ${
+          isActive
+            ? "border-border-strong/90 shadow-[0_2px_6px_-2px_rgba(13,13,13,0.07)]"
+            : "hover:border-border-strong/60 hover:shadow-[0_2px_5px_-2px_rgba(13,13,13,0.05)]"
+        }`
+      : isActive
+        ? "bg-active"
+        : "hover:bg-elevated/75";
+
+    const authorName = viewer?.displayName || thread.createdByName || t("You");
 
     return (
       <ThreadMenu key={thread.id} workspaceId={workspaceId} thread={thread} projects={projects}>
         <Link
           href={`/${workspaceId}/agent?thread=${thread.id}`}
           data-testid="my-agent-row"
-          aria-current={thread.id === activeId ? "page" : undefined}
+          aria-current={isActive ? "page" : undefined}
           onClick={() => {
             if (thread.unread) {
               void setAgentThreadUnreadAction(workspaceId, thread.id, false).then((response) => {
@@ -324,24 +377,25 @@ export function ThreadSidebar({
             }
             onNavigate?.();
           }}
-          className={`flex flex-col gap-[3px] rounded-[9px] px-2.5 py-2 outline-none transition-colors focus-visible:ring-1 focus-visible:ring-border-strong ${
-            thread.id === activeId ? "bg-active" : "hover:bg-active/60"
-          }`}
+          className={`flex flex-col gap-[3px] rounded-[9px] px-2.5 py-2 outline-none transition-colors focus-visible:ring-1 focus-visible:ring-border-strong ${cardCls}`}
         >
           <span className="flex min-w-0 items-center gap-1.5">
-            {thread.unread && (
-              <>
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
-                <span className="sr-only">{t("Unread")}</span>
-              </>
-            )}
-            {showInlineProject ? (
-              <span title={thread.projectName} className="shrink-0">
-                <ProjectIcon color={thread.projectColor} icon={thread.projectIcon} size={12} />
-              </span>
-            ) : state.kind === "proactive" ? (
-              <Sparkles size={12} className="shrink-0 text-faint" aria-hidden />
-            ) : null}
+            <span className="relative flex shrink-0 items-center">
+              {isAgentInitiated ? (
+                <AgentFace size={17} />
+              ) : (
+                <AssigneeAvatar displayName={authorName} avatar={viewer?.avatar ?? null} size={17} />
+              )}
+              {thread.unread && (
+                <>
+                  <span
+                    className="absolute -right-0.5 -top-0.5 h-[6px] w-[6px] rounded-full bg-control-accent ring-[1.5px] ring-bg"
+                    aria-hidden
+                  />
+                  <span className="sr-only">{t("Unread")}</span>
+                </>
+              )}
+            </span>
             <span className="min-w-0 flex-1 truncate text-small font-medium leading-[1.38] text-text">
               {state.kind === "task" && (
                 <span className="mr-1 font-mono text-caption font-normal text-faint">{state.identifier}</span>
@@ -353,9 +407,20 @@ export function ThreadSidebar({
             </span>
           </span>
 
-          {previewText && (
-            <span className="min-w-0 truncate text-meta leading-[1.35] text-faint">
-              {previewText}
+          {(showProjectOnLine2 || previewText) && (
+            <span className="flex min-w-0 items-center gap-1 pl-[23px] text-meta leading-[1.35] text-faint">
+              {showProjectOnLine2 && (
+                <span title={thread.projectName} className="shrink-0">
+                  <ProjectIcon color={thread.projectColor} icon={thread.projectIcon} size={11} />
+                </span>
+              )}
+              <span className="min-w-0 flex-1 truncate">
+                {showProjectOnLine2
+                  ? previewText
+                    ? `${thread.projectName} · ${previewText}`
+                    : thread.projectName
+                  : previewText}
+              </span>
             </span>
           )}
         </Link>
@@ -363,56 +428,44 @@ export function ThreadSidebar({
     );
   };
 
-  const startedOf = (thread: AgentThread) => {
-    const state = stateOf(thread);
-    return state.kind === "task" ? `${state.state === "running" ? 0 : 1}${state.startedAt}` : "";
-  };
-  const working = all
-    .filter((thread) => !thread.pinnedAt && isWorking(thread))
-    .sort((a, b) => startedOf(a).localeCompare(startedOf(b)));
-  const waiting = all.filter((thread) => !thread.pinnedAt && !isWorking(thread) && needsYou(thread));
-  const proactiveList = all.filter(
-    (thread) => !thread.pinnedAt && !isWorking(thread) && !needsYou(thread) && stateOf(thread).kind === "proactive"
-  );
+  // Lifecycle ordering: Ongoing (unread agent-initiated / active runs / pinned) -> Recent (7d) -> Earlier
+  const ongoing = all
+    .filter(isOngoingThread)
+    .sort((a, b) => {
+      const rank = (tItem: AgentThread) => {
+        const s = stateOf(tItem);
+        if (s.kind === "proactive" && tItem.unread) return 0;
+        if (isWorking(tItem) || needsYou(tItem)) return 1;
+        if (s.kind === "proactive") return 2;
+        return 3;
+      };
+      const diff = rank(a) - rank(b);
+      if (diff !== 0) return diff;
+      if (a.pinnedAt && b.pinnedAt) return b.pinnedAt.localeCompare(a.pinnedAt);
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
 
   const sevenDaysAgo = now - 7 * 86_400_000;
-  const today = new Date(now).toDateString();
-  const yesterday = new Date(now - 86_400_000).toDateString();
-  const restThreads = all.filter(
-    (thread) => !thread.pinnedAt && !isWorking(thread) && !needsYou(thread) && stateOf(thread).kind !== "proactive"
+  const nonOngoing = all.filter((thread) => !isOngoingThread(thread));
+  const recent = nonOngoing.filter(
+    (thread) => new Date(thread.updatedAt).getTime() >= sevenDaysAgo || thread.id === activeId
   );
-  const recentRest = restThreads.filter((thread) => new Date(thread.updatedAt).getTime() >= sevenDaysAgo || thread.id === activeId);
-  const settledOlder = restThreads.filter((thread) => new Date(thread.updatedAt).getTime() < sevenDaysAgo && thread.id !== activeId);
+  const earlier = nonOngoing.filter(
+    (thread) => new Date(thread.updatedAt).getTime() < sevenDaysAgo && thread.id !== activeId
+  );
 
-  const days = new Map<string, AgentThread[]>();
-  for (const thread of recentRest) {
-    const key = dayKey(thread.updatedAt);
-    days.set(key, [...(days.get(key) ?? []), thread]);
-  }
-  const dayLabel = (key: string) =>
-    key === today
-      ? t("Today")
-      : key === yesterday
-        ? t("Yesterday")
-        : new Date(key).toLocaleDateString(locale, { month: "short", day: "numeric" });
-
-  // By-project grouping view with distinct visual icon per bucket
+  // By-project grouping view
   type ProjectGroupBucket = {
     label: string;
-    kind: "project" | "proactive" | "direct";
+    kind: "project" | "direct";
     color?: string;
     icon?: string | null;
     items: AgentThread[];
   };
   const projectGroups = new Map<string, ProjectGroupBucket>();
   if (groupByProject) {
-    for (const thread of all.filter((item) => !item.pinnedAt && !settledOlder.includes(item))) {
-      const state = stateOf(thread);
-      const key = thread.projectId
-        ? `proj:${thread.projectId}`
-        : state.kind === "proactive"
-          ? "proactive"
-          : "direct";
+    for (const thread of [...ongoing, ...recent]) {
+      const key = thread.projectId ? `proj:${thread.projectId}` : "direct";
       const entry =
         projectGroups.get(key) ??
         (thread.projectId
@@ -423,22 +476,22 @@ export function ThreadSidebar({
               icon: thread.projectIcon,
               items: [],
             }
-          : state.kind === "proactive"
-            ? { label: t("Proactive checks"), kind: "proactive" as const, items: [] }
-            : { label: t("Unassigned chats"), kind: "direct" as const, items: [] });
+          : { label: t("Personal chats"), kind: "direct" as const, items: [] });
       entry.items.push(thread);
       projectGroups.set(key, entry);
     }
   }
 
-  const sectionHeader = (
-    label: string,
-    leading?: React.ReactNode
-  ) => (
-    <div className="flex items-center gap-1.5 px-2 pb-1 pt-3 first:pt-1 text-caption font-medium text-faint">
-      {leading}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-    </div>
+  const groupToggleButton = (
+    <button
+      type="button"
+      data-testid="my-agent-group-toggle"
+      aria-pressed={groupByProject}
+      onClick={() => setGroupByProject((prev) => !prev)}
+      className="shrink-0 text-meta font-normal text-faint transition-colors hover:text-text"
+    >
+      {t(groupByProject ? "By status" : "By project")}
+    </button>
   );
 
   return (
@@ -446,19 +499,17 @@ export function ThreadSidebar({
       style={{
         width: variant === "drawer" ? 264 : Math.max(220, Math.min(380, width)),
       }}
-      className={`relative h-full shrink-0 flex-col border-r border-border-soft bg-surface/50 ${
-        variant === "drawer" ? "flex" : "hidden @[640px]:flex"
-      }`}
+      className={`relative h-full shrink-0 flex-col bg-surface ${variant === "drawer" ? "flex border-r border-border-soft" : "hidden pr-2 @[640px]:flex"}`}
     >
-      {/* Clean 48px single-line header */}
+      {/* Borderless 48px header: Title + ONLY Search & Collapse */}
       <div
-        className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border-soft pl-3.5 pr-2"
+        className="flex h-12 shrink-0 items-center justify-between gap-2 pl-2.5 pr-1"
         data-testid="my-agent-header"
       >
-        <span className="shrink-0 whitespace-nowrap text-body font-semibold text-text">
+        <span className="truncate whitespace-nowrap text-body font-semibold text-text">
           {t("My agent")}
         </span>
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             onClick={() => {
@@ -476,40 +527,6 @@ export function ThreadSidebar({
           >
             {searching ? <X size={14} /> : <Search size={14} />}
           </button>
-          <button
-            type="button"
-            data-testid="my-agent-group-toggle"
-            aria-pressed={groupByProject}
-            onClick={() => setGroupByProject((prev) => !prev)}
-            aria-label={t(groupByProject ? "Group by time" : "Group by project")}
-            title={t(groupByProject ? "Switch to chronological order" : "Group conversations by project")}
-            className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] transition-colors ${
-              groupByProject ? "bg-elevated text-text" : "text-muted hover:bg-elevated hover:text-text"
-            }`}
-          >
-            <Folder size={14} />
-          </button>
-          <Link
-            data-testid="agent-new-chat"
-            href={`/${workspaceId}/agent`}
-            onClick={onNavigate}
-            aria-label={t("New chat")}
-            title={t("New chat")}
-            className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-elevated hover:text-text"
-          >
-            <SquarePen size={14} />
-          </Link>
-          <Link
-            href={settingsHref(workspaceId, "general")}
-            scroll={false}
-            onClick={onNavigate}
-            data-testid="my-agent-settings-open"
-            aria-label={t("My agent settings")}
-            title={t("My agent settings")}
-            className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-elevated hover:text-text"
-          >
-            <SlidersHorizontal size={14} />
-          </Link>
           {variant === "docked" && onCollapse && (
             <button
               type="button"
@@ -525,10 +542,26 @@ export function ThreadSidebar({
         </div>
       </div>
 
-      {/* Expandable Search Input */}
+      {/* Prominent 34px Primary Action: + New chat ⌘N */}
+      <div className="px-1.5 pb-3">
+        <Link
+          data-testid="agent-new-chat"
+          href={`/${workspaceId}/agent`}
+          onClick={onNavigate}
+          className="flex h-[34px] w-full items-center gap-2 rounded-[9px] border border-[rgba(13,13,13,0.08)] bg-bg px-2.5 text-small font-medium text-text shadow-[0_1px_2px_rgba(13,13,13,0.03)] transition-all hover:border-border-strong active:scale-[0.99]"
+        >
+          <Plus size={14} strokeWidth={1.9} aria-hidden />
+          <span className="truncate">{t("New chat")}</span>
+          <span className="ml-auto font-mono text-meta font-normal text-faint">
+            {modifier}N
+          </span>
+        </Link>
+      </div>
+
+      {/* Expandable Search Field */}
       {searching && (
-        <div className="px-2.5 pb-1 pt-2">
-          <label className="flex h-[30px] min-w-0 cursor-text items-center gap-2 rounded-[8px] border border-border-strong bg-bg px-2.5 text-small text-text">
+        <div className="px-1.5 pb-2.5">
+          <label className="flex h-[30px] min-w-0 cursor-text items-center gap-2 rounded-[8px] border border-border-strong bg-bg px-2.5 text-small text-text focus-within:border-text">
             <Search size={13} className="shrink-0 text-muted" aria-hidden="true" />
             <input
               autoFocus
@@ -553,8 +586,8 @@ export function ThreadSidebar({
         </div>
       )}
 
-      {/* Thread List */}
-      <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3 pt-1.5">
+      {/* Three-State Lifecycle Thread List */}
+      <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1 pb-2">
         {error && (
           <p role="alert" className="px-2 py-1 text-small text-danger">
             {t(error)}{" "}
@@ -564,13 +597,13 @@ export function ThreadSidebar({
           </p>
         )}
         {query ? (
-          <>
+          <div className="space-y-1">
             {result?.query !== query && !error ? (
               <p className="px-2 py-1.5 text-small text-faint">{t("Loading…")}</p>
             ) : result?.query === query && result.items.length === 0 ? (
               <p className="px-2 py-1.5 text-small text-faint">{t("No matches.")}</p>
             ) : (
-              result?.query === query && result.items.map(row)
+              result?.query === query && result.items.map((item) => row(item, isOngoingThread(item)))
             )}
             {result?.query === query && result.nextOffset !== null && (
               <button
@@ -582,71 +615,75 @@ export function ThreadSidebar({
                 {t("Load more")}
               </button>
             )}
-          </>
+          </div>
         ) : (
           <>
-            {pinned.length > 0 && (
-              <div>
-                {sectionHeader(t("Pinned"))}
-                {pinned.map(row)}
-              </div>
-            )}
             {groupByProject ? (
-              [...projectGroups.entries()].map(([key, group]) => (
-                <div key={key}>
-                  {sectionHeader(
-                    group.label,
-                    group.kind === "project" ? (
-                      <ProjectIcon color={group.color || "#6f6f6f"} icon={group.icon} size={11} />
-                    ) : group.kind === "proactive" ? (
-                      <Sparkles size={11} className="shrink-0 text-faint" aria-hidden />
-                    ) : (
-                      <Folder size={11} className="shrink-0 text-faint" aria-hidden />
-                    )
-                  )}
-                  {group.items.map(row)}
+              [...projectGroups.entries()].map(([key, group], idx) => (
+                <div key={key} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 px-2.5 pb-0.5 text-meta text-faint">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {group.kind === "project" ? (
+                        <ProjectIcon color={group.color || "#6f6f6f"} icon={group.icon} size={11.5} />
+                      ) : (
+                        <Folder size={11.5} className="shrink-0 text-faint" aria-hidden />
+                      )}
+                      <span className="truncate">{group.label}</span>
+                    </span>
+                    {idx === 0 && groupToggleButton}
+                  </div>
+                  <div className="space-y-1">
+                    {group.items.map((item) => row(item, isOngoingThread(item)))}
+                  </div>
                 </div>
               ))
             ) : (
               <>
-                {working.length > 0 && (
-                  <div data-testid="my-agent-working">
-                    {sectionHeader(t("Working"))}
-                    {working.map(row)}
+                {ongoing.length > 0 && (
+                  <div data-testid="my-agent-ongoing" className="space-y-1.5">
+                    <div className="flex items-center justify-between px-2.5 pb-0.5 text-meta text-faint">
+                      <span>{t("Ongoing")}</span>
+                      {groupToggleButton}
+                    </div>
+                    <div className="space-y-1.5">
+                      {ongoing.map((item) => row(item, true))}
+                    </div>
                   </div>
                 )}
-                {waiting.length > 0 && (
-                  <div data-testid="my-agent-needs-you">
-                    {sectionHeader(t("Needs you"))}
-                    {waiting.map(row)}
-                  </div>
-                )}
-                {[...days.entries()].map(([key, items]) => (
-                  <div key={key}>
-                    {sectionHeader(dayLabel(key))}
-                    {items.map(row)}
-                  </div>
-                ))}
-                {proactiveList.length > 0 && (
-                  <div>
-                    {sectionHeader(t("Proactive checks"))}
-                    {proactiveList.map(row)}
+
+                {recent.length > 0 && (
+                  <div data-testid="my-agent-recent" className="space-y-0.5">
+                    <div className="flex items-center justify-between px-2.5 pb-1 text-meta text-faint">
+                      <span>{t("Recent")}</span>
+                      {ongoing.length === 0 && groupToggleButton}
+                    </div>
+                    <div className="space-y-0.5">
+                      {recent.map((item) => row(item, false))}
+                    </div>
                   </div>
                 )}
               </>
             )}
 
-            {settledOlder.length > 0 && (
-              <div className="mt-1">
+            {earlier.length > 0 && (
+              <div>
                 <button
                   type="button"
                   onClick={() => setOlderOpen((prev) => !prev)}
-                  className="flex w-full items-center justify-between rounded-[8px] px-2.5 py-1.5 text-meta tabular-nums text-faint transition-colors hover:bg-active/60 hover:text-text"
+                  className="flex h-8 w-full items-center justify-between rounded-[7px] px-2.5 text-meta tabular-nums text-faint transition-colors hover:bg-elevated/80 hover:text-text"
                 >
-                  <span>{t("Earlier · {count}", { count: String(settledOlder.length) })}</span>
-                  {olderOpen ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+                  <span>{t("Earlier · {count}", { count: String(earlier.length) })}</span>
+                  <ChevronDown
+                    size={12}
+                    aria-hidden
+                    className={`transition-transform duration-150 ${olderOpen ? "rotate-180" : ""}`}
+                  />
                 </button>
-                {olderOpen && <div className="mt-0.5 flex flex-col gap-0.5">{settledOlder.map(row)}</div>}
+                {olderOpen && (
+                  <div className="mt-0.5 space-y-0.5">
+                    {earlier.map((item) => row(item, false))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -672,6 +709,21 @@ export function ThreadSidebar({
         )}
       </nav>
 
+      {/* Quiet Footer aligned horizontally with Left Workspace Rail Settings icon */}
+      <div className="shrink-0 px-1 pb-0.5 pt-1">
+        <Link
+          href={settingsHref(workspaceId, "general")}
+          scroll={false}
+          onClick={onNavigate}
+          data-testid="my-agent-settings-open"
+          className="flex h-8 w-full items-center gap-2 rounded-[7px] px-2.5 text-small text-muted transition-colors hover:bg-elevated hover:text-text"
+        >
+          <SlidersHorizontal size={14} aria-hidden />
+          <span className="truncate">{t("Agent settings")}</span>
+          <span className="ml-auto shrink-0 text-meta text-faint">{t("Memory · Proactive")}</span>
+        </Link>
+      </div>
+
       {variant === "docked" && (
         <div
           role="separator"
@@ -679,8 +731,8 @@ export function ThreadSidebar({
           aria-orientation="vertical"
           aria-valuenow={width}
           aria-label={t("Resize conversations")}
-          className="group absolute inset-y-0 -right-1 z-10 flex w-2 cursor-col-resize touch-none items-center justify-center focus-visible:outline-none"
-          onDoubleClick={() => setWidth(256)}
+          className="group absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize touch-none items-center justify-center focus-visible:outline-none"
+          onDoubleClick={() => setWidth(246)}
           onKeyDown={(e) => {
             if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
               e.preventDefault();

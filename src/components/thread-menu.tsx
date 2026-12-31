@@ -92,7 +92,7 @@ export function ThreadMenu({
   const actions: { label: string; run: () => void }[] = [
     ...(thread.mine ? [{ label: "Rename", run: () => setRenaming(true) }] : []),
     {
-      label: thread.pinnedAt ? "Unpin" : "Pin",
+      label: thread.pinnedAt ? "Remove from Ongoing" : "Pin to Ongoing",
       run: () =>
         void run(() =>
           setAgentThreadPinnedAction(workspaceId, thread.id, !thread.pinnedAt),
@@ -102,10 +102,10 @@ export function ThreadMenu({
       ? [{ label: "Move to project", run: () => setMoving(true) }]
       : []),
     {
-      label: "Mark as unread",
+      label: thread.unread ? "Mark as read" : "Mark as unread",
       run: () =>
         void run(() =>
-          setAgentThreadUnreadAction(workspaceId, thread.id, true),
+          setAgentThreadUnreadAction(workspaceId, thread.id, !thread.unread),
         ),
     },
     ...(thread.mine

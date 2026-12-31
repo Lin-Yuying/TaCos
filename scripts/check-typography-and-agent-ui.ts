@@ -126,14 +126,16 @@ assert.ok(globals.includes("table-layout: auto;"), "tables must not force rigid 
 assert.ok(globals.includes(".tableWrapper { overflow-x: auto;"), "wide tables must scroll inside .tableWrapper");
 assert.ok(globals.includes("var(--doc-pad-x, 40px)"), "comment gutter negative margin must stay within --doc-pad-x");
 
-// 4. Agent UI & Tab bar invariants
+// 4. Agent UI & Tab bar invariants (1:1 Golden Ratio + TaCos monochrome spec)
 const sidebar = read("src/components/thread-sidebar.tsx");
-assert.ok(sidebar.includes("border-border-soft"), "ThreadSidebar uses soft hairline dividers");
-assert.ok(sidebar.includes("h-12") && sidebar.includes("border-b border-border-soft"), "ThreadSidebar header aligns with 48px chat header");
+assert.ok(sidebar.includes("border-border-soft"), "ThreadSidebar uses soft hairline borders on ongoing cards");
+assert.ok(sidebar.includes("h-12") && sidebar.includes("bg-surface"), "ThreadSidebar sits seamlessly inside the 48px bg-surface shell");
 assert.ok(sidebar.includes("my-agent-sidebar-collapse"), "ThreadSidebar must expose collapse button");
 assert.ok(sidebar.includes("@[640px]:flex"), "ThreadSidebar stays docked down to 640px content width alongside the 56px workspace rail");
 assert.ok(!sidebar.includes("<AgentQuotaStrip"), "ThreadSidebar must not show confusing multi-engine quota strip at bottom");
 assert.ok(sidebar.includes("my-agent-group-toggle"), "ThreadSidebar supports grouping conversations by project");
+assert.ok(sidebar.includes("<AgentFace") && sidebar.includes("<AssigneeAvatar"), "ThreadSidebar distinguishes agent-initiated threads (AgentFace) from user chats (AssigneeAvatar)");
+assert.ok(sidebar.includes("my-agent-ongoing") && sidebar.includes("my-agent-recent"), "ThreadSidebar organizes threads into Ongoing / Recent / Earlier lifecycle buckets");
 
 const agentChat = read("src/components/agent-chat.tsx");
 assert.ok(agentChat.includes('data-testid="composer-subscription"'), "subscription usage stays available inside model picker when reported");
@@ -147,13 +149,16 @@ assert.ok(agentChat.includes("{active.temporary && ("), "Temporary toggle must n
 assert.ok(agentChat.includes("<PermissionModeChip"), "unified composer must expose real write approval mode switcher");
 assert.ok(agentChat.includes("<ContextRing"), "unified composer must render clickable context meter");
 assert.ok(agentChat.includes('t("Context composition")'), "context popover must display context composition breakdown");
-assert.ok(!agentChat.includes('t("Compact context")'), "context popover must not clutter with compact/new-chat action buttons");
-assert.ok(agentChat.includes("<AgentInspector"), "My Agent workspace must expose toggleable right context inspector");
-assert.ok(agentChat.includes("const inspectorOpen = inspectorPref ?? false;"), "right context inspector must default to collapsed");
+assert.ok(!agentChat.includes('t("Compact context")'), "context popover must not clutter with verbose legacy action buttons");
+assert.ok(agentChat.includes("tacos-phi-stage") && agentChat.includes("tacos-phi-hero") && agentChat.includes("tacos-phi-composer"), "New chat canvas must use pure CSS Golden Ratio dual-anchor layout");
+assert.ok(agentChat.includes("tacos-paper-sheet"), "My Agent main workspace must elevate as a rounded paper sheet");
+assert.ok(agentChat.includes("<AgentInspector"), "My Agent workspace must expose toggleable right outputs drawer");
+assert.ok(agentChat.includes("const inspectorOpen = inspectorPref ?? false;"), "right outputs drawer must default to collapsed");
+assert.ok(agentChat.includes("outputCount > 0 || inspectorOpen"), "right outputs toggle appears conditionally only when outputs exist");
 
 const inspector = read("src/components/agent-inspector.tsx");
-assert.ok(!inspector.includes('t("Runtime")'), "inspector must not repeat redundant Runtime summary");
-assert.ok(!inspector.includes('t("Searched")'), "inspector must not list search query fragments as touched objects");
+assert.ok(!inspector.includes('t("Runtime")'), "outputs drawer must not repeat redundant Runtime summary");
+assert.ok(!inspector.includes('t("Searched")'), "outputs drawer must not list search query fragments as touched objects");
 
 const shell = read("src/components/workspace-shell.tsx");
 assert.ok(shell.includes("const TAB_MIN_WIDTH = 112;"), "tab bar overflow threshold must prevent 2-char truncation");

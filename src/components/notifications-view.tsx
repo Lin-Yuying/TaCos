@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
-  ArrowUpRight, AtSign, Bell, BellOff, Check, CheckCheck, ChevronRight, CircleAlert, CircleX, CornerDownLeft, Ellipsis,
-  Eye, Info, Inbox, ListFilter, MessageSquare, OctagonPause, Settings, Sparkles, Trash2, User, Users, X,
+  ArrowUpRight, AtSign, Bell, BellOff, Bot, Check, CheckCheck, ChevronRight, CircleAlert, CircleX, CornerDownLeft, Ellipsis,
+  Eye, Info, Inbox, ListFilter, MessageSquare, OctagonPause, Settings, Trash2, User, Users, X,
 } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { AgentFace } from "@/components/team-view";
@@ -33,6 +33,7 @@ import {
 import { inboxPaneAction, inboxReviewsAction } from "@/app/inbox-actions";
 import { addCommentAction, reviewIssueAction } from "@/app/actions";
 import { answerDelegationAction, reviewDelegationAction } from "@/app/agent-actions";
+import { dismissSuggestionAction, letItDoItAction } from "@/app/my-agent-actions";
 import { assignSquadAction } from "@/app/squad-actions";
 import type { InboxShow, NotificationCounts, NotificationMute, NotificationRow } from "@/lib/issues";
 import type { InboxFace, InboxPane, InboxReview, PaneCard, PaneEvent } from "@/lib/org/inbox";
@@ -82,7 +83,7 @@ function memoryFor(workspaceId: string): InboxMemory {
 const SHOW: { id: InboxShow; label: string; icon: ReactNode }[] = [
   { id: "everything", label: "Everything", icon: <Inbox /> },
   { id: "decision", label: "Needs your decision", icon: <CircleAlert /> },
-  { id: "suggestions", label: "Suggestions", icon: <Sparkles /> },
+  { id: "suggestions", label: "Suggestions", icon: <Bot /> },
   { id: "reviews", label: "Reviews", icon: <Eye /> },
   { id: "mentions", label: "Mentions", icon: <AtSign /> },
   { id: "assigned", label: "Assigned", icon: <User /> },
@@ -205,7 +206,7 @@ function kindIcon(type: string): ReactNode {
     case "delegation_failed": case "handoff_failed": return <CircleX />;
     case "commented": case "doc_commented": case "project_commented": return <MessageSquare />;
     case "squad_handoff_limit": return <OctagonPause />;
-    case "agent_suggestion": return <Sparkles />;
+    case "agent_suggestion": return <Bot />;
     default: return <Bell />;
   }
 }
@@ -637,6 +638,39 @@ export function NotificationsView({
     if (pending.current.has("decide")) return;
     const card = data?.card;
     if (!data || !card) return;
+    if (card.kind === "suggestion") {
+      const busySug = busySet.has(`suggestion:${card.suggestionId}`);
+      return (
+        <div className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
+          <Face face={card.face} size={28} />
+          <div className="min-w-0">
+            <div className="flex h-7 items-center gap-2 text-small">
+              <span><span className="font-semibold">{t("My agent")}</span> {t("sent a private reminder")}</span>
+              <span className="ml-0.5 text-meta tabular-nums text-faint" suppressHydrationWarning>{paneTime(card.at, t)}</span>
+            </div>
+            <div className="mt-2 overflow-hidden rounded-xl border border-border" data-inbox-card="suggestion">
+              <div className="space-y-1.5 px-4 py-3.5 text-prose leading-[1.68]">
+                <p className="m-0 font-medium text-text">{card.title}</p>
+                {card.detail && <p className="m-0 whitespace-pre-wrap text-body text-muted">{card.detail}</p>}
+                {card.because && <p className="m-0 text-meta text-faint">{card.because}</p>}
+              </div>
+              <div className="flex items-center gap-2 border-t border-border-soft bg-surface py-2.5 pr-3 pl-4">
+                <span className="text-meta text-faint">{t("Read-only · Not posted to project")}</span>
+                <span className="flex-1" />
+                {card.status === "open" ? (
+                  <>
+                    <button type="button" onClick={() => void decideSuggestion("dismiss")} disabled={busySug} className={GHOST}>{t("Dismiss")}</button>
+                    <button type="button" onClick={() => void decideSuggestion("start")} disabled={busySug} className={PRIMARY}><Check />{t("Let it do it")}</button>
+                  </>
+                ) : (
+                  <span className="text-small text-faint">{t(card.status === "started" ? "Started" : "Dismissed")}</span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
     if (card.kind === "published") {
       if (await perform("decide", () => reviewIssueAction(workspaceId, data.issueId, "reject"))) await afterDecision();
       return;
@@ -667,6 +701,22 @@ export function NotificationsView({
   async function reassign() {
     if (!data || data.card?.kind !== "limit") return;
     if (await perform("reassign", () => assignSquadAction(workspaceId, data.issueId, null))) await afterDecision();
+  }
+
+  async function decideSuggestion(action: "start" | "dismiss") {
+    if (!data || data.card?.kind !== "suggestion") return;
+    const suggestionId = data.card.suggestionId;
+    const threadId = data.card.threadId;
+    const ok = await perform(`suggestion:${suggestionId}`, () =>
+      action === "start" ? letItDoItAction(workspaceId, suggestionId) : dismissSuggestionAction(workspaceId, suggestionId)
+    );
+    if (!ok) return;
+    toast(t(action === "start" ? "Started" : "Dismissed"));
+    if (action === "start" && threadId) {
+      router.push(`/${workspaceId}/agent?thread=${threadId}`);
+      return;
+    }
+    await afterDecision();
   }
 
   // --- keyboard ------------------------------------------------------------------------------
@@ -1045,6 +1095,16 @@ export function NotificationsView({
         <div className="flex h-11 shrink-0 items-center gap-2 pr-4 pl-10">
           <span className="flex items-center gap-1.5 text-meta tabular-nums text-faint">{data.projectName}<ChevronRight size={12} />{data.identifier}</span>
           <span className="flex-1" />
+          {data.card?.kind === "suggestion" && data.card.threadId && (
+            <button
+              type="button"
+              onClick={() => router.push(`/${workspaceId}/agent?thread=${data.card?.kind === "suggestion" ? data.card.threadId : ""}`)}
+              className={GHOST}
+            >
+              {t("Continue in My agent")}
+              <ArrowUpRight />
+            </button>
+          )}
           <button type="button" onClick={openTarget} className={GHOST}>{t("Open task")}<ArrowUpRight /></button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-10 pt-3">
@@ -1112,6 +1172,39 @@ export function NotificationsView({
           <div className="flex gap-1">
             <button type="button" onClick={() => void reassign()} disabled={busySet.has("reassign")} className={GHOST}><User />{t("Reassign")}</button>
             <button type="button" onClick={() => router.push(`/${workspaceId}/team/squads/${card.squadId}`)} className={GHOST}><Users />{t("Open squad")}</button>
+          </div>
+        </div>
+      );
+    }
+    if (card.kind === "suggestion") {
+      const busySug = busySet.has(`suggestion:${card.suggestionId}`);
+      return (
+        <div className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
+          <Face face={card.face} size={28} />
+          <div className="min-w-0">
+            <div className="flex h-7 items-center gap-2 text-small">
+              <span><span className="font-semibold">{t("My agent")}</span> {t("sent a private reminder")}</span>
+              <span className="ml-0.5 text-meta tabular-nums text-faint" suppressHydrationWarning>{paneTime(card.at, t)}</span>
+            </div>
+            <div className="mt-2 overflow-hidden rounded-xl border border-border" data-inbox-card="suggestion">
+              <div className="space-y-1.5 px-4 py-3.5 text-prose leading-[1.68]">
+                <p className="m-0 font-medium text-text">{card.title}</p>
+                {card.detail && <p className="m-0 whitespace-pre-wrap text-body text-muted">{card.detail}</p>}
+                {card.because && <p className="m-0 text-meta text-faint">{card.because}</p>}
+              </div>
+              <div className="flex items-center gap-2 border-t border-border-soft bg-surface py-2.5 pr-3 pl-4">
+                <span className="text-meta text-faint">{t("Read-only · Not posted to project")}</span>
+                <span className="flex-1" />
+                {card.status === "open" ? (
+                  <>
+                    <button type="button" onClick={() => void decideSuggestion("dismiss")} disabled={busySug} className={GHOST}>{t("Dismiss")}</button>
+                    <button type="button" onClick={() => void decideSuggestion("start")} disabled={busySug} className={PRIMARY}><Check />{t("Let it do it")}</button>
+                  </>
+                ) : (
+                  <span className="text-small text-faint">{t(card.status === "started" ? "Started" : "Dismissed")}</span>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       );

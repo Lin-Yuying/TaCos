@@ -111,6 +111,7 @@ export type PaneEvent =
 export type PaneCard =
   | { kind: "review"; runId: string; face: InboxFace; agentName: string; at: string; body: string; minutes: number; managerName: string | null; canReview: boolean }
   | { kind: "approval"; runId: string; face: InboxFace; agentName: string; at: string; cards: ToolApprovalCard[] }
+  | { kind: "suggestion"; suggestionId: string; threadId: string | null; face: InboxFace; title: string; detail: string; because: string; status: "open" | "dismissed" | "started"; at: string }
   | { kind: "limit"; leader: string; a: string; b: string; rounds: number; detail: string; squadId: string; youManage: boolean }
   | { kind: "published"; publisherName: string; description: string }
   | { kind: "note"; text: string };
@@ -237,6 +238,27 @@ export async function inboxPane(workspaceId: string, viewerId: string, target: {
       card = { kind: "limit", leader: info.leader, a: info.a ?? "", b: info.b ?? "", rounds: info.rounds ?? 3, detail: info.detail ?? "", squadId: info.squadId, youManage: leader?.m === viewerId };
       composer = { mode: "comment", placeholder: `Tell ${info.leader} what to do next`, replyTo: null };
     }
+  } else if (type === "agent_suggestion") {
+    const sug = (data?.suggestionId
+      ? sqlite().prepare(`SELECT id, thread_id AS threadId, title, detail, because, status, created_at AS createdAt
+          FROM agent_suggestions WHERE id = ? AND workspace_id = ? AND user_id = ?`).get(data.suggestionId, workspaceId, viewerId)
+      : sqlite().prepare(`SELECT id, thread_id AS threadId, title, detail, because, status, created_at AS createdAt
+          FROM agent_suggestions WHERE issue_id = ? AND workspace_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1`).get(issue.id, workspaceId, viewerId)) as
+      { id: string; threadId: string | null; title: string; detail: string; because: string; status: string; createdAt: string } | undefined;
+    if (sug) {
+      card = {
+        kind: "suggestion",
+        suggestionId: sug.id,
+        threadId: sug.threadId ?? data?.threadId ?? null,
+        face: { name: "My agent", agent: true, avatar: null },
+        title: sug.title,
+        detail: sug.detail,
+        because: sug.because ?? "",
+        status: sug.status === "started" || sug.status === "dismissed" ? sug.status : "open",
+        at: sug.createdAt || noticeAt,
+      };
+      composer = { mode: "comment", placeholder: "Comment on the task", replyTo: null };
+    }
   } else {
     const row = data?.commentId ? all.find((item) => item.id === data!.commentId) : undefined;
     if (type === "mentioned" || type === "commented") {
@@ -261,7 +283,28 @@ export async function inboxPane(workspaceId: string, viewerId: string, target: {
       const name = !run?.agentName || run.personal ? "My agent" : run.agentName;
       events.push({ kind: "comment", id: "failed", face: { name, agent: true, avatar: null }, actor: name, verb: "run failed", body: run?.error ?? "The run stopped before it finished.", at: run?.at ?? noticeAt });
       composer = { mode: "comment", placeholder: "Comment on the task", replyTo: null };
-    } else {
+    } else if (type === "agent_suggestion") {
+    const sug = (data?.suggestionId
+      ? sqlite().prepare(`SELECT id, thread_id AS threadId, title, detail, because, status, created_at AS createdAt
+          FROM agent_suggestions WHERE id = ? AND workspace_id = ? AND user_id = ?`).get(data.suggestionId, workspaceId, viewerId)
+      : sqlite().prepare(`SELECT id, thread_id AS threadId, title, detail, because, status, created_at AS createdAt
+          FROM agent_suggestions WHERE issue_id = ? AND workspace_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1`).get(issue.id, workspaceId, viewerId)) as
+      { id: string; threadId: string | null; title: string; detail: string; because: string; status: string; createdAt: string } | undefined;
+    if (sug) {
+      card = {
+        kind: "suggestion",
+        suggestionId: sug.id,
+        threadId: sug.threadId ?? data?.threadId ?? null,
+        face: { name: "My agent", agent: true, avatar: null },
+        title: sug.title,
+        detail: sug.detail,
+        because: sug.because ?? "",
+        status: sug.status === "started" || sug.status === "dismissed" ? sug.status : "open",
+        at: sug.createdAt || noticeAt,
+      };
+      composer = { mode: "comment", placeholder: "Comment on the task", replyTo: null };
+    }
+  } else {
       if (row) pushComment(row, "commented");
       composer = { mode: "comment", placeholder: "Comment on the task", replyTo: null };
     }

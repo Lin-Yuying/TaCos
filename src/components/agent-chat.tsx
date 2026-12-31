@@ -1,12 +1,15 @@
 "use client";
 import { HEADER_INSET } from "@/lib/page-chrome";
 
-import { loadAgentHistoryAction,loadAgentStepDetailAction } from "@/app/agent-actions";
-import { ThreadSidebar } from "@/components/thread-sidebar";
+import { listThreadTasksAction, loadAgentHistoryAction, loadAgentStepDetailAction } from "@/app/agent-actions";
+import { ThreadSidebar, type SidebarViewer } from "@/components/thread-sidebar";
 import { ThreadMenu } from "@/components/thread-menu";
-import { AgentInspector, type InspectorMemoryItem, type InspectorPageRef } from "@/components/agent-inspector";
+import { AgentInspector, extractThreadOutputs, type InspectorMemoryItem, type InspectorPageRef } from "@/components/agent-inspector";
+import { AgentFace } from "@/components/team-view";
+import { AssigneeAvatar } from "@/components/issue-table";
 import { HarnessGlyph } from "@/components/agent-harness-glyph";
 import { PermissionModeChip } from "@/components/agent-permission-chip";
+import type { LatestThreadUsage } from "@/lib/agent-usage";
 import { useStoredJson } from "@/lib/use-stored-json";
 import { useDraft } from "@/lib/ui/draft-store";
 import { readJson } from "@/lib/ui/request";
@@ -102,7 +105,7 @@ import {
   type AgentSkill,
   type CodexModel,
 } from "@/lib/ai-constants";
-import type { AgentApproval, AgentThread, AgentThreadDetail, HarnessNote } from "@/lib/agent-threads";
+import type { AgentApproval, AgentThread, AgentThreadDetail, HarnessNote, ThreadTask } from "@/lib/agent-threads";
 import { HARNESS_LABEL, harnessAccount } from "@/lib/org/harness-labels";
 import type { MyAgentHeader, MyAgentRowState, MyAgentThreadView } from "@/lib/org/my-agent";
 import type { Suggestion } from "@/lib/org/proactive";
@@ -1074,10 +1077,11 @@ function SuggestionCards({ workspaceId, suggestions }: { workspaceId: string; su
               <span className="shrink-0 text-small text-muted">{t("Started")}</span>
             ) : (
               <>
-                <button type="button" disabled={busy !== null} onClick={() => void act(one.id, dismissSuggestionAction)} className="h-7 shrink-0 rounded-[7px] px-2 text-small text-muted hover:bg-elevated hover:text-text disabled:opacity-50">
+                <button type="button" disabled={busy !== null} onClick={() => void act(one.id, dismissSuggestionAction)} className="h-[30px] shrink-0 rounded-lg border border-border px-3 text-small text-muted hover:bg-active hover:text-text disabled:opacity-50">
                   {t("Dismiss")}
                 </button>
-                <button type="button" data-testid="let-it-do-it" disabled={busy !== null} onClick={() => void act(one.id, letItDoItAction)} className="h-7 shrink-0 rounded-[7px] border border-border-strong bg-bg px-3 text-small font-medium text-text hover:bg-elevated disabled:opacity-50">
+                <button type="button" data-testid="let-it-do-it" disabled={busy !== null} onClick={() => void act(one.id, letItDoItAction)} className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3 text-small font-medium text-white hover:bg-accent-hover disabled:opacity-50">
+                  <Check size={13} aria-hidden />
                   {t("Let it do it")}
                 </button>
               </>
@@ -1227,6 +1231,9 @@ type ContextPart = {
 type ContextBreakdown = {
   totalTokens: number;
   windowTokens: number;
+  measured: boolean;
+  cachedTokens: number;
+  engineLabel: string;
   parts: ContextPart[];
 };
 
@@ -1256,6 +1263,7 @@ function buildContextBreakdown(input: {
   focusTaskIdentifier: string | null;
   temporary: boolean;
   memories: InspectorMemoryItem[];
+  latestUsage?: LatestThreadUsage | null;
 }): ContextBreakdown {
   const { t } = input;
   const allMsgs = input.liveMessage ? [...input.messages, input.liveMessage] : input.messages;
@@ -1388,18 +1396,38 @@ function buildContextBreakdown(input: {
     });
   }
 
-  const totalTokens = parts.reduce((sum, item) => sum + item.tokens, 0);
+  const estimatedTotal = parts.reduce((sum, item) => sum + item.tokens, 0);
+  const measuredInput =
+    input.latestUsage && input.latestUsage.inputTokens > 0 && input.latestUsage.engine === input.engine
+      ? input.latestUsage.inputTokens
+      : 0;
+  const measured = measuredInput > 0;
+  const cachedTokens = measured ? Math.min(measuredInput, input.latestUsage?.cachedTokens ?? 0) : 0;
+  if (measured && measuredInput > estimatedTotal) {
+    const engineOverhead = measuredInput - estimatedTotal;
+    const toolsPart = parts.find((p) => p.id === "tools");
+    if (toolsPart) {
+      toolsPart.tokens += engineOverhead;
+      toolsPart.detail = t("Harness prompt & tool schemas");
+    }
+  }
+  const totalTokens = measured ? Math.max(measuredInput, estimatedTotal) : estimatedTotal;
   const windowTokens = inferContextWindow(input.engine, input.model, input.knownWindow);
-  return { totalTokens, windowTokens, parts };
+  const engineLabel = t(HARNESS_LABEL[input.engine] ?? input.engine);
+  return { totalTokens, windowTokens, measured, cachedTokens, engineLabel, parts };
 }
 
-/** Interactive circular context meter inside the composer toolbar: shows what composes the current context. */
+/** Interactive circular context meter inside the composer toolbar: shows real measured or estimated context composition. */
 function ContextRing({
   breakdown,
   messageCount,
+  onCompact,
+  busy,
 }: {
   breakdown: ContextBreakdown;
   messageCount: number;
+  onCompact?: () => void;
+  busy?: boolean;
 }) {
   const t = useT();
   if (messageCount <= 0 || breakdown.totalTokens <= 0) return null;
@@ -1407,7 +1435,8 @@ function ContextRing({
   const radius = 6.5;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - pct / 100);
-  const stroke = pct >= 85 ? "#d93025" : pct >= 65 ? "#9a5b13" : "#245bdb";
+  const stroke = pct >= 85 ? "#d93025" : pct >= 65 ? "#9a5b13" : "#0d0d0d";
+  const prefix = breakdown.measured ? "" : "~";
   const totalLabel = formatCompactTokens(breakdown.totalTokens);
   const windowLabel = formatCompactTokens(breakdown.windowTokens);
 
@@ -1438,12 +1467,14 @@ function ContextRing({
         </span>
       }
     >
-      {() => (
+      {(close) => (
         <div data-testid="context-meter-menu" className="px-2 py-1.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-small font-medium text-text">{t("Context composition")}</span>
+            <span className="text-small font-medium text-text">
+              {breakdown.measured ? t("Context composition") : t("Context composition")}
+            </span>
             <span className="flex items-center gap-1.5 text-caption tabular-nums text-muted">
-              <span>~{totalLabel} / {windowLabel}</span>
+              <span>{prefix}{totalLabel} / {windowLabel}</span>
               <span className="rounded bg-elevated px-1.5 py-0.5 text-caption font-medium text-text">{pct}%</span>
             </span>
           </div>
@@ -1460,7 +1491,7 @@ function ContextRing({
                 return (
                   <div
                     key={part.id}
-                    title={`${part.label}: ~${formatCompactTokens(part.tokens)} (${Math.max(1, Math.round(share))}%)`}
+                    title={`${part.label}: ${prefix}${formatCompactTokens(part.tokens)} (${Math.max(1, Math.round(share))}%)`}
                     style={{ width: `${Math.max(share, 1.5)}%`, backgroundColor: part.color }}
                     className="h-full border-r border-overlay last:border-r-0"
                   />
@@ -1488,7 +1519,7 @@ function ContextRing({
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5 tabular-nums">
                     <span className={part.muted ? "text-caption text-faint" : "text-caption text-muted"}>
-                      {part.tokens > 0 ? `~${formatCompactTokens(part.tokens)}` : "0"}
+                      {part.tokens > 0 ? `${prefix}${formatCompactTokens(part.tokens)}` : "0"}
                     </span>
                     <span className="w-7 text-right text-caption text-faint">
                       {part.tokens > 0 ? `${share}%` : "—"}
@@ -1499,9 +1530,30 @@ function ContextRing({
             })}
           </div>
 
-          <p className="mt-2.5 border-t border-border-soft pt-2 text-caption text-faint">
-            {t("Estimated from injected context · {window} window", { window: windowLabel })}
-          </p>
+          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border-soft pt-2 text-caption text-faint">
+            <span className="truncate">
+              {breakdown.measured && breakdown.cachedTokens > 0
+                ? t("{harness} cache hit ({count})", {
+                    harness: breakdown.engineLabel,
+                    count: formatCompactTokens(breakdown.cachedTokens),
+                  })
+                : breakdown.measured
+                  ? t("Measured last turn · {window} window", { window: windowLabel })
+                  : t("Estimated from injected context · {window} window", { window: windowLabel })}
+            </span>
+            {onCompact && !busy && (
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  onCompact();
+                }}
+                className="shrink-0 font-medium text-text hover:underline"
+              >
+                /compact
+              </button>
+            )}
+          </div>
         </div>
       )}
     </Menu>
@@ -2241,18 +2293,31 @@ function StartComposer({
     return accepted;
   };
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex flex-1 flex-col items-center justify-center px-[clamp(16px,4cqw,32px)] pb-[110px] pt-6">
-        <div className="w-full max-w-[680px]" data-testid="agent-start">
-          <h1 className="text-center text-heading font-semibold tracking-[-0.024em] text-text">
-            {t(temporary ? "Temporary chat" : "What should we work on?")}
-          </h1>
-          <p className="mx-auto mt-2.5 max-w-[52ch] text-center text-body leading-[1.6] text-muted">
-            {temporary
-              ? <>{t("Still My agent, but it won’t use its memory here")}<br />{t("and won’t remember anything from this chat.")}</>
-              : <>{t("Every chat is with My agent and uses what it remembers about you.")}<br />{t("Switching the harness here changes this chat only, not the agent.")}</>}
-          </p>
-          <div className="mt-6">
+    <div className="tacos-phi-stage relative flex min-h-0 flex-1 flex-col overflow-hidden bg-bg">
+      <div className="flex flex-1 flex-col items-center overflow-y-auto px-5 pb-6">
+        <div className="tacos-phi-column flex flex-col" data-testid="agent-start">
+          {/* 38.2% (1/φ²) Dual-Anchor Hero */}
+          <div className="tacos-phi-hero flex flex-col items-center">
+            <span className="mb-[13px] inline-flex items-center gap-1.5 rounded-full border border-border-soft bg-surface px-3 py-1 text-meta text-muted">
+              {temporary ? (
+                <>
+                  <EyeOff size={12.5} className="shrink-0 text-[#9a5b13]" aria-hidden />
+                  <span>{t("Temporary chat · No memory used or saved")}</span>
+                </>
+              ) : (
+                <>
+                  <Bot size={13} className="shrink-0 text-[#4a2f2f]" aria-hidden />
+                  <span>{t("My agent · Memory on")}</span>
+                </>
+              )}
+            </span>
+            <h2 className="text-center text-heading font-semibold tracking-[-0.024em] text-text">
+              {t(temporary ? "Temporary chat" : "What should we work on?")}
+            </h2>
+          </div>
+
+          {/* 61.8% (1/φ) Dual-Anchor Composer */}
+          <div className="tacos-phi-composer">
             <Composer
               workspaceId={workspaceId}
               value={text}
@@ -2299,52 +2364,21 @@ function StartComposer({
               }
             />
             {!text.trim() && !busy && (
-              openSuggestions.length > 0 ? (
-                <div className="mt-6 flex flex-col gap-1" data-testid="agent-proactive-suggestions">
-                  <div className="flex items-center gap-1.5 px-2.5 pb-1 text-caption font-medium text-faint">
-                    <Sparkles size={12} aria-hidden />
-                    <span>{t("Open suggestions from proactive checks")}</span>
-                  </div>
-                  {openSuggestions.slice(0, 4).map((item) => {
-                    const prompt = item.detail ? `${item.title}\n${item.detail}` : item.title;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setText(prompt);
-                          requestAnimationFrame(() => inputRef.current?.focus());
-                        }}
-                        className="flex w-full items-center gap-2.5 rounded-[10px] border border-transparent px-3 py-2 text-left text-small text-text transition-colors hover:border-border-soft hover:bg-surface"
-                      >
-                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] border border-border-soft bg-surface text-muted">
-                          <Sparkles size={11} aria-hidden />
-                        </span>
-                        <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                        {item.identifier && (
-                          <span className="shrink-0 font-mono text-caption text-faint">{item.identifier}</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5" data-testid="agent-starter-prompts">
-                  {starters.map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      onClick={() => {
-                        setText(prompt);
-                        requestAnimationFrame(() => inputRef.current?.focus());
-                      }}
-                      className="inline-flex h-7 items-center rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-[color,background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-surface hover:text-text active:scale-[0.98]"
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-                </div>
-              )
+              <div className="mt-[21px] flex flex-wrap items-center justify-center gap-2" data-testid="agent-starter-prompts">
+                {starters.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => {
+                      setText(prompt);
+                      requestAnimationFrame(() => inputRef.current?.focus());
+                    }}
+                    className="inline-flex h-8 items-center rounded-[8px] border border-border bg-bg px-3 text-small text-muted transition-[color,background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-active hover:text-text active:scale-[0.98]"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
           {error && <div className="mt-2 px-2 text-small text-danger">{t(error)}</div>}
@@ -2370,6 +2404,7 @@ type AgentDraftPrefs = {
 export function AgentWorkspace({
   workspaceId,
   viewerId,
+  viewer,
   ready,
   engines,
   defaultEngine,
@@ -2386,6 +2421,7 @@ export function AgentWorkspace({
   hasMoreThreads = false,
   active,
   activeProjectBriefTokens = 0,
+  activeLatestUsage = null,
   myAgent,
   rowStates,
   notSetUp = [],
@@ -2397,6 +2433,7 @@ export function AgentWorkspace({
   startTemporary?: boolean;
   workspaceId: string;
   viewerId: string;
+  viewer?: SidebarViewer;
   /** Harnesses that are on but not ready: listed in the new chat's harness menu as "Not set up". */
   notSetUp?: AgentHarnessOption[];
   myAgent: MyAgentHeader;
@@ -2417,6 +2454,7 @@ export function AgentWorkspace({
   hasMoreThreads?: boolean;
   active: AgentThreadDetail | null;
   activeProjectBriefTokens?: number;
+  activeLatestUsage?: LatestThreadUsage | null;
 }) {
   const t = useT();
   const router = useRouter();
@@ -2477,11 +2515,17 @@ export function AgentWorkspace({
       if ((event.metaKey || event.ctrlKey) && event.altKey && event.key.toLowerCase() === "b") {
         event.preventDefault();
         toggleInspector();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "n") {
+        if (document.querySelector('[role="dialog"]')) return;
+        event.preventDefault();
+        router.push(`/${workspaceId}/agent`);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggleInspector]);
+  }, [router, toggleInspector, workspaceId]);
   // design-final p04/01: a new chat starts in no project, on My agent's own harness.
   const [draftProject, setDraftProject] = useState("");
   const [draftTemporary, setDraftTemporary] = useState(startTemporary);
@@ -2675,9 +2719,10 @@ export function AgentWorkspace({
   }
 
   return (
-    <div className="relative @container flex h-full min-h-0 w-full bg-bg">
+    <div className="relative @container flex h-full min-h-0 w-full bg-surface">
       {!sidebarClosed && <ThreadSidebar onCollapse={() => setSidebarClosed(true)}
         workspaceId={workspaceId}
+        viewer={viewer}
         threads={threads}
         hasMoreThreads={hasMoreThreads}
         projects={projects}
@@ -2703,6 +2748,7 @@ export function AgentWorkspace({
           <div className="relative flex h-full shadow-lg">
             <ThreadSidebar
               workspaceId={workspaceId}
+              viewer={viewer}
               threads={threads}
               hasMoreThreads={hasMoreThreads}
               projects={projects}
@@ -2719,7 +2765,7 @@ export function AgentWorkspace({
         </div>
       )}
 
-      <section className="@container flex min-w-0 flex-1 flex-col" aria-label={t("My agent")}>
+      <section className="@container tacos-paper-sheet flex min-w-0 flex-1 flex-col overflow-hidden" aria-label={t("My agent")}>
         {active ? (
           // Keyed by thread so switching conversations starts from that thread's own state
           // instead of carrying the previous one's messages across.
@@ -2728,8 +2774,10 @@ export function AgentWorkspace({
             key={active.id}
             workspaceId={workspaceId}
             viewerId={viewerId}
+            viewer={viewer}
             active={active}
             activeProjectBriefTokens={activeProjectBriefTokens}
+            activeLatestUsage={activeLatestUsage}
             projects={projects}
             pages={pages}
             memories={memories}
@@ -2754,110 +2802,81 @@ export function AgentWorkspace({
             onNew={() => router.push(`/${workspaceId}/agent`)}
           />
         ) : (
-          <div className="relative flex min-h-0 min-w-0 flex-1">
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <header className="relative flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-soft px-4 max-[600px]:h-11 max-[600px]:px-3">
-                <div className="flex min-w-0 items-center gap-1.5">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            <header className="relative flex h-12 shrink-0 items-center justify-between gap-2 px-4 max-[600px]:h-11 max-[600px]:px-3">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setDrawer(true)}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[640px]:hidden"
+                  title={t("Conversations")}
+                  aria-label={t("Conversations")}
+                >
+                  <PanelLeft size={15} className="max-[600px]:hidden" />
+                  <List size={15} className="hidden max-[600px]:block" />
+                </button>
+                {sidebarClosed && (
                   <button
                     type="button"
-                    onClick={() => setDrawer(true)}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[640px]:hidden"
-                    title={t("Conversations")}
-                    aria-label={t("Conversations")}
+                    onClick={() => setSidebarClosed(false)}
+                    data-testid="my-agent-sidebar-expand"
+                    className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[640px]:flex"
+                    title={t("Show conversations")}
+                    aria-label={t("Show conversations")}
                   >
-                    <PanelLeft size={15} className="max-[600px]:hidden" />
-                    <List size={15} className="hidden max-[600px]:block" />
+                    <PanelLeft size={15} />
                   </button>
-                  {sidebarClosed && (
-                    <button
-                      type="button"
-                      onClick={() => setSidebarClosed(false)}
-                      data-testid="my-agent-sidebar-expand"
-                      className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[640px]:flex"
-                      title={t("Show conversations")}
-                      aria-label={t("Show conversations")}
-                    >
-                      <PanelLeft size={15} />
-                    </button>
-                  )}
-                  <h1 className="truncate text-body font-semibold text-text">{t(draftTemporary ? "Temporary chat" : "New chat")}</h1>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  {draftEngine !== "api" && !myAgent.online && (
-                    <span
-                      className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-soft bg-surface px-2 text-caption text-muted"
-                      title={myAgent.device ? t("Your {device} is offline", { device: t(myAgent.device) }) : t("Runner offline")}
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#e6922c]" aria-hidden />
-                      <span>{t("Runner offline")}</span>
-                    </span>
-                  )}
-                  <TemporaryToggle value={draftTemporary} onChange={setDraftTemporary} disabled={starting} />
-                  <button
-                    type="button"
-                    onClick={toggleInspector}
-                    data-testid="my-agent-inspector-toggle"
-                    title={t(inspectorOpen ? "Hide context panel" : "Show context panel")}
-                    aria-label={t(inspectorOpen ? "Hide context panel" : "Show context panel")}
-                    aria-pressed={inspectorOpen}
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${inspectorOpen ? "bg-elevated text-text" : "text-muted hover:bg-elevated hover:text-text"}`}
-                  >
-                    <PanelRight size={15} />
-                  </button>
-                </div>
-              </header>
-              <StartComposer
-                projects={projects}
-                engines={[...engines, ...notSetUp]}
-                agentEngine={myAgent.engine}
-                models={modelsByEngine[draftEngine] ?? []}
-                defaultModel={modelPref(draftEngine).model}
-                skills={skills}
-                projectId={draftProject}
-                engine={draftEngine}
-                model={draftModel}
-                effort={draftEffort}
-                approval={draftApproval}
-                temporary={draftTemporary}
-                openSuggestions={openSuggestions}
-                busy={starting}
-                error={startError}
-                onModel={(model, effort) => {
-                  draftOverridden.current = true;
-                  setDraftModel(model);
-                  setDraftEffort(effort);
-                }}
-                onProject={(projectId) => {
-                  setDraftProject(projectId);
-                  rememberPrefs({ project: projectId });
-                }}
-                onApproval={(next) => {
-                  setDraftApproval(next);
-                  rememberPrefs({ approval: next });
-                }}
-                onLocalCommand={handleStartLocalCommand}
-                onEngine={chooseEngine}
-                workspaceId={workspaceId}
-                serverMode={serverMode}
-                onStart={start}
-              />
-            </div>
-            {inspectorOpen && (
-              <div className="hidden h-full shrink-0 @[820px]:flex">
-                <AgentInspector
-                  workspaceId={workspaceId}
-                  temporary={draftTemporary}
-                  busy={starting}
-                  threadId={null}
-                  project={projects.find((p) => p.id === draftProject) ?? null}
-                  activeView={null}
-                  steps={[]}
-                  pages={pages}
-                  memories={memories}
-                  onClose={() => setInspectorPref(false)}
-                />
+                )}
+                <h1 className="truncate text-small font-medium text-faint">{t(draftTemporary ? "Temporary chat" : "New chat")}</h1>
               </div>
-            )}
+              <div className="flex shrink-0 items-center gap-1">
+                {draftEngine !== "api" && !myAgent.online && (
+                  <span
+                    className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-soft bg-surface px-2 text-caption text-muted"
+                    title={myAgent.device ? t("Your {device} is offline", { device: t(myAgent.device) }) : t("Runner offline")}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#e6922c]" aria-hidden />
+                    <span>{t("Runner offline")}</span>
+                  </span>
+                )}
+                <TemporaryToggle value={draftTemporary} onChange={setDraftTemporary} disabled={starting} />
+              </div>
+            </header>
+            <StartComposer
+              projects={projects}
+              engines={[...engines, ...notSetUp]}
+              agentEngine={myAgent.engine}
+              models={modelsByEngine[draftEngine] ?? []}
+              defaultModel={modelPref(draftEngine).model}
+              skills={skills}
+              projectId={draftProject}
+              engine={draftEngine}
+              model={draftModel}
+              effort={draftEffort}
+              approval={draftApproval}
+              temporary={draftTemporary}
+              openSuggestions={openSuggestions}
+              busy={starting}
+              error={startError}
+              onModel={(model, effort) => {
+                draftOverridden.current = true;
+                setDraftModel(model);
+                setDraftEffort(effort);
+              }}
+              onProject={(projectId) => {
+                setDraftProject(projectId);
+                rememberPrefs({ project: projectId });
+              }}
+              onApproval={(next) => {
+                setDraftApproval(next);
+                rememberPrefs({ approval: next });
+              }}
+              onLocalCommand={handleStartLocalCommand}
+              onEngine={chooseEngine}
+              workspaceId={workspaceId}
+              serverMode={serverMode}
+              onStart={start}
+            />
           </div>
         )}
       </section>
@@ -2870,8 +2889,10 @@ export function AgentWorkspace({
 function Conversation({
   workspaceId,
   viewerId,
+  viewer,
   active: initialActive,
   activeProjectBriefTokens = 0,
+  activeLatestUsage = null,
   projects,
   pages = [],
   memories = [],
@@ -2895,8 +2916,10 @@ function Conversation({
 }: {
   workspaceId: string;
   viewerId: string;
+  viewer?: SidebarViewer;
   active: AgentThreadDetail;
   activeProjectBriefTokens?: number;
+  activeLatestUsage?: LatestThreadUsage | null;
   /** design-final p04/02–04: what this conversation is (a task run, a proactive check, a chat). */
   view: MyAgentThreadView | null;
   /** Every harness for the chip's menu, ready or not. */
@@ -3402,6 +3425,43 @@ function Conversation({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  const [threadTasks, setThreadTasks] = useState<ThreadTask[]>([]);
+  useEffect(() => {
+    if (busy) return;
+    let cancelled = false;
+    void listThreadTasksAction(workspaceId, active.id)
+      .then((res) => {
+        if (!cancelled && res.ok) setThreadTasks(res.data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId, active.id, busy]);
+
+  const [pinned, setPinned] = useState(Boolean(active.pinnedAt));
+  const [syncedPinned, setSyncedPinned] = useState(Boolean(active.pinnedAt));
+  if (Boolean(active.pinnedAt) !== syncedPinned) {
+    setSyncedPinned(Boolean(active.pinnedAt));
+    setPinned(Boolean(active.pinnedAt));
+  }
+  const [pinBusy, setPinBusy] = useState(false);
+  async function togglePinOngoing() {
+    if (pinBusy) return;
+    const next = !pinned;
+    setPinBusy(true);
+    setPinned(next);
+    const result = await setAgentThreadPinnedAction(workspaceId, active.id, next);
+    setPinBusy(false);
+    if (!result.ok) {
+      setPinned(!next);
+      toast(t(result.error));
+    } else {
+      window.dispatchEvent(new CustomEvent("tacos:thread-changed", { detail: { id: active.id, thread: result.data } }));
+      router.refresh();
+    }
+  }
+
   const allSteps = useMemo(
     () => [...messages.flatMap((m) => m.steps), ...(liveMessage?.steps ?? [])],
     [messages, liveMessage]
@@ -3410,6 +3470,11 @@ function Conversation({
     () => projects.find((p) => p.id === active.projectId) ?? null,
     [projects, active.projectId]
   );
+  const outputEntities = useMemo(
+    () => extractThreadOutputs({ workspaceId, activeView: view, threadTasks, steps: allSteps, pages, t }),
+    [workspaceId, view, threadTasks, allSteps, pages, t]
+  );
+  const outputCount = outputEntities.length;
   const knownModelWindow = useMemo(
     () => (modelsByEngine[engine] ?? []).find((entry) => entry.slug === model)?.contextWindow,
     [modelsByEngine, engine, model]
@@ -3433,6 +3498,7 @@ function Conversation({
         focusTaskIdentifier: view?.kind === "task" ? view.identifier : null,
         temporary: active.temporary,
         memories,
+        latestUsage: activeLatestUsage,
       }),
     [
       t,
@@ -3453,6 +3519,7 @@ function Conversation({
       view,
       active.temporary,
       memories,
+      activeLatestUsage,
     ]
   );
   const threadTitle =
@@ -3502,6 +3569,17 @@ function Conversation({
               <span className="hidden text-border-strong @[420px]:inline" aria-hidden>/</span>
             </>
           )}
+          <span className="inline-flex shrink-0 items-center">
+            {view?.kind === "proactive" ? (
+              <AgentFace size={18} />
+            ) : (
+              <AssigneeAvatar
+                displayName={viewer?.displayName || active.createdByName || t("You")}
+                avatar={viewer?.avatar ?? null}
+                size={18}
+              />
+            )}
+          </span>
           <h1 className="min-w-0 truncate text-body font-semibold text-text max-[600px]:flex-1 max-[600px]:text-lead" title={threadTitle}>
             {threadTitle}
           </h1>
@@ -3514,8 +3592,8 @@ function Conversation({
           )}
           {view?.kind === "task" && view.run && <RunState run={view.run} />}
           {view?.kind === "proactive" && (
-            <span className="ml-1.5 flex shrink-0 items-center gap-1 text-small text-muted" data-testid="proactive-state">
-              <Sparkles size={13} aria-hidden /> {t("Proactive")} · {t("read only")} · <span suppressHydrationWarning>{clock(view.run?.startedAt ?? active.createdAt)}</span>
+            <span className="ml-1.5 hidden shrink-0 items-center gap-1 text-meta text-faint @[540px]:inline-flex" data-testid="proactive-state">
+              {t("Read-only · Private")} · <span suppressHydrationWarning>{clock(view.run?.startedAt ?? active.createdAt)}</span>
             </span>
           )}
           {active.visibility === "shared" && <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap shrink-0 bg-elevated text-caption text-muted max-[600px]:hidden">{t("Shared conversations")}</span>}
@@ -3549,17 +3627,33 @@ function Conversation({
               onChange={(next) => router.push(`/${workspaceId}/agent${next ? "?temporary=1" : ""}`)}
             />
           )}
-          {onToggleInspector && (
+          {!active.temporary && (
+            <button
+              type="button"
+              disabled={pinBusy}
+              onClick={() => void togglePinOngoing()}
+              data-testid="my-agent-pin-ongoing"
+              title={t(pinned ? "Remove from Ongoing" : "Pin to Ongoing")}
+              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors disabled:opacity-50 ${
+                pinned ? "bg-elevated font-medium text-text" : "text-muted hover:bg-elevated hover:text-text"
+              }`}
+            >
+              <Pin size={12.5} aria-hidden />
+              <span className="hidden @[420px]:inline">{t(pinned ? "Ongoing" : "Pin to Ongoing")}</span>
+            </button>
+          )}
+          {onToggleInspector && (outputCount > 0 || inspectorOpen) && (
             <button
               type="button"
               onClick={onToggleInspector}
               data-testid="my-agent-inspector-toggle"
-              title={t(inspectorOpen ? "Hide context panel" : "Show context panel")}
-              aria-label={t(inspectorOpen ? "Hide context panel" : "Show context panel")}
+              title={t(inspectorOpen ? "Hide outputs" : "Show outputs")}
+              aria-label={t(inspectorOpen ? "Hide outputs" : "Show outputs")}
               aria-pressed={inspectorOpen}
-              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${inspectorOpen ? "bg-elevated text-text" : "text-muted hover:bg-elevated hover:text-text"}`}
+              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors ${inspectorOpen ? "bg-elevated font-medium text-text" : "text-muted hover:bg-elevated hover:text-text"}`}
             >
-              <PanelRight size={15} />
+              <PanelRight size={14} aria-hidden />
+              <span>{outputCount > 0 ? t("Outputs {count}", { count: String(outputCount) }) : t("Outputs")}</span>
             </button>
           )}
           <ThreadMenu
@@ -3618,7 +3712,12 @@ function Conversation({
           <MessageList messages={messages} live={false} visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} pages={pages} onFork={forkAt} onEdit={editMessage} onCopy={toast}
             system={historyCursor ? undefined : view?.kind === "task" && view.identifier
               ? <><User size={13} aria-hidden />{t("You assigned {task} to My agent", { task: view.identifier })} · <span suppressHydrationWarning>{clock(active.createdAt)}</span></>
-              : view?.kind === "proactive" ? <><Sparkles size={13} aria-hidden />{messages[0]?.content}</> : undefined}/>
+              : view?.kind === "proactive" ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border-soft bg-surface py-1 pl-1.5 pr-2.5 text-meta text-muted">
+                  <AgentFace size={16} />
+                  <span>{messages[0]?.content || t("Initiated by My agent · Private")}</span>
+                </span>
+              ) : undefined}/>
           {switchPending && answering !== lastReplyEngine && !liveMessage && <PendingHarnessDivider engine={answering} model={model} preview={preview} />}
           {liveMessage&&<MessageList messages={[liveMessage]} live visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} pages={pages} onFork={forkAt} onEdit={editMessage} onCopy={toast}/>}
 
@@ -3822,6 +3921,8 @@ function Conversation({
                 <ContextRing
                   breakdown={contextBreakdown}
                   messageCount={messages.length}
+                  busy={busy}
+                  onCompact={() => void submit("/compact", [])}
                 />
               </>
             )}
@@ -3830,12 +3931,12 @@ function Conversation({
       </div>
     </div>
 
-    {/* Toggleable Right Context Inspector: collapsed by default; docked on wide layouts, right sheet on narrower screens */}
+    {/* Contextual Right Outputs Drawer: collapsed by default; opens only when active thread has outputs */}
     {inspectorOpen && (
       <>
         <button
           type="button"
-          aria-label={t("Hide context panel")}
+          aria-label={t("Hide outputs")}
           onClick={onCloseInspector}
           className="absolute inset-0 z-10 bg-black/10 @[820px]:hidden"
         />
@@ -3850,6 +3951,7 @@ function Conversation({
             steps={allSteps}
             pages={pages}
             memories={memories}
+            prefetchedTasks={threadTasks}
             onClose={() => onCloseInspector?.()}
           />
         </div>

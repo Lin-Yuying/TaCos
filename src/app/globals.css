@@ -848,3 +848,33 @@ body:has([data-workspace-shell]) {
 @media (prefers-reduced-motion: reduce) {
   .tacos-rx-pop, .tacos-rx-wiggle, .tacos-rx-name-in, .tacos-rx-spark { animation: none; }
 }
+
+/* My Agent 1:1 Golden Ratio (φ = 1.618) & Elevated Paper Sheet */
+.tacos-paper-sheet {
+  background: var(--color-bg);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px rgba(13, 13, 13, 0.06),
+    0 1px 3px rgba(13, 13, 13, 0.03);
+}
+.tacos-phi-stage {
+  container-type: size;
+}
+.tacos-phi-column {
+  width: min(calc(100cqw - 40px), clamp(540px, 61.8cqw, 680px));
+}
+.tacos-phi-hero {
+  margin-top: clamp(24px, calc(38.2cqh - 52px), 420px);
+}
+.tacos-phi-composer {
+  margin-top: clamp(22px, calc(23.6cqh - 60px), 168px);
+}
+@media (max-width: 600px) {
+  .tacos-paper-sheet {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .tacos-phi-column {
+    width: 100%;
+  }
+}
