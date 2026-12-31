@@ -12,7 +12,7 @@ import { HarnessGlyph } from "@/components/agent-harness-glyph";
 import { PermissionModeChip } from "@/components/agent-permission-chip";
 import type { LatestThreadUsage } from "@/lib/agent-usage";
 import { useStoredJson } from "@/lib/use-stored-json";
-import { useDraft } from "@/lib/ui/draft-store";
+import { persistDraft, useDraft } from "@/lib/ui/draft-store";
 import { readJson } from "@/lib/ui/request";
 import { mergeDiscoveredHarnessCommands, useAgentModelChoices } from "@/lib/ui/agent-model-choices";
 import { LIVE_EVENT } from "@/components/live-refresh";
@@ -22,6 +22,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  ArrowDown,
   ArrowUp,
   Bot,
   Check,
@@ -171,6 +172,31 @@ function PendingHarnessDivider({ engine, model, preview }: { engine: string; mod
       : t("starts a new session with this chat's history");
   return <HarnessDivider testId="harness-divider-pending" parts={[t("{harness} answers next", { harness: label }), accountText(t, harnessAccount(engine, model), label), next]} />;
 }
+
+type OptimisticFirstTurn = {
+  threadId: string;
+  startedAt: number;
+  createdAt: string;
+  text: string;
+  attachments: AgentAttachment[];
+  engine: AgentEngineId;
+  model: string;
+  effort: string;
+};
+
+type OptimisticLaunch = {
+  startedAt: number;
+  createdAt: string;
+  title: string;
+  projectId: string;
+  engine: AgentEngineId;
+  model: string;
+  effort: string;
+  approval: AgentApproval;
+  temporary: boolean;
+  text: string;
+  attachments: AgentAttachment[];
+};
 
 const availableEngines = (engines: AgentHarnessOption[]) => engines.filter((option) => option.available);
 
@@ -2533,6 +2559,32 @@ export function AgentWorkspace({
   }, [refreshSkills]);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [optimisticLaunch, setOptimisticLaunch] = useState<OptimisticLaunch | null>(null);
+  const [optimisticActive, setOptimisticActive] = useState<AgentThreadDetail | null>(null);
+  const [optimisticFirstTurn, setOptimisticFirstTurn] = useState<OptimisticFirstTurn | null>(null);
+  const [optimisticThreads, setOptimisticThreads] = useState<AgentThread[]>([]);
+  const [prevServerActiveId, setPrevServerActiveId] = useState<string | null>(active?.id ?? null);
+  const serverActiveId = active?.id ?? null;
+  if (serverActiveId !== prevServerActiveId) {
+    setPrevServerActiveId(serverActiveId);
+    if (optimisticLaunch) setOptimisticLaunch(null);
+    if (optimisticActive) setOptimisticActive(null);
+    if (optimisticFirstTurn && serverActiveId !== optimisticFirstTurn.threadId) {
+      setOptimisticFirstTurn(null);
+    }
+  }
+  const mergedThreads = useMemo(() => {
+    if (optimisticThreads.length === 0) return threads;
+    const known = new Set(threads.map((item) => item.id));
+    const extras = optimisticThreads.filter((item) => !item.temporary && !known.has(item.id));
+    return extras.length > 0 ? [...extras, ...threads] : threads;
+  }, [optimisticThreads, threads]);
+  const displayedActive = active ?? optimisticActive;
+  const clearOptimistic = useCallback(() => {
+    setOptimisticLaunch(null);
+    setOptimisticActive(null);
+    setOptimisticFirstTurn(null);
+  }, []);
   // This component stays mounted across threads, so New chat would come back still busy.
   if (starting && active) setStarting(false);
   const [drawer, setDrawer] = useState(false);
@@ -2559,13 +2611,14 @@ export function AgentWorkspace({
           return true;
         case "new":
         case "clear":
+          clearOptimistic();
           router.push(`/${workspaceId}/agent`);
           return true;
         default:
           return false;
       }
     },
-    [router, settingsHref, toggleInspector, workspaceId]
+    [clearOptimistic, router, settingsHref, toggleInspector, workspaceId]
   );
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -2577,12 +2630,13 @@ export function AgentWorkspace({
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "n") {
         if (document.querySelector('[role="dialog"]')) return;
         event.preventDefault();
+        clearOptimistic();
         router.push(`/${workspaceId}/agent`);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [router, toggleInspector, workspaceId]);
+  }, [clearOptimistic, router, toggleInspector, workspaceId]);
   // design-final p04/01: a new chat starts in no project, on My agent's own harness.
   const [draftProject, setDraftProject] = useState("");
   const [draftTemporary, setDraftTemporary] = useState(startTemporary);
@@ -2699,6 +2753,24 @@ export function AgentWorkspace({
     startingRef.current = true;
     setStarting(true);
     setStartError(null);
+    const startedAt = Date.now();
+    const createdAt = new Date(startedAt).toISOString();
+    const fallbackTitle = text.replace(/\s+/g, " ").trim().slice(0, 60) || attachments[0]?.name || "";
+    // Frame 0 optimistic transition: show the user bubble and Thinking state immediately
+    // while creating the thread record in the background (~20ms).
+    setOptimisticLaunch({
+      startedAt,
+      createdAt,
+      title: fallbackTitle,
+      projectId: draftProject,
+      engine: draftEngine,
+      model: draftModel,
+      effort: draftEffort,
+      approval: draftApproval,
+      temporary: draftTemporary,
+      text,
+      attachments,
+    });
     let result: Awaited<ReturnType<typeof startAgentThreadAction>>;
     try {
       result = await startAgentThreadAction(workspaceId, {
@@ -2713,33 +2785,50 @@ export function AgentWorkspace({
     } catch {
       // A server action from a page opened before the server restarted rejects here; without
       // this the composer would sit on a dead Stop button and look like it cannot send.
+      setOptimisticLaunch(null);
       setStartError("Could not reach the server. Reload the window and try again.");
       startingRef.current = false;
       setStarting(false);
       return false;
     }
     if (!result.ok) {
+      setOptimisticLaunch(null);
       setStartError(result.error);
       startingRef.current = false;
       setStarting(false);
       return false;
     }
-    // The first turn has to survive the navigation into the new thread, so it waits
-    // here for Conversation to pick up on mount.
-    try {
-      sessionStorage.setItem(
-        `tacos:agent:pending:${result.data.id}`,
-        JSON.stringify({ text, attachments })
-      );
-    } catch {
-      setStartError("Could not save. Retry.");
-      startingRef.current = false;
-      setStarting(false);
-      return false;
+    // Clear the New Chat draft now that the thread exists, hand off directly into Conversation
+    // with zero SSR round-trip wait, and sync the URL silently in the background.
+    persistDraft(scope, "agent-new", "new", "");
+    const threadWithPreview: AgentThread = {
+      ...result.data,
+      title: result.data.title || fallbackTitle,
+      lastPreview: text.replace(/\s+/g, " ").trim().slice(0, 140),
+    };
+    const detail: AgentThreadDetail = {
+      ...threadWithPreview,
+      messages: [],
+      historyCursor: null,
+    };
+    if (!threadWithPreview.temporary) {
+      setOptimisticThreads((prev) => [threadWithPreview, ...prev.filter((item) => item.id !== threadWithPreview.id)]);
     }
+    setOptimisticFirstTurn({
+      threadId: threadWithPreview.id,
+      startedAt,
+      createdAt,
+      text,
+      attachments,
+      engine: draftEngine,
+      model: draftModel,
+      effort: draftEffort,
+    });
+    setOptimisticActive(detail);
+    setOptimisticLaunch(null);
     startingRef.current = false;
-    router.push(`/${workspaceId}/agent?thread=${result.data.id}`);
-    router.refresh();
+    setStarting(false);
+    router.replace(`/${workspaceId}/agent?thread=${result.data.id}`, { scroll: false });
     return true;
   }
 
@@ -2780,16 +2869,19 @@ export function AgentWorkspace({
       {!sidebarClosed && <ThreadSidebar onCollapse={() => setSidebarClosed(true)}
         workspaceId={workspaceId}
         viewer={viewer}
-        threads={threads}
+        threads={mergedThreads}
         hasMoreThreads={hasMoreThreads}
         projects={projects}
         engines={[...engines, ...notSetUp]}
-        activeEngine={active?.engine ?? draftEngine}
-        activeId={active?.id}
+        activeEngine={displayedActive?.engine ?? draftEngine}
+        activeId={displayedActive?.id}
         runningThreadId={runningThreadId}
         myAgent={myAgent}
         rowStates={rowStates}
-        onNavigate={() => setDrawer(false)}
+        onNavigate={() => {
+          setDrawer(false);
+          clearOptimistic();
+        }}
       />}
 
       {/* Narrow windows drop the docked sidebar; the panel button in each header opens
@@ -2806,35 +2898,39 @@ export function AgentWorkspace({
             <ThreadSidebar
               workspaceId={workspaceId}
               viewer={viewer}
-              threads={threads}
+              threads={mergedThreads}
               hasMoreThreads={hasMoreThreads}
               projects={projects}
               engines={[...engines, ...notSetUp]}
-              activeEngine={active?.engine ?? draftEngine}
-              activeId={active?.id}
+              activeEngine={displayedActive?.engine ?? draftEngine}
+              activeId={displayedActive?.id}
               runningThreadId={runningThreadId}
               myAgent={myAgent}
               rowStates={rowStates}
               variant="drawer"
-              onNavigate={() => setDrawer(false)}
+              onNavigate={() => {
+                setDrawer(false);
+                clearOptimistic();
+              }}
             />
           </div>
         </div>
       )}
 
       <section className="@container tacos-paper-sheet flex min-w-0 flex-1 flex-col overflow-hidden" aria-label={t("My agent")}>
-        {active ? (
+        {displayedActive ? (
           // Keyed by thread so switching conversations starts from that thread's own state
           // instead of carrying the previous one's messages across.
           // New chat leaves the open thread. Start on the empty composer creates a new session id.
           <Conversation
-            key={active.id}
+            key={displayedActive.id}
             workspaceId={workspaceId}
             viewerId={viewerId}
             viewer={viewer}
-            active={active}
-            activeProjectBriefTokens={activeProjectBriefTokens}
-            activeLatestUsage={activeLatestUsage}
+            active={displayedActive}
+            initialPending={optimisticFirstTurn?.threadId === displayedActive.id ? optimisticFirstTurn : null}
+            activeProjectBriefTokens={active ? activeProjectBriefTokens : 0}
+            activeLatestUsage={active ? activeLatestUsage : null}
             projects={projects}
             pages={pages}
             memories={memories}
@@ -2845,7 +2941,7 @@ export function AgentWorkspace({
             codexDefault={codexDefault}
             defaultEngine={defaultEngine}
             codexReady={codexReady}
-            view={activeView}
+            view={active ? activeView : null}
             engines={[...engines, ...notSetUp]}
             agentEngine={myAgent.engine}
             serverMode={serverMode}
@@ -2855,9 +2951,98 @@ export function AgentWorkspace({
             onCloseInspector={() => setInspectorPref(false)}
             onShowSidebar={() => setSidebarClosed(false)}
             onOpenSidebar={() => setDrawer(true)}
-            onBusyChange={(isBusy) => setRunningThreadId((current) => isBusy ? active.id : current === active.id ? null : current)}
-            onNew={() => router.push(`/${workspaceId}/agent`)}
+            onBusyChange={(isBusy) => setRunningThreadId((current) => isBusy ? displayedActive.id : current === displayedActive.id ? null : current)}
+            onNew={() => {
+              clearOptimistic();
+              router.push(`/${workspaceId}/agent`);
+            }}
           />
+        ) : optimisticLaunch ? (
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid="agent-optimistic-launch">
+            <header className={`relative flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-soft max-[600px]:h-auto max-[600px]:min-h-11 max-[600px]:py-2 ${HEADER_INSET}`}>
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 text-small text-muted">
+                {(() => {
+                  const launchProject = projects.find((entry) => entry.id === optimisticLaunch.projectId);
+                  return launchProject ? (
+                    <>
+                      <span className="hidden shrink-0 items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 text-small font-medium text-muted @[420px]:inline-flex">
+                        <ProjectIcon color={launchProject.color} icon={launchProject.icon} size={13} />
+                        <span className="max-w-[130px] truncate">{launchProject.name}</span>
+                      </span>
+                      <span className="hidden text-border-strong @[420px]:inline" aria-hidden>/</span>
+                    </>
+                  ) : null;
+                })()}
+                <span className="inline-flex shrink-0 items-center">
+                  <AssigneeAvatar displayName={viewer?.displayName || t("You")} avatar={viewer?.avatar ?? null} size={18} />
+                </span>
+                <h1 className="min-w-0 truncate text-body font-semibold text-text">
+                  {optimisticLaunch.title || t(optimisticLaunch.temporary ? "Temporary chat" : "New chat")}
+                </h1>
+              </div>
+              {optimisticLaunch.temporary && (
+                <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-elevated px-2 text-caption font-medium text-text">
+                  <EyeOff size={12} aria-hidden />
+                  <span>{t("Temporary")}</span>
+                </span>
+              )}
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="px-[clamp(16px,4cqw,32px)]">
+                <div className="mx-auto flex w-full max-w-[680px] flex-col gap-6 pb-8 pt-6 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
+                  <div className="flex flex-col items-end gap-1">
+                    <UserMessageBody
+                      content={messageWithAttachments(optimisticLaunch.text, optimisticLaunch.attachments)}
+                      bubbleClass="max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2.5 text-prose leading-[1.62]"
+                    />
+                  </div>
+                  <div className="min-w-0 text-prose leading-[1.68]">
+                    <TurnStatus />
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="shrink-0 px-[clamp(16px,4cqw,32px)] pb-4 pt-1 max-[600px]:border-t max-[600px]:border-border max-[600px]:py-2">
+              <div className="mx-auto w-full max-w-[680px]">
+                <Composer
+                  workspaceId={workspaceId}
+                  value=""
+                  onChange={() => {}}
+                  busy
+                  onSubmit={() => {}}
+                  placeholder={t("Message My agent")}
+                  skills={[]}
+                  engine={optimisticLaunch.engine}
+                  temporary={optimisticLaunch.temporary}
+                  actions={
+                    <>
+                      <PermissionModeChip value={optimisticLaunch.approval} onChange={() => {}} disabled />
+                      <div data-agent-composer-project>
+                        <ProjectChip projects={projects} value={optimisticLaunch.projectId} onChange={() => {}} disabled />
+                      </div>
+                    </>
+                  }
+                  rightActions={
+                    <ChatHarnessChip
+                      workspaceId={workspaceId}
+                      engines={[...engines, ...notSetUp]}
+                      agentEngine={myAgent.engine}
+                      value={optimisticLaunch.engine}
+                      onEngine={() => {}}
+                      models={modelsByEngine[optimisticLaunch.engine] ?? []}
+                      defaultModel={modelPref(optimisticLaunch.engine).model}
+                      model={optimisticLaunch.model}
+                      effort={optimisticLaunch.effort}
+                      onModel={() => {}}
+                      disabled
+                      serverMode={serverMode}
+                      align="right"
+                    />
+                  }
+                />
+              </div>
+            </div>
+          </div>
         ) : (
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <header className="relative flex h-12 shrink-0 items-center justify-between gap-2 px-4 max-[600px]:h-11 max-[600px]:px-3">
@@ -2948,6 +3133,7 @@ function Conversation({
   viewerId,
   viewer,
   active: initialActive,
+  initialPending = null,
   activeProjectBriefTokens = 0,
   activeLatestUsage = null,
   projects,
@@ -2975,6 +3161,7 @@ function Conversation({
   viewerId: string;
   viewer?: SidebarViewer;
   active: AgentThreadDetail;
+  initialPending?: OptimisticFirstTurn | null;
   activeProjectBriefTokens?: number;
   activeLatestUsage?: LatestThreadUsage | null;
   /** design-final p04/02–04: what this conversation is (a task run, a proactive check, a chat). */
@@ -3010,10 +3197,35 @@ function Conversation({
     ? { ...initialActive, messages: sharedSnapshot.messages, historyCursor: sharedSnapshot.historyCursor,
       turnUserId: sharedSnapshot.turnUserId, turnUserName: sharedSnapshot.turnUserName, contextChars: sharedSnapshot.contextChars }
     : initialActive;
-  const [{messages,historyCursor,restore:historyRestore},setHistory] = useState(()=>({messages:toUi(active),historyCursor:active.historyCursor??null,restore:null as {beforeHeight:number}|null}));
+  const preSeeded = Boolean(initialPending && active.messages.length === 0);
+  const [{messages,historyCursor,restore:historyRestore},setHistory] = useState(()=>{
+    const base = toUi(active);
+    if (initialPending && base.length === 0) {
+      return {
+        messages: [
+          {
+            id: `local-${initialPending.startedAt}`,
+            role: "user" as const,
+            content: messageWithAttachments(initialPending.text, initialPending.attachments),
+            createdAt: initialPending.createdAt,
+            steps: [],
+          },
+        ],
+        historyCursor: active.historyCursor ?? null,
+        restore: null as { beforeHeight: number } | null,
+      };
+    }
+    return { messages: base, historyCursor: active.historyCursor ?? null, restore: null as { beforeHeight: number } | null };
+  });
   const setMessages=useCallback((update:UiMessage[]|((previous:UiMessage[])=>UiMessage[]))=>setHistory(previous=>({...previous,messages:typeof update==="function"?update(previous.messages):update})),[]);
-  const [liveMessage,setLiveMessage]=useState<UiMessage|null>(null);
-  const liveMessageRef=useRef<UiMessage|null>(null);
+  const initialLiveMessage = useMemo<UiMessage | null>(
+    () => (preSeeded && initialPending ? { id: `streaming-${initialPending.startedAt}`, role: "assistant", content: "", engine: initialPending.engine, steps: [] } : null),
+    // Seeded once on mount from the optimistic first turn
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const [liveMessage,setLiveMessage]=useState<UiMessage|null>(initialLiveMessage);
+  const liveMessageRef=useRef<UiMessage|null>(initialLiveMessage);
   const [loadingHistory,setLoadingHistory]=useState(false);
   const loadHistory=async()=>{if(!historyCursor||loadingHistory)return;setLoadingHistory(true);const beforeHeight=chatScroll.current?.scrollHeight??0,firstId=messages[0]?.id;setFollow(false);try{const result=await loadAgentHistoryAction(workspaceId,active.id,historyCursor);if(!result.ok){setError(result.error);return;}setHistory(previous=>{if(previous.historyCursor!==historyCursor||previous.messages[0]?.id!==firstId)return previous;const ids=new Set(previous.messages.map(row=>row.id));return {messages:[...toUi(result.data).filter(row=>!ids.has(row.id)),...previous.messages],historyCursor:result.data.historyCursor??null,restore:{beforeHeight}};});}catch(error){setError(error instanceof Error?error.message:"Could not load messages. Retry.");}finally{setLoadingHistory(false);}};
   const { confirm, toast, scope } = useUI();
@@ -3023,9 +3235,23 @@ function Conversation({
   const [failedAttachments,setFailedAttachments]=useDraft<AgentAttachment[]>("agent-failed-attachments",active.id,[]);
   const [follow,setFollow]=useState(true);
   const running=useRef(false),chatScroll=useRef<HTMLDivElement>(null);
+  const smoothScrollingRef = useRef(false);
+  const smoothTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (smoothTimerRef.current) clearTimeout(smoothTimerRef.current); }, []);
+  const scrollToLatest = useCallback(() => {
+    setFollow(true);
+    const scroller = chatScroll.current;
+    if (!scroller) return;
+    smoothScrollingRef.current = true;
+    if (smoothTimerRef.current) clearTimeout(smoothTimerRef.current);
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    smoothTimerRef.current = setTimeout(() => {
+      smoothScrollingRef.current = false;
+    }, 650);
+  }, []);
   useEffect(()=>{if(!historyRestore)return;const frame=requestAnimationFrame(()=>{if(chatScroll.current)chatScroll.current.scrollTop+=chatScroll.current.scrollHeight-historyRestore.beforeHeight;});return()=>cancelAnimationFrame(frame);},[historyRestore]);
   const [input, setInput] = useDraft("agent", active.id, "");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(preSeeded);
   useEffect(() => {
     onBusyChange?.(busy);
     return () => { onBusyChange?.(false); };
@@ -3224,7 +3450,7 @@ function Conversation({
   },[forkBusy,workspaceId,active.id,router]);
   const editMessage=useCallback((text:string)=>{setInput(text);box.current?.focus();},[setInput]);
 
-  async function send(text: string, attachments: AgentAttachment[] = []) {
+  async function send(text: string, attachments: AgentAttachment[] = [], seeded?: { startedAt: number }) {
     const message = text.trim();
     if ((!message && attachments.length === 0) || running.current || turnTaken || sharedUnavailable) return;
     running.current=true;setFollow(true);
@@ -3234,19 +3460,26 @@ function Conversation({
     setError(null);
     setApprovals([]);
     setBusy(true);
-    const startedAt = Date.now();
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `local-${startedAt}`,
-        role: "user",
-        content: messageWithAttachments(message, attachments),
-        steps: [],
-      },
-    ]);
-    const initial: UiMessage = { id: `streaming-${startedAt}`, role: "assistant", content: "", engine, steps: [] };
-    liveMessageRef.current = initial;
-    setLiveMessage(initial);
+    const startedAt = seeded?.startedAt ?? Date.now();
+    if (!seeded) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `local-${startedAt}`,
+          role: "user",
+          content: messageWithAttachments(message, attachments),
+          createdAt: new Date(startedAt).toISOString(),
+          steps: [],
+        },
+      ]);
+      const initial: UiMessage = { id: `streaming-${startedAt}`, role: "assistant", content: "", engine, steps: [] };
+      liveMessageRef.current = initial;
+      setLiveMessage(initial);
+    } else if (!liveMessageRef.current) {
+      const initial: UiMessage = { id: `streaming-${startedAt}`, role: "assistant", content: "", engine, steps: [] };
+      liveMessageRef.current = initial;
+      setLiveMessage(initial);
+    }
     const controller = new AbortController();
     abort.current = controller;
     let accepted = false;
@@ -3352,11 +3585,15 @@ function Conversation({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy, queued, turnTaken, failedText]);
 
-  // A conversation created from the empty-state composer hands its first message over in
-  // sessionStorage: creating the thread navigates away from the component that typed it.
+  // A conversation created from the empty-state composer hands its first message directly
+  // via `initialPending` (zero-stutter handoff), with sessionStorage kept as a fallback.
   useEffect(() => {
     if (pendingSent.current) return;
     pendingSent.current = true;
+    if (initialPending && (initialPending.text.trim() || initialPending.attachments.length)) {
+      void send(initialPending.text, initialPending.attachments, { startedAt: initialPending.startedAt });
+      return;
+    }
     const key = `tacos:agent:pending:${active.id}`;
     let pendingText = "";
     let pendingAttachments: AgentAttachment[] = [];
@@ -3735,8 +3972,12 @@ function Conversation({
         const scrolledUp = element.scrollTop < lastScrollTopRef.current - 4;
         lastScrollTopRef.current = element.scrollTop;
         const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 64;
-        if (scrolledUp && !atBottom) setFollow(false);
-        else if (atBottom) setFollow(true);
+        if (atBottom) {
+          smoothScrollingRef.current = false;
+          setFollow(true);
+        } else if (scrolledUp && !smoothScrollingRef.current) {
+          setFollow(false);
+        }
       }} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <div className="px-[clamp(16px,4cqw,32px)] @[540px]:pr-12">
         <div className="mx-auto flex w-full max-w-[680px] flex-col gap-6 pb-8 pt-6 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
@@ -3799,11 +4040,23 @@ function Conversation({
         threadTitle={active.title}
         onJump={() => setFollow(false)}
       />
+      <button
+        type="button"
+        onClick={scrollToLatest}
+        data-testid="jump-to-latest"
+        aria-label={t("Jump to latest")}
+        title={t("Jump to latest")}
+        tabIndex={follow ? -1 : 0}
+        className={`absolute bottom-3 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-bg/95 text-muted shadow-[0_2px_10px_rgba(13,13,13,0.10),0_1px_2px_rgba(13,13,13,0.06)] backdrop-blur-sm transition-[opacity,transform,color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-bg hover:text-text hover:shadow-[0_4px_14px_rgba(13,13,13,0.14)] active:scale-[0.93] ${
+          follow ? "pointer-events-none translate-y-2 opacity-0" : "translate-y-0 opacity-100"
+        }`}
+      >
+        <ArrowDown size={15} strokeWidth={2} aria-hidden />
+      </button>
       </div>
 
       <div className="shrink-0 px-[clamp(16px,4cqw,32px)] pb-4 pt-1 max-[600px]:border-t max-[600px]:border-border max-[600px]:py-2">
         <div className="mx-auto w-full max-w-[680px]">
-          {!follow&&<button className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small mb-2 border border-border bg-bg text-text hover:bg-active" onClick={()=>{setFollow(true);bottom.current?.scrollIntoView({block:"end"});}}>{t("Jump to latest")}</button>}
           {turnTaken && active.turnUserName && (
             <p className="mb-2 rounded-md border border-border bg-surface px-3 py-2 text-small text-text" data-testid="shared-turn-lock">
               {interpolate(t("{name} is using this conversation"), { name: active.turnUserName })}

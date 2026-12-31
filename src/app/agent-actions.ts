@@ -87,7 +87,8 @@ export async function startAgentThreadAction(
     const agent = await ensurePersonalAgent(workspaceId, user.id);
     const { asAgentApproval } = await import("@/lib/workspace-agents");
     const thread = await startAgentThread({ ...input, approval: input.approval ?? asAgentApproval(agent.approval), workspaceId, userId: user.id, agentId: agent.id });
-    refresh(workspaceId);
+    // Skip synchronous revalidatePath here: the client optimistically transitions straight
+    // into the new conversation and syncs the route in the background while streaming.
     return thread;
   });
 }
