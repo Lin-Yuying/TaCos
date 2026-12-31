@@ -485,7 +485,7 @@ function useUnreadNotifications(workspaceId: string) {
 }
 
 function switcherButton(open: boolean) {
-  return `flex h-7 min-w-0 items-center gap-1.5 rounded-[7px] px-1.5 text-left text-text transition-colors hover:bg-elevated ${open ? "bg-elevated" : ""}`;
+  return `flex h-7 max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-[7px] px-1.5 text-left text-text transition-colors hover:bg-elevated ${open ? "bg-elevated" : ""}`;
 }
 
 function WorkspaceSwitcher({
@@ -534,7 +534,7 @@ function WorkspaceSwitcher({
     <Menu
       width={250}
       offset={-14}
-      className="max-w-full min-w-0"
+      className={compact ? "shrink-0" : "inline-flex max-w-full min-w-0 overflow-hidden"}
       triggerClassName={(open) =>
         compact ? `grid size-7 place-items-center rounded-lg ${open ? "bg-elevated" : ""}` : switcherButton(open)
       }
@@ -1448,10 +1448,13 @@ function TabBar({
         // name stays where it sits above Search, with the toggle that brings the sidebar back.
         style={{ width: narrow ? undefined : rail ? Math.max(sidebarWidth, 100) : sidebarWidth }}
         data-rail={rail ? "true" : undefined}
-        className={`group/winleft app-windowbar-left relative z-10 flex shrink-0 items-center self-stretch pl-3 pr-2 ${narrow ? "max-w-[320px]" : ""} ${!sidebarDragging ? "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" : ""}`}
+        className={`group/winleft app-windowbar-left relative z-10 flex shrink-0 items-center gap-1 overflow-hidden self-stretch pl-3 pr-2 ${narrow ? "max-w-[320px]" : ""} ${!sidebarDragging ? "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" : ""}`}
       >
-        {!rail && <WorkspaceSwitcher workspace={workspace} workspaces={workspaces} onInvite={onInvite} />}
-        {!rail && <span className="min-w-1 flex-1" />}
+        {!rail && (
+          <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+            <WorkspaceSwitcher workspace={workspace} workspaces={workspaces} onInvite={onInvite} />
+          </div>
+        )}
         {onToggleRail && <button
           type="button"
           onClick={onToggleRail}
@@ -1459,7 +1462,7 @@ function TabBar({
           aria-label={narrow ? t("Show sidebar") : rail ? t("Expand sidebar") : t("Collapse to icons")}
           aria-expanded={!rail && !narrow}
           data-sidebar-toggle
-          className={`${ICON_BTN} ${rail ? "absolute right-1 top-1/2 -translate-y-1/2 opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100" : ""}`}
+          className={`${ICON_BTN} shrink-0 ${rail ? "absolute right-1 top-1/2 -translate-y-1/2 opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100" : ""}`}
         >
           <PanelLeft size={16} />
         </button>}

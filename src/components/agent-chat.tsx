@@ -934,6 +934,7 @@ function ChatHarnessChip({
     <Menu
       width={320}
       maxHeight={480}
+      scrollContent={false}
       align={align}
       disabled={disabled}
       className="min-w-0"
@@ -948,73 +949,80 @@ function ChatHarnessChip({
       }
     >
       {(close) => (
-        <div data-testid="composer-harness-menu">
-          <SectionLabel>{t("Engine for this chat")}</SectionLabel>
-          <div className="flex flex-wrap gap-1 px-1 pb-1.5">
-            {readyEngines.map((entry) => {
-              const selected = entry.id === value;
-              const isDefault = entry.id === agentEngine;
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => onEngine(entry.id)}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors ${
-                    selected
-                      ? "bg-active font-medium text-text ring-1 ring-border-strong/50"
-                      : "text-muted hover:bg-surface hover:text-text"
-                  }`}
-                >
-                  <HarnessGlyph engine={entry.id} size={12} />
-                  <span className="truncate">{t(entry.label)}</span>
-                  {isDefault && <span className="text-caption font-normal text-faint">· {t("Default")}</span>}
-                </button>
-              );
-            })}
+        <div data-testid="composer-harness-menu" className="flex min-h-0 flex-1 flex-col">
+          <div className="shrink-0">
+            <SectionLabel>{t("Engine for this chat")}</SectionLabel>
+            <div className="flex flex-wrap gap-1 px-1 pb-1.5">
+              {readyEngines.map((entry) => {
+                const selected = entry.id === value;
+                const isDefault = entry.id === agentEngine;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onEngine(entry.id)}
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors ${
+                      selected
+                        ? "bg-active font-medium text-text ring-1 ring-border-strong/50"
+                        : "text-muted hover:bg-surface hover:text-text"
+                    }`}
+                  >
+                    <HarnessGlyph engine={entry.id} size={12} />
+                    <span className="truncate">{t(entry.label)}</span>
+                    {isDefault && <span className="text-caption font-normal text-faint">· {t("Default")}</span>}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="-mx-1.5 my-1 h-px bg-border-soft" />
+            <SectionLabel>{t("Model")}</SectionLabel>
           </div>
 
-          <div className="-mx-1.5 my-1 h-px bg-border-soft" />
-          <SectionLabel>{t("Model")}</SectionLabel>
-          {choices.loading && !list.length && <p role="status" className="px-2 py-1 text-small text-faint">{t("Loading…")}</p>}
-          {choices.stale && <p className="px-2 py-1 text-small text-muted">{t("Could not refresh models. Your selection has not changed.")}</p>}
-          {showModelGroups ? (
-            <>
-              <p className="px-2 pb-0.5 pt-1 text-caption text-faint">{t("Subscription models")}</p>
-              {subscriptionModels.map((entry) => renderModelRow(entry, false, close))}
-              <p className="px-2 pb-0.5 pt-2 text-caption text-faint">{t("Custom API")}</p>
-              {customApiModels.map((entry) => renderModelRow(entry, true, close))}
-            </>
-          ) : (
-            list.map((entry) => renderModelRow(entry, entry.slug.startsWith("endpoint-"), close))
-          )}
+          <div data-testid="composer-harness-models" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            {choices.loading && !list.length && <p role="status" className="px-2 py-1 text-small text-faint">{t("Loading…")}</p>}
+            {choices.stale && <p className="px-2 py-1 text-small text-muted">{t("Could not refresh models. Your selection has not changed.")}</p>}
+            {showModelGroups ? (
+              <>
+                <p className="px-2 pb-0.5 pt-1 text-caption text-faint">{t("Subscription models")}</p>
+                {subscriptionModels.map((entry) => renderModelRow(entry, false, close))}
+                <p className="px-2 pb-0.5 pt-2 text-caption text-faint">{t("Custom API")}</p>
+                {customApiModels.map((entry) => renderModelRow(entry, true, close))}
+              </>
+            ) : (
+              list.map((entry) => renderModelRow(entry, entry.slug.startsWith("endpoint-"), close))
+            )}
+          </div>
 
-          {efforts.length > 1 && (
-            <>
-              <div className="-mx-1.5 my-1.5 h-px bg-border-soft" />
-              <SectionLabel>{t("Reasoning effort")}</SectionLabel>
-              <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-1 mb-1 flex rounded-[7px] bg-elevated p-0.5">
-                {efforts.map((level) => (
-                  <button
-                    key={level.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={level.id === effort}
-                    onClick={() => onModel(model, level.id)}
-                    className={`min-w-0 flex-1 truncate rounded-[6px] px-1.5 py-1 text-small transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-sm" : "text-muted hover:text-text"}`}
-                  >
-                    {level.label}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
+          <div className="shrink-0">
+            {efforts.length > 1 && (
+              <>
+                <div className="-mx-1.5 my-1.5 h-px bg-border-soft" />
+                <SectionLabel>{t("Reasoning effort")}</SectionLabel>
+                <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-1 mb-1 flex rounded-[7px] bg-elevated p-0.5">
+                  {efforts.map((level) => (
+                    <button
+                      key={level.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={level.id === effort}
+                      onClick={() => onModel(model, level.id)}
+                      className={`min-w-0 flex-1 truncate rounded-[6px] px-1.5 py-1 text-small transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-sm" : "text-muted hover:text-text"}`}
+                    >
+                      {level.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
 
-          <div className="-mx-1.5 my-1.5 h-px bg-border-soft" />
-          <ComposerSubscription workspaceId={workspaceId} engine={value} hideWhenUnreported />
-          <Link href={settingsHref(workspaceId, "general")} scroll={false} onClick={close} className="block rounded-[7px] px-2 py-1.5 text-small text-muted transition-colors hover:bg-active hover:text-text">
-            {unreadyEngines.length > 0 ? t("Configure more engines…") : t("Change the default in My agent settings")}
-          </Link>
+            <div className="-mx-1.5 my-1.5 h-px bg-border-soft" />
+            <ComposerSubscription workspaceId={workspaceId} engine={value} hideWhenUnreported />
+            <Link href={settingsHref(workspaceId, "general")} scroll={false} onClick={close} className="block rounded-[7px] px-2 py-1.5 text-small text-muted transition-colors hover:bg-active hover:text-text">
+              {unreadyEngines.length > 0 ? t("Configure more engines…") : t("Change the default in My agent settings")}
+            </Link>
+          </div>
         </div>
       )}
     </Menu>

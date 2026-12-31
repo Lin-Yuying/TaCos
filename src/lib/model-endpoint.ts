@@ -92,27 +92,42 @@ export const LOCAL_KEY = "__tacos_local_no_key__";
 const NON_CHAT_MODEL_RE =
   /(^|[/:_-])(embedding|embed|bge|e5-|text-similarity|whisper|tts|speech|transcribe|audio-preview|realtime|dall-e|gpt-image|imagen|flux|stable-diffusion|sdxl|cogview|wanx|midjourney|sora|veo|seedance|moderation|omni-moderation|rerank|babbage-002|davinci-002)($|[/:_.-])/i;
 
+const SPECIALIZED_CHAT_MODEL_RE =
+  /(^|[/:_-])(auto-review|review|reviewer|reserve|reserved|canary|shadow|internal|eval|judge|guard|shield|classifier|classify|router|deep-research)($|[/:_.-])/i;
+
 /** Obvious non-chat models (embeddings, image, audio, moderation, rerank) that fail chat completions. */
 export function isLikelyNonChatModel(modelId: string): boolean {
   return NON_CHAT_MODEL_RE.test(modelId.trim());
 }
 
-/** Puts likely chat models ahead of embeddings/image/audio models while preserving relative order. */
+/** Utility or specialized chat variants (e.g. codex-auto-review, *-reserve) that should not be auto-picked as the default general model. */
+export function isSpecializedModel(modelId: string): boolean {
+  return SPECIALIZED_CHAT_MODEL_RE.test(modelId.trim());
+}
+
+/** Puts general chat models first, then specialized chat models, then non-chat models while preserving relative order. */
 export function sortChatModelsFirst(models: string[]): string[] {
   const unique = [...new Set(models.map((m) => m.trim()).filter(Boolean))];
-  const chat: string[] = [];
+  const general: string[] = [];
+  const specialized: string[] = [];
   const other: string[] = [];
   for (const model of unique) {
     if (isLikelyNonChatModel(model)) other.push(model);
-    else chat.push(model);
+    else if (isSpecializedModel(model)) specialized.push(model);
+    else general.push(model);
   }
-  return [...chat, ...other];
+  return [...general, ...specialized, ...other];
 }
 
-/** Picks the first likely chat model from a list, falling back to the first entry if all look specialized. */
+/** Picks the first general chat model from a list, falling back to specialized chat models, then the first entry. */
 export function pickDefaultChatModel(models: string[]): string {
   const unique = models.map((m) => m.trim()).filter(Boolean);
-  return unique.find((model) => !isLikelyNonChatModel(model)) ?? unique[0] ?? "";
+  return (
+    unique.find((model) => !isLikelyNonChatModel(model) && !isSpecializedModel(model)) ??
+    unique.find((model) => !isLikelyNonChatModel(model)) ??
+    unique[0] ??
+    ""
+  );
 }
 
 export function isAnthropicHost(baseUrl: string): boolean {

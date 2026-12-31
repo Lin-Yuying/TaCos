@@ -32,8 +32,17 @@ type ImportResult = { view: ModelKeysView; failed: { ref: string; error: string 
 const NON_CHAT_MODEL_RE =
   /(^|[/:_-])(embedding|embed|bge|e5-|text-similarity|whisper|tts|speech|transcribe|audio-preview|realtime|dall-e|gpt-image|imagen|flux|stable-diffusion|sdxl|cogview|wanx|midjourney|sora|veo|seedance|moderation|omni-moderation|rerank|babbage-002|davinci-002)($|[/:_.-])/i;
 
+const SPECIALIZED_CHAT_MODEL_RE =
+  /(^|[/:_-])(auto-review|review|reviewer|reserve|reserved|canary|shadow|internal|eval|judge|guard|shield|classifier|classify|router|deep-research)($|[/:_.-])/i;
+
+const DESKTOP_RELEASES_URL = "https://github.com/Lin-Yuying/TaCos/releases/latest";
+
 function isNonChatModel(model: string): boolean {
   return NON_CHAT_MODEL_RE.test(model.trim());
+}
+
+function isSpecializedChatModel(model: string): boolean {
+  return SPECIALIZED_CHAT_MODEL_RE.test(model.trim());
 }
 
 function isAnthropicHostUrl(url?: string): boolean {
@@ -258,6 +267,8 @@ export function ModelKeysSection({
   const [offered, setOffered] = useState<string[] | null>(null);
   const [discoveryInfo, setDiscoveryInfo] = useState<ModelDiscoveryView | null>(null);
   const [modelSearch, setModelSearch] = useState("");
+  const [desktopUpdateHint, setDesktopUpdateHint] = useState<string | null>(null);
+  const [checkingDesktopUpdate, setCheckingDesktopUpdate] = useState(false);
   const [onlySelected, setOnlySelected] = useState(false);
   const [modelTests, setModelTests] = useState<Record<string, ModelTestView>>({});
   const [candidates, setCandidates] = useState<ImportCandidate[] | null>(null);
@@ -351,7 +362,9 @@ export function ModelKeysSection({
     setNotice({
       tone: isUnverified ? "warn" : "ok",
       text: result.data.verified
-        ? t("Saved. Click Test to verify real model responses.")
+        ? store.test
+          ? t("Saved. Click Test to verify real model responses.")
+          : t("Saved. Update the desktop app to test real model responses.")
         : !form.key.trim() && form.id
           ? t("Saved.")
           : serverMode
@@ -385,10 +398,12 @@ export function ModelKeysSection({
       setDiscoveryInfo(data);
       if (data.models.length > 0) {
         setOffered(data.models);
-        // When adding a brand-new API with nothing ticked yet, pre-tick up to 5 likely chat models.
+        // When adding a brand-new API with nothing ticked yet, pre-tick up to 5 general chat models.
         if (!form.id && form.models.length === 0) {
+          const generalChatModels = data.models.filter((m) => !isNonChatModel(m) && !isSpecializedChatModel(m));
           const chatModels = data.models.filter((m) => !isNonChatModel(m));
-          const initialPick = (chatModels.length > 0 ? chatModels : data.models).slice(0, 5);
+          const preferred = generalChatModels.length > 0 ? generalChatModels : chatModels.length > 0 ? chatModels : data.models;
+          const initialPick = preferred.slice(0, 5);
           setForm((old) => (old.models.length === 0 ? { ...old, models: initialPick } : old));
         }
       }
@@ -564,6 +579,66 @@ export function ModelKeysSection({
       <button type="button" onClick={onBackToHarness} className="font-medium text-muted underline hover:text-text">
         {t("Back to Harness")}
       </button>
+    </div>
+  ) : null;
+
+  const outdatedDesktop = serverMode && (!store.test || !store.discoverModels || !store.testModel);
+  async function checkDesktopUpdate() {
+    const appUpdate = typeof window !== "undefined" ? window.tacosDesktop?.appUpdate : undefined;
+    if (!appUpdate?.check || checkingDesktopUpdate) return;
+    setCheckingDesktopUpdate(true);
+    setDesktopUpdateHint(null);
+    try {
+      const result = await appUpdate.check();
+      if (!result?.ok || result.status?.state === "error") {
+        setDesktopUpdateHint(t("Automatic update failed — use Download latest to install over the existing app."));
+      } else if (result.status?.availableVersion) {
+        setDesktopUpdateHint(t("Version {version} is available — click the update badge in the top bar.", { version: result.status.availableVersion }));
+      } else {
+        setDesktopUpdateHint(t("Update check started. If nothing appears, use Download latest."));
+      }
+    } catch {
+      setDesktopUpdateHint(t("Automatic update failed — use Download latest to install over the existing app."));
+    } finally {
+      setCheckingDesktopUpdate(false);
+    }
+  }
+
+  const desktopUpdateBanner = outdatedDesktop ? (
+    <div
+      data-testid="model-keys-desktop-update-banner"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-update-border bg-update-bg px-3.5 py-2.5 text-small"
+    >
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <p className="font-medium text-update-text">
+          {t("Your desktop app is an older version")}
+        </p>
+        <p className="leading-relaxed text-muted">
+          {t("Update the desktop app to test real model responses and fetch model lists before saving.")}
+        </p>
+        {desktopUpdateHint && <p className="text-caption text-update-text">{desktopUpdateHint}</p>}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {typeof window !== "undefined" && window.tacosDesktop?.appUpdate?.check && (
+          <button
+            type="button"
+            disabled={checkingDesktopUpdate}
+            onClick={() => void checkDesktopUpdate()}
+            className={SETTINGS_GHOST_BTN}
+          >
+            {checkingDesktopUpdate ? t("Checking…") : t("Check for app update")}
+          </button>
+        )}
+        <a
+          href={DESKTOP_RELEASES_URL}
+          target="_blank"
+          rel="noreferrer"
+          className={`${SETTINGS_GHOST_BTN} inline-flex items-center gap-1`}
+        >
+          {t("Download latest")}
+          <ArrowUpRight size={13} aria-hidden />
+        </a>
+      </div>
     </div>
   ) : null;
 
@@ -947,7 +1022,7 @@ export function ModelKeysSection({
         : t("Select a model");
 
   return (
-    <div className="space-y-8" data-testid="model-keys-settings">{dialog}{returnBanner}
+    <div className="space-y-8" data-testid="model-keys-settings">{dialog}{returnBanner}{desktopUpdateBanner}
       <SettingsGroup title={t("Your APIs")} action={
         <button type="button" onClick={() => begin("pick")} className={SETTINGS_PRIMARY_BTN} data-testid="model-endpoint-add"><Plus />{t("Add API")}</button>
       }>
@@ -994,7 +1069,7 @@ export function ModelKeysSection({
                         <span className="text-faint"> · {shortTimestamp(last.at)}</span>
                       </span>
                     )
-                  ) : t("Not tested yet")}
+                  ) : store.test ? t("Not tested yet") : t("Update the desktop app to run live tests")}
                 </div>
                 {last?.staleModels && last.staleModels.length > 0 && (
                   <div className="mt-1 text-caption text-[#b45309]" data-testid="model-endpoint-stale">

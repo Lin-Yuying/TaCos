@@ -111,6 +111,44 @@ async function plistValue(appPath, key, signal) {
 }
 
 async function directoryBytes(root,signal){let total=0;const stack=[root];while(stack.length){signal?.throwIfAborted();const dir=stack.pop();for(const entry of await fs.promises.readdir(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isDirectory())stack.push(file);else if(entry.isFile())total+=(await fs.promises.stat(file)).size;}}return total;}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Removes a directory resiliently on macOS, where Spotlight / Gatekeeper / codesign
+ * can transiently hold files inside an unpacked .app bundle and cause ENOTEMPTY/EBUSY.
+ */
+async function removeDirRobust(target, { log = () => {}, signal, allowRenameAside = false } = {}) {
+  signal?.throwIfAborted();
+  try {
+    await fs.promises.rm(target, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
+    return true;
+  } catch (rmErr) {
+    signal?.throwIfAborted();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await execFileAsync("/bin/rm", ["-rf", "--", target], { signal, timeout: 30000 });
+        if (!fs.existsSync(target)) return true;
+      } catch {
+        if (attempt === 0) await sleep(200);
+      }
+    }
+    if (!fs.existsSync(target)) return true;
+    if (allowRenameAside) {
+      const aside = path.join(path.dirname(target), `.stale-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`);
+      try {
+        await fs.promises.rename(target, aside);
+        log(`app update: moved locked directory aside (${path.basename(target)} -> ${path.basename(aside)})`);
+        void fs.promises.rm(aside, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 }).catch(() => {});
+        return true;
+      } catch {
+        /* fall through and rethrow original error */
+      }
+    }
+    throw rmErr;
+  }
+}
+
 /** Downloads and checks version `info.version`. Returns where the checked app and its folder are. */
 async function prepare({ net, userData, info, arch, log, onProgress, signal, onStage=()=>{},bundle }) {
   const file = zipFor(info.files, arch);
@@ -123,7 +161,14 @@ async function prepare({ net, userData, info, arch, log, onProgress, signal, onS
   const disk=await fs.promises.statfs(dir);const appBytes=bundle?await directoryBytes(bundle,signal):0;const required=(Number(file.size)||0)*6+appBytes*2;
   if(disk.bavail*disk.bsize<required)throw new Error("Free disk space before downloading this update");
   for (const name of await fs.promises.readdir(pending)) {
-    if (name !== info.version) await fs.promises.rm(path.join(pending, name), { recursive: true, force: true });
+    if (name !== info.version) {
+      try {
+        await removeDirRobust(path.join(pending, name), { log, signal, allowRenameAside: false });
+      } catch (cleanupErr) {
+        // Stale folders from older versions must never block installing the new version.
+        log(`app update: skipped stale directory ${name} (${cleanupErr?.code || cleanupErr?.message || cleanupErr})`);
+      }
+    }
   }
 
   if(bundle){const targetDisk=await fs.promises.statfs(path.dirname(bundle));if(targetDisk.bavail*targetDisk.bsize<appBytes*2)throw new Error("Free disk space before installing this update");}
@@ -141,9 +186,17 @@ async function prepare({ net, userData, info, arch, log, onProgress, signal, onS
     }
   }
 
-  const unpacked = path.join(dir, "unpacked");
-  await fs.promises.rm(unpacked, { recursive: true, force: true });
-  await fs.promises.mkdir(unpacked);
+  // Clean any prior unpack folders best-effort, then unpack into a unique directory so a
+  // transiently locked folder from an earlier attempt can never trigger ENOTEMPTY.
+  for (const name of await fs.promises.readdir(dir)) {
+    if (name === "unpacked" || name.startsWith("unpacked-") || name.startsWith(".stale-")) {
+      await removeDirRobust(path.join(dir, name), { log, signal, allowRenameAside: true }).catch((cleanupErr) => {
+        log(`app update: kept busy unpack dir ${name} (${cleanupErr?.code || cleanupErr?.message || cleanupErr})`);
+      });
+    }
+  }
+  const unpacked = path.join(dir, `unpacked-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`);
+  await fs.promises.mkdir(unpacked, { recursive: true });
   log("app update: unpacking");onStage("unpacking");
   try {
   await execFileAsync("/usr/bin/ditto", ["-xk", zip, unpacked],{signal,timeout:300000});
@@ -163,7 +216,7 @@ async function prepare({ net, userData, info, arch, log, onProgress, signal, onS
   await execFileAsync("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath], { signal,timeout:120000 });
   log(`app update ${info.version} checked and ready`);
   return { appPath, dir };
-  }catch(error){await fs.promises.rm(unpacked,{recursive:true,force:true});throw error;}
+  }catch(error){await removeDirRobust(unpacked,{log,allowRenameAside:true}).catch(()=>{});throw error;}
 }
 
 /** Starts the swap. The caller then quits; the swap waits for that. */
@@ -176,4 +229,4 @@ function startSwap({ appPath, dir, target, args, relaunch = true }) {
   child.unref();
 }
 
-module.exports = { bundleOf, canReplace, zipFor, prepare, startSwap, SWAP_SCRIPT };
+module.exports = { bundleOf, canReplace, zipFor, removeDirRobust, prepare, startSwap, SWAP_SCRIPT };

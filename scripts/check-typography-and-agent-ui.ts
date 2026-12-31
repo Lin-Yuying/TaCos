@@ -144,6 +144,7 @@ assert.ok(agentChat.includes("buildAssistantTimeline("), "assistant turns must i
 assert.ok(agentChat.includes("!hasRunningStep"), "live turn must not duplicate Thinking spinner while a tool step is actively running");
 assert.ok(!agentChat.includes("max-h-[208px]"), "expanded step group must not introduce a nested scrollbar");
 assert.ok(!agentChat.includes("max-h-[210px]"), "model picker must not introduce a nested scrollbar");
+assert.ok(agentChat.includes("scrollContent={false}") && agentChat.includes('data-testid="composer-harness-models"'), "harness/model popover must pin engine header and scroll only the model list");
 assert.ok(!agentChat.includes("Jump to message"), "right-side black minimap rail must be removed");
 assert.ok(agentChat.includes("{active.temporary && ("), "Temporary toggle must not show on saved non-temporary chats");
 assert.ok(agentChat.includes("<PermissionModeChip"), "unified composer must expose real write approval mode switcher");

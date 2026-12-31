@@ -12,6 +12,7 @@ const mac = require("../electron/mac-update.js") as {
   bundleOf: (exe: string) => string | null;
   canReplace: (bundle: string | null) => boolean;
   zipFor: (files: { url: string }[], arch: string) => { url: string } | undefined;
+  removeDirRobust: (target: string, opts?: { allowRenameAside?: boolean }) => Promise<boolean>;
   SWAP_SCRIPT: string;
 };
 
@@ -78,4 +79,24 @@ try {
   fs.rmSync(root, { recursive: true, force: true });
 }
 
-console.log("check-desktop-self-update: pass");
+async function checkRobustCleanup() {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "tacos-rm-robust-"));
+  try {
+    const nested = path.join(dir, "2.2.2", "unpacked", "TaCos.app", "Contents", "Resources");
+    fs.mkdirSync(nested, { recursive: true });
+    fs.writeFileSync(path.join(nested, "app.asar"), "payload");
+    const removed = await mac.removeDirRobust(path.join(dir, "2.2.2"), { allowRenameAside: true });
+    assert(removed && !fs.existsSync(path.join(dir, "2.2.2")), "removeDirRobust removes nested bundle directories cleanly");
+    const missing = await mac.removeDirRobust(path.join(dir, "does-not-exist"));
+    assert(missing, "removeDirRobust succeeds cleanly on non-existent target");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+void checkRobustCleanup().then(() => {
+  console.log("check-desktop-self-update: pass");
+}).catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

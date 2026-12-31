@@ -343,7 +343,7 @@ export function ProjectMeta({
   const roleLabel = (id: string) => {
     if (id === createdBy || adminIds.has(id)) return t("Edit");
     const role = grantRoleByUser.get(id);
-    return role ? t(OVERVIEW_LEVELS.find((level) => level.level === role)!.label) : t("No Overview access");
+    return role ? t(OVERVIEW_LEVELS.find((level) => level.level === role)!.label) : t("Comment");
   };
 
   const [changingMember, setChangingMember] = useState<string | null>(null);

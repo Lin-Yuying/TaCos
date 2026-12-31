@@ -7,7 +7,7 @@ import { Check } from "lucide-react";
 type MenuHover = { enter: (event: PointerEvent) => void; leave: (event: PointerEvent) => void };
 const MenuHoverContext = createContext<MenuHover | null>(null);
 
-export function Menu({ trigger, children, align = "left", side = "bottom", sideOffset = 6, width = 200, maxHeight, offset = 0, triggerClassName, className, onOpenChange, open: controlledOpen, ariaLabel, triggerRef, openOnHover = false, menuPage, disabled = false }: {
+export function Menu({ trigger, children, align = "left", side = "bottom", sideOffset = 6, width = 200, maxHeight, offset = 0, triggerClassName, className, onOpenChange, open: controlledOpen, ariaLabel, triggerRef, openOnHover = false, menuPage, disabled = false, scrollContent = true }: {
   trigger: ReactNode | ((open: boolean) => ReactNode);
   children: (close: () => void) => ReactNode;
   align?: "left" | "right"; width?: number; maxHeight?: number; offset?: number;
@@ -21,6 +21,8 @@ export function Menu({ trigger, children, align = "left", side = "bottom", sideO
   openOnHover?: boolean;
   menuPage?: string | null;
   disabled?: boolean;
+  /** Set false when the child renders its own pinned header/footer around a single scroll container. */
+  scrollContent?: boolean;
 }) {
   const [uncontrolled, setUncontrolled] = useState(false);
   const open = controlledOpen ?? uncontrolled;
@@ -116,7 +118,9 @@ export function Menu({ trigger, children, align = "left", side = "bottom", sideO
         maxWidth: "min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width))",
         maxHeight: maxHeight ? `min(${maxHeight}px, var(--radix-dropdown-menu-content-available-height))` : "var(--radix-dropdown-menu-content-available-height)",
       }}
-      className="tacos-popover z-[80] origin-[var(--radix-dropdown-menu-content-transform-origin)] overflow-y-auto rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
+      className={`tacos-popover z-[80] origin-[var(--radix-dropdown-menu-content-transform-origin)] rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)] ${
+        scrollContent ? "overflow-y-auto" : "flex flex-col overflow-hidden"
+      }`}>
       <MenuHoverContext.Provider value={openOnHover ? { enter, leave } : null}>
         {children(() => setOpen(false))}
       </MenuHoverContext.Provider>

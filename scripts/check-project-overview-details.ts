@@ -10,7 +10,7 @@ async function main() {
   const { getDb } = await import("../src/db/client");
   const { projects, users } = await import("../src/db/schema");
   const { eq } = await import("drizzle-orm");
-  const { setOverviewGrant } = await import("../src/lib/issues");
+  const { getOverviewAccess, setMembersSeeAllTasks, setOverviewGrant, setProjectCollaborator } = await import("../src/lib/issues");
   const { readProjectOverviewDetails, patchProjectOverview, publishProjectOverviewUpdate, editProjectOverviewUpdate, deleteProjectOverviewUpdate } = await import("../src/lib/project-overview-store");
   const db = getDb();
   try {
@@ -26,8 +26,26 @@ async function main() {
     const first = await publishProjectOverviewUpdate(...args, owner.id, "at_risk", "First");
     const second = await publishProjectOverviewUpdate(...args, owner.id, "on_track", "Latest");
     assert.notEqual(first.id, second.id);
-    assert.equal((await readProjectOverviewDetails(...args, reader.id)).latest, null);
+    // In an open team workspace (membersSeeAllTasks = true), workspace members inherit view+comment access to Overview & updates.
+    const inherited = await readProjectOverviewDetails(...args, reader.id);
+    assert.deepEqual(inherited.properties, { status: "planned", priority: "medium", targetDate: "2026-12-04" });
+    assert.equal(inherited.latest?.id, second.id);
+    assert.equal(inherited.latest?.name, owner.displayName);
+    assert.deepEqual(await getOverviewAccess(...args, reader.id), {
+      canView: true, canComment: true, canEdit: false, manage: false, role: "comment",
+    });
+    await assert.rejects(patchProjectOverview(...args, reader.id, "priority", "high"), { status: 403 });
+    await assert.rejects(publishProjectOverviewUpdate(...args, reader.id, "off_track", "Not mine"), { status: 403 });
+    // Explicit "view" grant still narrows a member to read-only.
     await setOverviewGrant(...args, owner.id, reader.id, "view");
+    assert.deepEqual(await getOverviewAccess(...args, reader.id), {
+      canView: true, canComment: false, canEdit: false, manage: false, role: "view",
+    });
+    // When workspace-wide visibility is off, a non-member loses access until added as a collaborator.
+    await setProjectCollaborator(...args, owner.id, reader.id, null);
+    await setMembersSeeAllTasks(project.workspaceId, false);
+    assert.equal((await readProjectOverviewDetails(...args, reader.id)).latest, null);
+    await setProjectCollaborator(...args, owner.id, reader.id, "view");
     const seen = await readProjectOverviewDetails(...args, reader.id);
     assert.deepEqual(seen.properties, { status: "planned", priority: "medium", targetDate: "2026-12-04" });
     assert.equal(seen.latest?.id, second.id);
@@ -36,7 +54,7 @@ async function main() {
     await assert.rejects(publishProjectOverviewUpdate(...args, reader.id, "off_track", "Not mine"), { status: 403 });
     const olderCount = db.$client.prepare("SELECT count(*) AS n FROM project_overview_updates WHERE project_id=?").get(project.id);
     assert.deepEqual(olderCount, { n: 2 });
-    await setOverviewGrant(...args, owner.id, reader.id, "edit");
+    await setProjectCollaborator(...args, owner.id, reader.id, "edit");
     await assert.rejects(editProjectOverviewUpdate(...args, reader.id, second.id, "at_risk", "Not the author"), { status: 403 });
     await assert.rejects(deleteProjectOverviewUpdate(...args, reader.id, second.id), { status: 403 });
     const edited = await editProjectOverviewUpdate(...args, owner.id, second.id, "at_risk", "Revised");

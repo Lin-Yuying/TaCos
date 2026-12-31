@@ -1,9 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Loader2, RotateCcw, X } from "lucide-react";
+import { ArrowUpRight, Check, Copy, Download, Loader2, RotateCcw, X } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { DesktopUpdateDialog, DesktopUpdateReady } from "@/components/desktop-update-dialog";
+
+const RELEASES_URL = "https://github.com/Lin-Yuying/TaCos/releases/latest";
+const MAC_CLEANUP_CMD = 'rm -rf "$HOME/Library/Application Support/TaCos/pending-update"';
 
 /**
  * H-DESKTOP-UPDATE-03: top-bar pill for the desktop app binary update.
@@ -111,6 +114,8 @@ export function DesktopAppUpdateButton() {
   const [preparing, setPreparing] = useState(false);
   // p20/04: the pill opens the details first; p20/05: a finished download shows a card until dismissed.
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [errorOpen, setErrorOpen] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const preparingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -194,9 +199,12 @@ export function DesktopAppUpdateButton() {
   const onClick = useCallback(async () => {
     if (!api || clicking || preparing) return;
     if (status?.state === "downloaded") return installDownloaded();
-    if (status?.state === "error") return startDownload();
+    if (status?.state === "error") {
+      setErrorOpen(true);
+      return;
+    }
     if (status?.state === "available") setDetailsOpen(true);
-  }, [api, clicking, preparing, status?.state, installDownloaded, startDownload]);
+  }, [api, clicking, preparing, status?.state, installDownloaded]);
 
   if (!api) return null;
 
@@ -251,12 +259,90 @@ export function DesktopAppUpdateButton() {
           ) : null}
           <span
             role="tooltip"
-            className="pointer-events-none absolute top-[calc(100%+8px)] left-1/2 z-[80] -translate-x-1/2 whitespace-nowrap rounded-md bg-text px-2 py-1 text-small font-normal text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+            className="pointer-events-none absolute top-[calc(100%+8px)] right-0 z-[80] max-w-[320px] break-words rounded-md bg-text px-2.5 py-1 text-small font-normal text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
           >
-            {title}
+            {status?.state === "error" ? `${COPY.error}（点击查看排查与手动下载）` : title}
           </span>
         </div>
       </div>}
+
+      <Modal
+        open={errorOpen}
+        onClose={() => setErrorOpen(false)}
+        title={COPY.error}
+        className="max-w-[480px]"
+      >
+        <div data-testid="desktop-update-error-dialog">
+          <div className="flex items-center gap-2 px-4 pb-2 pt-3.5">
+            <h2 className="text-lead font-semibold text-text">桌面端自动更新失败</h2>
+            <button type="button" onClick={() => setErrorOpen(false)} aria-label="关闭" className="ml-auto inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-active hover:text-text">
+              <X size={15} />
+            </button>
+          </div>
+          <div className="space-y-3 px-4 pb-3.5">
+            {status?.currentVersion && status?.availableVersion && (
+              <p className="text-small text-muted">
+                当前版本 <span className="font-mono text-text">{status.currentVersion}</span> → 目标版本{" "}
+                <span className="font-mono text-text">{status.availableVersion}</span>
+              </p>
+            )}
+            {status?.error && (
+              <p className="max-h-24 overflow-auto break-all rounded-lg border border-border bg-surface px-2.5 py-2 font-mono text-caption text-danger">
+                {status.error}
+              </p>
+            )}
+            {/ENOTEMPTY|pending-update|EBUSY|EPERM|EACCES/i.test(status?.error ?? "") ? (
+              <div className="space-y-2 rounded-lg border border-border bg-surface/60 px-3 py-2.5 text-small text-muted">
+                <p className="font-medium text-text">如何快速恢复</p>
+                <p className="leading-relaxed">
+                  这通常是旧版桌面端残留的更新缓存目录被系统占用所致。你可以直接下载新版安装包覆盖安装，或在终端清理缓存目录后重试：
+                </p>
+                <div className="flex items-center gap-1.5 rounded-md border border-border bg-bg px-2 py-1.5">
+                  <code className="min-w-0 flex-1 truncate font-mono text-caption text-text">{MAC_CLEANUP_CMD}</code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(MAC_CLEANUP_CMD);
+                      setCopiedCmd(true);
+                      setTimeout(() => setCopiedCmd(false), 1800);
+                    }}
+                    className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-caption text-muted transition-colors hover:bg-elevated hover:text-text"
+                  >
+                    {copiedCmd ? <><Check size={12} />已复制</> : <><Copy size={12} />复制</>}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-small leading-relaxed text-muted">
+                如果网络受限或自动更新反复失败，可以直接打开下载页获取新版安装包覆盖安装。
+              </p>
+            )}
+          </div>
+          <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-3">
+            <a
+              href={RELEASES_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-[30px] items-center gap-1 rounded-lg border border-border bg-bg px-2.5 text-small text-text transition-colors hover:bg-active"
+            >
+              前往下载新版
+              <ArrowUpRight size={13} aria-hidden />
+            </a>
+            <button
+              type="button"
+              disabled={clicking}
+              onClick={() => {
+                setErrorOpen(false);
+                void startDownload();
+              }}
+              className="inline-flex h-[30px] items-center gap-1.5 rounded-lg bg-accent px-3 text-small font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+            >
+              <RotateCcw size={13} aria-hidden />
+              重试更新
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       <DesktopUpdateDialog
         open={detailsOpen}

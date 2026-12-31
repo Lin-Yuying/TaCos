@@ -266,26 +266,17 @@ function projectVisible(projectAlias: string, ctx: Ctx): SQL {
   )`;
 }
 
-/** Overview/update visibility matching getOverviewAccess: owner, admin, project creator, or project_grants. */
+/** Overview/update visibility matching getOverviewAccess: workspace-wide visibility, admin/owner, creator, project_members, or project_grants. */
 function overviewVisible(projectAlias: string, ctx: Ctx): SQL {
   if (ctx.seesAllOverviews) return sql`1`;
   const alias = sql.raw(projectAlias);
   return sql`(${alias}.created_by = ${ctx.viewerId} OR EXISTS (
     SELECT 1 FROM project_grants pg
     WHERE pg.project_id = ${alias}.id AND pg.user_id = ${ctx.viewerId}
+  ) OR EXISTS (
+    SELECT 1 FROM project_members pm
+    WHERE pm.project_id = ${alias}.id AND pm.user_id = ${ctx.viewerId}
   ))`;
-}
-
-function isOverviewAdmin(workspaceId: string, viewerId: string): boolean {
-  if (!viewerId) return true;
-  const row = getDb().$client
-    .prepare(
-      `SELECT 1 AS ok FROM workspaces w
-       LEFT JOIN workspace_members wm ON wm.workspace_id = w.id AND wm.user_id = ?
-       WHERE w.id = ? AND (w.created_by = ? OR wm.role = 'admin') LIMIT 1`
-    )
-    .get(viewerId, workspaceId, viewerId) as { ok: number } | undefined;
-  return Boolean(row?.ok);
 }
 
 function assigneeConditions(issueAlias: string, ctx: Ctx): SQL[] {
@@ -970,7 +961,7 @@ export async function search(
     assignee,
     status,
     seesAll,
-    seesAllOverviews: isOverviewAdmin(workspaceId, viewerId),
+    seesAllOverviews: seesAll,
     canManageAutomations,
     limit: fetchLimit,
   };

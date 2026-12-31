@@ -298,6 +298,19 @@ async function main() {
   assert(!brokenCodex.ready && brokenCodex.error === "version_unreadable", `broken binary must stay not-ready even when keyed (${JSON.stringify(brokenCodex)})`);
   console.log("ok   real inference Test, llama-server HTTP 200 Anthropic, stale-model intersection, broken-CLI guard");
 
+  // 5b. pickDefaultChatModel & sortChatModelsFirst deprioritize specialized utility models (e.g. codex-auto-review).
+  const { pickDefaultChatModel, sortChatModelsFirst, isSpecializedModel } = await import("../src/lib/model-endpoint");
+  assert(isSpecializedModel("codex-auto-review") && isSpecializedModel("codex-5.3-reserve"), "specialized review/reserve models are flagged");
+  assert(!isSpecializedModel("gpt-6.3-astra") && !isSpecializedModel("claude-sonnet-4-6"), "general chat models are not flagged as specialized");
+  const companyModels = ["text-embedding-3-small", "codex-auto-review", "codex-5.3-reserve", "gpt-6.3-astra", "claude-sonnet-4-6"];
+  assert(pickDefaultChatModel(companyModels) === "gpt-6.3-astra", `pickDefaultChatModel skips specialized models (${pickDefaultChatModel(companyModels)})`);
+  assert(pickDefaultChatModel(["codex-auto-review", "text-embedding-3-small"]) === "codex-auto-review", "pickDefaultChatModel falls back to specialized chat model before non-chat");
+  const sortedCompany = sortChatModelsFirst(companyModels);
+  assert(
+    sortedCompany[0] === "gpt-6.3-astra" && sortedCompany[1] === "claude-sonnet-4-6" && sortedCompany[sortedCompany.length - 1] === "text-embedding-3-small",
+    `sortChatModelsFirst ranks general > specialized > non-chat (${sortedCompany.join(", ")})`
+  );
+
   // 6. Both stores keep the Anthropic address, the last Test, and import by ref.
   process.env.HOME = home;
   const { getDb } = await import("../src/db/client");

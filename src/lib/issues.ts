@@ -1504,6 +1504,7 @@ export async function getOverviewAccess(
   const project = await findProjectRow(workspaceId, projectId);
   if (!project) return NO_OVERVIEW_ACCESS;
   const facts = await workspaceFacts(workspaceId, viewerId);
+  if (!facts.role) return NO_OVERVIEW_ACCESS;
   if (
     project.createdBy === viewerId ||
     facts.ownerId === viewerId ||
@@ -1516,15 +1517,32 @@ export async function getOverviewAccess(
     .from(projectGrants)
     .where(and(eq(projectGrants.projectId, projectId), eq(projectGrants.userId, viewerId)))
     .limit(1);
-  if (!grant) return NO_OVERVIEW_ACCESS;
-  const role = normalizeOverviewRole(grant.role);
-  return {
-    canView: true,
-    canComment: role !== "view",
-    canEdit: role === "edit",
-    manage: false,
-    role,
-  };
+  if (grant) {
+    const role = normalizeOverviewRole(grant.role);
+    return {
+      canView: true,
+      canComment: role !== "view",
+      canEdit: role === "edit",
+      manage: false,
+      role,
+    };
+  }
+  // Inherit project visibility: any workspace member who can already see this project
+  // (via workspace-wide visibility or explicit project membership) can view and comment
+  // on its Overview and updates by default. Editing stays reserved for leads, admins,
+  // and explicit "edit" grants.
+  if (facts.seeAll) {
+    return { canView: true, canComment: true, canEdit: false, manage: false, role: "comment" };
+  }
+  const [membership] = await getDb()
+    .select({ userId: projectMembers.userId })
+    .from(projectMembers)
+    .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, viewerId)))
+    .limit(1);
+  if (membership) {
+    return { canView: true, canComment: true, canEdit: false, manage: false, role: "comment" };
+  }
+  return NO_OVERVIEW_ACCESS;
 }
 
 function normalizeOverviewRole(stored: string): OverviewRole {
@@ -1630,9 +1648,15 @@ export async function removeOverviewGrant(
 ) {
   const access = await getOverviewAccess(workspaceId, projectId, actorId);
   if (!access.manage) throw new TacosError("Only the project owner can change access", 403);
-  await getDb()
-    .delete(projectGrants)
-    .where(and(eq(projectGrants.projectId, projectId), eq(projectGrants.userId, userId)));
+  const db = getDb();
+  db.transaction((tx) => {
+    tx.delete(projectGrants)
+      .where(and(eq(projectGrants.projectId, projectId), eq(projectGrants.userId, userId)))
+      .run();
+    tx.delete(projectMembers)
+      .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId)))
+      .run();
+  });
 }
 
 export type OverviewComment = {
@@ -5422,13 +5446,10 @@ function notificationScope(workspaceId: string, userId: string) {
         AND (
           notice_project.created_by = ${userId} OR notice_ws.created_by = ${userId}
           OR notice_member.role = 'admin'
-          OR (
-            EXISTS (SELECT 1 FROM project_grants notice_grant
-              WHERE notice_grant.project_id = notice_project.id AND notice_grant.user_id = ${userId})
-            AND (notice_ws.members_see_all_tasks = 1 OR EXISTS (
-              SELECT 1 FROM project_members notice_roster
-              WHERE notice_roster.project_id = notice_project.id AND notice_roster.user_id = ${userId}))
-          )
+          OR notice_ws.members_see_all_tasks = 1
+          OR EXISTS (
+            SELECT 1 FROM project_members notice_roster
+            WHERE notice_roster.project_id = notice_project.id AND notice_roster.user_id = ${userId})
         )
     )`),
     // Task notices require a live, non-deleted, visible task.

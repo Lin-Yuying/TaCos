@@ -252,8 +252,9 @@ html[data-desktop] .app-windowbar {
 }
 
 html[data-desktop] .app-windowbar .app-windowbar-left {
-  /* Native window controls take 16 + 52 px; the switcher starts 18 px after them. */
-  min-width: 118px;
+  /* Native window controls take 16 + 52 px; the switcher starts 18 px after them.
+     Keep enough floor for traffic lights (86px) + compact workspace name + sidebar toggle (30px). */
+  min-width: 176px;
   padding-left: 86px;
   -webkit-app-region: drag;
 }
