@@ -157,7 +157,7 @@ export function ThreadMenu({
       width={220}
       trigger={<MoreHorizontal size={14} />}
       ariaLabel={t("More actions")}
-      triggerClassName="rounded p-1 text-faint hover:bg-elevated"
+      triggerClassName="flex h-[22px] w-[22px] items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-elevated hover:text-text"
     >
       {(close) => (
         <>
@@ -224,10 +224,13 @@ export function ThreadMenu({
       <Context.Root>
         <Context.Trigger asChild>
           {children ? (
-            // design-final p04/01: the row's "…" shows on hover, so titles keep the full width.
-            <div className="group relative min-w-0 rounded-[7px] hover:bg-active">
+            // Hover reveals "…" in the same top-right slot as the timestamp (which fades out),
+            // preventing any overlap over digits or status indicators.
+            <div className="group/row relative min-w-0 rounded-[9px]">
               <div className="min-w-0">{children}</div>
-              <span className="absolute right-1 top-1.5 bg-active opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100">{more}</span>
+              <span className="pointer-events-none absolute right-2 top-[6px] opacity-0 transition-opacity duration-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100">
+                {more}
+              </span>
             </div>
           ) : (
             <span>{more}</span>

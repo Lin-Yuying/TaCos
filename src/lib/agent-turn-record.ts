@@ -1,4 +1,6 @@
 import type { AgentStepEvent } from "@/lib/cli-agents";
+import type { HarnessCommand, HarnessId } from "@/lib/harness/types";
+import { rememberDiscoveredCommands } from "@/lib/harness/discover-commands";
 import {
   appendAgentStep,
   finishAgentStep,
@@ -16,7 +18,8 @@ type TacosFrame =
   | { type: "approval"; request: unknown }
   | { type: "approval_done"; requestId: string; decision: string }
   | { type: "usage"; usage: { inputTokens?: number; outputTokens?: number; cachedTokens?: number; reasoningTokens?: number } }
-  | { type: "session"; id: string };
+  | { type: "session"; id: string }
+  | { type: "commands"; commands: HarnessCommand[] };
 
 // The turn is already part of TaCos by the time the bytes reach the browser: this tap
 // keeps the assistant text and every tool/command step in the database, so a reopened
@@ -26,6 +29,7 @@ export function recordTurn(
   turn: {
     threadId: string;
     messageId: string;
+    engine?: HarnessId;
     onEnd?: () => void | Promise<void>;
     /** Runs only after an uncancelled reply has persisted and before releasing the lock. */
     onComplete?: () => void;
@@ -47,7 +51,7 @@ export function recordTurn(
   let cancellation: Error | null = null;
   let usage: { inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number } | null = null;
 
-  const recordStep = async (step: StepFrame["step"]) => {
+  const recordStep = async (step: StepFrame["step"], contentOffset: number) => {
     // A step's codex item id is stable across started/completed, but not every item has
     // one; falling back to kind+title still keeps running and done on the same row.
     const key = step.key || `${step.kind}|${step.title}`;
@@ -64,6 +68,7 @@ export function recordTurn(
       title: step.title,
       detail: step.detail ?? null,
       status: step.status,
+      contentOffset,
     });
     stepIds.set(key, id);
     if (step.status === "running") runningSteps.set(key, id);
@@ -84,7 +89,9 @@ export function recordTurn(
       if (typeof error === "string" && error.trim()) failure = error;
       if (frame.tacos?.type === "step") {
         const step = frame.tacos.step;
-        queue = queue.then(() => recordStep(step)).catch(() => {});
+        // Capture current text length synchronously in stream order so persisted steps align with live interleaving.
+        const contentOffset = text.length;
+        queue = queue.then(() => recordStep(step, contentOffset)).catch(() => {});
       }
       if (frame.tacos?.type === "usage") {
         const raw = frame.tacos.usage;
@@ -98,6 +105,9 @@ export function recordTurn(
       if (frame.tacos?.type === "session" && typeof frame.tacos.id === "string") {
         const id = frame.tacos.id;
         queue = queue.then(() => turn.onSession?.(id)).catch(() => {});
+      }
+      if (frame.tacos?.type === "commands" && Array.isArray(frame.tacos.commands) && turn.engine) {
+        rememberDiscoveredCommands(turn.engine, frame.tacos.commands);
       }
       const delta = frame.choices?.[0]?.delta?.content;
       if (typeof delta === "string") text += delta;
@@ -125,6 +135,7 @@ export function recordTurn(
           title: "Agent turn failed",
           detail: failure,
           status: "error",
+          contentOffset: text.length,
         });
       }
       if (!failure && !cancellation && text.trim()) turn.onComplete?.();

@@ -4,11 +4,13 @@ import type { CodexPhase } from "../codex-chat-timing";
 
 export type HarnessId = "codex" | "claude" | "pi" | "dsh" | "opencode" | "codebuddy" | "agy" | "acp";
 
+export type HarnessCommandSource = "tacos" | "rpc" | "native" | "prompt" | "custom" | "discovered";
+
 export type HarnessCommand = {
   name: string;
   description: string;
   argumentHint?: string;
-  source?: "native" | "rpc";
+  source?: HarnessCommandSource;
 };
 
 export type ApprovalMode = "ask" | "auto" | "full";

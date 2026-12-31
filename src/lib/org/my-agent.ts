@@ -1,6 +1,7 @@
 import { getDb } from "@/db/client";
 import { asAgentApproval, ensurePersonalAgent } from "@/lib/workspace-agents";
 import type { AgentApproval } from "@/lib/agent-threads";
+import { estimateTextTokens } from "@/lib/agent-context.shared";
 import { listSuggestions, proactiveSettings, type Suggestion } from "@/lib/org/proactive";
 import { runnerPlace } from "@/lib/org/agent-page";
 import { isServerMode } from "@/lib/server-mode";
@@ -24,6 +25,8 @@ export type MyAgentHeader = {
   device: string | null;
   online: boolean;
   proactive: boolean;
+  /** Approximate token size of the personal agent's standing instructions (0 if unset). */
+  instructionsTokens?: number;
 };
 
 export type MyAgentRowState =
@@ -55,6 +58,7 @@ export async function myAgentHeader(workspaceId: string, userId: string): Promis
     device: place.device,
     online: place.online,
     proactive: proactiveSettings(workspaceId, userId).on,
+    instructionsTokens: estimateTextTokens(agent.instructions?.trim() ?? ""),
   };
 }
 

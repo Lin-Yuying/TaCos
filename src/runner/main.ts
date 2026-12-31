@@ -13,7 +13,7 @@ import { clearHarnessDetectCache, getCustomHarnessBins, warmHarnessDetectCache }
 import { readyWithKeys, signedInHarnesses } from "@/lib/harness/gate";
 import { listComposerModels, resolveTurnModel, type ModelAccess } from "@/lib/harness/models";
 import { codexSubscription } from "@/lib/harness/adapters/codex-subscription";
-import { HARNESS_BASELINE_COMMANDS } from "@/lib/harness/commands";
+import { discoverAllHarnessCommands } from "@/lib/harness/discover-commands";
 import { FIRST_CLASS_HARNESS_IDS, getHarnessAdapter, listHarnessDetect, runHarnessInstall, runHarnessUpgrade } from "@/lib/harness/registry";
 import { acpAdapter } from "@/lib/harness/adapters/acp";
 import { resolveProjectWorkdir } from "@/lib/harness/project-workdir";
@@ -70,7 +70,7 @@ async function capabilities(): Promise<RunnerCapabilities> {
     signedIn: signedInHarnesses(),
     models: await listComposerModels(ready, accessFor(keysForHarness(config.endpoints, "pi"))),
     skills: await listCodexSkills(),
-    commands: HARNESS_BASELINE_COMMANDS,
+    commands: discoverAllHarnessCommands(ready),
     maxConcurrentRuns: configuredMaxRuns(),
     editModel: config.editProvider ? config.editModel : null,
     platform: os.platform(),

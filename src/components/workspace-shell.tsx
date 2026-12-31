@@ -1465,7 +1465,7 @@ function TabBar({
         </button>}
       </div>
 
-      <div ref={stripRef} className="app-tabstrip flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
+      <div ref={stripRef} className="app-tabstrip flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden py-1">
         {shownTabs.map((key) => {
           const { label, icon } = tabMeta(key, workspace, projects, members, pages, t, agents, skills, squads);
           const isActive = sameTab(key, current);
@@ -1478,16 +1478,16 @@ function TabBar({
               style={leaving.includes(key) ? { minWidth: 0, maxWidth: 0, paddingLeft: 0, paddingRight: 0, opacity: 0, overflow: "hidden", pointerEvents: "none" } : undefined}
               onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
               onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); closeTab(key); } }}
-              className={`app-tab group flex h-[30px] ${sizing} items-center gap-1.5 rounded-lg px-2.5 text-small transition-[min-width,max-width,padding,opacity,background-color,color] duration-160 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${fresh.includes(key) ? "app-tab-enter" : ""} ${
+              className={`app-tab group flex h-[30px] ${sizing} items-center gap-1.5 rounded-lg border px-2.5 text-small transition-[min-width,max-width,padding,opacity,background-color,color,border-color] duration-160 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${fresh.includes(key) ? "app-tab-enter" : ""} ${
                 isActive
-                  ? "bg-bg text-text shadow-[0_0_0_1px_var(--color-border)]"
-                  : "text-muted hover:bg-elevated"
+                  ? "border-border-soft bg-bg text-text shadow-[0_1px_2px_rgba(13,13,13,0.04)]"
+                  : "border-transparent text-muted hover:bg-elevated"
               }`}
             >
               <button
                 type="button"
                 onClick={() => router.push(tabHref(key))}
-                className="flex min-w-0 flex-1 items-center gap-1.5"
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded outline-none focus-visible:text-text"
                 title={label}
               >
                 <span className="flex shrink-0 items-center">{icon}</span>

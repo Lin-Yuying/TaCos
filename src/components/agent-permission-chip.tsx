@@ -31,15 +31,19 @@ const POSTURES: {
   },
 ];
 
-function PostureIcon({ id, size = 12 }: { id: AgentApproval; size?: number }) {
-  if (id === "auto") return <Zap size={size} className="shrink-0" aria-hidden />;
-  if (id === "full") return <ShieldCheck size={size} className="shrink-0" aria-hidden />;
+function PostureIcon({ id, size = 12, tinted = false }: { id: AgentApproval; size?: number; tinted?: boolean }) {
+  if (id === "auto") {
+    return <Zap size={size} className={`shrink-0 ${tinted ? "text-[#17694a]" : ""}`} aria-hidden />;
+  }
+  if (id === "full") {
+    return <ShieldCheck size={size} className={`shrink-0 ${tinted ? "text-[#9a5b13]" : ""}`} aria-hidden />;
+  }
   return <Shield size={size} className="shrink-0" aria-hidden />;
 }
 
 /**
  * Inline permission-posture switcher inside the Agent composer toolbar,
- * backed directly by real AgentApproval ("ask" | "auto" | "full") on the thread.
+ * harmonized with the neutral ghost-chip aesthetic of the composer.
  */
 export function PermissionModeChip({
   value,
@@ -52,12 +56,6 @@ export function PermissionModeChip({
 }) {
   const t = useT();
   const current = POSTURES.find((p) => p.id === value) ?? POSTURES[0];
-  const toneClass =
-    value === "auto"
-      ? "bg-[#e7f4ee] text-[#17694a] hover:bg-[#d9eee3]"
-      : value === "full"
-        ? "bg-[#fdf1e0] text-[#955006] hover:bg-[#fae6c8]"
-        : "text-muted hover:bg-elevated hover:text-text";
 
   return (
     <Menu
@@ -65,10 +63,10 @@ export function PermissionModeChip({
       align="left"
       disabled={disabled}
       ariaLabel={t("Write approval")}
-      triggerClassName={`flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${toneClass}`}
+      triggerClassName="flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:cursor-not-allowed disabled:opacity-50"
       trigger={
         <span data-testid="composer-permission" className="flex items-center gap-1.5">
-          <PostureIcon id={current.id} size={12} />
+          <PostureIcon id={current.id} size={12} tinted />
           <span className="whitespace-nowrap">{t(current.shortLabel)}</span>
           {!disabled && <ChevronDown size={11} className="shrink-0 opacity-60" aria-hidden />}
         </span>
@@ -86,7 +84,7 @@ export function PermissionModeChip({
                 if (item.id !== value) onChange(item.id);
               }}
             >
-              <PostureIcon id={item.id} size={13} />
+              <PostureIcon id={item.id} size={13} tinted={item.id === value} />
               <span className="min-w-0 flex-1 text-left">
                 <span className="block truncate font-medium text-text">{t(item.label)}</span>
                 <span className="block whitespace-normal text-caption leading-snug text-faint">

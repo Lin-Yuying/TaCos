@@ -7,6 +7,7 @@ import {
   type AiChatAction,
   type AiEngine,
 } from "./ai-constants";
+import type { HarnessCommand } from "./harness/types";
 
 function readRawEngineCookie(): string | null {
   const entry = document.cookie
@@ -49,6 +50,8 @@ export type AgentStepFrame = {
   detail?: string;
   detailAvailable?:boolean;
   status: "running" | "done" | "error" | "denied";
+  /** Character offset into the assistant message content when this step started, for chronological interleaving. */
+  contentOffset?: number | null;
 };
 
 export type AgentApprovalCard = {
@@ -62,7 +65,8 @@ export type AgentApprovalCard = {
 export type AgentFrame =
   | { type: "step"; step: AgentStepFrame }
   | { type: "approval"; request: AgentApprovalCard }
-  | { type: "approval_done"; requestId: string; decision: string };
+  | { type: "approval_done"; requestId: string; decision: string }
+  | { type: "commands"; commands: HarnessCommand[] };
 
 export type AiEditRequest = {
   workspaceId: string;

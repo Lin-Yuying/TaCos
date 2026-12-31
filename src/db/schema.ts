@@ -848,6 +848,8 @@ export const agentSteps = sqliteTable(
     detail: text("detail"),
     // running | done | error | denied
     status: text("status").notNull().default("running"),
+    // Character offset into agent_messages.content when this step started (null = legacy top-of-message).
+    contentOffset: integer("content_offset"),
     createdAt: text("created_at").notNull(),
   },
   (t) => [

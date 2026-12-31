@@ -4,6 +4,8 @@ import { agentApiModels } from "@/lib/agent-api-config";
 import { AGENT_ENGINE_IDS, type AgentEngineId, type CodexModel } from "@/lib/ai-constants";
 import { listCodexSkills } from "@/lib/cli-agents";
 import { HARNESS_META } from "@/lib/harness/meta";
+import { commandsForHarness } from "@/lib/harness/commands";
+import { discoverHarnessCommands, getRuntimeDiscoveredCommands } from "@/lib/harness/discover-commands";
 import { harnessModelListStale, listComposerModels } from "@/lib/harness/models";
 import { getPersonalHarnessPrefs } from "@/lib/harness/prefs";
 import type { HarnessId } from "@/lib/harness/types";
@@ -37,11 +39,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ work
         priority: index,
         fast: false,
       }));
-      return Response.json({ models, stale: false });
+      return Response.json({ models, commands: commandsForHarness("api"), stale: false });
     }
     const available = await listAgentHarnessOptions(workspaceId, user.id);
     if (!available.some((option) => option.id === engine && option.available)) {
-      return Response.json({ models: [], stale: false, unavailable: true });
+      return Response.json({ models: [], commands: commandsForHarness(engine), stale: false, unavailable: true });
     }
     const harnessId = engine as HarnessId;
     if (isServerMode()) {
@@ -49,10 +51,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ work
       const raw = runner.capabilities?.models?.[harnessId] ?? [];
       const disallowApi = HARNESS_META[harnessId]?.authType === "dual" && prefs[harnessId]?.allowApi === false;
       const models = disallowApi ? raw.filter((m) => !m.slug.startsWith("endpoint-")) : raw;
-      return Response.json({ models, stale: models.length === 0 });
+      const commands = commandsForHarness(harnessId, [
+        ...(runner.capabilities?.commands?.[harnessId] ?? []),
+        ...getRuntimeDiscoveredCommands(harnessId),
+      ]);
+      return Response.json({ models, commands, stale: models.length === 0 });
     }
     const models = (await listComposerModels([harnessId], await modelAccessFor(user.id, harnessId)))[harnessId] ?? [];
-    return Response.json({ models, stale: !models.length || harnessModelListStale(harnessId) });
+    const commands = discoverHarnessCommands(harnessId);
+    return Response.json({ models, commands, stale: !models.length || harnessModelListStale(harnessId) });
   } catch (error) {
     return Response.json({ error: "Could not load Agent options" }, { status: error instanceof TacosError ? error.status : 500 });
   }

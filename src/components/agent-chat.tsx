@@ -10,7 +10,7 @@ import { PermissionModeChip } from "@/components/agent-permission-chip";
 import { useStoredJson } from "@/lib/use-stored-json";
 import { useDraft } from "@/lib/ui/draft-store";
 import { readJson } from "@/lib/ui/request";
-import { useAgentModelChoices } from "@/lib/ui/agent-model-choices";
+import { mergeDiscoveredHarnessCommands, useAgentModelChoices } from "@/lib/ui/agent-model-choices";
 import { LIVE_EVENT } from "@/components/live-refresh";
 
 import { createContext,useContext,useCallback,memo, Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -44,6 +44,7 @@ import {
   Pin,
   Paperclip,
   Plus,
+  RefreshCw,
   Search,
   Settings2,
   Shield,
@@ -62,7 +63,7 @@ import { Menu, MenuItem } from "@/components/menu";
 import { useUI } from "@/components/ui-context";
 import { ThreadGeneratedTasks } from "@/components/thread-generated-tasks";
 import { Markdown } from "@/components/markdown";
-import { commandsForHarness } from "@/lib/harness/commands";
+import { commandsForHarness, isLocalTacosCommand, parseLeadingSlashCommand } from "@/lib/harness/commands";
 import type { HarnessCommand } from "@/lib/harness/types";
 import {
   AGENT_ATTACHMENT_MAX_COUNT,
@@ -71,6 +72,11 @@ import {
   splitAttachments,
   type AgentAttachment,
 } from "@/lib/agent-attachments.shared";
+import {
+  BASE_SYSTEM_PROMPT_TOKENS,
+  estimateTextTokens,
+  inferContextWindow,
+} from "@/lib/agent-context.shared";
 import { uploadPageFile } from "@/lib/upload-client";
 import { rememberHarness, streamAiEdit, type AgentApprovalCard, type AgentStepFrame } from "@/lib/ai-client";
 import {
@@ -188,6 +194,7 @@ function toUi(thread: AgentThreadDetail | null): UiMessage[] {
       detail: step.detail ?? undefined,
       detailAvailable:step.detailAvailable,
       status: step.status,
+      contentOffset: step.contentOffset ?? null,
     })),
   }));
 }
@@ -205,22 +212,67 @@ function stepDetail(step: AgentStepFrame): string {
   }
 }
 
+type AssistantBlock =
+  | { type: "text"; text: string }
+  | { type: "steps"; steps: AgentStepFrame[] };
+
+function isVisibleStep(step: AgentStepFrame): boolean {
+  const blankThinking =
+    step.kind === "thinking" &&
+    !step.detail &&
+    !step.detailAvailable &&
+    (!step.title.trim() || step.title === "Thinking…");
+  if (blankThinking) return false;
+  // design-final p04/04: a completed remember call renders as its own RememberCard below the reply.
+  if (/(^|\.)remember$/.test(step.title) && step.status === "done") return false;
+  return true;
+}
+
+/**
+ * Interleave assistant prose and tool/thinking steps in the exact chronological order they
+ * streamed in, using each step's `contentOffset` (legacy rows without an offset default to 0).
+ */
+function buildAssistantTimeline(content: string, steps: AgentStepFrame[]): AssistantBlock[] {
+  const visible = steps.filter(isVisibleStep);
+  if (visible.length === 0) {
+    return content.trim() ? [{ type: "text", text: content }] : [];
+  }
+  const blocks: AssistantBlock[] = [];
+  let cursor = 0;
+  for (const step of visible) {
+    const rawOffset = typeof step.contentOffset === "number" && step.contentOffset >= 0 ? step.contentOffset : 0;
+    const offset = Math.max(cursor, Math.min(content.length, rawOffset));
+    if (offset > cursor) {
+      const slice = content.slice(cursor, offset).trim();
+      if (slice) blocks.push({ type: "text", text: slice });
+      cursor = offset;
+    }
+    const prev = blocks[blocks.length - 1];
+    if (prev && prev.type === "steps") {
+      prev.steps.push(step);
+    } else {
+      blocks.push({ type: "steps", steps: [step] });
+    }
+  }
+  if (cursor < content.length) {
+    const tail = content.slice(cursor).trim();
+    if (tail) blocks.push({ type: "text", text: tail });
+  }
+  return blocks;
+}
+
 // Thinking keeps its own rows. Runs of tools and commands fold into one bounded group, open while
 // the turn is on its last run and shut once something follows; a group the user opens stays open.
 function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boolean }) {
   const t = useT();
   const runs: AgentStepFrame[][] = [];
-  // design-final p04/04: a remember call shows as its own card below the reply.
-  // A thinking block the model kept to itself has nothing to open; the turn status already says it is thinking.
-  // ("Thinking…" is the title older Codex turns stored for such a block.)
-  const blank = (one: AgentStepFrame) => one.kind === "thinking" && !one.detail && !one.detailAvailable && (!one.title.trim() || one.title === "Thinking…");
-  for (const step of steps.filter((one) => !blank(one) && !(/(^|\.)remember$/.test(one.title) && one.status === "done"))) {
+  for (const step of steps.filter(isVisibleStep)) {
     const last = runs[runs.length - 1];
     if (step.kind !== "thinking" && last && last[0].kind !== "thinking") last.push(step);
     else runs.push([step]);
   }
   return (
-    <div className="mb-2.5 space-y-0.5">
+    <div className="space-y-0.5">
       {runs.map((run, index) => {
         if (run[0].kind === "thinking") return run.map((step) => <StepLine key={step.key} step={step} />);
         const grouped = groupAgentSteps(run, t);
@@ -266,15 +318,14 @@ function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boole
 }
 
 const StepList = memo(StepListContent);
+const STEP_GROUP_PREVIEW_LIMIT = 8;
 function StepGroup({ grouped, live, children }: { grouped: GroupedStepItem[]; live: boolean; children: ReactNode }) {
+  const t = useT();
   const [opened, setOpened] = useState<boolean | null>(null);
-  const listRef = useRef<HTMLDivElement>(null);
+  const [showAll, setShowAll] = useState(false);
   const open = opened ?? live;
-  useEffect(() => {
-    if (live && open && listRef.current) {
-      listRef.current.scrollTop = listRef.current.scrollHeight;
-    }
-  }, [live, open, grouped.length]);
+  const hiddenCount = !showAll && grouped.length > STEP_GROUP_PREVIEW_LIMIT ? grouped.length - STEP_GROUP_PREVIEW_LIMIT : 0;
+  const visible = hiddenCount > 0 ? grouped.slice(-STEP_GROUP_PREVIEW_LIMIT) : grouped;
   return (
     <details
       className="group/run"
@@ -286,13 +337,30 @@ function StepGroup({ grouped, live, children }: { grouped: GroupedStepItem[]; li
       {children}
       {open && (
         <div
-          ref={listRef}
           data-testid="step-group-list"
-          className="ml-2 mt-1 max-h-[208px] space-y-0.5 overflow-y-auto border-l border-border pl-2.5 pr-1"
+          className="ml-2 mt-1 space-y-0.5 border-l border-border-soft pl-2.5"
         >
-          {grouped.map((entry) => (
+          {hiddenCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAll(true)}
+              className="mb-0.5 rounded px-1 py-0.5 text-caption text-faint transition-colors hover:bg-surface hover:text-text"
+            >
+              {t("Show {count} more steps", { count: String(hiddenCount) })}
+            </button>
+          )}
+          {visible.map((entry) => (
             <StepLine key={entry.key} step={entry.step} group={entry} />
           ))}
+          {showAll && grouped.length > STEP_GROUP_PREVIEW_LIMIT && (
+            <button
+              type="button"
+              onClick={() => setShowAll(false)}
+              className="mt-0.5 rounded px-1 py-0.5 text-caption text-faint transition-colors hover:bg-surface hover:text-text"
+            >
+              {t("Hide earlier steps")}
+            </button>
+          )}
         </div>
       )}
     </details>
@@ -663,11 +731,43 @@ function resetDay(at: string, locale: string) {
   return when.toLocaleDateString(locale, soon ? { weekday: "long" } : { month: "short", day: "numeric" });
 }
 
-function ComposerSubscription({ workspaceId, engine, inline }: { workspaceId: string; engine: AgentEngineId; inline?: boolean }) {
+function formatFallbackModelName(slug: string, engine: string): string {
+  const bare = slug.startsWith("endpoint-") && slug.includes("/") ? slug.slice(slug.indexOf("/") + 1) : slug;
+  if (!bare) return "";
+  if (engine === "codex" && !bare.includes("/")) {
+    return prettyModel(bare.replace(/^gpt-/i, "GPT-"));
+  }
+  return bare;
+}
+
+function ComposerSubscription({
+  workspaceId,
+  engine,
+  inline,
+  hideWhenUnreported = false,
+}: {
+  workspaceId: string;
+  engine: AgentEngineId;
+  inline?: boolean;
+  hideWhenUnreported?: boolean;
+}) {
   const t = useT();
   const locale = useLocale() === "zh" ? "zh-CN" : "en-US";
   const [info, setInfo] = useState<{ source: string; windows: { id: string; label: string; remainingPercent: number; resetsAt: string | null }[]; hint: string | null } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const load = useCallback(() => {
+    if (engine === "api") return;
+    setRefreshing(true);
+    setFailed(false);
+    void getHarnessSubscriptionAction(workspaceId, engine)
+      .then((result) => {
+        if (result.ok) setInfo(result.data);
+        else setFailed(true);
+      })
+      .catch(() => setFailed(true))
+      .finally(() => setRefreshing(false));
+  }, [workspaceId, engine]);
   useEffect(() => {
     if (engine === "api") return;
     let cancelled = false;
@@ -690,6 +790,7 @@ function ComposerSubscription({ workspaceId, engine, inline }: { workspaceId: st
   if (engine === "api") return null;
   const windows = info?.windows ?? [];
   const first = windows[0];
+  if (hideWhenUnreported && !first) return null;
   const title = windows.length
     ? windows
         .map(
@@ -702,27 +803,46 @@ function ComposerSubscription({ workspaceId, engine, inline }: { workspaceId: st
     : info?.hint
       ? t(info.hint)
       : t("This harness does not report plan usage.");
+  const summary = first
+    ? first.resetsAt
+      ? t("Plan {percent}% left, resets {when}", { percent: String(Math.round(first.remainingPercent)), when: resetDay(first.resetsAt, locale) })
+      : t("Plan {percent}% left", { percent: String(Math.round(first.remainingPercent)) })
+    : info || failed
+      ? t("Plan: not reported")
+      : t("Plan…");
+  if (hideWhenUnreported) {
+    return (
+      <div
+        data-testid="composer-subscription"
+        title={title}
+        className="flex items-center justify-between gap-2 px-2 py-1 text-caption tabular-nums text-faint"
+      >
+        <span className="truncate">{summary}</span>
+        <button
+          type="button"
+          disabled={refreshing}
+          onClick={load}
+          title={t("Refresh plan usage")}
+          aria-label={t("Refresh plan usage")}
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-faint transition-colors hover:bg-active hover:text-text disabled:opacity-40"
+        >
+          <RefreshCw size={11} className={refreshing ? "animate-spin" : ""} aria-hidden />
+        </button>
+      </div>
+    );
+  }
   return inline ? (
     <span data-testid="composer-subscription" title={title} className="text-meta tabular-nums text-faint">
-      {first
-        ? first.resetsAt
-          ? t("Plan {percent}% left, resets {when}", { percent: String(Math.round(first.remainingPercent)), when: resetDay(first.resetsAt, locale) })
-          : t("Plan {percent}% left", { percent: String(Math.round(first.remainingPercent)) })
-        : info || failed ? t("Plan: not reported") : t("Plan…")}
+      {summary}
     </span>
   ) : (
     <p data-testid="composer-subscription" title={title} className="px-2 py-1 text-small tabular-nums text-faint">
-      {first
-        ? first.resetsAt
-          ? t("Plan {percent}% left, resets {when}", { percent: String(Math.round(first.remainingPercent)), when: resetDay(first.resetsAt, locale) })
-          : t("Plan {percent}% left", { percent: String(Math.round(first.remainingPercent)) })
-        : info || failed ? t("Plan: not reported") : t("Plan…")}
+      {summary}
     </p>
   );
 }
 
-// design-final p04/06: one chip for this chat's harness, model and reasoning effort. Changing it
-// changes this chat only; My agent's own default is set in its settings.
+// Single-scroll, deduplicated engine + model + effort picker for this chat.
 function ChatHarnessChip({
   workspaceId,
   engines,
@@ -735,7 +855,6 @@ function ChatHarnessChip({
   effort,
   onModel,
   disabled,
-  serverMode = false,
   align = "right",
 }: {
   workspaceId: string;
@@ -764,13 +883,54 @@ function ChatHarnessChip({
   const effortLabel = efforts.find((level) => level.id === effort)?.label;
   const harness = engines.find((entry) => entry.id === value);
   const harnessText = t(harness?.label ?? HARNESS_LABEL[value] ?? value);
-  const label = [harnessText, picked ? modelName(picked) : model || null, effortLabel ?? null].filter(Boolean).join(" · ");
+  const displayModel = picked ? modelName(picked) : model ? formatFallbackModelName(model, value) : null;
+  const label = [harnessText, displayModel, effortLabel ?? null].filter(Boolean).join(" · ");
   const readyEngines = engines.filter((entry) => entry.available);
   const unreadyEngines = engines.filter((entry) => !entry.available);
+  const normLabel = (text: string) => text.trim().toLowerCase().replace(/[-_\s]+/g, " ");
+  // Defensively deduplicate subscription models that share the same display name (e.g. rolling aliases).
+  const subscriptionByName = new Map<string, CodexModel>();
+  for (const entry of list) {
+    if (entry.slug.startsWith("endpoint-")) continue;
+    const key = normLabel(modelName(entry));
+    const existing = subscriptionByName.get(key);
+    if (!existing) {
+      subscriptionByName.set(key, entry);
+      continue;
+    }
+    const score = (item: CodexModel) =>
+      (item.slug === model ? 4 : 0) +
+      (item.slug === defaultModel ? 2 : 0) +
+      (normLabel(item.slug) === key ? 1 : 0);
+    if (score(entry) > score(existing)) subscriptionByName.set(key, entry);
+  }
+  const subscriptionModels = [...subscriptionByName.values()];
+  const customApiModels = list.filter((entry) => entry.slug.startsWith("endpoint-"));
+  const showModelGroups = subscriptionModels.length > 0 && customApiModels.length > 0;
+
+  const renderModelRow = (entry: CodexModel, showEndpointSource: boolean, close: () => void) => (
+    <MenuItem
+      key={entry.slug}
+      active={entry.slug === model}
+      onSelect={() => {
+        const nextEffort = entry.efforts.some((level) => level.id === effort) ? effort : entry.defaultEffort;
+        onModel(entry.slug, nextEffort);
+        if (entry.efforts.length <= 1) close();
+      }}
+    >
+      <span className="min-w-0 flex-1 truncate text-left">{modelName(entry)}</span>
+      {showEndpointSource && entry.description ? (
+        <span className="max-w-[110px] shrink-0 truncate text-caption text-faint">{entry.description}</span>
+      ) : entry.slug === defaultModel && entry.slug ? (
+        <span className="shrink-0 text-caption text-faint">{t("Default")}</span>
+      ) : null}
+    </MenuItem>
+  );
+
   return (
     <Menu
-      width={340}
-      maxHeight={456}
+      width={320}
+      maxHeight={480}
       align={align}
       disabled={disabled}
       className="min-w-0"
@@ -779,60 +939,57 @@ function ChatHarnessChip({
       trigger={
         <span data-testid="composer-harness" className="flex min-w-0 items-center gap-1.5">
           <HarnessGlyph engine={value} size={12} />
-          <span className="max-w-[clamp(96px,26cqw,220px)] truncate">{label}</span>
+          <span className="max-w-[clamp(120px,40cqw,300px)] truncate">{label}</span>
           <ChevronDown size={11} className="shrink-0 opacity-60" aria-hidden />
         </span>
       }
     >
       {(close) => (
         <div data-testid="composer-harness-menu">
-          <MenuLabel>{t("Harness for this chat")}</MenuLabel>
-          {readyEngines.map((entry) => (
-            <MenuItem key={entry.id} active={entry.id === value} onSelect={() => onEngine(entry.id)}>
-              <HarnessGlyph engine={entry.id} size={13} className="text-muted" />
-              <span className="min-w-0 flex-1 truncate text-left">{t(entry.label)}</span>
-              <span className="shrink-0 text-small text-muted">
-                {entry.id === agentEngine
-                  ? t("My agent’s default")
-                  : entry.source === "api"
-                    ? t("API")
-                    : entry.id === "acp"
-                      ? t(serverMode ? "Desktop runner · ACP" : "Local · ACP")
-                      : t(serverMode ? "Desktop runner" : "Local")}
-              </span>
-            </MenuItem>
-          ))}
-          {unreadyEngines.map((entry) => (
-            <MenuItem key={entry.id} active={entry.id === value} disabled onSelect={() => onEngine(entry.id)}>
-              <HarnessGlyph engine={entry.id} size={13} className="text-faint" />
-              <span className="min-w-0 flex-1 truncate text-left">{t(entry.label)}</span>
-              <span className="shrink-0 text-small text-faint">{t("Not set up")}</span>
-            </MenuItem>
-          ))}
-          <div className="-mx-1.5 my-1.5 h-px bg-border" />
-          <MenuLabel>{t("Model")}</MenuLabel>
+          <SectionLabel>{t("Engine for this chat")}</SectionLabel>
+          <div className="flex flex-wrap gap-1 px-1 pb-1.5">
+            {readyEngines.map((entry) => {
+              const selected = entry.id === value;
+              const isDefault = entry.id === agentEngine;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => onEngine(entry.id)}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors ${
+                    selected
+                      ? "bg-active font-medium text-text ring-1 ring-border-strong/50"
+                      : "text-muted hover:bg-surface hover:text-text"
+                  }`}
+                >
+                  <HarnessGlyph engine={entry.id} size={12} />
+                  <span className="truncate">{t(entry.label)}</span>
+                  {isDefault && <span className="text-caption font-normal text-faint">· {t("Default")}</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="-mx-1.5 my-1 h-px bg-border-soft" />
+          <SectionLabel>{t("Model")}</SectionLabel>
           {choices.loading && !list.length && <p role="status" className="px-2 py-1 text-small text-faint">{t("Loading…")}</p>}
           {choices.stale && <p className="px-2 py-1 text-small text-muted">{t("Could not refresh models. Your selection has not changed.")}</p>}
-          <div className="max-h-[210px] overflow-y-auto">
-            {list.map((entry) => (
-              <MenuItem
-                key={entry.slug}
-                active={entry.slug === model}
-                onSelect={() => {
-                  const nextEffort = entry.efforts.some((level) => level.id === effort) ? effort : entry.defaultEffort;
-                  onModel(entry.slug, nextEffort);
-                  if (entry.efforts.length <= 1) close();
-                }}
-              >
-                <span className="min-w-0 flex-1 truncate text-left">{modelName(entry)}</span>
-                {entry.slug === defaultModel && <span className="shrink-0 text-small text-muted">{t("Default")}</span>}
-              </MenuItem>
-            ))}
-          </div>
+          {showModelGroups ? (
+            <>
+              <p className="px-2 pb-0.5 pt-1 text-caption text-faint">{t("Subscription models")}</p>
+              {subscriptionModels.map((entry) => renderModelRow(entry, false, close))}
+              <p className="px-2 pb-0.5 pt-2 text-caption text-faint">{t("Custom API")}</p>
+              {customApiModels.map((entry) => renderModelRow(entry, true, close))}
+            </>
+          ) : (
+            list.map((entry) => renderModelRow(entry, entry.slug.startsWith("endpoint-"), close))
+          )}
+
           {efforts.length > 1 && (
             <>
-              <div className="-mx-1.5 my-1.5 h-px bg-border" />
-              <MenuLabel>{t("Reasoning effort")}</MenuLabel>
+              <div className="-mx-1.5 my-1.5 h-px bg-border-soft" />
+              <SectionLabel>{t("Reasoning effort")}</SectionLabel>
               <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-1 mb-1 flex rounded-[7px] bg-elevated p-0.5">
                 {efforts.map((level) => (
                   <button
@@ -849,9 +1006,11 @@ function ChatHarnessChip({
               </div>
             </>
           )}
-          <div className="-mx-1.5 my-1.5 h-px bg-border" />
-          <Link href={settingsHref(workspaceId, "general")} scroll={false} onClick={close} className="block rounded-[7px] px-2 py-1.5 text-small text-muted hover:bg-active hover:text-text">
-            {t("Change the default in My agent settings")}
+
+          <div className="-mx-1.5 my-1.5 h-px bg-border-soft" />
+          <ComposerSubscription workspaceId={workspaceId} engine={value} hideWhenUnreported />
+          <Link href={settingsHref(workspaceId, "general")} scroll={false} onClick={close} className="block rounded-[7px] px-2 py-1.5 text-small text-muted transition-colors hover:bg-active hover:text-text">
+            {unreadyEngines.length > 0 ? t("Configure more engines…") : t("Change the default in My agent settings")}
           </Link>
         </div>
       )}
@@ -972,7 +1131,7 @@ function RememberCard({ step }: { step: AgentStepFrame }) {
   );
 }
 
-// design-final p04/05: a temporary chat is still with My agent, without its memory.
+// design-final p04/05: a temporary chat is still with My agent, without its memory or sidebar history.
 function TemporaryToggle({ value, onChange, disabled }: { value: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
   const t = useT();
   return (
@@ -982,8 +1141,12 @@ function TemporaryToggle({ value, onChange, disabled }: { value: boolean; onChan
       aria-pressed={value}
       disabled={disabled}
       onClick={() => onChange(!value)}
-      title={t("Temporary chats use no memory and keep none")}
-      className={`flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors ${value ? "bg-elevated text-text" : "text-muted hover:bg-elevated hover:text-text"}`}
+      title={t("Temporary chats use no memory and keep none, and are hidden from sidebar history and search")}
+      className={`flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+        value
+          ? "border border-dashed border-border-strong bg-elevated font-medium text-text hover:bg-active"
+          : "text-muted hover:bg-elevated hover:text-text"
+      }`}
     >
       <EyeOff size={13} aria-hidden /> {t("Temporary")}
     </button>
@@ -1052,40 +1215,296 @@ const SHARED_TURN_POLL_MS = 4000;
 
 type ComposerAttachment = { key: string; name: string; image: boolean; previewUrl?: string; id?: string };
 
-/** Circular context meter inside the composer toolbar (Claude Code + OpenCode pattern). */
-function ContextRing({ contextChars }: { contextChars: number }) {
+type ContextPart = {
+  id: string;
+  label: string;
+  detail: string;
+  tokens: number;
+  color: string;
+  muted?: boolean;
+};
+
+type ContextBreakdown = {
+  totalTokens: number;
+  windowTokens: number;
+  parts: ContextPart[];
+};
+
+function formatCompactTokens(tokens: number): string {
+  if (tokens <= 0) return "0";
+  if (tokens >= 100_000) return `${Math.round(tokens / 1000)}k`;
+  if (tokens >= 10_000) return `${(tokens / 1000).toFixed(0)}k`;
+  if (tokens >= 1_000) return `${(tokens / 1000).toFixed(1)}k`;
+  return String(tokens);
+}
+
+/** Build a transparent breakdown of what composes the current conversation's injected context. */
+function buildContextBreakdown(input: {
+  t: ReturnType<typeof useT>;
+  engine: string;
+  model: string;
+  knownWindow?: number;
+  messages: UiMessage[];
+  liveMessage: UiMessage | null;
+  totalMessageCount: number;
+  contextChars: number;
+  contextSummaryTokens: number;
+  instructionsTokens: number;
+  projectCount: number;
+  activeProject: ProjectOption | null;
+  activeProjectBriefTokens: number;
+  focusTaskIdentifier: string | null;
+  temporary: boolean;
+  memories: InspectorMemoryItem[];
+}): ContextBreakdown {
+  const { t } = input;
+  const allMsgs = input.liveMessage ? [...input.messages, input.liveMessage] : input.messages;
+  const allSteps = allMsgs.flatMap((m) => m.steps);
+  const toolSteps = allSteps.filter((s) => s.kind !== "thinking");
+  const discoverCalls = toolSteps.filter((s) => /(^|\.)discover_tools$/.test(s.title)).length;
+
+  // 1. System prompt + standing instructions
+  const systemTokens = BASE_SYSTEM_PROMPT_TOKENS + Math.max(0, input.instructionsTokens);
+  const systemDetail = input.instructionsTokens > 0 ? t("Includes standing instructions") : t("Core rules");
+
+  // 2. MCP tool schemas exposed to the model
+  const coreToolCount = input.activeProject ? 10 : 9;
+  const toolDefTokens = coreToolCount * 105;
+  const toolDefDetail =
+    discoverCalls > 0
+      ? t("{count} core · +{extra} expanded", { count: String(coreToolCount), extra: String(discoverCalls) })
+      : t("{count} core tools", { count: String(coreToolCount) });
+
+  // 3. Workspace & project snapshot
+  const workspaceBase = 120 + input.projectCount * 28;
+  const projectSlice = input.activeProject ? (input.activeProjectBriefTokens > 0 ? input.activeProjectBriefTokens : 320) : 220;
+  const focusSlice = input.focusTaskIdentifier ? 320 : 0;
+  const workspaceTokens = Math.min(3_200, workspaceBase + projectSlice + focusSlice);
+  const workspaceDetail = input.focusTaskIdentifier
+    ? t("Task {id} & workspace", { id: input.focusTaskIdentifier })
+    : input.activeProject
+      ? t("{project} brief", { project: input.activeProject.name })
+      : t("{count} projects overview", { count: String(input.projectCount) });
+
+  // 4. Personal memory (preferences + open commitments + relevant facts; disabled in temporary chat)
+  let memoryTokens = 0;
+  let memoryDetail = t("None saved");
+  if (input.temporary) {
+    memoryTokens = 0;
+    memoryDetail = t("Disabled in temporary chat");
+  } else {
+    const activeMem = [
+      ...input.memories.filter((m) => m.kind === "preference"),
+      ...input.memories.filter((m) => m.kind === "commitment" && m.status === "open"),
+      ...input.memories.filter((m) => m.kind === "fact").slice(0, 5),
+    ];
+    if (activeMem.length > 0) {
+      memoryTokens = Math.min(
+        2_600,
+        activeMem.reduce((sum, item) => sum + estimateTextTokens(item.body) + 8, 24)
+      );
+      memoryDetail = t("{count} active memories", { count: String(activeMem.length) });
+    }
+  }
+
+  // 5. Messages & attachments
+  let loadedChars = 0;
+  let messageTokens = 0;
+  let imageCount = 0;
+  let fileCount = 0;
+  for (const msg of allMsgs) {
+    loadedChars += msg.content.length;
+    const { text, files } = splitAttachments(msg.content);
+    messageTokens += estimateTextTokens(text);
+    for (const file of files) {
+      if (file.image) imageCount += 1;
+      else fileCount += 1;
+    }
+  }
+  // Account for older unloaded messages if the thread exceeds the loaded page window.
+  const unloadedChars = Math.max(0, input.contextChars - loadedChars);
+  if (unloadedChars > 0) {
+    messageTokens += Math.round(unloadedChars * 0.5);
+  }
+  const messageCount = Math.max(input.totalMessageCount, input.messages.length);
+  const attachmentCount = imageCount + fileCount;
+  const attachmentTokens = imageCount * 800 + fileCount * 600;
+
+  // 6. Tool calls & step outputs
+  let stepTokens = 0;
+  for (const step of toolSteps) {
+    if (step.detail) {
+      stepTokens += Math.min(1_800, estimateTextTokens(step.detail) + 40);
+    } else {
+      stepTokens += 260;
+    }
+  }
+
+  const parts: ContextPart[] = [
+    { id: "system", label: t("System instructions"), detail: systemDetail, tokens: systemTokens, color: "#64748b" },
+    { id: "tools", label: t("Tool definitions"), detail: toolDefDetail, tokens: toolDefTokens, color: "#6366f1" },
+    { id: "workspace", label: t("Workspace & project"), detail: workspaceDetail, tokens: workspaceTokens, color: "#245bdb" },
+    {
+      id: "memory",
+      label: t("Personal memory"),
+      detail: memoryDetail,
+      tokens: memoryTokens,
+      color: "#16a34a",
+      muted: input.temporary || memoryTokens === 0,
+    },
+  ];
+  if (input.contextSummaryTokens > 0) {
+    parts.push({
+      id: "summary",
+      label: t("Compacted summary"),
+      detail: t("Earlier turns"),
+      tokens: input.contextSummaryTokens,
+      color: "#0891b2",
+    });
+  }
+  parts.push({
+    id: "messages",
+    label: t("Conversation messages"),
+    detail: t("{count} messages", { count: String(messageCount) }),
+    tokens: messageTokens,
+    color: "#d97706",
+  });
+  if (attachmentCount > 0) {
+    parts.push({
+      id: "attachments",
+      label: t("Attachments"),
+      detail: t("{count} files", { count: String(attachmentCount) }),
+      tokens: attachmentTokens,
+      color: "#db2777",
+    });
+  }
+  if (toolSteps.length > 0) {
+    parts.push({
+      id: "steps",
+      label: t("Tool calls & results"),
+      detail: t("{count} steps", { count: String(toolSteps.length) }),
+      tokens: stepTokens,
+      color: "#7c3aed",
+    });
+  }
+
+  const totalTokens = parts.reduce((sum, item) => sum + item.tokens, 0);
+  const windowTokens = inferContextWindow(input.engine, input.model, input.knownWindow);
+  return { totalTokens, windowTokens, parts };
+}
+
+/** Interactive circular context meter inside the composer toolbar: shows what composes the current context. */
+function ContextRing({
+  breakdown,
+  messageCount,
+}: {
+  breakdown: ContextBreakdown;
+  messageCount: number;
+}) {
   const t = useT();
-  if (contextChars <= 0) return null;
-  const tokens = Math.round(contextChars / 4);
-  const pct = Math.max(1, Math.min(100, Math.round((tokens / 128_000) * 100)));
+  if (messageCount <= 0 || breakdown.totalTokens <= 0) return null;
+  const pct = Math.max(1, Math.min(100, Math.round((breakdown.totalTokens / breakdown.windowTokens) * 100)));
   const radius = 6.5;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - pct / 100);
-  const stroke = pct >= 85 ? "#d93025" : pct >= 65 ? "#955006" : "#245bdb";
-  const label = tokens >= 1000 ? `${Math.max(1, Math.round(tokens / 1000))}k` : `${pct}%`;
+  const stroke = pct >= 85 ? "#d93025" : pct >= 65 ? "#9a5b13" : "#245bdb";
+  const totalLabel = formatCompactTokens(breakdown.totalTokens);
+  const windowLabel = formatCompactTokens(breakdown.windowTokens);
+
   return (
-    <span
-      data-testid="context-meter"
-      title={t("About {tokens} tokens in this conversation. Long API-agent threads are summarized, not stopped.", { tokens: tokens.toLocaleString() })}
-      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[7px] px-1.5 text-caption tabular-nums text-faint"
+    <Menu
+      width={304}
+      align="right"
+      ariaLabel={t("Context composition")}
+      triggerClassName="inline-flex h-7 shrink-0 items-center gap-1 rounded-[7px] px-1.5 text-caption tabular-nums text-faint transition-colors hover:bg-elevated hover:text-text"
+      trigger={
+        <span data-testid="context-meter" className="inline-flex items-center gap-1">
+          <svg width="15" height="15" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+            <circle cx="9" cy="9" r={radius} fill="none" stroke="var(--color-border)" strokeWidth="2" />
+            <circle
+              cx="9"
+              cy="9"
+              r={radius}
+              fill="none"
+              stroke={stroke}
+              strokeWidth="2"
+              strokeDasharray={circumference}
+              strokeDashoffset={offset}
+              strokeLinecap="round"
+              transform="rotate(-90 9 9)"
+            />
+          </svg>
+          <span>{pct}%</span>
+        </span>
+      }
     >
-      <svg width="15" height="15" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-        <circle cx="9" cy="9" r={radius} fill="none" stroke="var(--color-border)" strokeWidth="2" />
-        <circle
-          cx="9"
-          cy="9"
-          r={radius}
-          fill="none"
-          stroke={stroke}
-          strokeWidth="2"
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-          strokeLinecap="round"
-          transform="rotate(-90 9 9)"
-        />
-      </svg>
-      <span>{label}</span>
-    </span>
+      {() => (
+        <div data-testid="context-meter-menu" className="px-2 py-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-small font-medium text-text">{t("Context composition")}</span>
+            <span className="flex items-center gap-1.5 text-caption tabular-nums text-muted">
+              <span>~{totalLabel} / {windowLabel}</span>
+              <span className="rounded bg-elevated px-1.5 py-0.5 text-caption font-medium text-text">{pct}%</span>
+            </span>
+          </div>
+
+          <div
+            className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-elevated"
+            role="img"
+            aria-label={t("Context composition")}
+          >
+            {breakdown.parts
+              .filter((part) => part.tokens > 0)
+              .map((part) => {
+                const share = (part.tokens / breakdown.totalTokens) * 100;
+                return (
+                  <div
+                    key={part.id}
+                    title={`${part.label}: ~${formatCompactTokens(part.tokens)} (${Math.max(1, Math.round(share))}%)`}
+                    style={{ width: `${Math.max(share, 1.5)}%`, backgroundColor: part.color }}
+                    className="h-full border-r border-overlay last:border-r-0"
+                  />
+                );
+              })}
+          </div>
+
+          <div className="mt-2.5 space-y-1.5">
+            {breakdown.parts.map((part) => {
+              const share = part.tokens > 0 ? Math.max(1, Math.round((part.tokens / breakdown.totalTokens) * 100)) : 0;
+              return (
+                <div key={part.id} className="flex items-center justify-between gap-2 text-small">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: part.tokens > 0 ? part.color : "var(--color-border-strong)" }}
+                      aria-hidden
+                    />
+                    <span className={`shrink-0 ${part.muted ? "text-faint" : "text-text"}`}>{part.label}</span>
+                    {part.detail && (
+                      <span className="min-w-0 truncate text-caption text-faint" title={part.detail}>
+                        {part.detail}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5 tabular-nums">
+                    <span className={part.muted ? "text-caption text-faint" : "text-caption text-muted"}>
+                      {part.tokens > 0 ? `~${formatCompactTokens(part.tokens)}` : "0"}
+                    </span>
+                    <span className="w-7 text-right text-caption text-faint">
+                      {part.tokens > 0 ? `${share}%` : "—"}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <p className="mt-2.5 border-t border-border-soft pt-2 text-caption text-faint">
+            {t("Estimated from injected context · {window} window", { window: windowLabel })}
+          </p>
+        </div>
+      )}
+    </Menu>
   );
 }
 
@@ -1102,6 +1521,8 @@ function Composer({
   actions,
   rightActions,
   onNew,
+  onLocalCommand,
+  canFork = false,
   skills,
   engine,
   queueWhileBusy,
@@ -1122,10 +1543,14 @@ function Composer({
   // Right-aligned chips (harness/model, context ring) immediately before Send.
   rightActions?: ReactNode;
   onNew?: () => void;
-  // Skills this machine's Codex can load; typing "@" lists them.
+  /** Execute a local TaCos slash command (/new, /clear, /temporary, /fork, /context, /settings) immediately. */
+  onLocalCommand?: (command: string) => boolean;
+  /** Whether /fork is available in the current composer context (active conversation with messages). */
+  canFork?: boolean;
+  // Skills this machine's Codex can load; typing "@" or "/" lists them.
   skills?: AgentSkill[];
-  /** Currently selected harness engine; typing "/" at start lists its native slash commands. */
-  engine?: string;
+  /** Currently selected engine; typing "/" at start lists its native, RPC, custom, and local commands. */
+  engine?: AgentEngineId;
   // Workspace admins may add and delete the skill folders Codex reads on this machine.
   // While a turn runs, Send takes the message anyway and the caller queues it.
   queueWhileBusy?: boolean;
@@ -1135,7 +1560,7 @@ function Composer({
 }) {
   const router = useRouter();
   const t = useT();
-  const {confirm}=useUI();
+  const { scope } = useUI();
   const box = useRef<HTMLTextAreaElement | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
@@ -1147,15 +1572,10 @@ function Composer({
   const [slash, setSlash] = useState<{ query: string } | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const [active, setActive] = useState(0);
+  const choices = useAgentModelChoices(workspaceId, scope, engine ?? "codex", Boolean(engine));
   const matches = mention ? matchSkills(skills ?? [], mention.query) : [];
-  const slashCommands: HarnessCommand[] = useMemo(() => {
-    if (!slash || !engine || engine === "api") return [];
-    const list = commandsForHarness(engine);
-    const q = slash.query.toLowerCase();
-    return q ? list.filter((cmd) => cmd.name.toLowerCase().includes(q) || cmd.description.toLowerCase().includes(q)) : list;
-  }, [slash, engine]);
   // Plugin skills can shadow a plain skill of the same name; one row per token.
-  const visibleSkills = (() => {
+  const visibleSkills = useMemo(() => {
     const seen = new Set<string>();
     return (skills ?? []).filter((skill) => {
       const key = skillToken(skill).toLowerCase();
@@ -1163,7 +1583,42 @@ function Composer({
       seen.add(key);
       return true;
     });
-  })();
+  }, [skills]);
+  type SlashEntry =
+    | { kind: "command"; cmd: HarnessCommand }
+    | { kind: "skill"; skill: AgentSkill; token: string };
+  const allSlashEntries: SlashEntry[] = useMemo(() => {
+    if (!engine) return [];
+    const rawCommands = commandsForHarness(engine, choices.commands, { includeLocal: Boolean(onLocalCommand) });
+    const filteredCommands = rawCommands.filter((cmd) => (cmd.name === "fork" ? canFork : true));
+    const entries: SlashEntry[] = filteredCommands.map((cmd) => ({ kind: "command", cmd }));
+    if (engine === "codex" && visibleSkills.length > 0) {
+      for (const skill of visibleSkills) {
+        entries.push({ kind: "skill", skill, token: skillToken(skill) });
+      }
+    }
+    return entries;
+  }, [engine, choices.commands, onLocalCommand, canFork, visibleSkills]);
+  const slashEntries: SlashEntry[] = useMemo(() => {
+    if (!slash || !engine) return [];
+    const q = slash.query.trim().toLowerCase();
+    if (!q) return allSlashEntries;
+    return allSlashEntries.filter((entry) => {
+      if (entry.kind === "command") {
+        const desc = entry.cmd.description;
+        const localized = desc ? t(desc).toLowerCase() : "";
+        return (
+          entry.cmd.name.toLowerCase().includes(q) ||
+          desc.toLowerCase().includes(q) ||
+          localized.includes(q)
+        );
+      }
+      return (
+        entry.token.toLowerCase().includes(q) ||
+        entry.skill.description.toLowerCase().includes(q)
+      );
+    });
+  }, [slash, engine, allSlashEntries, t]);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -1185,10 +1640,10 @@ function Composer({
   }, [mention, slash]);
 
   function syncMention(next: string, pos: number) {
-    // Leading native slash command menu for the active harness (switches live when engine switches).
+    // Leading slash command menu for the active engine (switches live when engine switches).
     const before = next.slice(0, pos);
-    const slashMatch = /^\/([a-zA-Z0-9_:-]{0,32})$/.exec(before);
-    if (slashMatch && engine && engine !== "api" && commandsForHarness(engine).length > 0) {
+    const slashMatch = /^\/([^\s/]{0,32})$/.exec(before);
+    if (slashMatch && engine && allSlashEntries.length > 0) {
       setMention(null);
       setSlash({ query: slashMatch[1] });
       setActive(0);
@@ -1204,10 +1659,19 @@ function Composer({
     setActive(0);
   }
 
-  function insertSlashCommand(cmd: HarnessCommand) {
+  function pickSlashEntry(entry: SlashEntry) {
     const pos = box.current?.selectionStart ?? value.length;
     setSlash(null);
-    writeToken(0, pos, `/${cmd.name} `);
+    if (entry.kind === "skill") {
+      writeToken(0, pos, `@${entry.token} `);
+      return;
+    }
+    if (entry.cmd.source === "tacos" && onLocalCommand) {
+      onChange("");
+      onLocalCommand(entry.cmd.name);
+      return;
+    }
+    writeToken(0, pos, `/${entry.cmd.name} `);
   }
 
   function writeToken(start: number, end: number, token: string) {
@@ -1290,6 +1754,16 @@ function Composer({
     if ((busy && !queueWhileBusy) || uploading || submitDisabled) return;
     const text = value.trim();
     if (!text && attachments.length === 0) return;
+    if (attachments.length === 0 && onLocalCommand) {
+      const parsed = parseLeadingSlashCommand(text);
+      if (parsed && isLocalTacosCommand(parsed.command)) {
+        if (onLocalCommand(parsed.command)) {
+          onChange("");
+          setSlash(null);
+          return;
+        }
+      }
+    }
     const accepted = await onSubmit(
       text,
       attachments.map(({ id, name, image }) => ({ id: id!, name, image }))
@@ -1316,7 +1790,7 @@ function Composer({
         addFiles(event.dataTransfer.files);
       }}
     >
-      {slash && slashCommands.length > 0 && (
+      {slash && slashEntries.length > 0 && (
         <div
           ref={panel}
           data-testid="harness-slash-menu"
@@ -1324,33 +1798,51 @@ function Composer({
         >
           <div className="flex items-center justify-between px-3 pb-1 pt-2 text-caption text-faint">
             <span className="font-medium tracking-wide">
-              {t("{harness} commands", { harness: HARNESS_LABEL[engine ?? ""] ?? engine ?? "Harness" })}
+              {t("{harness} commands", { harness: t(HARNESS_LABEL[engine ?? ""] ?? engine ?? "Harness") })}
+              <span className="ml-1.5 tabular-nums opacity-70">{slashEntries.length}</span>
             </span>
             <span>↑↓ Enter</span>
           </div>
-          <div className="max-h-[248px] overflow-y-auto p-1">
-            {slashCommands.map((cmd, index) => (
-              <button
-                key={cmd.name}
-                type="button"
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  insertSlashCommand(cmd);
-                }}
-                onClick={() => insertSlashCommand(cmd)}
-                onMouseEnter={() => setActive(index)}
-                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
-                  index === active ? "bg-elevated" : ""
-                }`}
-              >
-                <span className="font-mono text-small font-medium text-text">/{cmd.name}</span>
-                {cmd.argumentHint && <span className="font-mono text-caption text-faint">{cmd.argumentHint}</span>}
-                <span className="min-w-0 flex-1 truncate text-small text-muted">{cmd.description}</span>
-                {cmd.source === "rpc" && (
-                  <span className="shrink-0 rounded-full bg-surface px-1.5 text-caption text-faint">RPC</span>
-                )}
-              </button>
-            ))}
+          <div className="max-h-[268px] overflow-y-auto p-1">
+            {slashEntries.map((entry, index) => {
+              const key = entry.kind === "command" ? `cmd:${entry.cmd.name}` : `skill:${entry.skill.path}`;
+              const labelText = entry.kind === "command" ? `/${entry.cmd.name}` : `@${entry.token}`;
+              const hint = entry.kind === "command" ? entry.cmd.argumentHint : undefined;
+              const desc = entry.kind === "command" ? (entry.cmd.description ? t(entry.cmd.description) : "") : entry.skill.description;
+              const badge =
+                entry.kind === "skill"
+                  ? t("Skill")
+                  : entry.cmd.source === "rpc"
+                    ? "RPC"
+                    : entry.cmd.source === "tacos"
+                      ? t("Session")
+                      : entry.cmd.source === "custom"
+                        ? t("Custom")
+                        : entry.cmd.source === "discovered"
+                          ? t("Native")
+                          : null;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    pickSlashEntry(entry);
+                  }}
+                  onMouseEnter={() => setActive(index)}
+                  className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                    index === active ? "bg-elevated" : ""
+                  }`}
+                >
+                  <span className="shrink-0 font-mono text-small font-medium text-text">{labelText}</span>
+                  {hint && <span className="max-w-[140px] shrink-0 truncate font-mono text-caption text-faint">{hint}</span>}
+                  <span className="min-w-0 flex-1 truncate text-small text-muted" title={desc}>{desc}</span>
+                  {badge && (
+                    <span className="shrink-0 rounded-full bg-surface px-1.5 text-caption text-faint">{badge}</span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -1460,20 +1952,20 @@ function Composer({
         onKeyDown={(event) => {
           const composing = event.nativeEvent.isComposing || event.keyCode === 229;
           if (composing) return;
-          if (slash && slashCommands.length > 0) {
+          if (slash && slashEntries.length > 0) {
             if (event.key === "ArrowDown") {
               event.preventDefault();
-              setActive((index) => (index + 1) % slashCommands.length);
+              setActive((index) => (index + 1) % slashEntries.length);
               return;
             }
             if (event.key === "ArrowUp") {
               event.preventDefault();
-              setActive((index) => (index - 1 + slashCommands.length) % slashCommands.length);
+              setActive((index) => (index - 1 + slashEntries.length) % slashEntries.length);
               return;
             }
             if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
               event.preventDefault();
-              insertSlashCommand(slashCommands[Math.min(active, slashCommands.length - 1)]);
+              pickSlashEntry(slashEntries[Math.min(active, slashEntries.length - 1)]);
               return;
             }
             if (event.key === "Escape") {
@@ -1695,7 +2187,7 @@ function StartComposer({
   onEngine,
   onModel,
   onApproval,
-  onTemporary,
+  onLocalCommand,
   onStart,
   workspaceId,
   serverMode = false,
@@ -1721,7 +2213,7 @@ function StartComposer({
   onEngine: (engine: AgentEngineId) => void;
   onModel: (model: string, effort: string) => void;
   onApproval: (approval: AgentApproval) => void;
-  onTemporary: (value: boolean) => void;
+  onLocalCommand: (command: string) => boolean;
   onStart: (text: string, attachments: AgentAttachment[]) => Promise<boolean>;
 }) {
   const t = useT();
@@ -1770,6 +2262,13 @@ function StartComposer({
               placeholder={t("Message My agent")}
               inputRef={inputRef}
               onNew={() => setText("")}
+              onLocalCommand={(cmd) => {
+                if (cmd === "new" || cmd === "clear") {
+                  setText("");
+                  return true;
+                }
+                return onLocalCommand(cmd);
+              }}
               skills={engine === "codex" ? skills : []}
               engine={engine}
               temporary={temporary}
@@ -1779,7 +2278,6 @@ function StartComposer({
                   <div data-agent-composer-project>
                     <ProjectChip projects={projects} value={projectId} onChange={onProject} disabled={busy} />
                   </div>
-                  <TemporaryToggle value={temporary} onChange={onTemporary} disabled={busy} />
                 </>
               }
               rightActions={
@@ -1887,6 +2385,7 @@ export function AgentWorkspace({
   threads,
   hasMoreThreads = false,
   active,
+  activeProjectBriefTokens = 0,
   myAgent,
   rowStates,
   notSetUp = [],
@@ -1917,6 +2416,7 @@ export function AgentWorkspace({
   threads: AgentThread[];
   hasMoreThreads?: boolean;
   active: AgentThreadDetail | null;
+  activeProjectBriefTokens?: number;
 }) {
   const t = useT();
   const router = useRouter();
@@ -1943,19 +2443,35 @@ export function AgentWorkspace({
   const [drawer, setDrawer] = useState(false);
   const [runningThreadId, setRunningThreadId] = useState<string | null>(null);
   const {scope}=useUI();
+  const settingsHref = useMyAgentSettingsHref();
   const [sidebarClosed,setSidebarClosed]=useStoredJson(`tacos.agent.sidebar.closed.${scope}`,false);
-  const [inspectorPref, setInspectorPref] = useStoredJson<boolean | null>(`tacos.agent.inspector.open.${scope}`, null);
-  const [wideWindow, setWideWindow] = useState(false);
-  useEffect(() => {
-    const check = () => setWideWindow(window.innerWidth >= 1240);
-    check();
-    window.addEventListener("resize", check);
-    return () => window.removeEventListener("resize", check);
-  }, []);
-  const inspectorOpen = inspectorPref ?? wideWindow;
+  const [inspectorPref, setInspectorPref] = useStoredJson<boolean | null>(`tacos.agent.inspector.open.v2.${scope}`, null);
+  const inspectorOpen = inspectorPref ?? false;
   const toggleInspector = useCallback(() => {
-    setInspectorPref((prev) => !(prev ?? (typeof window !== "undefined" && window.innerWidth >= 1240)));
+    setInspectorPref((prev) => !(prev ?? false));
   }, [setInspectorPref]);
+  const handleStartLocalCommand = useCallback(
+    (command: string): boolean => {
+      switch (command) {
+        case "temporary":
+          setDraftTemporary((prev) => !prev);
+          return true;
+        case "context":
+          toggleInspector();
+          return true;
+        case "settings":
+          router.push(settingsHref(workspaceId, "general"), { scroll: false });
+          return true;
+        case "new":
+        case "clear":
+          router.push(`/${workspaceId}/agent`);
+          return true;
+        default:
+          return false;
+      }
+    },
+    [router, settingsHref, toggleInspector, workspaceId]
+  );
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.altKey && event.key.toLowerCase() === "b") {
@@ -2213,6 +2729,7 @@ export function AgentWorkspace({
             workspaceId={workspaceId}
             viewerId={viewerId}
             active={active}
+            activeProjectBriefTokens={activeProjectBriefTokens}
             projects={projects}
             pages={pages}
             memories={memories}
@@ -2239,7 +2756,7 @@ export function AgentWorkspace({
         ) : (
           <div className="relative flex min-h-0 min-w-0 flex-1">
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <header className="relative flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border px-4 max-[600px]:h-11 max-[600px]:px-3">
+              <header className="relative flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-soft px-4 max-[600px]:h-11 max-[600px]:px-3">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <button
                     type="button"
@@ -2265,14 +2782,17 @@ export function AgentWorkspace({
                   )}
                   <h1 className="truncate text-body font-semibold text-text">{t(draftTemporary ? "Temporary chat" : "New chat")}</h1>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <span
-                    className="hidden h-6 items-center gap-1.5 rounded-full border border-border bg-surface px-2 text-caption text-muted @[460px]:inline-flex"
-                    title={myAgent.device ? (myAgent.online ? t("On your {device}", { device: t(myAgent.device) }) : t("Your {device} is offline", { device: t(myAgent.device) })) : t("This computer")}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${draftEngine === "api" || myAgent.online ? "bg-[#22a06b]" : "bg-[#d0d0d0]"}`} aria-hidden />
-                    <span>{draftEngine === "api" ? t("The server") : myAgent.device ? t("Your {device}", { device: t(myAgent.device) }) : t("This computer")}</span>
-                  </span>
+                <div className="flex shrink-0 items-center gap-1">
+                  {draftEngine !== "api" && !myAgent.online && (
+                    <span
+                      className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-soft bg-surface px-2 text-caption text-muted"
+                      title={myAgent.device ? t("Your {device} is offline", { device: t(myAgent.device) }) : t("Runner offline")}
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#e6922c]" aria-hidden />
+                      <span>{t("Runner offline")}</span>
+                    </span>
+                  )}
+                  <TemporaryToggle value={draftTemporary} onChange={setDraftTemporary} disabled={starting} />
                   <button
                     type="button"
                     onClick={toggleInspector}
@@ -2315,7 +2835,7 @@ export function AgentWorkspace({
                   setDraftApproval(next);
                   rememberPrefs({ approval: next });
                 }}
-                onTemporary={setDraftTemporary}
+                onLocalCommand={handleStartLocalCommand}
                 onEngine={chooseEngine}
                 workspaceId={workspaceId}
                 serverMode={serverMode}
@@ -2326,28 +2846,14 @@ export function AgentWorkspace({
               <div className="hidden h-full shrink-0 @[820px]:flex">
                 <AgentInspector
                   workspaceId={workspaceId}
-                  myAgent={myAgent}
-                  engine={draftEngine}
-                  modelLabel={[
-                    t(HARNESS_LABEL[draftEngine] ?? draftEngine),
-                    draftModel
-                      ? (draftEngine === "codex" && !draftModel.includes("/")
-                          ? prettyModel(draftModel.replace(/^gpt-/i, "GPT-").replace(/\b[a-z]/g, (c) => c.toUpperCase()))
-                          : draftModel)
-                      : null,
-                  ].filter(Boolean).join(" · ")}
-                  approval={draftApproval}
                   temporary={draftTemporary}
                   busy={starting}
-                  contextTokens={0}
-                  messageCount={0}
                   threadId={null}
                   project={projects.find((p) => p.id === draftProject) ?? null}
                   activeView={null}
                   steps={[]}
                   pages={pages}
                   memories={memories}
-                  subscriptionSlot={draftEngine !== "api" ? <ComposerSubscription workspaceId={workspaceId} engine={draftEngine} inline /> : null}
                   onClose={() => setInspectorPref(false)}
                 />
               </div>
@@ -2365,6 +2871,7 @@ function Conversation({
   workspaceId,
   viewerId,
   active: initialActive,
+  activeProjectBriefTokens = 0,
   projects,
   pages = [],
   memories = [],
@@ -2389,6 +2896,7 @@ function Conversation({
   workspaceId: string;
   viewerId: string;
   active: AgentThreadDetail;
+  activeProjectBriefTokens?: number;
   /** design-final p04/02–04: what this conversation is (a task run, a proactive check, a chat). */
   view: MyAgentThreadView | null;
   /** Every harness for the chip's menu, ready or not. */
@@ -2428,7 +2936,8 @@ function Conversation({
   const liveMessageRef=useRef<UiMessage|null>(null);
   const [loadingHistory,setLoadingHistory]=useState(false);
   const loadHistory=async()=>{if(!historyCursor||loadingHistory)return;setLoadingHistory(true);const beforeHeight=chatScroll.current?.scrollHeight??0,firstId=messages[0]?.id;setFollow(false);try{const result=await loadAgentHistoryAction(workspaceId,active.id,historyCursor);if(!result.ok){setError(result.error);return;}setHistory(previous=>{if(previous.historyCursor!==historyCursor||previous.messages[0]?.id!==firstId)return previous;const ids=new Set(previous.messages.map(row=>row.id));return {messages:[...toUi(result.data).filter(row=>!ids.has(row.id)),...previous.messages],historyCursor:result.data.historyCursor??null,restore:{beforeHeight}};});}catch(error){setError(error instanceof Error?error.message:"Could not load messages. Retry.");}finally{setLoadingHistory(false);}};
-  const {confirm,toast}=useUI();
+  const { confirm, toast, scope } = useUI();
+  const settingsHref = useMyAgentSettingsHref();
   const [failedAccepted,setFailedAccepted]=useDraft("agent-failed-accepted",active.id,false);
   const [failedText,setFailedText]=useDraft<string|null>("agent-failed-turn",active.id,null);
   const [failedAttachments,setFailedAttachments]=useDraft<AgentAttachment[]>("agent-failed-attachments",active.id,[]);
@@ -2539,9 +3048,6 @@ function Conversation({
   const [forkBusy, setForkBusy] = useState<string | null>(null);
   const turnTaken =
     active.visibility === "shared" && Boolean(active.turnUserId) && active.turnUserId !== viewerId;
-  // #79: a rough context meter. It warns before the API loop folds older turns into its
-  // stored summary; it is not a limit and never blocks a turn.
-  const contextTokens = Math.round(active.contextChars / 4);
   const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement | null>(null);
   const box = useRef<HTMLTextAreaElement | null>(null);
@@ -2686,9 +3192,21 @@ function Conversation({
               const key = frame.step.key || `${frame.step.kind}|${frame.step.title}`;
               let indexes=stepIndexes.current.get(last.steps);if(!indexes){indexes=new Map(last.steps.map((step,index)=>[step.key,index]));stepIndexes.current.set(last.steps,indexes);}
               const existing = indexes.get(key)??-1;
-              if (existing < 0){const steps=[...last.steps,frame.step];const extended=new Map(indexes);extended.set(key,steps.length-1);stepIndexes.current.set(steps,extended);return {...last,steps};}
+              if (existing < 0) {
+                const stepWithOffset: AgentStepFrame = { ...frame.step, contentOffset: last.content.length };
+                const steps = [...last.steps, stepWithOffset];
+                const extended = new Map(indexes);
+                extended.set(key, steps.length - 1);
+                stepIndexes.current.set(steps, extended);
+                return { ...last, steps };
+              }
               const steps = [...last.steps];
-              steps[existing] = { ...steps[existing], ...frame.step };stepIndexes.current.set(steps,indexes);
+              steps[existing] = {
+                ...steps[existing],
+                ...frame.step,
+                contentOffset: steps[existing].contentOffset,
+              };
+              stepIndexes.current.set(steps, indexes);
               return { ...last, steps };
             });
           } else if (frame.type === "approval") {
@@ -2703,6 +3221,8 @@ function Conversation({
             if (mountedRef.current) {
               setApprovals((queue) => queue.filter((item) => item.requestId !== frame.requestId));
             }
+          } else if (frame.type === "commands" && frame.commands.length > 0) {
+            mergeDiscoveredHarnessCommands(workspaceId, scope, engine, frame.commands);
           }
         }
       );
@@ -2890,36 +3410,51 @@ function Conversation({
     () => projects.find((p) => p.id === active.projectId) ?? null,
     [projects, active.projectId]
   );
-  const modelSummaryLabel = useMemo(() => {
-    const list = modelsByEngine[engine] ?? [];
-    const picked = list.find((item) => item.slug === model);
-    const engineLabel = t(engines.find((e) => e.id === engine)?.label ?? HARNESS_LABEL[engine] ?? engine);
-    const fmtModel = picked
-      ? (engine === "codex" && !picked.slug.includes("/") ? prettyModel(picked.label) : picked.label)
-      : model
-        ? (engine === "codex" && !model.includes("/") ? prettyModel(model.replace(/^gpt-/i, "GPT-").replace(/\b[a-z]/g, (c) => c.toUpperCase())) : model)
-        : null;
-    const effortMap: Record<string, string> = {
-      low: t("Low"),
-      medium: t("Medium"),
-      high: t("High"),
-      xhigh: t("Extra high"),
-      max: t("Extra high"),
-    };
-    const pickedEffort = picked?.efforts.find((l) => l.id === effort)?.label;
-    const fmtEffort = pickedEffort ? t(pickedEffort) : effort ? (effortMap[effort.toLowerCase()] ?? t(effort)) : null;
-    return [engineLabel, fmtModel, fmtEffort].filter(Boolean).join(" · ");
-  }, [modelsByEngine, engine, model, effort, engines, t]);
-  const [activeTurnIdx, setActiveTurnIdx] = useState(0);
-  const scrollToMessageIndex = useCallback((idx: number) => {
-    const nodes = chatScroll.current?.querySelectorAll("[data-turn-anchor]");
-    const target = nodes?.[idx] as HTMLElement | undefined;
-    if (target) {
-      setFollow(false);
-      setActiveTurnIdx(idx);
-      target.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }, []);
+  const knownModelWindow = useMemo(
+    () => (modelsByEngine[engine] ?? []).find((entry) => entry.slug === model)?.contextWindow,
+    [modelsByEngine, engine, model]
+  );
+  const contextBreakdown = useMemo(
+    () =>
+      buildContextBreakdown({
+        t,
+        engine,
+        model,
+        knownWindow: knownModelWindow,
+        messages,
+        liveMessage,
+        totalMessageCount: active.messageCount,
+        contextChars: active.contextChars,
+        contextSummaryTokens: active.contextSummaryTokens ?? 0,
+        instructionsTokens: myAgent.instructionsTokens ?? 0,
+        projectCount: projects.length,
+        activeProject,
+        activeProjectBriefTokens: active.projectId === initialActive.projectId ? activeProjectBriefTokens : 0,
+        focusTaskIdentifier: view?.kind === "task" ? view.identifier : null,
+        temporary: active.temporary,
+        memories,
+      }),
+    [
+      t,
+      engine,
+      model,
+      knownModelWindow,
+      messages,
+      liveMessage,
+      active.messageCount,
+      active.contextChars,
+      active.contextSummaryTokens,
+      myAgent.instructionsTokens,
+      projects.length,
+      activeProject,
+      active.projectId,
+      initialActive.projectId,
+      activeProjectBriefTokens,
+      view,
+      active.temporary,
+      memories,
+    ]
+  );
   const threadTitle =
     view?.kind === "task" && view.taskTitle
       ? view.taskTitle
@@ -2928,15 +3463,10 @@ function Conversation({
         : active.title || t("Untitled conversation");
   const isApi = engine === "api";
   const hostOnline = isApi || myAgent.online;
-  const hostLabel = isApi
-    ? t("The server")
-    : myAgent.device
-      ? t("Your {device}", { device: t(myAgent.device) })
-      : t("This computer");
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1">
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className={`relative flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border max-[600px]:h-auto max-[600px]:min-h-11 max-[600px]:flex-wrap max-[600px]:py-2 ${HEADER_INSET}`}>
+      <header className={`relative flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-soft max-[600px]:h-auto max-[600px]:min-h-11 max-[600px]:flex-wrap max-[600px]:py-2 ${HEADER_INSET}`}>
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-small text-muted">
           <button
             type="button"
@@ -3004,13 +3534,21 @@ function Conversation({
             </button>
           )}
           {view?.kind !== "task" && <ThreadGeneratedTasks key={active.id} workspaceId={workspaceId} threadId={active.id} busy={busy} />}
-          <span
-            className="hidden h-6 items-center gap-1.5 rounded-full border border-border bg-surface px-2 text-caption text-muted @[560px]:inline-flex"
-            title={hostOnline ? hostLabel : t("{place} · offline", { place: hostLabel })}
-          >
-            <span className={`h-1.5 w-1.5 rounded-full ${hostOnline ? "bg-[#22a06b]" : "bg-[#d0d0d0]"}`} aria-hidden />
-            <span>{hostLabel}</span>
-          </span>
+          {!hostOnline && (
+            <span
+              className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-soft bg-surface px-2 text-caption text-muted"
+              title={myAgent.device ? t("Your {device} is offline", { device: t(myAgent.device) }) : t("Runner offline")}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-[#e6922c]" aria-hidden />
+              <span>{t("Runner offline")}</span>
+            </span>
+          )}
+          {active.temporary && (
+            <TemporaryToggle
+              value={active.temporary}
+              onChange={(next) => router.push(`/${workspaceId}/agent${next ? "?temporary=1" : ""}`)}
+            />
+          )}
           {onToggleInspector && (
             <button
               type="button"
@@ -3098,30 +3636,6 @@ function Conversation({
         </div>
         </div>
       </div>
-
-      {/* Conductor-style subtle vertical minimap when a thread has multiple turns */}
-      {messages.length >= 2 && (
-        <div
-          aria-label={t("Jump to message")}
-          className="hidden w-5 shrink-0 flex-col items-center justify-center gap-1.5 pr-1.5 select-none @[520px]:flex"
-        >
-          {messages.slice(-24).map((msg, i) => {
-            const actualIndex = Math.max(0, messages.length - 24) + i;
-            const isCurrent = actualIndex === activeTurnIdx || (follow && actualIndex === messages.length - 1);
-            return (
-              <button
-                key={msg.id}
-                type="button"
-                onClick={() => scrollToMessageIndex(actualIndex)}
-                title={msg.role === "user" ? splitAttachments(msg.content).text.slice(0, 60) : t("Assistant reply")}
-                className={`h-[2px] rounded-full transition-all ${
-                  isCurrent ? "w-3 bg-text" : msg.role === "user" ? "w-2 bg-border-strong hover:w-3 hover:bg-muted" : "w-1.5 bg-border hover:w-2.5 hover:bg-muted"
-                }`}
-              />
-            );
-          })}
-        </div>
-      )}
       </div>
 
       <div className="shrink-0 px-[clamp(16px,4cqw,32px)] pb-4 pt-1 max-[600px]:border-t max-[600px]:border-border max-[600px]:py-2">
@@ -3234,6 +3748,31 @@ function Conversation({
             placeholder={steerable ? t("Add an instruction to this run, e.g. “Also test revoked keys”") : t("Message My agent")}
             inputRef={box}
             onNew={onNew}
+            canFork={messages.length > 0}
+            onLocalCommand={steerable ? undefined : (cmd) => {
+              switch (cmd) {
+                case "new":
+                case "clear":
+                  onNew();
+                  return true;
+                case "temporary":
+                  router.push(`/${workspaceId}/agent${active.temporary ? "" : "?temporary=1"}`);
+                  return true;
+                case "fork": {
+                  const lastMsg = messages.at(-1);
+                  if (lastMsg && !busy && !forkBusy) void forkAt(lastMsg.id);
+                  return true;
+                }
+                case "context":
+                  onToggleInspector?.();
+                  return true;
+                case "settings":
+                  router.push(settingsHref(workspaceId, "general"), { scroll: false });
+                  return true;
+                default:
+                  return false;
+              }
+            }}
             skills={engine === "codex" && !steerable ? skills : []}
             engine={!steerable ? engine : undefined}
             temporary={active.temporary}
@@ -3259,12 +3798,6 @@ function Conversation({
                     </span>
                   )}
                 </div>
-                {active.temporary && (
-                  <TemporaryToggle
-                    value={active.temporary}
-                    onChange={(next) => router.push(`/${workspaceId}/agent${next ? "?temporary=1" : ""}`)}
-                  />
-                )}
               </>
             )}
             rightActions={steerable ? undefined : (
@@ -3286,7 +3819,10 @@ function Conversation({
                     align="right"
                   />
                 </div>
-                <ContextRing contextChars={active.contextChars} />
+                <ContextRing
+                  breakdown={contextBreakdown}
+                  messageCount={messages.length}
+                />
               </>
             )}
           />
@@ -3294,7 +3830,7 @@ function Conversation({
       </div>
     </div>
 
-    {/* Toggleable Right Context Inspector: docked on wide layouts, right-side sheet when opened on narrower screens */}
+    {/* Toggleable Right Context Inspector: collapsed by default; docked on wide layouts, right sheet on narrower screens */}
     {inspectorOpen && (
       <>
         <button
@@ -3306,21 +3842,14 @@ function Conversation({
         <div className="absolute inset-y-0 right-0 z-20 flex h-full shadow-lg @[820px]:static @[820px]:z-auto @[820px]:shadow-none">
           <AgentInspector
             workspaceId={workspaceId}
-            myAgent={myAgent}
-            engine={engine}
-            modelLabel={modelSummaryLabel}
-            approval={approvalMode}
             temporary={active.temporary}
             busy={busy}
-            contextTokens={contextTokens}
-            messageCount={messages.length}
             threadId={active.id}
             project={activeProject}
             activeView={view}
             steps={allSteps}
             pages={pages}
             memories={memories}
-            subscriptionSlot={!isApi ? <ComposerSubscription workspaceId={workspaceId} engine={engine} inline /> : null}
             onClose={() => onCloseInspector?.()}
           />
         </div>
@@ -3365,13 +3894,22 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
             if (message.role === "assistant" && !live && pages.length > 0 && message.steps.length > 0) {
               const seen = new Set<string>();
               for (const step of message.steps) {
-                if (step.kind === "thinking") continue;
+                if (step.kind !== "tool") continue;
+                const dot = step.title.indexOf(".");
+                const toolName = dot > 0 ? step.title.slice(dot + 1) : step.title;
+                if (
+                  toolName !== "get_doc" &&
+                  toolName !== "get_page" &&
+                  toolName !== "edit_doc" &&
+                  toolName !== "update_page" &&
+                  toolName !== "create_doc" &&
+                  toolName !== "create_page"
+                ) {
+                  continue;
+                }
                 const fmt = formatAgentStep(step, t);
-                if ((fmt.iconKind === "read" || fmt.iconKind === "write") && fmt.target) {
-                  const lower = fmt.target.trim().toLowerCase();
-                  const hit =
-                    pageByLower.get(lower) ??
-                    pages.find((p) => p.title.trim() && (lower.includes(p.title.trim().toLowerCase()) || p.title.trim().toLowerCase().includes(lower)));
+                if (fmt.target) {
+                  const hit = pageByLower.get(fmt.target.trim().toLowerCase());
                   if (hit && !seen.has(hit.id)) {
                     seen.add(hit.id);
                     touchedDocs.push(hit);
@@ -3390,72 +3928,108 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                 )}
                 <UserMessageBody content={message.content} bubbleClass={"max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2.5 text-prose leading-[1.62]"} />
                 {sharedForkButton}
-                <div className="flex items-center gap-3 text-meta text-faint opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100 [@media(hover:none)]:opacity-100">
-                  {message.createdAt && <span suppressHydrationWarning className="tabular-nums">{clock(message.createdAt)}</span>}
-                  <button type="button" disabled={busy} onClick={() => { onEdit(splitAttachments(message.content).text); }}>{t("Edit and resend")}</button>
-                  <button type="button" onClick={() => void navigator.clipboard.writeText(message.content).then(() => onCopy(t("Copied"))).catch(() => onCopy(t("Could not copy")))}>{t("Copy")}</button>
+                <div className="flex items-center gap-1 text-meta text-faint opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100 [@media(hover:none)]:opacity-100">
+                  {message.createdAt && <span suppressHydrationWarning className="mr-0.5 tabular-nums">{clock(message.createdAt)}</span>}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    title={t("Edit and resend")}
+                    aria-label={t("Edit and resend")}
+                    onClick={() => { onEdit(splitAttachments(message.content).text); }}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text disabled:opacity-40"
+                  >
+                    <Pencil size={12} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    title={t("Copy")}
+                    aria-label={t("Copy")}
+                    onClick={() => void navigator.clipboard.writeText(message.content).then(() => onCopy(t("Copied"))).catch(() => onCopy(t("Could not copy")))}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text"
+                  >
+                    <Copy size={12} aria-hidden />
+                  </button>
                 </div>
               </div>
               </Fragment>
-            ) : (
+            ) : (() => {
+              const blocks = buildAssistantTimeline(message.content, message.steps);
+              const isStreamingTail = live && index === messages.length - 1;
+              const hasRunningStep = isStreamingTail && message.steps.some((step) => step.status === "running");
+              const copyText =
+                blocks
+                  .filter((block): block is Extract<AssistantBlock, { type: "text" }> => block.type === "text")
+                  .map((block) => block.text)
+                  .join("\n\n") || message.content;
+              return (
               <div key={message.id} data-turn-anchor style={{contentVisibility:"auto",containIntrinsicSize:"auto 150px"}} className="group/assistant min-w-0 text-prose leading-[1.68] [&_strong]:font-semibold">
-                {message.steps.length > 0 && <StepContext.Provider value={stepContext}><StepList steps={message.steps} live={live && index === messages.length - 1} /></StepContext.Provider>}
-                {message.content ? (
-                  <>
-                    <Markdown source={message.content} prose />
-                    {live && index === messages.length - 1 && <TurnStatus inline />}
-                    {touchedDocs.length > 0 && (
-                      <div className="mt-3 flex flex-col gap-1.5">
-                        {touchedDocs.slice(0, 2).map((doc) => (
-                          <div key={doc.id} className="flex items-center gap-2.5 rounded-[11px] border border-border bg-surface px-3 py-2 transition-colors hover:border-border-strong hover:bg-bg">
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-bg text-muted">
-                              <FileText size={14} aria-hidden />
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-small font-medium text-text">{doc.title}</div>
-                              <div className="text-caption text-faint">{t("Document")}</div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => openPage(doc.id)}
-                              className="inline-flex h-7 shrink-0 items-center rounded-[7px] border border-border bg-bg px-2.5 text-caption font-medium text-text transition-colors hover:bg-active"
-                            >
-                              {t("Open")}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
+                {blocks.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {blocks.map((block, blockIndex) =>
+                      block.type === "text" ? (
+                        <Markdown key={`text-${blockIndex}`} source={block.text} prose />
+                      ) : (
+                        <StepContext.Provider key={`steps-${block.steps[0].key}`} value={stepContext}>
+                          <StepList
+                            steps={block.steps}
+                            live={isStreamingTail && blockIndex === blocks.length - 1}
+                          />
+                        </StepContext.Provider>
+                      )
                     )}
-                    {!live && (
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-meta tabular-nums text-faint">
-                        {message.createdAt && <span suppressHydrationWarning>{clock(message.createdAt)}</span>}
-                        <button
-                          type="button"
-                          title={t("Copy")}
-                          aria-label={t("Copy")}
-                          onClick={() => void navigator.clipboard.writeText(message.content).then(() => onCopy(t("Copied"))).catch(() => onCopy(t("Could not copy")))}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text"
-                        >
-                          <Copy size={12} aria-hidden />
-                        </button>
-                        {!synthetic && (
-                          <button
-                            type="button"
-                            disabled={busy || forkBusy === message.id}
-                            title={t("Branch from here")}
-                            aria-label={t("Branch from here")}
-                            onClick={() => void onFork(message.id)}
-                            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text disabled:opacity-40"
-                          >
-                            <GitBranch size={12} aria-hidden />
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </>
-                ) : live && index === messages.length - 1 ? (
+                  </div>
+                ) : isStreamingTail ? (
                   <TurnStatus />
                 ) : null}
+                {isStreamingTail && blocks.length > 0 && !hasRunningStep && <TurnStatus inline />}
+                {!live && touchedDocs.length > 0 && (
+                  <div className="mt-3 flex flex-col gap-1.5">
+                    {touchedDocs.slice(0, 2).map((doc) => (
+                      <div key={doc.id} className="flex items-center gap-2.5 rounded-[11px] border border-border bg-surface px-3 py-2 transition-colors hover:border-border-strong hover:bg-bg">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-bg text-muted">
+                          <FileText size={14} aria-hidden />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-small font-medium text-text">{doc.title}</div>
+                          <div className="text-caption text-faint">{t("Document")}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openPage(doc.id)}
+                          className="inline-flex h-7 shrink-0 items-center rounded-[7px] border border-border bg-bg px-2.5 text-caption font-medium text-text transition-colors hover:bg-active"
+                        >
+                          {t("Open")}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {!live && Boolean(message.content.trim()) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-meta tabular-nums text-faint">
+                    {message.createdAt && <span suppressHydrationWarning>{clock(message.createdAt)}</span>}
+                    <button
+                      type="button"
+                      title={t("Copy")}
+                      aria-label={t("Copy")}
+                      onClick={() => void navigator.clipboard.writeText(copyText).then(() => onCopy(t("Copied"))).catch(() => onCopy(t("Could not copy")))}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text"
+                    >
+                      <Copy size={12} aria-hidden />
+                    </button>
+                    {!synthetic && (
+                      <button
+                        type="button"
+                        disabled={busy || forkBusy === message.id}
+                        title={t("Branch from here")}
+                        aria-label={t("Branch from here")}
+                        onClick={() => void onFork(message.id)}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text disabled:opacity-40"
+                      >
+                        <GitBranch size={12} aria-hidden />
+                      </button>
+                    )}
+                  </div>
+                )}
                 {message.steps.some((step) => /(^|\.)remember$/.test(step.title) && step.status === "done") && (
                   <StepContext.Provider value={stepContext}>
                     {message.steps.filter((step) => /(^|\.)remember$/.test(step.title) && step.status === "done").map((step) => <RememberCard key={step.key} step={step} />)}
@@ -3463,6 +4037,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                 )}
                 {sharedForkButton}
               </div>
-            );
+              );
+            })();
 })}</>;
 });

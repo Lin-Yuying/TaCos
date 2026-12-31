@@ -220,7 +220,7 @@ export function listCodexModels(): CodexModel[] {
   if (modelCache && Date.now() - modelCache.at < CACHE_MS) return modelCache.value;
   const cache = readJson(path.join(HOME, ".codex", "models_cache.json"));
   const raw = Array.isArray(cache?.models) ? (cache.models as unknown[]) : [];
-  const models: CodexModel[] = [];
+  const candidates: CodexModel[] = [];
   for (const entry of raw) {
     const model = asRecord(entry);
     const slug = typeof model?.slug === "string" ? model.slug : "";
@@ -234,7 +234,11 @@ export function listCodexModels(): CodexModel[] {
           .map((level) => (typeof level.effort === "string" ? level.effort : ""))
           .filter(Boolean)
       : [];
-    models.push({
+    const contextWindow =
+      typeof model?.context_window === "number" && Number.isFinite(model.context_window) && model.context_window > 0
+        ? Math.round(model.context_window)
+        : undefined;
+    candidates.push({
       slug,
       label: typeof model?.display_name === "string" && model.display_name ? model.display_name : slug,
       description: typeof model?.description === "string" ? model.description : "",
@@ -242,14 +246,36 @@ export function listCodexModels(): CodexModel[] {
       efforts: levels.map((effort) => ({ id: effort, label: EFFORT_LABELS[effort] ?? effort })),
       priority: typeof model?.priority === "number" ? model.priority : 99,
       fast: Array.isArray(model?.service_tiers) && model.service_tiers.length > 0,
+      ...(contextWindow ? { contextWindow } : {}),
     });
   }
-  models.sort((a, b) => a.priority - b.priority);
+  const configured = codexConfigModel();
+  const norm = (value: string) => value.trim().toLowerCase().replace(/[-_\s]+/g, " ");
+  // Prefer lower priority, then the user's configured model, then slugs matching the display name
+  // (e.g. `gpt-6.3-astra` over rolling alias `gpt-6-astra` when both display `GPT-6.3-Astra`).
+  candidates.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    if (a.slug === configured.model && b.slug !== configured.model) return -1;
+    if (b.slug === configured.model && a.slug !== configured.model) return 1;
+    const aExact = norm(a.slug) === norm(a.label) ? 1 : 0;
+    const bExact = norm(b.slug) === norm(b.label) ? 1 : 0;
+    if (aExact !== bExact) return bExact - aExact;
+    return b.slug.length - a.slug.length;
+  });
+  const seenSlugs = new Set<string>();
+  const seenLabels = new Set<string>();
+  const models: CodexModel[] = [];
+  for (const entry of candidates) {
+    const labelKey = norm(entry.label);
+    if (seenSlugs.has(entry.slug) || seenLabels.has(labelKey)) continue;
+    seenSlugs.add(entry.slug);
+    seenLabels.add(labelKey);
+    models.push(entry);
+  }
   // The model the person set in config.toml runs when nobody passes one, even when the
   // catalogue does not list it (a newer or account-only model). It leads the list so the
   // composer shows what really runs; its levels are unknown, so effort stays with the config.
-  const configured = codexConfigModel();
-  if (configured.model && !models.some((entry) => entry.slug === configured.model)) {
+  if (configured.model && !seenSlugs.has(configured.model) && !seenLabels.has(norm(configured.model))) {
     const fallbackEfforts = ["low", "medium", "high", "xhigh", "max"].map((effort) => ({
       id: effort,
       label: EFFORT_LABELS[effort] ?? effort,

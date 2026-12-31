@@ -148,6 +148,8 @@ export type CodexModel = {
   efforts: { id: string; label: string }[];
   priority: number;
   fast: boolean;
+  /** Context window size in tokens when reported by the model catalog. */
+  contextWindow?: number;
 };
 
 // A skill Codex would load on this machine, exactly as its own skills/list reports it.

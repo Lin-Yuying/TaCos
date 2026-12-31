@@ -44,6 +44,7 @@ import {
   skillsInText,
 } from "@/lib/cli-agents";
 import { getHarnessAdapter, getPersonalHarnessPrefs, resolveTurnModel, turnEventsToSse } from "@/lib/harness";
+import { expandPromptSlashCommand, parseLeadingSlashCommand } from "@/lib/harness/commands";
 import { harnessKeysFor, harnessesWithKeys, modelAccessFor } from "@/lib/model-keys";
 import { orderAgentApiEndpoints, resolveAgentApiEndpoints } from "@/lib/agent-api-config";
 import { readyWithKeys } from "@/lib/harness/gate";
@@ -377,6 +378,38 @@ export async function POST(request: Request) {
           );
         }
         const resolvedApiModel = modelFor(endpoints[0], preferredModel);
+        const parsedApiCmd = parseLeadingSlashCommand(message);
+        if (parsedApiCmd?.command === "compact") {
+          const compacted = await prepareApiHistory({
+            workspaceId,
+            userId: actorId,
+            threadId,
+            endpoints,
+            model: resolvedApiModel,
+            forceCompact: true,
+            signal: request.signal,
+          });
+          async function* compactEvents(): AsyncGenerator<HarnessTurnEvent> {
+            if (compacted.compacted > 0 && compacted.summary) {
+              yield {
+                type: "delta",
+                text: `已将较早的 ${compacted.compacted} 条对话压缩为历史摘要：\n\n> ${compacted.summary.replace(/\n+/g, "\n> ")}`,
+              };
+            } else if (compacted.warning) {
+              yield { type: "delta", text: compacted.warning };
+            } else {
+              yield { type: "delta", text: "当前对话内容较少，暂不需要压缩历史上下文。" };
+            }
+            yield { type: "done" };
+          }
+          return new Response(
+            recordTurn(turnEventsToSse(compactEvents()), {
+              ...turn,
+              onEnd: endTurn(),
+            }),
+            { headers: STREAM_HEADERS }
+          );
+        }
         const prepared = await prepareApiHistory({
           workspaceId,
           userId: actorId,
@@ -399,10 +432,11 @@ export async function POST(request: Request) {
         );
         apiMessages.push(...apiHistory);
         // Inline readable text/code attachments for the API agent so it actually sees their contents.
-        let apiTurnMessage = storedMessage;
+        const expandedApiPrompt = parsedApiCmd ? expandPromptSlashCommand(parsedApiCmd, ["plan", "review"]) : null;
+        let apiTurnMessage = expandedApiPrompt ?? storedMessage;
         if (turnFiles.length > 0) {
           const copied = copyTurnFiles(turnFiles, fileDir);
-          const attached = attachTurnFiles("pi", { system, body: storedMessage }, copied);
+          const attached = attachTurnFiles("pi", { system, body: apiTurnMessage }, copied);
           if (attached.prompt.body) apiTurnMessage = attached.prompt.body;
         }
         if (apiMessages.at(-1)?.role !== "user") {
@@ -505,6 +539,7 @@ export async function POST(request: Request) {
         return new Response(
           recordTurn(turnEventsToSse(events), {
             ...turn,
+            engine,
             onUsage: usageFor("runner", engine, thread.model),
             onSession: trackSession,
             onComplete: markSession,
@@ -608,6 +643,7 @@ export async function POST(request: Request) {
         new Response(
           recordTurn(turnEventsToSse(events), {
             ...turn,
+            engine,
             onUsage: usageFor("runner", engine, resolvedModel || thread.model),
             onSession: trackSession,
             onComplete: markSession,

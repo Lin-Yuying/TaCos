@@ -15,6 +15,8 @@ import { listProjects } from "@/lib/issues";
 import { listPageMetadata } from "@/lib/pages";
 import { listMemories } from "@/lib/org/memories";
 import { listSuggestions } from "@/lib/org/proactive";
+import { buildProjectBrief } from "@/lib/project-brief";
+import { estimateTextTokens } from "@/lib/agent-context.shared";
 import {
   ENGINE_COOKIE,
   type AgentEngineId,
@@ -81,6 +83,11 @@ async function AgentContent({
     listMemories(workspaceId, user.id).catch(() => []),
     listPageMetadata(workspaceId, user.id).catch(() => []),
   ]);
+  const activeProjectBriefTokens = active?.projectId
+    ? await buildProjectBrief({ workspaceId, projectId: active.projectId, viewerId: user.id })
+        .then((brief) => (brief ? estimateTextTokens(brief.text) : 0))
+        .catch(() => 0)
+    : 0;
   const openSuggestions = listSuggestions(workspaceId, user.id).filter((item) => item.status === "open").slice(0, 6);
   // The viewer's own API settings are local data. Harness catalogues are fetched
   // by engine after navigation; none of their CLI probes gates reading a thread.
@@ -141,6 +148,7 @@ async function AgentContent({
       threads={threads}
       hasMoreThreads={hasMoreThreads}
       active={active}
+      activeProjectBriefTokens={activeProjectBriefTokens}
       myAgent={myAgent}
       activeView={active ? myAgentThreadView(workspaceId, user.id, active.id) : null}
       startTemporary={sp.temporary === "1"}

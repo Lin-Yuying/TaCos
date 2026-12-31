@@ -410,6 +410,24 @@ CREATE TABLE IF NOT EXISTS project_resources (
 );
 CREATE INDEX IF NOT EXISTS project_resources_project_idx ON project_resources (project_id);
 
+CREATE TABLE IF NOT EXISTS project_overview_properties (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  status TEXT,
+  priority TEXT,
+  target_date TEXT,
+  mcp_auto_approve_issues INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS project_overview_updates (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  health TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS project_overview_updates_project ON project_overview_updates (project_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS pages (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL,
@@ -825,6 +843,7 @@ CREATE TABLE IF NOT EXISTS agent_steps (
   title TEXT NOT NULL,
   detail TEXT,
   status TEXT NOT NULL DEFAULT 'running',
+  content_offset INTEGER,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS agent_steps_thread_idx ON agent_steps (thread_id);
@@ -1769,6 +1788,34 @@ const SEARCH_ENTITY_SOURCES: SearchSource[] = [
     select: "SELECT 'attachment' AS kind, id AS ref_id, workspace_id, name AS title, '' AS body FROM attachments WHERE complete=1 AND page_id <> 'agent-draft'",
   },
   {
+    table: "project_overview_updates",
+    kind: "project_update",
+    ref: "new.id",
+    oldRef: "old.id",
+    workspace: "(SELECT workspace_id FROM projects WHERE id=new.project_id)",
+    oldWorkspace: "(SELECT workspace_id FROM projects WHERE id=old.project_id)",
+    title: "COALESCE((SELECT name FROM projects WHERE id=new.project_id),'')",
+    body: "new.body",
+    columns: "body, health, project_id",
+    changed: "new.body IS NOT old.body OR new.health IS NOT old.health OR new.project_id IS NOT old.project_id",
+    condition: "EXISTS (SELECT 1 FROM projects WHERE id=new.project_id AND deleted_at IS NULL)",
+    select: "SELECT 'project_update' AS kind, u.id AS ref_id, p.workspace_id, p.name AS title, u.body AS body FROM project_overview_updates u JOIN projects p ON p.id=u.project_id WHERE p.deleted_at IS NULL",
+  },
+  {
+    table: "project_board_messages",
+    kind: "board_message",
+    ref: "new.id",
+    oldRef: "old.id",
+    workspace: "new.workspace_id",
+    oldWorkspace: "old.workspace_id",
+    title: "COALESCE((SELECT name FROM projects WHERE id=new.project_id),'')",
+    body: "new.body",
+    columns: "body, deleted_at, project_id, workspace_id",
+    changed: "new.body IS NOT old.body OR new.deleted_at IS NOT old.deleted_at OR new.project_id IS NOT old.project_id OR new.workspace_id IS NOT old.workspace_id",
+    condition: "new.deleted_at IS NULL",
+    select: "SELECT 'board_message' AS kind, m.id AS ref_id, m.workspace_id, COALESCE(p.name,'') AS title, m.body AS body FROM project_board_messages m LEFT JOIN projects p ON p.id=m.project_id WHERE m.deleted_at IS NULL AND (p.id IS NULL OR p.deleted_at IS NULL)",
+  },
+  {
     table: "automation_rules",
     kind: "automation",
     ref: "new.id",
@@ -1857,7 +1904,7 @@ function ensureSearchIndex(sqlite: Database.Database) {
         CREATE INDEX IF NOT EXISTS search_entries_scope ON search_entries(workspace_id,kind,id);`);
     }
 
-    const marker = "search_index_entities_v2";
+    const marker = "search_index_entities_v3";
     const versioned = Boolean(
       sqlite.prepare("SELECT 1 FROM schema_migrations WHERE name = ?").get(marker)
     );
@@ -2127,6 +2174,8 @@ function bootstrap(sqlite: Database.Database) {
   addColumnIfMissing(sqlite, "automation_rules", "owner_user_id", "TEXT");
   // design-final p04/05: a temporary chat uses no memory and keeps none.
   addColumnIfMissing(sqlite, "agent_threads", "temporary", "INTEGER NOT NULL DEFAULT 0");
+  // Chronological interleaving: char offset into assistant content where a step started.
+  addColumnIfMissing(sqlite, "agent_steps", "content_offset", "INTEGER");
   // design-final p23/02: "Approved by you" on the agent's runs.
   addColumnIfMissing(sqlite, "agent_runs", "reviewed_by", "TEXT");
   // Legacy links have no credential provenance; require one fresh sign-in for auto-resume.

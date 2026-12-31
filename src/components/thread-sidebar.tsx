@@ -3,13 +3,14 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Check,
+  AlertCircle,
   ChevronDown,
   ChevronRight,
+  Clock,
+  Folder,
   LoaderCircle,
   PanelLeftClose,
   Search,
-  Shield,
   SlidersHorizontal,
   Sparkles,
   SquarePen,
@@ -17,8 +18,6 @@ import {
 } from "lucide-react";
 import { ThreadMenu } from "@/components/thread-menu";
 import { ProjectIcon } from "@/components/icons";
-import { HarnessGlyph } from "@/components/agent-harness-glyph";
-import { AgentQuotaStrip } from "@/components/agent-quota-strip";
 import { useUI } from "@/components/ui-context";
 import { useLocale, useT } from "@/components/i18n-context";
 import { useStoredJson } from "@/lib/use-stored-json";
@@ -28,7 +27,6 @@ import {
 } from "@/app/agent-actions";
 import type { AgentHarnessOption } from "@/lib/ai-constants";
 import type { AgentThread } from "@/lib/agent-threads";
-import { HARNESS_LABEL } from "@/lib/org/harness-labels";
 import type { MyAgentHeader, MyAgentRowState } from "@/lib/org/my-agent";
 import { formatPersonalAutomationTitle } from "@/lib/org/personal-automation-text";
 import { useMyAgentSettingsHref } from "@/components/my-agent-settings";
@@ -40,27 +38,22 @@ const hhmm = (iso: string) => {
 const dayKey = (iso: string) => new Date(iso).toDateString();
 
 /**
- * High-density docked conversation list for My agent:
- * - Single-line 52px header with Search, New chat, Settings, and Collapse.
- * - Clickable "By project" / time grouping toggle.
- * - 3-line cards with project icon + status badge (running / review / done / failed),
- *   title, real 1-line last message preview, and monochrome harness glyph.
- * - Collapsible "Older" bucket for threads untouched for 7+ days.
- * - Orca-style real multi-harness quota strip anchored at the bottom.
+ * Clean, quiet docked conversation sidebar for My agent:
+ * - 48px single-line header aligned with the chat header, using soft hairline borders.
+ * - Uniform 2-line conversation cards: semantic status icons instead of verbose text,
+ *   no incomprehensible mini engine stamps, and hover "..." cleanly replacing the time slot.
+ * - Clear chronological vs. by-project grouping toggle with explicit group icons & counts.
  */
 export function ThreadSidebar({
   workspaceId,
   threads,
   hasMoreThreads = false,
   projects,
-  engines = [],
-  activeEngine,
   activeId,
   runningThreadId = null,
   variant = "docked",
   onNavigate,
   onCollapse,
-  myAgent,
   rowStates,
 }: {
   workspaceId: string;
@@ -255,47 +248,53 @@ export function ThreadSidebar({
           ? formatPersonalAutomationTitle(thread.title, t) || t("New chat")
           : thread.title || t("New chat");
 
-    const hasProject = Boolean(thread.projectName);
-    const hasTopMeta = hasProject || state.kind === "proactive" || state.kind === "task" || live;
-
-    let rightBadge: React.ReactNode = <span suppressHydrationWarning>{timeLabel(thread.updatedAt)}</span>;
-    if (live) {
-      rightBadge = (
-        <span className="inline-flex items-center gap-1 font-medium text-text">
-          <LoaderCircle size={11} className="shrink-0 animate-spin" aria-hidden />
-          {t("Running")}
+    // Icon-first status indicator in the top-right slot (no verbose "Running" text).
+    // Fades out smoothly on row hover/menu-open so "..." occupies the exact same position.
+    let rightSlot: React.ReactNode = (
+      <span suppressHydrationWarning className="text-caption tabular-nums text-faint">
+        {timeLabel(thread.updatedAt)}
+      </span>
+    );
+    if (live || (state.kind === "task" && state.state === "running")) {
+      rightSlot = (
+        <span
+          title={t("Running")}
+          aria-label={t("Running")}
+          className="inline-flex h-[18px] w-[18px] items-center justify-center text-muted"
+        >
+          <LoaderCircle size={12} className="animate-spin" aria-hidden />
         </span>
       );
-    } else if (state.kind === "task") {
-      if (state.state === "running") {
-        const mins = Math.max(1, Math.round((now - new Date(state.startedAt).getTime()) / 60_000));
-        rightBadge = (
-          <span className="inline-flex items-center gap-1 font-medium text-text">
-            <LoaderCircle size={11} className="shrink-0 animate-spin text-[#955006]" aria-hidden />
-            <span suppressHydrationWarning>{t("{count} min", { count: String(mins) })}</span>
-          </span>
-        );
-      } else if (state.state === "queued") {
-        rightBadge = <span className="text-muted">{t("Queued")}</span>;
-      } else if (state.state === "review") {
-        rightBadge = (
-          <span className="inline-flex items-center gap-1 rounded-[5px] bg-[#fdf1e0] px-1.5 py-[1px] text-caption font-medium text-[#955006]">
-            <Shield size={10} aria-hidden />
-            {t("Needs review")}
-          </span>
-        );
-      } else if (state.state === "failed") {
-        rightBadge = <span className="font-medium text-danger">{t("Failed")}</span>;
-      } else if (state.state === "cancelled") {
-        rightBadge = <span className="text-faint">{t("Stopped")}</span>;
-      } else {
-        rightBadge = (
-          <span className="inline-flex items-center gap-0.5 font-medium text-[#17694a]">
-            <Check size={11} aria-hidden />
-            {t("Done")}
-          </span>
-        );
-      }
+    } else if (state.kind === "task" && state.state === "queued") {
+      rightSlot = (
+        <span
+          title={t("Queued")}
+          aria-label={t("Queued")}
+          className="inline-flex h-[18px] w-[18px] items-center justify-center text-faint"
+        >
+          <Clock size={12} aria-hidden />
+        </span>
+      );
+    } else if (state.kind === "task" && state.state === "review") {
+      rightSlot = (
+        <span
+          title={t("Needs review")}
+          aria-label={t("Needs review")}
+          className="inline-flex h-[18px] w-[18px] items-center justify-center"
+        >
+          <span className="h-2 w-2 rounded-full bg-[#e6922c]" />
+        </span>
+      );
+    } else if (state.kind === "task" && state.state === "failed") {
+      rightSlot = (
+        <span
+          title={t("Failed")}
+          aria-label={t("Failed")}
+          className="inline-flex h-[18px] w-[18px] items-center justify-center text-danger"
+        >
+          <AlertCircle size={12} aria-hidden />
+        </span>
+      );
     }
 
     const previewText =
@@ -305,11 +304,7 @@ export function ThreadSidebar({
           ? state.error
           : thread.lastPreview || (thread.messageCount === 0 ? t("New chat") : "");
 
-    const engineKey = state.kind === "proactive" ? "proactive" : thread.engine || myAgent.engine;
-    const engineTitle =
-      state.kind === "proactive"
-        ? t("Proactive")
-        : t(HARNESS_LABEL[engineKey] ?? engineKey);
+    const showInlineProject = Boolean(thread.projectName) && !groupByProject;
 
     return (
       <ThreadMenu key={thread.id} workspaceId={workspaceId} thread={thread} projects={projects}>
@@ -330,60 +325,39 @@ export function ThreadSidebar({
             onNavigate?.();
           }}
           className={`flex flex-col gap-[3px] rounded-[9px] px-2.5 py-2 outline-none transition-colors focus-visible:ring-1 focus-visible:ring-border-strong ${
-            thread.id === activeId ? "bg-active" : "hover:bg-surface"
+            thread.id === activeId ? "bg-active" : "hover:bg-active/60"
           }`}
         >
-          {hasTopMeta && (
-            <span className="flex min-w-0 items-center gap-1.5 text-caption tabular-nums text-faint">
-              {hasProject ? (
-                <span className="inline-flex min-w-0 max-w-[144px] items-center gap-1 font-medium text-muted">
-                  <ProjectIcon color={thread.projectColor} icon={thread.projectIcon} size={12} />
-                  <span className="truncate">{thread.projectName}</span>
-                </span>
-              ) : state.kind === "proactive" ? (
-                <span className="inline-flex min-w-0 items-center gap-1 text-faint">
-                  <Sparkles size={11} className="shrink-0" aria-hidden />
-                  <span className="truncate">{t("Proactive checks")}</span>
-                </span>
-              ) : state.kind === "task" ? (
-                <span className="shrink-0 font-mono text-caption text-faint">{state.identifier}</span>
-              ) : (
-                <span />
-              )}
-              <span className="ml-auto shrink-0">{rightBadge}</span>
-            </span>
-          )}
-
-          <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="flex min-w-0 items-center gap-1.5">
             {thread.unread && (
               <>
-                <span className="h-1.5 w-1.5 shrink-0 self-center rounded-full bg-accent" aria-hidden />
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
                 <span className="sr-only">{t("Unread")}</span>
               </>
             )}
+            {showInlineProject ? (
+              <span title={thread.projectName} className="shrink-0">
+                <ProjectIcon color={thread.projectColor} icon={thread.projectIcon} size={12} />
+              </span>
+            ) : state.kind === "proactive" ? (
+              <Sparkles size={12} className="shrink-0 text-faint" aria-hidden />
+            ) : null}
             <span className="min-w-0 flex-1 truncate text-small font-medium leading-[1.38] text-text">
+              {state.kind === "task" && (
+                <span className="mr-1 font-mono text-caption font-normal text-faint">{state.identifier}</span>
+              )}
               {title}
             </span>
-            {!hasTopMeta && (
-              <span suppressHydrationWarning className="shrink-0 text-caption tabular-nums text-faint">
-                {timeLabel(thread.updatedAt)}
-              </span>
-            )}
+            <span className="flex shrink-0 items-center transition-opacity duration-100 group-hover/row:opacity-0 group-focus-within/row:opacity-0 group-has-[[data-state=open]]/row:opacity-0">
+              {rightSlot}
+            </span>
           </span>
 
-          <span className="flex min-w-0 items-center gap-1.5 text-meta leading-[1.35] text-faint">
-            <span className="min-w-0 flex-1 truncate">
-              {previewText || <span suppressHydrationWarning>{hhmm(thread.updatedAt)}</span>}
+          {previewText && (
+            <span className="min-w-0 truncate text-meta leading-[1.35] text-faint">
+              {previewText}
             </span>
-            <span
-              title={engineTitle}
-              className={`inline-flex h-[17px] w-[17px] shrink-0 items-center justify-center rounded-[5px] border border-border-soft text-muted ${
-                thread.id === activeId ? "bg-bg" : "bg-surface"
-              }`}
-            >
-              <HarnessGlyph engine={engineKey} size={10} />
-            </span>
-          </span>
+          )}
         </Link>
       </ThreadMenu>
     );
@@ -422,8 +396,15 @@ export function ThreadSidebar({
         ? t("Yesterday")
         : new Date(key).toLocaleDateString(locale, { month: "short", day: "numeric" });
 
-  // By-project grouping view
-  const projectGroups = new Map<string, { label: string; items: AgentThread[] }>();
+  // By-project grouping view with distinct visual icon per bucket
+  type ProjectGroupBucket = {
+    label: string;
+    kind: "project" | "proactive" | "direct";
+    color?: string;
+    icon?: string | null;
+    items: AgentThread[];
+  };
+  const projectGroups = new Map<string, ProjectGroupBucket>();
   if (groupByProject) {
     for (const thread of all.filter((item) => !item.pinnedAt && !settledOlder.includes(item))) {
       const state = stateOf(thread);
@@ -432,57 +413,46 @@ export function ThreadSidebar({
         : state.kind === "proactive"
           ? "proactive"
           : "direct";
-      const label = thread.projectName
-        ? thread.projectName
-        : state.kind === "proactive"
-          ? t("Proactive checks")
-          : t("Direct chats");
-      const entry = projectGroups.get(key) ?? { label, items: [] };
+      const entry =
+        projectGroups.get(key) ??
+        (thread.projectId
+          ? {
+              label: thread.projectName,
+              kind: "project" as const,
+              color: thread.projectColor,
+              icon: thread.projectIcon,
+              items: [],
+            }
+          : state.kind === "proactive"
+            ? { label: t("Proactive checks"), kind: "proactive" as const, items: [] }
+            : { label: t("Unassigned chats"), kind: "direct" as const, items: [] });
       entry.items.push(thread);
       projectGroups.set(key, entry);
     }
   }
 
-  let togglePlaced = false;
-  const sectionHeader = (label: string, count?: number, showGroupToggle = false) => {
-    const attachToggle = showGroupToggle && !togglePlaced;
-    if (attachToggle) togglePlaced = true;
-    return (
-      <div className="flex items-center justify-between px-2 pb-1 pt-3 first:pt-1 text-caption font-medium text-faint">
-        <span className="truncate">{label}</span>
-        {attachToggle ? (
-          <button
-            type="button"
-            data-testid="my-agent-group-toggle"
-            onClick={() => setGroupByProject((prev) => !prev)}
-            className={`rounded-[5px] px-1.5 py-[1px] text-caption transition-colors ${
-              groupByProject
-                ? "bg-elevated font-medium text-text"
-                : "text-faint hover:bg-elevated hover:text-text"
-            }`}
-            title={t(groupByProject ? "Switch to chronological order" : "Group conversations by project")}
-          >
-            {t("By project")}
-          </button>
-        ) : count !== undefined ? (
-          <span className="tabular-nums text-faint">{count}</span>
-        ) : null}
-      </div>
-    );
-  };
+  const sectionHeader = (
+    label: string,
+    leading?: React.ReactNode
+  ) => (
+    <div className="flex items-center gap-1.5 px-2 pb-1 pt-3 first:pt-1 text-caption font-medium text-faint">
+      {leading}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+    </div>
+  );
 
   return (
     <aside
       style={{
         width: variant === "drawer" ? 264 : Math.max(220, Math.min(380, width)),
       }}
-      className={`relative h-full shrink-0 flex-col border-r border-border bg-bg ${
+      className={`relative h-full shrink-0 flex-col border-r border-border-soft bg-surface/50 ${
         variant === "drawer" ? "flex" : "hidden @[640px]:flex"
       }`}
     >
-      {/* Crisp single-line 52px header */}
+      {/* Clean 48px single-line header */}
       <div
-        className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border pl-3.5 pr-2.5"
+        className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border-soft pl-3.5 pr-2"
         data-testid="my-agent-header"
       >
         <span className="shrink-0 whitespace-nowrap text-body font-semibold text-text">
@@ -505,6 +475,19 @@ export function ThreadSidebar({
             }`}
           >
             {searching ? <X size={14} /> : <Search size={14} />}
+          </button>
+          <button
+            type="button"
+            data-testid="my-agent-group-toggle"
+            aria-pressed={groupByProject}
+            onClick={() => setGroupByProject((prev) => !prev)}
+            aria-label={t(groupByProject ? "Group by time" : "Group by project")}
+            title={t(groupByProject ? "Switch to chronological order" : "Group conversations by project")}
+            className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] transition-colors ${
+              groupByProject ? "bg-elevated text-text" : "text-muted hover:bg-elevated hover:text-text"
+            }`}
+          >
+            <Folder size={14} />
           </button>
           <Link
             data-testid="agent-new-chat"
@@ -604,14 +587,23 @@ export function ThreadSidebar({
           <>
             {pinned.length > 0 && (
               <div>
-                {sectionHeader(t("Pinned"), pinned.length, true)}
+                {sectionHeader(t("Pinned"))}
                 {pinned.map(row)}
               </div>
             )}
             {groupByProject ? (
               [...projectGroups.entries()].map(([key, group]) => (
                 <div key={key}>
-                  {sectionHeader(group.label, group.items.length, true)}
+                  {sectionHeader(
+                    group.label,
+                    group.kind === "project" ? (
+                      <ProjectIcon color={group.color || "#6f6f6f"} icon={group.icon} size={11} />
+                    ) : group.kind === "proactive" ? (
+                      <Sparkles size={11} className="shrink-0 text-faint" aria-hidden />
+                    ) : (
+                      <Folder size={11} className="shrink-0 text-faint" aria-hidden />
+                    )
+                  )}
                   {group.items.map(row)}
                 </div>
               ))
@@ -619,25 +611,25 @@ export function ThreadSidebar({
               <>
                 {working.length > 0 && (
                   <div data-testid="my-agent-working">
-                    {sectionHeader(t("Working"), working.length, true)}
+                    {sectionHeader(t("Working"))}
                     {working.map(row)}
                   </div>
                 )}
                 {waiting.length > 0 && (
                   <div data-testid="my-agent-needs-you">
-                    {sectionHeader(t("Needs you"), waiting.length, true)}
+                    {sectionHeader(t("Needs you"))}
                     {waiting.map(row)}
                   </div>
                 )}
                 {[...days.entries()].map(([key, items]) => (
                   <div key={key}>
-                    {sectionHeader(dayLabel(key), items.length, true)}
+                    {sectionHeader(dayLabel(key))}
                     {items.map(row)}
                   </div>
                 ))}
                 {proactiveList.length > 0 && (
                   <div>
-                    {sectionHeader(t("Proactive checks"), proactiveList.length, true)}
+                    {sectionHeader(t("Proactive checks"))}
                     {proactiveList.map(row)}
                   </div>
                 )}
@@ -649,7 +641,7 @@ export function ThreadSidebar({
                 <button
                   type="button"
                   onClick={() => setOlderOpen((prev) => !prev)}
-                  className="flex w-full items-center justify-between rounded-[8px] px-2.5 py-1.5 text-meta tabular-nums text-faint transition-colors hover:bg-surface hover:text-text"
+                  className="flex w-full items-center justify-between rounded-[8px] px-2.5 py-1.5 text-meta tabular-nums text-faint transition-colors hover:bg-active/60 hover:text-text"
                 >
                   <span>{t("Earlier · {count}", { count: String(settledOlder.length) })}</span>
                   {olderOpen ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
@@ -679,9 +671,6 @@ export function ThreadSidebar({
           </>
         )}
       </nav>
-
-      {/* Orca-inspired real multi-harness quota strip */}
-      <AgentQuotaStrip workspaceId={workspaceId} engines={engines} activeEngine={activeEngine} />
 
       {variant === "docked" && (
         <div

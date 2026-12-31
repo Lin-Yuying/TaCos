@@ -32,6 +32,30 @@ const formattedCall = formatAgentStep(callToolStep, tZh);
 assert.equal(formattedCall.action, "查看项目简报", "call_tool must unwrap target tool name");
 assert.equal(formattedCall.target, "培养基-石药", "call_tool must extract target project/query");
 
+// Historical steps whose title was unwrapped earlier while detail.arguments still held the call_tool envelope
+const leakedEnvelopeStep: AgentStepFrame = {
+  key: "s1b",
+  kind: "tool",
+  title: "tacos.get_doc",
+  detail: JSON.stringify({ arguments: { name: "get_doc", arguments: { id: "123e4567-e89b-12d3-a456-426614174000" } } }),
+  status: "done",
+};
+const formattedLeaked = formatAgentStep(leakedEnvelopeStep, tZh);
+assert.equal(formattedLeaked.action, "阅读文档", "unwrapped doc tool keeps action label");
+assert.equal(formattedLeaked.target, undefined, "tool name must never leak as step target");
+
+const leakedEmptyCall: AgentStepFrame = {
+  key: "s1c",
+  kind: "tool",
+  title: "tacos.list_memories",
+  detail: JSON.stringify({ arguments: { name: "list_memories", arguments: {} } }),
+  status: "done",
+};
+assert.equal(formatAgentStep(leakedEmptyCall, tZh).target, undefined, "list_memories must not leak tool name as target");
+
+assert.equal(tZh("My agent"), "我的智能体", "Chinese locale must translate Agent as 智能体");
+assert.equal(tZh("Message My agent"), "给我的智能体发消息", "Chinese composer placeholder uses 智能体");
+
 const searchWithQuery: AgentStepFrame = {
   key: "s2",
   kind: "tool",
@@ -104,25 +128,37 @@ assert.ok(globals.includes("var(--doc-pad-x, 40px)"), "comment gutter negative m
 
 // 4. Agent UI & Tab bar invariants
 const sidebar = read("src/components/thread-sidebar.tsx");
-assert.ok(sidebar.includes("bg-bg"), "ThreadSidebar must sit on white surface inside content card");
-assert.ok(sidebar.includes("h-[52px]") && sidebar.includes("border-b border-border"), "ThreadSidebar header aligns with 52px chat header");
+assert.ok(sidebar.includes("border-border-soft"), "ThreadSidebar uses soft hairline dividers");
+assert.ok(sidebar.includes("h-12") && sidebar.includes("border-b border-border-soft"), "ThreadSidebar header aligns with 48px chat header");
 assert.ok(sidebar.includes("my-agent-sidebar-collapse"), "ThreadSidebar must expose collapse button");
 assert.ok(sidebar.includes("@[640px]:flex"), "ThreadSidebar stays docked down to 640px content width alongside the 56px workspace rail");
-assert.ok(sidebar.includes("<AgentQuotaStrip"), "ThreadSidebar docks real multi-harness quota strip at bottom");
+assert.ok(!sidebar.includes("<AgentQuotaStrip"), "ThreadSidebar must not show confusing multi-engine quota strip at bottom");
 assert.ok(sidebar.includes("my-agent-group-toggle"), "ThreadSidebar supports grouping conversations by project");
 
 const agentChat = read("src/components/agent-chat.tsx");
-assert.ok(agentChat.includes('<span data-testid="composer-subscription"'), "inline subscription chip must be a span matching meta scale");
+assert.ok(agentChat.includes('data-testid="composer-subscription"'), "subscription usage stays available inside model picker when reported");
 assert.ok(agentChat.includes("<TurnStatus inline />"), "live turn must keep running indicator visible after prose arrives");
-assert.ok(agentChat.includes("max-h-[208px]"), "expanded step group must stay height-bounded");
+assert.ok(agentChat.includes("buildAssistantTimeline("), "assistant turns must interleave prose and tool steps chronologically");
+assert.ok(agentChat.includes("!hasRunningStep"), "live turn must not duplicate Thinking spinner while a tool step is actively running");
+assert.ok(!agentChat.includes("max-h-[208px]"), "expanded step group must not introduce a nested scrollbar");
+assert.ok(!agentChat.includes("max-h-[210px]"), "model picker must not introduce a nested scrollbar");
+assert.ok(!agentChat.includes("Jump to message"), "right-side black minimap rail must be removed");
 assert.ok(agentChat.includes("{active.temporary && ("), "Temporary toggle must not show on saved non-temporary chats");
 assert.ok(agentChat.includes("<PermissionModeChip"), "unified composer must expose real write approval mode switcher");
-assert.ok(agentChat.includes("<ContextRing"), "unified composer must render circular context meter");
+assert.ok(agentChat.includes("<ContextRing"), "unified composer must render clickable context meter");
+assert.ok(agentChat.includes('t("Context composition")'), "context popover must display context composition breakdown");
+assert.ok(!agentChat.includes('t("Compact context")'), "context popover must not clutter with compact/new-chat action buttons");
 assert.ok(agentChat.includes("<AgentInspector"), "My Agent workspace must expose toggleable right context inspector");
+assert.ok(agentChat.includes("const inspectorOpen = inspectorPref ?? false;"), "right context inspector must default to collapsed");
+
+const inspector = read("src/components/agent-inspector.tsx");
+assert.ok(!inspector.includes('t("Runtime")'), "inspector must not repeat redundant Runtime summary");
+assert.ok(!inspector.includes('t("Searched")'), "inspector must not list search query fragments as touched objects");
 
 const shell = read("src/components/workspace-shell.tsx");
 assert.ok(shell.includes("const TAB_MIN_WIDTH = 112;"), "tab bar overflow threshold must prevent 2-char truncation");
 assert.ok(shell.includes("shortLabel"), "short tab labels must be protected from shrinking into single characters");
+assert.ok(shell.includes("app-tabstrip") && shell.includes("py-1"), "tab strip vertical padding prevents active tab border clipping");
 assert.ok(shell.includes("useSidebarWidth(onAgentRoute)"), "WorkspaceShell must auto-fold to 56px icon rail on /agent mid-width windows");
 
 console.log("check-typography-and-agent-ui: pass");

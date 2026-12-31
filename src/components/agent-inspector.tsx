@@ -1,20 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Brain, CheckCircle2, FileText, LoaderCircle, MessageSquare, Search, Wrench, X } from "lucide-react";
+import { Brain, CheckCircle2, ChevronRight, FileText, X } from "lucide-react";
 import { listThreadTasksAction } from "@/app/agent-actions";
-import { HarnessGlyph } from "@/components/agent-harness-glyph";
 import { ProjectIcon, StatusIcon } from "@/components/icons";
 import { useT } from "@/components/i18n-context";
 import { useUI } from "@/components/ui-context";
 import { useMyAgentSettingsHref } from "@/components/my-agent-settings";
 import { formatAgentStep } from "@/lib/agent-step-format";
 import type { AgentStepFrame } from "@/lib/ai-client";
-import type { AgentApproval, ThreadTask } from "@/lib/agent-threads";
+import type { ThreadTask } from "@/lib/agent-threads";
 import type { Status } from "@/lib/issues";
-import { HARNESS_LABEL } from "@/lib/org/harness-labels";
-import type { MyAgentHeader, MyAgentThreadView } from "@/lib/org/my-agent";
+import type { MyAgentThreadView } from "@/lib/org/my-agent";
 
 export type InspectorMemoryItem = {
   id: string;
@@ -30,61 +28,46 @@ export type InspectorPageRef = {
   projectId: string | null;
 };
 
-type TouchedObject = {
+type ContextEntity = {
   key: string;
-  kind: "project" | "doc" | "task" | "board" | "search" | "tool";
+  kind: "doc" | "task";
   label: string;
   sub: string;
   href?: string;
   pageId?: string;
   issueId?: string;
+  status?: Status;
 };
 
-const APPROVAL_SHORT: Record<AgentApproval, string> = {
-  ask: "Ask each write",
-  auto: "Auto-approve",
-  full: "Full access",
-};
+const TASK_ID_RE = /^[A-Z][A-Z0-9]{1,11}-\d+$/;
 
 /**
- * Toggleable right context inspector for the My Agent workspace.
- * Displays 100% real runtime state, touched workspace objects, generated tasks, and personal memories.
+ * Toggleable right context panel for My Agent (collapsed by default).
+ * Shows only real, actionable workspace entities bound to or touched by this chat
+ * (linked project, documents, tasks) and personal memories — zero redundant runtime noise
+ * and zero search-keyword fragments.
  */
 export function AgentInspector({
   workspaceId,
-  myAgent,
-  engine,
-  modelLabel,
-  approval,
   temporary,
   busy,
-  contextTokens,
-  messageCount,
   threadId,
   project,
   activeView,
   steps,
   pages,
   memories,
-  subscriptionSlot,
   onClose,
 }: {
   workspaceId: string;
-  myAgent: MyAgentHeader;
-  engine: string;
-  modelLabel: string;
-  approval: AgentApproval;
   temporary: boolean;
   busy: boolean;
-  contextTokens: number;
-  messageCount: number;
   threadId: string | null;
   project: { id: string; name: string; color: string; icon?: string | null } | null;
   activeView: MyAgentThreadView | null;
   steps: AgentStepFrame[];
   pages: InspectorPageRef[];
   memories: InspectorMemoryItem[];
-  subscriptionSlot?: ReactNode;
   onClose: () => void;
 }) {
   const t = useT();
@@ -105,6 +88,7 @@ export function AgentInspector({
     };
   }, [workspaceId, threadId, busy]);
 
+  const pageById = useMemo(() => new Map(pages.map((p) => [p.id, p])), [pages]);
   const pageByTitle = useMemo(() => {
     const map = new Map<string, InspectorPageRef>();
     for (const p of pages) {
@@ -113,114 +97,110 @@ export function AgentInspector({
     return map;
   }, [pages]);
 
-  const touched = useMemo<TouchedObject[]>(() => {
-    const items: TouchedObject[] = [];
+  const entities = useMemo<ContextEntity[]>(() => {
+    const items: ContextEntity[] = [];
     const seen = new Set<string>();
-    const push = (item: TouchedObject) => {
+    const push = (item: ContextEntity) => {
       if (seen.has(item.key)) return;
       seen.add(item.key);
       items.push(item);
     };
 
-    if (project) {
-      push({
-        key: `project:${project.id}`,
-        kind: "project",
-        label: project.name,
-        sub: t("Linked project"),
-        href: `/${workspaceId}/projects/${project.id}`,
-      });
-    }
-
     if (activeView?.kind === "task" && activeView.identifier) {
       push({
-        key: `focus-task:${activeView.identifier}`,
+        key: `task:${activeView.identifier}`,
         kind: "task",
         label: `${activeView.identifier}${activeView.taskTitle ? ` ${activeView.taskTitle}` : ""}`,
         sub: t("Focus task"),
         href: `/${workspaceId}/issue/${activeView.identifier}`,
+        status: activeView.taskStatus as Status | undefined,
       });
     }
 
     for (const task of threadTasks) {
       push({
-        key: `gen-task:${task.id}`,
+        key: `task:${task.ref}`,
         kind: "task",
         label: `${task.ref} ${task.title}`,
         sub: t("Generated"),
         issueId: task.id,
+        status: task.status as Status | undefined,
       });
     }
 
     for (const step of steps) {
-      if (step.kind === "thinking") continue;
-      const fmt = formatAgentStep(step, t);
-      const target = fmt.target?.trim();
-      if (!target) continue;
+      if (step.kind !== "tool") continue;
+      const dot = step.title.indexOf(".");
+      const toolName = dot > 0 ? step.title.slice(dot + 1) : step.title;
 
-      if (fmt.iconKind === "read" || fmt.iconKind === "write") {
-        const lower = target.toLowerCase();
-        const exactPage =
-          pageByTitle.get(lower) ??
-          pages.find((p) => p.title.trim() && (lower.includes(p.title.trim().toLowerCase()) || p.title.trim().toLowerCase().includes(lower)));
-        if (exactPage) {
+      // Real documents opened or edited in this chat
+      if (
+        toolName === "get_doc" ||
+        toolName === "get_page" ||
+        toolName === "edit_doc" ||
+        toolName === "update_page" ||
+        toolName === "create_doc" ||
+        toolName === "create_page"
+      ) {
+        const fmt = formatAgentStep(step, t);
+        let matchedPage: InspectorPageRef | undefined;
+        if (step.detail) {
+          try {
+            const parsed = JSON.parse(step.detail) as { arguments?: Record<string, unknown> };
+            const args = parsed.arguments;
+            const nested = args && typeof args.arguments === "object" && args.arguments ? (args.arguments as Record<string, unknown>) : args;
+            const rawId = typeof nested?.id === "string" ? nested.id.trim() : "";
+            const rawTitle = typeof nested?.title === "string" ? nested.title.trim() : "";
+            if (rawId) matchedPage = pageById.get(rawId);
+            if (!matchedPage && rawTitle) matchedPage = pageByTitle.get(rawTitle.toLowerCase());
+          } catch {
+            /* fallback to formatted target */
+          }
+        }
+        if (!matchedPage && fmt.target) {
+          matchedPage = pageByTitle.get(fmt.target.trim().toLowerCase());
+        }
+        if (matchedPage) {
           push({
-            key: `page:${exactPage.id}`,
+            key: `page:${matchedPage.id}`,
             kind: "doc",
-            label: exactPage.title,
+            label: matchedPage.title,
             sub: fmt.iconKind === "write" ? t("Edited doc") : t("Read doc"),
-            pageId: exactPage.id,
-          });
-        } else if (/message board|留言板/i.test(fmt.action)) {
-          push({
-            key: `board:${target}`,
-            kind: "board",
-            label: target,
-            sub: fmt.action,
-          });
-        } else if (/brief|简报|project|项目/i.test(fmt.action) && project && target === project.name) {
-          // Already shown as linked project.
-        } else {
-          push({
-            key: `obj:${fmt.iconKind}:${target}`,
-            kind: fmt.iconKind === "read" ? "doc" : "tool",
-            label: target,
-            sub: fmt.action,
+            pageId: matchedPage.id,
           });
         }
-      } else if (fmt.iconKind === "search" && items.length < 10) {
-        push({
-          key: `search:${target}`,
-          kind: "search",
-          label: target,
-          sub: t("Searched"),
-        });
+        continue;
+      }
+
+      // Real task identifiers referenced by task tools
+      if (toolName === "get_task" || toolName === "get_issue" || toolName === "add_comment" || toolName === "claim_task") {
+        const fmt = formatAgentStep(step, t);
+        const target = fmt.target?.trim() ?? "";
+        if (TASK_ID_RE.test(target)) {
+          push({
+            key: `task:${target}`,
+            kind: "task",
+            label: target,
+            sub: fmt.action,
+            href: `/${workspaceId}/issue/${target}`,
+          });
+        }
       }
     }
 
-    return items.slice(0, 8);
-  }, [project, workspaceId, activeView, threadTasks, steps, pages, pageByTitle, t]);
+    return items.slice(0, 10);
+  }, [workspaceId, activeView, threadTasks, steps, pageById, pageByTitle, t]);
 
-  const isApi = engine === "api";
-  const hostText = isApi
-    ? t("The server")
-    : myAgent.device
-      ? myAgent.online
-        ? t("Your {device}", { device: t(myAgent.device) })
-        : t("{place} · offline", { place: t("Your {device}", { device: t(myAgent.device) }) })
-      : t("This computer");
-  const hostOnline = isApi || myAgent.online;
-
-  const visibleMemories = memories.slice(0, 5);
+  const visibleMemories = memories.slice(0, 6);
 
   return (
     <aside
       data-testid="agent-inspector"
-      aria-label={t("Session overview & context")}
-      className="flex h-full w-[272px] shrink-0 flex-col border-l border-border bg-bg"
+      aria-label={t("Conversation context")}
+      className="flex h-full w-[264px] shrink-0 flex-col border-l border-border-soft bg-surface/40"
     >
-      <div className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border px-3.5">
-        <span className="truncate text-small font-semibold text-text">{t("Session overview & context")}</span>
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-soft px-3.5">
+        <span className="truncate text-small font-semibold text-text">{t("Conversation context")}</span>
         <button
           type="button"
           onClick={onClose}
@@ -232,90 +212,43 @@ export function AgentInspector({
         </button>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3.5 py-3.5">
-        {/* Section 1: Real Runtime Environment */}
-        <section>
-          <div className="mb-2 flex items-center justify-between text-caption font-semibold text-faint">
-            <span>{t("Runtime")}</span>
-            {busy ? (
-              <span className="inline-flex items-center gap-1 font-medium text-text">
-                <LoaderCircle size={11} className="animate-spin" aria-hidden />
-                {t("Running")}
-              </span>
-            ) : activeView?.kind === "task" && activeView.run?.review === "pending" ? (
-              <span className="rounded bg-[#fdf1e0] px-1.5 py-0.5 text-caption font-medium text-[#955006]">
-                {t("Waiting for your review")}
-              </span>
-            ) : null}
-          </div>
-          <div className="flex flex-col gap-2 rounded-[10px] border border-border bg-surface px-3 py-2.5 text-meta">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-faint">{t("Host")}</span>
-              <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-text">
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${hostOnline ? "bg-[#22a06b]" : "bg-[#d0d0d0]"}`}
-                  aria-hidden
-                />
-                <span className="truncate">{hostText}</span>
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-faint">{t("Engine")}</span>
-              <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-text">
-                <HarnessGlyph engine={engine} size={12} className="text-muted" />
-                <span className="truncate">{modelLabel || t(HARNESS_LABEL[engine] ?? engine)}</span>
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-faint">{t("Write approval")}</span>
-              <span className="font-medium text-text">{t(APPROVAL_SHORT[approval])}</span>
-            </div>
-            {threadId && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-faint">{t("Context")}</span>
-                <span className="font-medium tabular-nums text-text">
-                  {contextTokens > 0
-                    ? `~${contextTokens >= 1000 ? `${(contextTokens / 1000).toFixed(1)}k` : contextTokens} tok · ${t("{count} messages", { count: String(messageCount) })}`
-                    : t("{count} messages", { count: String(messageCount) })}
-                </span>
-              </div>
-            )}
-            {subscriptionSlot && (
-              <div className="flex items-center justify-between gap-2 border-t border-border-soft pt-2">
-                <span className="text-faint">{t("Plan")}</span>
-                <span className="min-w-0 truncate text-right">{subscriptionSlot}</span>
-              </div>
-            )}
-          </div>
-        </section>
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3.5 py-3.5">
+        {/* Section 1: Linked Project (only when a project is linked) */}
+        {project && (
+          <section>
+            <div className="mb-1.5 text-caption font-medium text-faint">{t("Linked project")}</div>
+            <Link
+              href={`/${workspaceId}/projects/${project.id}`}
+              className="group flex items-center gap-2 rounded-[9px] border border-border-soft bg-bg px-2.5 py-2 text-small text-text transition-colors hover:border-border"
+            >
+              <ProjectIcon color={project.color} icon={project.icon} size={14} />
+              <span className="min-w-0 flex-1 truncate font-medium">{project.name}</span>
+              <ChevronRight size={13} className="shrink-0 text-faint transition-transform group-hover:translate-x-0.5" aria-hidden />
+            </Link>
+          </section>
+        )}
 
-        {/* Section 2: Real Touched Objects & Generated Tasks */}
+        {/* Section 2: Real Referenced Documents & Tasks */}
         {threadId && (
           <section>
-            <div className="mb-2 flex items-center justify-between text-caption font-semibold text-faint">
-              <span>{t("Touched in this chat")}</span>
-              <span className="tabular-nums">{touched.length}</span>
+            <div className="mb-1.5 flex items-center justify-between text-caption font-medium text-faint">
+              <span>{t("Documents & tasks")}</span>
+              {entities.length > 0 && <span className="tabular-nums">{entities.length}</span>}
             </div>
-            {touched.length === 0 ? (
-              <p className="m-0 rounded-[9px] border border-border-soft bg-surface px-3 py-2.5 text-meta text-faint">
-                {t("Projects, documents, and tasks referenced here will appear automatically.")}
+            {entities.length === 0 ? (
+              <p className="m-0 px-0.5 text-meta leading-relaxed text-faint">
+                {t("No documents or tasks referenced yet.")}
               </p>
             ) : (
               <div className="flex flex-col gap-0.5">
-                {touched.map((item) => {
+                {entities.map((item) => {
                   const icon =
-                    item.kind === "project" && project ? (
-                      <ProjectIcon color={project.color} icon={project.icon} size={13} />
-                    ) : item.kind === "doc" ? (
+                    item.kind === "doc" ? (
                       <FileText size={13} className="shrink-0 text-muted" />
-                    ) : item.kind === "task" ? (
-                      <CheckCircle2 size={13} className="shrink-0 text-muted" />
-                    ) : item.kind === "board" ? (
-                      <MessageSquare size={13} className="shrink-0 text-muted" />
-                    ) : item.kind === "search" ? (
-                      <Search size={13} className="shrink-0 text-muted" />
+                    ) : item.status ? (
+                      <StatusIcon status={item.status} size={12} />
                     ) : (
-                      <Wrench size={13} className="shrink-0 text-muted" />
+                      <CheckCircle2 size={13} className="shrink-0 text-muted" />
                     );
                   const inner = (
                     <>
@@ -325,7 +258,7 @@ export function AgentInspector({
                     </>
                   );
                   const cls =
-                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-meta transition-colors hover:bg-surface";
+                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-meta transition-colors hover:bg-active";
                   if (item.pageId) {
                     return (
                       <button key={item.key} type="button" onClick={() => openPage(item.pageId!)} className={cls}>
@@ -340,17 +273,10 @@ export function AgentInspector({
                       </button>
                     );
                   }
-                  if (item.href) {
-                    return (
-                      <Link key={item.key} href={item.href} className={cls}>
-                        {inner}
-                      </Link>
-                    );
-                  }
                   return (
-                    <div key={item.key} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-meta">
+                    <Link key={item.key} href={item.href!} className={cls}>
                       {inner}
-                    </div>
+                    </Link>
                   );
                 })}
               </div>
@@ -358,33 +284,9 @@ export function AgentInspector({
           </section>
         )}
 
-        {/* Section 3: Real Generated Tasks if viewing task thread */}
-        {activeView?.kind === "task" && threadTasks.length > 0 && (
-          <section>
-            <div className="mb-2 flex items-center justify-between text-caption font-semibold text-faint">
-              <span>{t("Tasks generated")}</span>
-              <span className="tabular-nums">{threadTasks.length}</span>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              {threadTasks.map((task) => (
-                <button
-                  key={task.id}
-                  type="button"
-                  onClick={() => openIssue(task.id)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-meta transition-colors hover:bg-surface"
-                >
-                  <StatusIcon status={task.status as Status} size={12} />
-                  <span className="min-w-0 flex-1 truncate text-text">{task.title}</span>
-                  <span className="shrink-0 font-mono text-caption text-faint">{task.ref}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Section 4: Real Personal Memories */}
+        {/* Section 3: Personal Memories */}
         <section>
-          <div className="mb-2 flex items-center justify-between text-caption font-semibold text-faint">
+          <div className="mb-1.5 flex items-center justify-between text-caption font-medium text-faint">
             <span className="inline-flex items-center gap-1">
               <Brain size={11} aria-hidden />
               {t("Personal memory")}
@@ -398,19 +300,19 @@ export function AgentInspector({
             </Link>
           </div>
           {temporary ? (
-            <div className="rounded-[9px] border border-dashed border-border-strong bg-surface px-3 py-2.5 text-meta leading-relaxed text-muted">
+            <p className="m-0 rounded-[9px] border border-dashed border-border-strong bg-bg px-2.5 py-2 text-meta leading-relaxed text-muted">
               {t("Temporary chats use no memory and keep none")}
-            </div>
+            </p>
           ) : visibleMemories.length === 0 ? (
-            <p className="m-0 rounded-[9px] border border-border-soft bg-surface px-3 py-2.5 text-meta leading-relaxed text-faint">
-              {t("No memories saved yet. Ask My agent to remember preferences or facts for future chats.")}
+            <p className="m-0 px-0.5 text-meta leading-relaxed text-faint">
+              {t("No personal memories yet.")}
             </p>
           ) : (
             <div className="flex flex-col gap-1.5">
               {visibleMemories.map((memory) => (
                 <div
                   key={memory.id}
-                  className="rounded-[9px] border border-border-soft bg-surface px-2.5 py-2 text-meta leading-relaxed text-muted"
+                  className="rounded-[9px] border border-border-soft bg-bg px-2.5 py-2 text-meta leading-relaxed text-muted"
                 >
                   {memory.body}
                 </div>

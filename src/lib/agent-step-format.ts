@@ -27,6 +27,10 @@ const TOOL_LABELS: Record<string, { label: string; iconKind: StepIconKind }> = {
   get_project_brief: { label: "Read project brief", iconKind: "read" },
   create_project: { label: "Create project", iconKind: "write" },
   update_project: { label: "Update project", iconKind: "write" },
+  list_project_updates: { label: "Read project updates", iconKind: "read" },
+  post_project_update: { label: "Post project update", iconKind: "write" },
+  list_overview_comments: { label: "Read overview comments", iconKind: "read" },
+  list_milestones: { label: "List milestones", iconKind: "read" },
   list_tasks: { label: "List tasks", iconKind: "read" },
   list_issues: { label: "List tasks", iconKind: "read" },
   list_project_tasks: { label: "List project tasks", iconKind: "read" },
@@ -47,6 +51,7 @@ const TOOL_LABELS: Record<string, { label: string; iconKind: StepIconKind }> = {
   report_blocker: { label: "Report blocker", iconKind: "write" },
   add_comment: { label: "Add comment", iconKind: "write" },
   add_page_comment: { label: "Comment on document", iconKind: "write" },
+  list_docs: { label: "List documents", iconKind: "read" },
   list_pages: { label: "List documents", iconKind: "read" },
   get_doc: { label: "Read document", iconKind: "read" },
   get_page: { label: "Read document", iconKind: "read" },
@@ -100,10 +105,41 @@ function clip(value: string, max = 48): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Unwraps proxy `call_tool({ name, arguments })` envelopes both when `toolName` is still
+ * `"call_tool"` and for historical persisted steps whose title was unwrapped earlier while
+ * `detail.arguments` kept the outer `{ name: "<toolName>", arguments: {...} }` object.
+ */
+function unwrapCallTool(
+  toolName: string,
+  args: Record<string, unknown> | null
+): { toolName: string; args: Record<string, unknown> | null } {
+  if (!args) return { toolName, args };
+  const innerName = firstString(args, ["name", "tool"]);
+  const hasNestedArgs = "arguments" in args || "args" in args;
+  const nested = asRecord(args.arguments) ?? asRecord(args.args);
+  if (toolName === "call_tool" && innerName) {
+    return { toolName: innerName, args: nested ?? {} };
+  }
+  if (innerName && innerName === toolName && (hasNestedArgs || Object.keys(args).length === 1)) {
+    return { toolName, args: nested ?? {} };
+  }
+  return { toolName, args };
+}
+
+function cleanTarget(toolName: string, raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === toolName || trimmed in TOOL_LABELS) return undefined;
+  return trimmed;
+}
+
 function extractToolTarget(toolName: string, args: Record<string, unknown> | null): string | undefined {
   if (!args) return undefined;
   if (toolName === "search_workspace") {
-    return firstString(args, ["query", "q", "keyword", "text"]);
+    return cleanTarget(toolName, firstString(args, ["query", "q", "keyword", "text"]));
   }
   if (toolName === "discover_tools") {
     const cat = firstString(args, ["category", "name"]);
@@ -116,14 +152,45 @@ function extractToolTarget(toolName: string, args: Record<string, unknown> | nul
     return undefined;
   }
   if (toolName === "create_tasks" || toolName === "update_tasks") {
-    const items = args.items ?? args.tasks;
+    const items = args.items ?? args.tasks ?? args.updates;
     if (Array.isArray(items) && items.length > 0) {
       const first = asRecord(items[0]);
       const title = firstString(first, ["title", "identifier", "id"]);
       if (title) return items.length > 1 ? `${clip(title, 32)} (+${items.length - 1})` : title;
     }
   }
-  return firstString(args, ["query", "title", "identifier", "name", "key", "project", "path", "file", "body"]);
+  if (toolName === "get_doc" || toolName === "get_page") {
+    const title = firstString(args, ["title"]);
+    if (title) return title;
+    const id = firstString(args, ["id"]);
+    return id && !UUID_RE.test(id) ? id : undefined;
+  }
+  if (toolName === "list_memories") {
+    return cleanTarget(toolName, firstString(args, ["kind", "status"]));
+  }
+  if (
+    toolName === "get_project_brief" ||
+    toolName === "get_overview" ||
+    toolName === "list_board_messages" ||
+    toolName === "list_artifacts" ||
+    toolName === "list_project_updates" ||
+    toolName === "list_overview_comments" ||
+    toolName === "list_milestones" ||
+    toolName === "list_docs" ||
+    toolName === "list_pages"
+  ) {
+    return cleanTarget(toolName, firstString(args, ["project", "q", "query", "workspace"]));
+  }
+  if (toolName === "list_tasks" || toolName === "list_issues" || toolName === "list_project_tasks") {
+    return cleanTarget(toolName, firstString(args, ["q", "query", "project", "status"]));
+  }
+  if (toolName === "list_projects" || toolName === "list_workspaces") {
+    return cleanTarget(toolName, firstString(args, ["workspace"]));
+  }
+  return cleanTarget(
+    toolName,
+    firstString(args, ["query", "title", "identifier", "project", "key", "path", "file", "name", "body"])
+  );
 }
 
 function extractKeyFromPrefix(prefix: string, key: string): string | undefined {
@@ -156,30 +223,41 @@ export function extractStepPreview(
   let target: string | undefined;
 
   if (parsed) {
-    let args = asRecord(parsed.arguments) ?? parsed;
-    if (toolName === "call_tool" && args) {
-      const innerName = firstString(args, ["name", "tool"]);
-      if (innerName) {
-        toolName = innerName;
-        args = asRecord(args.arguments) ?? asRecord(args.args) ?? args;
-      }
-    }
-    target = extractToolTarget(toolName, args);
+    const unwrapped = unwrapCallTool(toolName, asRecord(parsed.arguments) ?? parsed);
+    toolName = unwrapped.toolName;
+    target = extractToolTarget(toolName, unwrapped.args);
   } else {
     // Prefix was truncated before closing braces (e.g. large tool result): scan leading arguments block.
-    const argsSlice = detailPrefix.slice(0, 512);
-    if (toolName === "call_tool") {
-      const inner = extractKeyFromPrefix(argsSlice, "name") ?? extractKeyFromPrefix(argsSlice, "tool");
-      if (inner) toolName = inner;
+    let argsSlice = detailPrefix.slice(0, 512);
+    // Stop before `"result":` so result text fields never masquerade as tool arguments.
+    const resultIdx = argsSlice.indexOf('"result"');
+    if (resultIdx > 0) argsSlice = argsSlice.slice(0, resultIdx);
+
+    const wrappedName = extractKeyFromPrefix(argsSlice, "name") ?? extractKeyFromPrefix(argsSlice, "tool");
+    const isWrappedEnvelope =
+      toolName === "call_tool" ||
+      (wrappedName && wrappedName === toolName && /"arguments"\s*:\s*\{/.test(argsSlice.slice(argsSlice.indexOf(wrappedName))));
+    if (isWrappedEnvelope) {
+      if (toolName === "call_tool" && wrappedName) toolName = wrappedName;
+      const innerMatch = /"arguments"\s*:\s*\{/.exec(argsSlice.slice(argsSlice.indexOf(wrappedName ?? "")));
+      if (innerMatch) {
+        argsSlice = argsSlice.slice(argsSlice.indexOf(wrappedName ?? "") + innerMatch.index);
+      } else {
+        argsSlice = "";
+      }
     }
+
     const keys = toolName === "search_workspace"
       ? ["query", "q", "keyword", "text"]
       : toolName === "discover_tools"
         ? ["category", "name"]
-        : ["query", "title", "identifier", "project", "key", "path", "file", "name", "body"];
+        : toolName === "get_doc" || toolName === "get_page"
+          ? ["title"]
+          : toolName === "list_memories"
+            ? ["kind", "status"]
+            : ["query", "q", "title", "identifier", "project", "key", "path", "file", "body"];
     for (const k of keys) {
-      if (k === "name" && title.endsWith(".call_tool")) continue;
-      const found = extractKeyFromPrefix(argsSlice, k);
+      const found = cleanTarget(toolName, extractKeyFromPrefix(argsSlice, k));
       if (found) { target = found; break; }
     }
   }
@@ -238,22 +316,15 @@ export function formatAgentStep(step: AgentStepFrame, t: Translator): FormattedS
 
   if (step.kind === "tool") {
     const parsed = parseStepJson(step.detail);
-    let rawArgs = asRecord(parsed?.arguments) ?? parsed;
     const dot = step.title.indexOf(".");
-    let server = dot > 0 ? step.title.slice(0, dot) : "";
-    let toolName = dot > 0 ? step.title.slice(dot + 1) : step.title;
-
-    // Unwrap proxy `call_tool({ name, arguments })` even on persisted historical steps.
-    if (toolName === "call_tool" && rawArgs) {
-      const innerName = firstString(rawArgs, ["name", "tool"]);
-      if (innerName) {
-        toolName = innerName;
-        rawArgs = asRecord(rawArgs.arguments) ?? asRecord(rawArgs.args) ?? rawArgs;
-      }
-    }
+    const server = dot > 0 ? step.title.slice(0, dot) : "";
+    const initialTool = dot > 0 ? step.title.slice(dot + 1) : step.title;
+    const unwrapped = unwrapCallTool(initialTool, asRecord(parsed?.arguments) ?? parsed);
+    const toolName = unwrapped.toolName;
+    const rawArgs = unwrapped.args;
 
     const mapped = TOOL_LABELS[toolName];
-    const targetRaw = extractToolTarget(toolName, rawArgs) ?? step.target;
+    const targetRaw = extractToolTarget(toolName, rawArgs) ?? cleanTarget(toolName, step.target);
     const target = targetRaw ? clip(targetRaw, 44) : undefined;
     if (mapped) {
       return {

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { getTableColumns, sql, and, asc, desc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { splitAttachments } from "./agent-attachments.shared";
+import { estimateTextTokens } from "./agent-context.shared";
 import { extractStepPreview } from "./agent-step-format";
 import { agentHarnessSessions, agentMessages, agentSteps, agentThreadFlags, agentThreads, issues, projects, users } from "@/db/schema";
 import { claimIssue, findVisibleIssueRow, getProject, listIssues, TacosError, type Status } from "./issues";
@@ -36,6 +37,8 @@ export type AgentThread = {
   messageCount: number;
   // #79: total characters in the thread, for the context meter. Not a limit.
   contextChars: number;
+  /** Approximate tokens in the stored compacted summary of earlier turns (0 when uncompacted). */
+  contextSummaryTokens?: number;
   // Per viewer: a shared thread can be pinned by one member and not by another.
   pinnedAt: string | null;
   unread: boolean;
@@ -58,6 +61,7 @@ export type AgentStepRecord = {
   detail: string | null;
   detailAvailable?:boolean;
   status: "running" | "done" | "error" | "denied";
+  contentOffset?: number | null;
   createdAt: string;
 };
 
@@ -353,6 +357,7 @@ function threadRow(
     updatedAt: thread.updatedAt,
     messageCount,
     contextChars: meta.contextChars,
+    contextSummaryTokens: estimateTextTokens(thread.contextSummary?.trim() ?? ""),
     pinnedAt: meta.pinnedAt ?? null,
     unread: Boolean(meta.unread),
     turnUserId: meta.turnUserId ?? null,
@@ -433,7 +438,7 @@ async function requireThreadRow(
     detailAvailable: sql<number>`length(${agentSteps.detail})>0`,
   }).from(agentSteps)
     .where(inArray(agentSteps.messageId,messages.slice(at,at+500).map(message=>message.id)))
-    .orderBy(asc(agentSteps.createdAt),asc(agentSteps.id)));
+    .orderBy(asc(agentSteps.createdAt),sql`rowid ASC`));
   const stepsByMessage = new Map<string, AgentStepRecord[]>();
   for (const step of steps) {
     const kind = asStepKind(step.kind);
@@ -447,6 +452,7 @@ async function requireThreadRow(
       detail: step.detail ?? null,
       detailAvailable:Boolean(step.detailAvailable),
       status: asStepStatus(step.status),
+      contentOffset: typeof step.contentOffset === "number" ? step.contentOffset : null,
       createdAt: step.createdAt,
     });
     stepsByMessage.set(step.messageId, list);
@@ -860,6 +866,7 @@ export async function forkAgentThreadFromMessage(
         title: step.title,
         detail: step.detail,
         status: step.status,
+        contentOffset: step.contentOffset ?? null,
       });
     }
   }
@@ -1021,6 +1028,7 @@ export async function appendAgentStep(input: {
   title: string;
   detail?: string | null;
   status?: AgentStepRecord["status"];
+  contentOffset?: number | null;
 }): Promise<string> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -1033,6 +1041,7 @@ export async function appendAgentStep(input: {
     title: input.title,
     detail: input.detail ?? null,
     status: input.status ?? "running",
+    contentOffset: typeof input.contentOffset === "number" && input.contentOffset >= 0 ? Math.trunc(input.contentOffset) : null,
     createdAt: now,
   });
   await db.update(agentThreads).set({ updatedAt: now }).where(eq(agentThreads.id, input.threadId));

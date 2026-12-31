@@ -126,6 +126,7 @@ export async function prepareApiHistory(input: {
   threadId: string;
   endpoints: AgentApiEndpoint[];
   model: string;
+  forceCompact?: boolean;
   signal?: AbortSignal;
 }): Promise<ApiHistory> {
   const thread = await loadThreadForTurn(input.workspaceId, input.userId, input.threadId, RAW_LIMIT);
@@ -144,11 +145,16 @@ export async function prepareApiHistory(input: {
 
   const chars = context.reduce((sum, row) => sum + row.content.length, 0);
   const shouldCompact =
+    Boolean(input.forceCompact) ||
     context.length > COMPACT_AFTER_MESSAGES ||
     (chars > COMPACT_AFTER_CHARS && context.length > KEEP_RECENT + MIN_COMPACT_MESSAGES);
-  const candidates = shouldCompact ? context.slice(0, Math.max(0, context.length - KEEP_RECENT)) : [];
+  const keepTail = input.forceCompact ? (context.length > 4 ? 2 : 0) : KEEP_RECENT;
+  const candidates = shouldCompact ? context.slice(0, Math.max(0, context.length - keepTail)) : [];
   const candidateChars = candidates.reduce((sum, row) => sum + row.content.length, 0);
-  if (candidates.length >= MIN_COMPACT_MESSAGES && (candidateChars >= MIN_COMPACT_CHARS || context.length > COMPACT_AFTER_MESSAGES)) {
+  const eligible = input.forceCompact
+    ? candidates.length >= 2
+    : candidates.length >= MIN_COMPACT_MESSAGES && (candidateChars >= MIN_COMPACT_CHARS || context.length > COMPACT_AFTER_MESSAGES);
+  if (eligible) {
     const folded = await summarize({
       endpoints: input.endpoints,
       model: input.model,
