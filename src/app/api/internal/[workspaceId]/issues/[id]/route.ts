@@ -26,7 +26,7 @@ export async function GET(req: Request, ctx: Ctx) {
       dependencies: detail.dependencies,
       blocked: detail.blocked,
       // The panel's Activity shows each agent run on the task (design-final p02/01, p02/03).
-      runs: taskRuns(detail.issue.id),
+      runs: taskRuns(detail.issue.id, user.id),
       // Relation writes use the same workspace membership and task/project
       // visibility checks as this read. Overview grants and status locks are separate.
       canEditRelations: true,

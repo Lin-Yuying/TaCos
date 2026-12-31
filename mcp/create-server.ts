@@ -71,6 +71,7 @@ import {
   postBoardMessage,
   toggleBoardMessageReaction,
   togglePinBoardMessage,
+  toggleResolveBoardMessage,
 } from "../src/lib/project-board";
 import { fetchArtifact, listProjectArtifacts, publishArtifact } from "../src/lib/artifacts";
 
@@ -1599,17 +1600,19 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       "post_board_message",
       {
         title: "Post board message",
-        description: "Post a message or thread reply on a project's Message Board.",
+        description:
+          "Post a message or thread reply on a project's Message Board. Use kind='directive' (auto-pinned human/team rule), 'help' (open relay/assistance request), 'handoff' (batch completion/handover), or 'note' (default).",
         inputSchema: {
           project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
           body: z.string().describe("Markdown message text"),
+          kind: z.enum(["note", "directive", "help", "handoff"]).optional().describe("Message kind: note (default), directive (auto-pinned), help (open relay request), handoff"),
           parentId: z.string().optional().describe("Optional root message id to reply in its thread"),
           alsoToMain: z.boolean().optional().describe("When replying in a thread, also echo in main board stream"),
           pin: z.boolean().optional().describe("Pin this message to the top of the board"),
         },
         annotations: createAnnotations,
       },
-      async ({ project, body, parentId, alsoToMain, pin }) =>
+      async ({ project, body, kind, parentId, alsoToMain, pin }) =>
         guard(async () => {
           const resolved = await resolveProject(project);
           assertProjectNotPaused(workspaceId, resolved.id);
@@ -1618,9 +1621,10 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
             workspaceId,
             projectId: resolved.id,
             body,
+            kind,
             parentId: parentId ?? null,
             alsoToMain: Boolean(alsoToMain),
-            pin: Boolean(pin),
+            pin,
             authorId: userId ?? null,
             agentLabel: effectiveAgentName,
           });
@@ -1634,27 +1638,41 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       "pin_board_message",
       {
         title: "Pin board message",
-        description: "Pin or unpin a message on a project's Message Board.",
+        description: "Pin/unpin or resolve/reopen a message on a project's Message Board.",
         inputSchema: {
           project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
           messageId: z.string().describe("Board message id"),
-          pinned: z.boolean().optional().describe("true to pin, false to unpin; omit to toggle"),
+          pinned: z.boolean().optional().describe("true to pin, false to unpin; omit when only changing resolved"),
+          resolved: z.boolean().optional().describe("true to mark a directive or help request resolved, false to reopen"),
         },
         annotations: updateAnnotations,
       },
-      async ({ project, messageId, pinned }) =>
+      async ({ project, messageId, pinned, resolved: nextResolved }) =>
         guard(async () => {
           const resolved = await resolveProject(project);
           assertProjectNotPaused(workspaceId, resolved.id);
           touchPresence(resolved.id);
-          const board = await togglePinBoardMessage(
-            workspaceId,
-            resolved.id,
-            messageId,
-            userId ?? effectiveAgentName,
-            pinned
-          );
-          return ok({ project: resolved.key, pinnedCount: board.pinned.length, messageId });
+          let board;
+          if (nextResolved !== undefined) {
+            board = await toggleResolveBoardMessage(
+              workspaceId,
+              resolved.id,
+              messageId,
+              effectiveAgentName,
+              nextResolved,
+              viewerId ?? null
+            );
+          }
+          if (pinned !== undefined || nextResolved === undefined) {
+            board = await togglePinBoardMessage(
+              workspaceId,
+              resolved.id,
+              messageId,
+              userId ?? effectiveAgentName,
+              pinned
+            );
+          }
+          return ok({ project: resolved.key, pinnedCount: board?.pinned.length ?? 0, messageId });
         })
     );
   }

@@ -13,6 +13,7 @@ import { useLiveTick } from "@/components/live-refresh";
 import { ISSUE_DELETED, useUI, type DeletedIssue } from "@/components/ui-context";
 import { getIssueDetailAction, createLabelAction, addCommentAction, addDependencyAction, createIssueAction, removeDependencyAction, reportBlockerAction, deleteIssueAction, restoreIssueAction, changeIssueCollectionAction, updateIssueDetailAction } from "@/app/actions";
 import type { Label, Member } from "@/lib/issues";
+import type { AssigneeCandidates } from "@/lib/org/assignees";
 import { EditableTitle } from "@/components/ui/editable-title";
 import { readJson, RequestError } from "@/lib/ui/request";
 import { useDraft } from "@/lib/ui/draft-store";
@@ -90,6 +91,7 @@ function IssuePanel({
   const request = useRef(0);
   const [allLabels, setAllLabels] = useState<Label[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
+  const [assigneeCandidates, setAssigneeCandidates] = useState<AssigneeCandidates | null>(null);
   const [comment, setComment] = useDraft("task-comment", id, "");
   const [runs, setRuns] = useState<TaskRun[]>([]);
   const [replyTo, setReplyTo] = useState<{ id: string; name: string } | null>(null);
@@ -142,6 +144,13 @@ function IssuePanel({
         .then((data) => {if(!controller.signal.aborted) {if(kind === "labels")setAllLabels(data);else setMembers(data);} })
         .catch((err) => {if(!controller.signal.aborted)setError(err.message);});
     }
+    void readJson<AssigneeCandidates>(
+      `/api/internal/${workspaceId}/members?for=assign`,
+      (data): data is AssigneeCandidates => !!data && typeof data === "object" && Array.isArray((data as AssigneeCandidates).people),
+      controller.signal
+    )
+      .then((data) => { if (!controller.signal.aborted) setAssigneeCandidates(data); })
+      .catch(() => {});
     return () => controller.abort();
   }, [id, workspaceId, live, finished, attempt]);
 
@@ -164,16 +173,41 @@ function IssuePanel({
     return ok;
   }
   function changeCollection(change: {kind:"assignee"|"label";value:string;selected:boolean}) {
+    const isAgentCandidate = Boolean(
+      change.kind === "assignee" &&
+      assigneeCandidates &&
+      (assigneeCandidates.sharedAgents.some((a) => a.id === change.value) || assigneeCandidates.mine?.id === change.value)
+    );
     setDetail((current) => {
       if(!current)return current;
       if(change.kind === "assignee") {
-        const person=members.find((member)=>member.id===change.value);
-        return {...current,assignees:change.selected && person ? [...current.assignees.filter((p)=>p.id!==change.value),person] : current.assignees.filter((p)=>p.id!==change.value)};
+        const person = members.find((member)=>member.id===change.value);
+        const agentCandidate = !person && assigneeCandidates
+          ? [...assigneeCandidates.sharedAgents, ...(assigneeCandidates.mine ? [assigneeCandidates.mine] : [])].find((c) => c.id === change.value)
+          : undefined;
+        const added: FlatDetail["assignees"][number] | undefined = person ?? (agentCandidate
+          ? { id: agentCandidate.id, username: agentCandidate.name, displayName: agentCandidate.name, avatar: agentCandidate.avatar, kind: "agent" }
+          : undefined);
+        return {...current,assignees:change.selected && added ? [...current.assignees.filter((p)=>p.id!==change.value),added] : current.assignees.filter((p)=>p.id!==change.value)};
       }
       const label=allLabels.find((label)=>label.name===change.value);
       return {...current,labels:change.selected && label ? [...current.labels.filter((l)=>l.name!==change.value),label] : current.labels.filter((l)=>l.name!==change.value)};
     });
-    void mutate(() => changeIssueCollectionAction(workspaceId,id,change));
+    void mutate(() => changeIssueCollectionAction(workspaceId,id,change)).then((ok) => {
+      if (ok && isAgentCandidate) {
+        setDelegationRefresh((n) => n + 1);
+        setFinished((n) => n + 1);
+      }
+    });
+  }
+
+  function assignSquad(squadId: string | null) {
+    void mutate(() => assignSquadAction(workspaceId, id, squadId)).then((ok) => {
+      if (ok) {
+        setDelegationRefresh((n) => n + 1);
+        setFinished((n) => n + 1);
+      }
+    });
   }
 
   async function addSubtask(title: string) {
@@ -329,8 +363,10 @@ function IssuePanel({
           squad={squad}
           reviewer={squad?.reviewer ?? null}
           members={members}
+          assigneeCandidates={assigneeCandidates}
           canChangeStatus={canChangeStatus}
           onCollection={changeCollection}
+          onAssignSquad={assignSquad}
           onUpdate={update}
           recurrence={<RecurrenceRow detail={detail} onUpdate={update} />}
           more={<>

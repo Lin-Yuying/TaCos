@@ -1,14 +1,17 @@
 "use client";
 import { OptionSearch,matchesOption } from "@/components/ui/option-search";
 
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { Users } from "lucide-react";
 import { Menu, MenuItem } from "@/components/menu";
 import { LabelPill, PRIORITY_META, PriorityIcon, STATUS_META, StatusIcon } from "@/components/icons";
 import { AssigneeAvatar, AssigneeStack } from "@/components/issue-table";
+import { AgentFace } from "@/components/team-view";
 import { DuePicker } from "@/components/ui/due-picker";
 import { STATUS_ORDER, type Priority } from "@/lib/constants";
 import type { Member } from "@/lib/issues";
+import type { AssigneeCandidates, Candidate } from "@/lib/org/assignees";
+import { translateCandidateName, translateCandidateNote } from "@/lib/org/candidate-i18n";
 import type { FlatDetail, IssueUpdate } from "./types";
 import { useLocale, useT } from "@/components/i18n-context";
 import { SquadFace } from "@/components/squads-view";
@@ -36,9 +39,11 @@ function dueText(date: string, locale: string): string {
 export function PropertiesGrid({
   detail,
   members,
+  assigneeCandidates,
   canChangeStatus,
   onUpdate,
   onCollection,
+  onAssignSquad,
   squad,
   reviewer,
   more,
@@ -46,11 +51,13 @@ export function PropertiesGrid({
 }: {
   detail: FlatDetail;
   members: Member[];
+  assigneeCandidates?: AssigneeCandidates | null;
   canChangeStatus: boolean;
   onUpdate: IssueUpdate;
   onCollection: (change: {kind: "assignee" | "label"; value: string; selected: boolean}) => void;
+  onAssignSquad?: (squadId: string | null) => void;
   /** The squad the task is given to: the assignee line when no one else is on it (p22/02). */
-  squad?: { name: string; leaderName: string } | null;
+  squad?: { id?: string; name: string; leaderName: string } | null;
   /** Who reviews the result of a squad task. */
   reviewer?: { name: string; avatar: string | null } | null;
   /** The 3.0 controls the design does not draw (labels, claim, recurrence); shown on hover. */
@@ -62,8 +69,14 @@ export function PropertiesGrid({
   const locale = useLocale();
   const [memberQuery,setMemberQuery]=useState("");
 
+  const agentIds = new Set([
+    ...(assigneeCandidates?.sharedAgents.map((a) => a.id) ?? []),
+    ...(assigneeCandidates?.mine ? [assigneeCandidates.mine.id] : []),
+  ]);
+  const isAgentAssignee = (a: { id: string; kind?: string }) => a.kind === "agent" || agentIds.has(a.id);
+
   const names = detail.assignees.map((assignee) => assignee.displayName).join(", ");
-  const allAssigned = members.every((member) =>
+  const allAssigned = members.length > 0 && members.every((member) =>
     detail.assignees.some((assignee) => assignee.id === member.id)
   );
   const status = <><StatusIcon status={detail.status} size={14} />{t(STATUS_META[detail.status].label)}</>;
@@ -73,10 +86,22 @@ export function PropertiesGrid({
       : <span className="text-faint">{t("Unassigned")}</span>
     : <>
         {detail.assignees.length === 1
-          ? <AssigneeAvatar displayName={detail.assignees[0].displayName} avatar={detail.assignees[0].avatar} size={20} />
+          ? isAgentAssignee(detail.assignees[0])
+            ? <AgentFace size={20} />
+            : <AssigneeAvatar displayName={detail.assignees[0].displayName} avatar={detail.assignees[0].avatar} size={20} />
           : <AssigneeStack assignees={detail.assignees} size={20} max={3} />}
         <span title={names} className="min-w-0 truncate">{names}</span>
       </>;
+
+  const fitsCandidate = (c: Candidate) => matchesOption(memberQuery, c.name, c.note);
+  const candidateGroups: { title: string; picks: Candidate[] }[] = assigneeCandidates
+    ? [
+        { title: t("People"), picks: assigneeCandidates.people.filter(fitsCandidate) },
+        { title: t("Shared agents"), picks: assigneeCandidates.sharedAgents.filter(fitsCandidate) },
+        { title: t("Squads"), picks: onAssignSquad ? assigneeCandidates.squads.filter(fitsCandidate) : [] },
+        { title: t("Only you see this"), picks: assigneeCandidates.mine && fitsCandidate(assigneeCandidates.mine) ? [assigneeCandidates.mine] : [] },
+      ].filter((group) => group.picks.length > 0)
+    : [];
 
   return (
     <div className="group/props relative grid grid-cols-[64px_minmax(0,1fr)_64px_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5" data-testid="task-toolbar">
@@ -109,12 +134,13 @@ export function PropertiesGrid({
         {detail.reviewStatus !== "approved" ? (
           <span title={t("Assignees can change after the task is approved")} className={VALUE.replace(" hover:bg-elevated", "")}>{assignee}</span>
         ) : (
-          <Menu width={220} className="min-w-0 max-w-full" triggerClassName={VALUE} trigger={assignee}>
+          <Menu width={300} className="min-w-0 max-w-full" triggerClassName={VALUE} trigger={assignee}>
             {(close) => (
               <>
-                <MenuItem active={detail.assignees.length === 0} onSelect={() => {
+                <MenuItem active={detail.assignees.length === 0 && !detail.squadId} onSelect={() => {
                   close();
                   for (const one of detail.assignees) onCollection({ kind: "assignee", value: one.id, selected: false });
+                  if (detail.squadId && onAssignSquad) onAssignSquad(null);
                 }}>
                   <span className="text-faint">—</span> {t("Unassigned")}
                 </MenuItem>
@@ -125,15 +151,58 @@ export function PropertiesGrid({
                   <Users size={14} className="text-muted" /> {t("Everyone")}
                 </MenuItem>
                 <div className="my-1 border-t border-border" />
-                <OptionSearch value={memberQuery} onChange={setMemberQuery} selected={detail.assignees.length}/>{members.filter(member=>matchesOption(memberQuery,member.displayName,member.username)).map((member) => {
-                  const on = detail.assignees.some((one) => one.id === member.id);
-                  return (
-                    <MenuItem key={member.id} active={on} onSelect={() => onCollection({ kind: "assignee", value: member.id, selected: !on })}>
-                      <AssigneeAvatar displayName={member.displayName} avatar={member.avatar} size={16} />
-                      <span title={member.displayName} className="min-w-0 flex-1 truncate text-left">{member.displayName}</span>
-                    </MenuItem>
-                  );
-                })}
+                <OptionSearch value={memberQuery} onChange={setMemberQuery} selected={detail.assignees.length + (detail.squadId ? 1 : 0)}/>
+                {assigneeCandidates ? (
+                  candidateGroups.map((group, index) => (
+                    <Fragment key={group.title}>
+                      {index > 0 && <div className="my-1 border-t border-border-soft" />}
+                      <div className="px-2 pt-1.5 pb-1 text-meta font-medium text-faint">{group.title}</div>
+                      {group.picks.map((candidate) => {
+                        const on = candidate.kind === "squad"
+                          ? detail.squadId === candidate.id
+                          : detail.assignees.some((one) => one.id === candidate.id);
+                        return (
+                          <MenuItem
+                            key={`${candidate.kind}:${candidate.id}`}
+                            active={on}
+                            onSelect={() => {
+                              if (candidate.kind === "squad") {
+                                close();
+                                onAssignSquad?.(on ? null : candidate.id);
+                              } else {
+                                onCollection({ kind: "assignee", value: candidate.id, selected: !on });
+                              }
+                            }}
+                          >
+                            {candidate.kind === "squad"
+                              ? <SquadFace size={18} />
+                              : candidate.kind === "agent"
+                                ? <AgentFace size={18} />
+                                : <AssigneeAvatar displayName={candidate.name} avatar={candidate.avatar} size={18} />}
+                            <span title={translateCandidateName(candidate, t)} className="min-w-0 flex-1 truncate text-left">
+                              {translateCandidateName(candidate, t)}
+                            </span>
+                            {candidate.note && (
+                              <span className="ml-auto max-w-[130px] shrink-0 truncate pl-2 text-caption text-faint">
+                                {translateCandidateNote(candidate.note, t)}
+                              </span>
+                            )}
+                          </MenuItem>
+                        );
+                      })}
+                    </Fragment>
+                  ))
+                ) : (
+                  members.filter(member=>matchesOption(memberQuery,member.displayName,member.username)).map((member) => {
+                    const on = detail.assignees.some((one) => one.id === member.id);
+                    return (
+                      <MenuItem key={member.id} active={on} onSelect={() => onCollection({ kind: "assignee", value: member.id, selected: !on })}>
+                        <AssigneeAvatar displayName={member.displayName} avatar={member.avatar} size={16} />
+                        <span title={member.displayName} className="min-w-0 flex-1 truncate text-left">{member.displayName}</span>
+                      </MenuItem>
+                    );
+                  })
+                )}
               </>
             )}
           </Menu>

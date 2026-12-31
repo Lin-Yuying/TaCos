@@ -1,3 +1,4 @@
+import { getDb } from "@/db/client";
 import {
   addComment,
   claimIssue,
@@ -44,6 +45,7 @@ import {
   postBoardMessage,
   toggleBoardMessageReaction,
   togglePinBoardMessage,
+  toggleResolveBoardMessage,
 } from "./project-board";
 import { assertProjectNotPaused } from "./project-pause-guard";
 import { fetchArtifact, listProjectArtifacts, publishArtifact } from "./artifacts";
@@ -419,12 +421,17 @@ const TOOLS: AgentToolSpec[] = [
   {
     name: "post_board_message",
     description:
-      "Post a message or thread reply on the project Message Board. Mention #TASK-ID or @username to link tasks and notify teammates.",
+      "Post a message or thread reply on the project Message Board. Mention #TASK-ID or @username to link tasks and notify teammates. Use kind='directive' (auto-pinned rule), 'help' (relay/assistance request), 'handoff' (batch completion/handover), or 'note' (default playbook/update).",
     write: true,
     inputSchema: {
       type: "object",
       properties: {
         body: { type: "string", description: "Markdown message text" },
+        kind: {
+          type: "string",
+          enum: ["note", "directive", "help", "handoff"],
+          description: "Message type: note (default), directive (auto-pinned), help (open relay request), handoff",
+        },
         parentId: { type: "string", description: "Optional root message id to reply in its thread" },
         alsoToMain: {
           type: "boolean",
@@ -437,13 +444,14 @@ const TOOLS: AgentToolSpec[] = [
   },
   {
     name: "pin_board_message",
-    description: "Pin or unpin a message on the project Message Board.",
+    description: "Pin/unpin or resolve/reopen a message on the project Message Board.",
     write: true,
     inputSchema: {
       type: "object",
       properties: {
         messageId: { type: "string", description: "Board message id" },
-        pinned: { type: "boolean", description: "true to pin, false to unpin; omit to toggle" },
+        pinned: { type: "boolean", description: "true to pin, false to unpin; omit when only updating resolved" },
+        resolved: { type: "boolean", description: "true to mark a directive/help request resolved, false to reopen" },
       },
       required: ["messageId"],
     },
@@ -987,8 +995,41 @@ export function capToolResult(text: string): string {
 
 const SEARCH_RESULT_LIMIT = 40;
 
-// The conversation is with the person's own agent, so its writes show as "<person>'s agent".
+// Shared agents write under their own name; personal agents write as "<person>'s agent".
+function lookupSharedAgentName(agentId: string | null | undefined): string | null {
+  if (!agentId) return null;
+  try {
+    const row = getDb().$client
+      .prepare("SELECT name, personal FROM workspace_agents WHERE id = ?")
+      .get(agentId) as { name: string; personal: number } | undefined;
+    if (row && row.personal === 0 && row.name.trim()) return row.name.trim();
+  } catch {
+    // Fall back to personal attribution if lookup fails.
+  }
+  return null;
+}
+
+function boardAgentLabel(ctx: AgentToolContext): string {
+  const sharedName = lookupSharedAgentName(ctx.agentId);
+  if (sharedName) return sharedName;
+  if (ctx.userId) {
+    try {
+      const owner = getDb().$client
+        .prepare("SELECT display_name FROM users WHERE id = ?")
+        .get(ctx.userId) as { display_name: string } | undefined;
+      if (owner?.display_name?.trim()) return `${owner.display_name.trim()}'s agent`;
+    } catch {
+      // Ignore lookup failure.
+    }
+  }
+  return "Agent";
+}
+
 function chatActor(ctx: AgentToolContext) {
+  const sharedName = lookupSharedAgentName(ctx.agentId);
+  if (sharedName) {
+    return { kind: "key" as const, label: sharedName, via: "mcp" as const, byAgent: true };
+  }
   return { kind: "key" as const, label: "codex", via: "mcp" as const, onBehalfOf: ctx.userId, byAgent: true };
 }
 
@@ -1422,16 +1463,19 @@ async function runAgentTool(
       if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
       const body = str(args.body);
       if (!body) throw new TacosError("Message body is required");
+      const kind = str(args.kind) || undefined;
+      const pin = typeof args.pin === "boolean" ? args.pin : undefined;
       const posted = await postBoardMessage({
         workspaceId: ctx.workspaceId,
         projectId: ctx.projectId,
         body,
+        kind,
         parentId: str(args.parentId) || null,
         alsoToMain: Boolean(args.alsoToMain),
-        pin: Boolean(args.pin),
+        pin,
         authorId: ctx.userId,
         agentId: ctx.agentId ?? null,
-        agentLabel: "Agent",
+        agentLabel: boardAgentLabel(ctx),
       });
       return { text: JSON.stringify(posted, null, 2) };
     }
@@ -1440,8 +1484,14 @@ async function runAgentTool(
       const messageId = str(args.messageId);
       if (!messageId) throw new TacosError("messageId is required");
       const pinned = typeof args.pinned === "boolean" ? args.pinned : undefined;
-      await togglePinBoardMessage(ctx.workspaceId, ctx.projectId, messageId, ctx.userId, pinned);
-      return { text: `Updated pin state for board message ${messageId}` };
+      const resolved = typeof args.resolved === "boolean" ? args.resolved : undefined;
+      if (resolved !== undefined) {
+        await toggleResolveBoardMessage(ctx.workspaceId, ctx.projectId, messageId, boardAgentLabel(ctx), resolved, ctx.userId);
+      }
+      if (pinned !== undefined || resolved === undefined) {
+        await togglePinBoardMessage(ctx.workspaceId, ctx.projectId, messageId, ctx.userId, pinned);
+      }
+      return { text: `Updated board message ${messageId}` };
     }
     case "react_board_message": {
       if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
@@ -1454,7 +1504,7 @@ async function runAgentTool(
         messageId,
         emoji,
         userId: ctx.userId,
-        agentLabel: "Agent",
+        agentLabel: boardAgentLabel(ctx),
       });
       return { text: `Toggled ${emoji} on board message ${messageId}` };
     }
@@ -1463,9 +1513,10 @@ async function runAgentTool(
       const commentId = str(args.commentId);
       const emoji = str(args.emoji);
       if (!commentId || !emoji) throw new TacosError("commentId and emoji are required");
+      const actorLabel = boardAgentLabel(ctx);
       if (targetType === "issue") {
         const { issue } = await requireProjectTask(ctx, str(args.taskId));
-        await toggleCommentReaction(ctx.workspaceId, issue.id, commentId, emoji, ctx.userId, { actorLabel: "Agent" });
+        await toggleCommentReaction(ctx.workspaceId, issue.id, commentId, emoji, ctx.userId, { actorLabel });
         return { text: `Toggled ${emoji} on comment ${commentId} (${issue.identifier})` };
       }
       if (targetType === "doc") {

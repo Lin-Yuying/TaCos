@@ -192,24 +192,34 @@ export async function buildProjectBrief(input: {
     lines.push(doc);
   }
 
-  // 3. Pinned Board Directives + Recent Messages
-  lines.push("", "## 3. Project Message Board (Pinned Directives & Recent Messages)");
+  // 3. Live Project Message Board: Pinned Directives, Open Help/Relay Requests, Playbook Notes & Handoffs
+  lines.push("", "## 3. Project Message Board (Directives, Open Help & Recent Notes)");
   if (board.pinned.length > 0) {
-    lines.push("Pinned directives (acknowledge with react_board_message(messageId, \"✅\") once read):");
+    lines.push("Active pinned directives (acknowledge with react_board_message(messageId, \"✅\") once read):");
     for (const msg of board.pinned) {
       const acks = msg.reactions.find((r) => r.emoji === "✅")?.users.map((u) => u.name) ?? [];
       const ackNote = acks.length ? ` [✅ ${acks.join(", ")}]` : " [no ✅ yet]";
-      lines.push(`- [PIN id=${msg.id}] ${msg.author.name} (${msg.createdAt.slice(0, 16)})${ackNote}: ${msg.body.replace(/\s+/g, " ").slice(0, 500)}`);
+      const tag = msg.kind === "directive" ? "DIRECTIVE" : "PIN";
+      lines.push(`- [${tag} id=${msg.id}] ${msg.author.name} (${msg.createdAt.slice(0, 16)})${ackNote}: ${msg.body.replace(/\s+/g, " ").slice(0, 500)}`);
     }
   } else {
-    lines.push("- No pinned directives.");
+    lines.push("- No active pinned directives.");
+  }
+  const openHelps = board.messages.filter((m) => m.kind === "help" && !m.resolvedAt && !m.pinnedAt);
+  if (openHelps.length > 0) {
+    lines.push("Open help / relay requests (pick up if you have the capability, then resolve via pin_board_message(messageId, { resolved: true })):");
+    for (const msg of openHelps.slice(-8)) {
+      lines.push(`- [HELP id=${msg.id}] ${msg.author.name} (${msg.createdAt.slice(0, 16)}): ${msg.body.replace(/\s+/g, " ").slice(0, 360)}`);
+    }
   }
   const recent = board.messages.slice(-MAX_RECENT_BOARD);
   if (recent.length > 0) {
     lines.push("Recent board messages:");
     for (const msg of recent) {
+      const kindTag = msg.kind !== "note" ? `[${msg.kind}] ` : "";
+      const resolvedTag = msg.resolvedAt ? "[resolved] " : "";
       const threadNote = msg.replyCount > 0 ? ` (${msg.replyCount} replies)` : "";
-      lines.push(`- [id=${msg.id}] ${msg.author.name} (${msg.createdAt.slice(0, 16)})${threadNote}: ${msg.body.replace(/\s+/g, " ").slice(0, 260)}`);
+      lines.push(`- ${kindTag}${resolvedTag}[id=${msg.id}] ${msg.author.name} (${msg.createdAt.slice(0, 16)})${threadNote}: ${msg.body.replace(/\s+/g, " ").slice(0, 260)}`);
     }
   }
 

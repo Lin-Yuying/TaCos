@@ -2,15 +2,20 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   CornerDownRight,
   FileText,
+  LifeBuoy,
+  Megaphone,
   MessageSquare,
   Paperclip,
   Pencil,
   Pin,
   PinOff,
+  Repeat,
+  RotateCcw,
   Send,
   Trash2,
   X,
@@ -22,6 +27,7 @@ import {
   postBoardMessageAction,
   toggleBoardReactionAction,
   togglePinBoardMessageAction,
+  toggleResolveBoardMessageAction,
 } from "@/app/project-board-actions";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { Markdown } from "@/components/markdown";
@@ -32,8 +38,17 @@ import { useLiveTick } from "@/components/live-refresh";
 import { useLocale, useT } from "@/components/i18n-context";
 import { activityTime } from "@/lib/format";
 import type { IssueWithLabels, Member } from "@/lib/issues";
-import type { BoardAttachment, BoardMessage, ProjectBoardView } from "@/lib/project-board";
+import type { BoardAttachment, BoardMessage, BoardMessageKind, ProjectBoardView } from "@/lib/project-board";
 import { uploadPageFile } from "@/lib/upload-client";
+
+type BoardFilter = "all" | "directive" | "help" | "handoff" | "open";
+
+const KIND_META: Record<BoardMessageKind, { label: string; badgeClass: string }> = {
+  note: { label: "Note", badgeClass: "" },
+  directive: { label: "Directive", badgeClass: "bg-[#f4f0e8] text-[#6b4226]" },
+  help: { label: "Help", badgeClass: "bg-[#fef2f2] text-[#b42318]" },
+  handoff: { label: "Handoff", badgeClass: "bg-[#eef6ff] text-[#1d4ed8]" },
+};
 
 function dayKey(iso: string): string {
   return iso.slice(0, 10);
@@ -81,6 +96,8 @@ export function ProjectBoard({
   const [pinnedOpen, setPinnedOpen] = useState(true);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [body, setBody] = useState("");
+  const [kind, setKind] = useState<BoardMessageKind>("note");
+  const [filter, setFilter] = useState<BoardFilter>("all");
   const [replyBody, setReplyBody] = useState("");
   const [alsoToMain, setAlsoToMain] = useState(false);
   const [attachments, setAttachments] = useState<BoardAttachment[]>([]);
@@ -197,13 +214,14 @@ export function ProjectBoard({
     setBusy(true);
     setError(null);
     try {
-      const res = await postBoardMessageAction(workspaceId, projectId, { body, attachments });
+      const res = await postBoardMessageAction(workspaceId, projectId, { body, kind, attachments });
       if (!res.ok) {
         setError(res.error);
         return;
       }
       setView(res.data);
       setBody("");
+      setKind("note");
       setAttachments([]);
       setMentionQuery(null);
       requestAnimationFrame(() => {
@@ -264,6 +282,17 @@ export function ProjectBoard({
     );
   }
 
+  const filteredMessages = useMemo(() => {
+    if (filter === "all") return view.messages;
+    if (filter === "open") return view.messages.filter((m) => (m.kind === "directive" || m.kind === "help") && !m.resolvedAt);
+    return view.messages.filter((m) => m.kind === filter);
+  }, [view.messages, filter]);
+
+  const openActionCount = useMemo(
+    () => view.messages.filter((m) => (m.kind === "directive" || m.kind === "help") && !m.resolvedAt).length,
+    [view.messages]
+  );
+
   function renderMessage(msg: BoardMessage, inThread = false) {
     const isAuthor = msg.author.id === currentUserId && !msg.author.isAgent;
     const isEditing = editing?.id === msg.id;
@@ -272,7 +301,8 @@ export function ProjectBoard({
       <article
         key={msg.id}
         data-board-message={msg.id}
-        className="group relative flex items-start gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-surface/75"
+        data-board-kind={msg.kind}
+        className={`group relative flex items-start gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-surface/75 ${msg.resolvedAt ? "opacity-70" : ""}`}
       >
         <div className="mt-0.5 shrink-0">
           {msg.author.isAgent ? (
@@ -290,10 +320,24 @@ export function ProjectBoard({
                 Agent
               </span>
             )}
-            {msg.pinnedAt && (
+            {msg.kind !== "note" && (
+              <span className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-px text-micro font-medium ${KIND_META[msg.kind].badgeClass}`}>
+                {msg.kind === "directive" && <Megaphone size={10} aria-hidden />}
+                {msg.kind === "help" && <LifeBuoy size={10} aria-hidden />}
+                {msg.kind === "handoff" && <Repeat size={10} aria-hidden />}
+                {t(KIND_META[msg.kind].label)}
+              </span>
+            )}
+            {msg.pinnedAt && !msg.resolvedAt && (
               <span className="inline-flex items-center gap-0.5 rounded-full bg-surface px-1.5 py-px text-micro text-muted">
                 <Pin size={10} aria-hidden />
                 {t("Pinned")}
+              </span>
+            )}
+            {msg.resolvedAt && (
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-[#e8f5ee] px-1.5 py-px text-micro font-medium text-[#17694a]">
+                <CheckCircle2 size={10} aria-hidden />
+                {t("Resolved")}
               </span>
             )}
             <span suppressHydrationWarning className="text-caption tabular-nums text-faint">
@@ -413,6 +457,19 @@ export function ProjectBoard({
                 <MessageSquare size={13} aria-hidden />
               </button>
             )}
+            {!inThread && (msg.kind === "directive" || msg.kind === "help" || msg.pinnedAt || msg.resolvedAt) && (
+              <button
+                type="button"
+                title={t(msg.resolvedAt ? "Reopen" : "Mark resolved")}
+                aria-label={t(msg.resolvedAt ? "Reopen" : "Mark resolved")}
+                onClick={() => void mutate(() => toggleResolveBoardMessageAction(workspaceId, projectId, msg.id))}
+                className={`rounded-md p-1 transition-colors hover:bg-elevated hover:text-text ${
+                  msg.resolvedAt ? "text-[#17694a]" : "text-faint"
+                }`}
+              >
+                {msg.resolvedAt ? <RotateCcw size={13} aria-hidden /> : <CheckCircle2 size={13} aria-hidden />}
+              </button>
+            )}
             <button
               type="button"
               title={t(msg.pinnedAt ? "Unpin" : "Pin to agent context")}
@@ -488,14 +545,24 @@ export function ProjectBoard({
                         <span className="font-medium text-text">{pin.author.name}</span>
                         <span className="ml-2 text-body text-text">{pin.body}</span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void mutate(() => togglePinBoardMessageAction(workspaceId, projectId, pin.id))}
-                        className="shrink-0 rounded p-1 text-faint hover:bg-elevated hover:text-text"
-                        title={t("Unpin")}
-                      >
-                        <PinOff size={12} aria-hidden />
-                      </button>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => void mutate(() => toggleResolveBoardMessageAction(workspaceId, projectId, pin.id))}
+                          className="rounded p-1 text-faint hover:bg-elevated hover:text-[#17694a]"
+                          title={t("Mark resolved")}
+                        >
+                          <CheckCircle2 size={12} aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void mutate(() => togglePinBoardMessageAction(workspaceId, projectId, pin.id))}
+                          className="rounded p-1 text-faint hover:bg-elevated hover:text-text"
+                          title={t("Unpin")}
+                        >
+                          <PinOff size={12} aria-hidden />
+                        </button>
+                      </div>
                     </div>
                     <ReactionBar
                       reactions={pin.reactions}
@@ -509,22 +576,52 @@ export function ProjectBoard({
           </div>
         )}
 
+        {/* Filter Strip when board has messages */}
+        {view.messages.length > 0 && (
+          <div className="flex shrink-0 items-center gap-1 border-b border-border-soft px-4 py-1.5 sm:px-6" data-testid="board-filters">
+            {(
+              [
+                { id: "all", label: t("All") },
+                { id: "open", label: openActionCount ? `${t("Open")} (${openActionCount})` : t("Open") },
+                { id: "directive", label: t("Directive") },
+                { id: "help", label: t("Help") },
+                { id: "handoff", label: t("Handoff") },
+              ] as { id: BoardFilter; label: string }[]
+            ).map((pill) => (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setFilter(pill.id)}
+                className={`inline-flex h-6 items-center rounded-md px-2 text-caption transition-colors ${
+                  filter === pill.id ? "bg-elevated font-medium text-text" : "text-muted hover:bg-active hover:text-text"
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Main Flat Message Stream */}
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
           <div className="mx-auto max-w-[820px] space-y-1">
-            {view.messages.length === 0 ? (
+            {filteredMessages.length === 0 ? (
               <div className="py-16 text-center">
                 <MessageSquare size={26} className="mx-auto text-faint" aria-hidden />
                 <p className="mt-3 text-body font-medium text-text">
-                  {t("{name} message board", { name: projectName })}
+                  {view.messages.length === 0
+                    ? t("{name} message board", { name: projectName })
+                    : t("No messages match this filter.")}
                 </p>
-                <p className="mx-auto mt-1 max-w-[44ch] text-small text-faint">
-                  {t("Share directives, broadcast findings, @mention teammates or agents, or pin key rules for every concurrent agent to read.")}
-                </p>
+                {view.messages.length === 0 && (
+                  <p className="mx-auto mt-1 max-w-[44ch] text-small text-faint">
+                    {t("Share directives, broadcast findings, @mention teammates or agents, or pin key rules for every concurrent agent to read.")}
+                  </p>
+                )}
               </div>
             ) : (
-              view.messages.map((msg, index) => {
-                const prev = index > 0 ? view.messages[index - 1] : null;
+              filteredMessages.map((msg, index) => {
+                const prev = index > 0 ? filteredMessages[index - 1] : null;
                 const showDate = !prev || dayKey(prev.createdAt) !== dayKey(msg.createdAt);
                 return (
                   <div key={msg.id}>
@@ -593,6 +690,34 @@ export function ProjectBoard({
                 ))}
               </div>
             )}
+
+            <div className="mb-1.5 flex flex-wrap items-center gap-1" data-testid="board-kind-picker">
+              {(["note", "directive", "help", "handoff"] as BoardMessageKind[]).map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => setKind(item)}
+                  className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-caption transition-colors ${
+                    kind === item ? "bg-elevated font-medium text-text" : "text-muted hover:bg-active hover:text-text"
+                  }`}
+                >
+                  {item === "directive" && <Megaphone size={11} aria-hidden />}
+                  {item === "help" && <LifeBuoy size={11} aria-hidden />}
+                  {item === "handoff" && <Repeat size={11} aria-hidden />}
+                  {t(KIND_META[item].label)}
+                </button>
+              ))}
+              {kind === "directive" && (
+                <span className="ml-1 text-caption text-faint">
+                  {t("Auto-pins and injects into every concurrent agent")}
+                </span>
+              )}
+              {kind === "help" && (
+                <span className="ml-1 text-caption text-faint">
+                  {t("Surfaces in project brief for teammates or agents to pick up")}
+                </span>
+              )}
+            </div>
 
             <div className="flex items-end gap-2 rounded-xl border border-border bg-bg p-2 transition-[border-color,box-shadow] focus-within:border-border-strong focus-within:shadow-[0_0_0_3px_var(--color-active)]">
               <input

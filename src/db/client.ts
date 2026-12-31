@@ -684,9 +684,12 @@ CREATE TABLE IF NOT EXISTS project_board_messages (
   agent_id TEXT,
   agent_label TEXT,
   body TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'note',
   attachments_json TEXT NOT NULL DEFAULT '[]',
   pinned_at TEXT,
   pinned_by TEXT,
+  resolved_at TEXT,
+  resolved_by TEXT,
   edited_at TEXT,
   deleted_at TEXT,
   created_at TEXT NOT NULL
@@ -2362,6 +2365,11 @@ function bootstrap(sqlite: Database.Database) {
   addColumnIfMissing(sqlite, "issues", "claim_expires_at", "TEXT");
   addColumnIfMissing(sqlite, "issues", "claimed_agent_name", "TEXT");
   addColumnIfMissing(sqlite, "issues", "dedup_key", "TEXT");
+  if (tableExists(sqlite, "project_board_messages")) {
+    addColumnIfMissing(sqlite, "project_board_messages", "kind", "TEXT NOT NULL DEFAULT 'note'");
+    addColumnIfMissing(sqlite, "project_board_messages", "resolved_at", "TEXT");
+    addColumnIfMissing(sqlite, "project_board_messages", "resolved_by", "TEXT");
+  }
   if (tableExists(sqlite, "squads")) {
     addColumnIfMissing(sqlite, "squads", "daily_limit", "INTEGER NOT NULL DEFAULT 20");
   }

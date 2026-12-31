@@ -8,6 +8,13 @@ import { listEntityReactionsMap, toggleEntityReaction } from "@/lib/reactions";
 import type { ReactionSummary } from "@/lib/emojis";
 import { TacosError } from "@/lib/tacos-error";
 
+export const BOARD_MESSAGE_KINDS = ["note", "directive", "help", "handoff"] as const;
+export type BoardMessageKind = (typeof BOARD_MESSAGE_KINDS)[number];
+
+export function asBoardMessageKind(value: unknown): BoardMessageKind {
+  return value === "directive" || value === "help" || value === "handoff" ? value : "note";
+}
+
 export type BoardAttachment = {
   id: string;
   name: string;
@@ -22,6 +29,7 @@ export type BoardMessage = {
   projectId: string;
   parentId: string | null;
   alsoToMain: boolean;
+  kind: BoardMessageKind;
   author: {
     id: string | null;
     name: string;
@@ -33,6 +41,8 @@ export type BoardMessage = {
   attachments: BoardAttachment[];
   pinnedAt: string | null;
   pinnedBy: string | null;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
   editedAt: string | null;
   createdAt: string;
   reactions: ReactionSummary[];
@@ -75,9 +85,12 @@ export async function listBoardMessages(
       agentId: projectBoardMessages.agentId,
       agentLabel: projectBoardMessages.agentLabel,
       body: projectBoardMessages.body,
+      kind: projectBoardMessages.kind,
       attachmentsJson: projectBoardMessages.attachmentsJson,
       pinnedAt: projectBoardMessages.pinnedAt,
       pinnedBy: projectBoardMessages.pinnedBy,
+      resolvedAt: projectBoardMessages.resolvedAt,
+      resolvedBy: projectBoardMessages.resolvedBy,
       editedAt: projectBoardMessages.editedAt,
       createdAt: projectBoardMessages.createdAt,
       displayName: users.displayName,
@@ -113,6 +126,7 @@ export async function listBoardMessages(
       projectId: row.projectId,
       parentId: row.parentId ?? null,
       alsoToMain: row.alsoToMain === 1,
+      kind: asBoardMessageKind(row.kind),
       author: {
         id: row.authorId ?? null,
         name,
@@ -124,6 +138,8 @@ export async function listBoardMessages(
       attachments: parseAttachments(row.attachmentsJson),
       pinnedAt: row.pinnedAt ?? null,
       pinnedBy: row.pinnedBy ?? null,
+      resolvedAt: row.resolvedAt ?? null,
+      resolvedBy: row.resolvedBy ?? null,
       editedAt: row.editedAt ?? null,
       createdAt: row.createdAt,
       reactions: reactionsMap.get(row.id) ?? [],
@@ -153,7 +169,7 @@ export async function listBoardMessages(
 
   const messages = all.filter((m) => !m.parentId || m.alsoToMain);
   const pinned = all
-    .filter((m) => Boolean(m.pinnedAt))
+    .filter((m) => Boolean(m.pinnedAt) && !m.resolvedAt)
     .sort((a, b) => (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? ""));
 
   return { pinned, messages, repliesByParent };
@@ -163,6 +179,7 @@ export async function postBoardMessage(input: {
   workspaceId: string;
   projectId: string;
   body: string;
+  kind?: BoardMessageKind | string;
   parentId?: string | null;
   alsoToMain?: boolean;
   pin?: boolean;
@@ -203,6 +220,9 @@ export async function postBoardMessage(input: {
 
   const id = crypto.randomUUID();
   const now = nowIso();
+  const kind = asBoardMessageKind(input.kind);
+  // Top-level directives auto-pin unless the caller explicitly sets pin: false.
+  const shouldPin = input.pin === true || (!parentId && kind === "directive" && input.pin !== false);
   getDb()
     .insert(projectBoardMessages)
     .values({
@@ -215,9 +235,10 @@ export async function postBoardMessage(input: {
       agentId: input.agentId ?? null,
       agentLabel: input.agentLabel ?? null,
       body,
+      kind,
       attachmentsJson: JSON.stringify(attachments),
-      pinnedAt: input.pin ? now : null,
-      pinnedBy: input.pin ? (input.authorId ?? input.agentLabel ?? null) : null,
+      pinnedAt: shouldPin ? now : null,
+      pinnedBy: shouldPin ? (input.authorId ?? input.agentLabel ?? null) : null,
       createdAt: now,
     })
     .run();
@@ -346,6 +367,39 @@ export async function togglePinBoardMessage(
     .where(eq(projectBoardMessages.id, messageId))
     .run();
   return listBoardMessages(workspaceId, projectId, actorId);
+}
+
+export async function toggleResolveBoardMessage(
+  workspaceId: string,
+  projectId: string,
+  messageId: string,
+  actorLabel: string,
+  resolved?: boolean,
+  viewerId?: string | null
+): Promise<ProjectBoardView> {
+  const row = getDb()
+    .select({ resolvedAt: projectBoardMessages.resolvedAt })
+    .from(projectBoardMessages)
+    .where(
+      and(
+        eq(projectBoardMessages.id, messageId),
+        eq(projectBoardMessages.workspaceId, workspaceId),
+        eq(projectBoardMessages.projectId, projectId),
+        isNull(projectBoardMessages.deletedAt)
+      )
+    )
+    .get();
+  if (!row) throw new TacosError("Message not found", 404);
+  const nextResolved = resolved !== undefined ? resolved : !row.resolvedAt;
+  getDb()
+    .update(projectBoardMessages)
+    .set({
+      resolvedAt: nextResolved ? nowIso() : null,
+      resolvedBy: nextResolved ? actorLabel.slice(0, 120) : null,
+    })
+    .where(eq(projectBoardMessages.id, messageId))
+    .run();
+  return listBoardMessages(workspaceId, projectId, viewerId ?? null);
 }
 
 export async function toggleBoardMessageReaction(input: {

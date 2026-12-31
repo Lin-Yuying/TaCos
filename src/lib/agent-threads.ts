@@ -407,6 +407,10 @@ async function requireThreadRow(
     )
     .limit(1);
   if (!row) throw new TacosError("Conversation not found", 404);
+  if (row.thread.createdBy !== userId && row.thread.projectId) {
+    const project = await getProject(workspaceId, row.thread.projectId, userId);
+    if (!project) throw new TacosError("Conversation not found", 404);
+  }
   let turnUserName: string | null = null;
   if (row.turnUserId) {
     const [turnUser] = await db
@@ -514,10 +518,16 @@ export async function getAgentThreadRevision(workspaceId: string, userId: string
   const row = getDb().select({
     updatedAt: agentThreads.updatedAt,
     turnUserId: agentThreads.turnUserId,
+    createdBy: agentThreads.createdBy,
+    projectId: agentThreads.projectId,
   }).from(agentThreads).where(and(
     eq(agentThreads.id, threadId), eq(agentThreads.workspaceId, workspaceId), visibleTo(userId)
   )).get();
   if (!row) throw new TacosError("Conversation not found", 404);
+  if (row.createdBy !== userId && row.projectId) {
+    const project = await getProject(workspaceId, row.projectId, userId);
+    if (!project) throw new TacosError("Conversation not found", 404);
+  }
   return JSON.stringify([row.updatedAt, row.turnUserId]);
 }
 

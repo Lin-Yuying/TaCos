@@ -259,8 +259,19 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
               <span /><span>{t("Agent")}</span><span>{t("Managed by")}</span><span>{t("Squad")}</span><span>{t("Status")}</span><span />
             </div>
             {team.agents.map(sharedRow)}
-            {team.agents.length === 0 && <p className="px-3 py-6 text-small text-faint">{t("No shared agents yet.")}</p>}
+            {team.agents.length === 0 && (
+              <p className="px-3 py-6 text-small text-faint">
+                {isAdmin
+                  ? t("No shared agents yet.")
+                  : t("No shared agents yet. Only the workspace owner or a co-admin can add a shared agent; you can use My agent for your own work.")}
+              </p>
+            )}
           </div>
+          {!isAdmin && team.agents.length > 0 && (
+            <div className="mx-5 mt-2 flex max-w-[1160px] items-center gap-1.5 text-small text-faint">
+              <Lock size={13} aria-hidden />{t("Only the workspace owner or a co-admin can add a shared agent.")}
+            </div>
+          )}
           <div className="mx-5 my-3 flex max-w-[1160px] items-center gap-1.5 text-small text-faint">
             <Lock size={13} aria-hidden />{t("Personal agents aren’t listed. Each member’s own agent is under My agent.")}
           </div>

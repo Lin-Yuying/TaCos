@@ -17,6 +17,7 @@ import { runApiAgentTurn } from "@/lib/agent-api-loop";
 import { prepareApiHistory } from "@/lib/agent-context";
 import {
   appendAgentMessage,
+  canSeeThread,
   loadThreadForTurn,
   setAgentThreadApproval,
   setAgentThreadModel,
@@ -170,11 +171,27 @@ export async function delegationPanel(workspaceId: string, issueId: string, user
     agent = await getAgentView(workspaceId, userId, issue.delegatedAgentId);
   }
   let run: DelegationRunView | null = null;
+  let visibleThreadId: string | null = null;
   if (row) {
-    const agentName = (row.agentId ? (await getAgentView(workspaceId, userId, row.agentId))?.name : null) ?? "Agent";
+    const personalOwner = await personalAgentOwner(row.agentId);
+    const hidePrivate = Boolean(personalOwner && personalOwner !== userId);
+    const agentName = hidePrivate
+      ? "Personal agent"
+      : ((row.agentId ? (await getAgentView(workspaceId, userId, row.agentId))?.name : null) ?? "Agent");
     run = viewOfRun(row, agentName);
     run.usage = await usageForRun(row.id);
-    if (row.source === "api") run.pending = pendingApprovalsForThread(row.threadId ?? "");
+    if (hidePrivate) {
+      run.agentId = null;
+      run.pending = [];
+      run.threadId = null;
+    } else {
+      if (row.source === "api") run.pending = pendingApprovalsForThread(row.threadId ?? "");
+      if (row.threadId) {
+        const readable = await canSeeThread(workspaceId, userId, row.threadId);
+        run.threadId = readable ? row.threadId : null;
+        visibleThreadId = run.threadId;
+      }
+    }
     const payload = (() => {
       try {
         return JSON.parse(row.payload) as { fallbackFrom?: string; harness?: string; source?: string };
@@ -197,7 +214,7 @@ export async function delegationPanel(workspaceId: string, issueId: string, user
     run,
     status: issue.delegationStatus ?? null,
     agent,
-    threadId: row?.threadId ?? null,
+    threadId: visibleThreadId,
     reviewStatus: row?.reviewStatus ?? null,
     canDelegate: !closed,
   };
@@ -280,11 +297,12 @@ async function openDelegationThread(input: {
     .orderBy(desc(agentThreads.updatedAt))
     .limit(1);
   let threadId = existing?.id ?? "";
+  const threadVisibility = input.agent.personal ? "private" : "shared";
   if (!threadId) {
     const created = await startAgentThread({
       workspaceId: input.workspaceId,
       projectId: input.projectId,
-      visibility: "private",
+      visibility: threadVisibility,
       engine: input.agent.resolvedEngine,
       model: input.agent.model,
       effort: input.agent.effort,
@@ -299,6 +317,12 @@ async function openDelegationThread(input: {
         agentId: input.agent.id,
         title: `${input.identifier} ${input.title}`.slice(0, 120),
       })
+      .where(eq(agentThreads.id, threadId));
+  } else if (threadVisibility === "shared") {
+    // Ensure reused shared-agent delegation threads are readable by teammates in the project.
+    await db
+      .update(agentThreads)
+      .set({ visibility: "shared" })
       .where(eq(agentThreads.id, threadId));
   }
   await setThreadEngine(threadId, input.agent.resolvedEngine);

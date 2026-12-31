@@ -3866,5 +3866,14 @@ const zh: Record<string, string> = {
   "By status": "按状态",
   "Agent settings": "智能体设置",
   "Memory · Proactive": "记忆 · 主动",
+  // Agent collaboration Step 1 & structured project board
+  "Mark resolved": "标记已解决",
+  "Directive": "人类指令",
+  "Handoff": "交接",
+  "No messages match this filter.": "当前筛选条件下暂无留言。",
+  "Auto-pins and injects into every concurrent agent": "自动置顶并注入所有并行智能体的上下文",
+  "Surfaces in project brief for teammates or agents to pick up": "将展示在项目简报中，方便队友或智能体接力处理",
+  "No shared agents yet. Only the workspace owner or a co-admin can add a shared agent; you can use My agent for your own work.": "暂无共享智能体。目前只有工作区所有者或管理员可以添加共享智能体；你可以先用「我的智能体」推进自己的工作。",
+  "Only the workspace owner or a co-admin can add a shared agent.": "只有工作区所有者或管理员可以添加共享智能体。",
 }
 export default zh;
