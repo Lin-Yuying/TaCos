@@ -3,7 +3,9 @@
  * Mounts the TaCos MCP shim. Write cards are mediated in /api/agent/tools (no Pi elicitation).
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessions";
 import { findHarnessBinary } from "../detect-bin";
@@ -12,6 +14,7 @@ import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
 import { writeBriefFile } from "../brief-file";
+import { expandPromptSlashCommand, extractTurnSlashCommand, replaceTurnUserMessage } from "../commands";
 import { assertNoSymlinkUnder, killProcessTree, mkdirNoFollow, sanitizedHarnessEnv, writeFileNoFollow } from "../safe-fs";
 import { usageTotal } from "../usage";
 
@@ -88,26 +91,34 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
     return;
   }
 
-  const agentDir = path.join(input.cwd, ".tacos-pi-agent");
-  mkdirNoFollow(input.cwd, agentDir, 0o700);
+  // Keep Pi's runtime agent dir (sessions/models/mcp) outside input.cwd so `git clean -fd`
+  // inside a repo never destroys Pi's active session file mid-turn or pollutes `git status`.
+  const agentRoot = path.join(os.tmpdir(), "tacos-pi-agent");
+  fs.mkdirSync(agentRoot, { recursive: true, mode: 0o700 });
+  const key = crypto.createHash("sha256").update(`${input.cwd}:${input.sessionId}`).digest("hex").slice(0, 16);
+  const agentDir = path.join(agentRoot, key);
+  mkdirNoFollow(agentRoot, agentDir, 0o700);
   const mcpFile = input.mcp
-    ? writeMcpConfig(input.cwd, agentDir, input.mcp)
+    ? writeMcpConfig(agentRoot, agentDir, input.mcp)
     : (() => {
         const target = path.join(agentDir, "mcp.json");
-        writeFileNoFollow(input.cwd, target, `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`, { mode: 0o600 });
+        writeFileNoFollow(agentRoot, target, `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`, { mode: 0o600 });
         return target;
       })();
   const own = ownEndpoint(input);
-  writeOwnModels(input.cwd, agentDir, own);
+  writeOwnModels(agentRoot, agentDir, own);
   // Decision 8: Pi reads the brief from AGENTS.md in its working directory.
   writeBriefFile(input.cwd, "pi", input.prompt.system);
 
   const sessionDir = path.join(agentDir, "sessions");
-  mkdirNoFollow(input.cwd, sessionDir, 0o700);
-  const promptText =
+  mkdirNoFollow(agentRoot, sessionDir, 0o700);
+  const rawPromptText =
     input.nativeSessionId && input.prompt.resumeBody !== undefined
       ? input.prompt.resumeBody
       : input.prompt.body;
+  const parsedCmd = extractTurnSlashCommand(rawPromptText);
+  const expandedCmd = parsedCmd ? expandPromptSlashCommand(parsedCmd, ["plan", "review", "status"]) : null;
+  const promptText = expandedCmd ? replaceTurnUserMessage(rawPromptText, expandedCmd) : rawPromptText;
   const args = [
     "--print",
     "--mode",

@@ -6,11 +6,13 @@
  * - Mounts TaCos MCP via @deepseek-ai/dsh-mcp-client; write cards are mediated in /api/agent/tools.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessions";
 import { writeBriefFile } from "../brief-file";
+import { expandPromptSlashCommand, extractTurnSlashCommand, replaceTurnUserMessage } from "../commands";
 import { findHarnessBinary } from "../detect-bin";
 import { ownEndpoint } from "../own-endpoint";
 import { dshPermissionMode } from "../permission-map";
@@ -66,7 +68,10 @@ export function buildDshPatch(
       "    provider: deepseek-official",
       `    model: ${q(modelName)}`
     );
-    if (selection.effort) lines.push(`    reasoningEffort: ${q(selection.effort)}`);
+    // Only pass reasoningEffort for native DeepSeek models; OpenAI-compatible models reject it.
+    if (selection.effort && /deepseek/i.test(modelName)) {
+      lines.push(`    reasoningEffort: ${q(selection.effort)}`);
+    }
   }
   // Mode 2: keep native tools enabled on normal turns; disable write tools only for proactive readOnly runs.
   if (selection?.readOnly) {
@@ -96,10 +101,14 @@ export function buildDshPatch(
 }
 
 function writePatch(cwd: string, input: TurnInput): string {
-  const dir = mkdirNoFollow(cwd, path.join(cwd, ".tacos-dsh"), 0o700);
+  // Keep TaCos's temporary dsh patch outside input.cwd so git status / git clean never sees or deletes it.
+  const base = path.join(os.tmpdir(), "tacos-dsh-cfg");
+  fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+  const key = crypto.createHash("sha256").update(`${cwd}:${input.sessionId}`).digest("hex").slice(0, 16);
+  const dir = mkdirNoFollow(base, path.join(base, key), 0o700);
   const file = path.join(dir, "patch.yml");
   writeFileNoFollow(
-    cwd,
+    base,
     file,
     buildDshPatch(
       input.mcp ?? null,
@@ -112,8 +121,10 @@ function writePatch(cwd: string, input: TurnInput): string {
 }
 
 function messageText(input: TurnInput, resuming: boolean): string {
-  const text = resuming && input.prompt.resumeBody !== undefined ? input.prompt.resumeBody : input.prompt.body;
-  return text?.trim() || "Hello";
+  const raw = (resuming && input.prompt.resumeBody !== undefined ? input.prompt.resumeBody : input.prompt.body)?.trim() || "Hello";
+  const parsed = extractTurnSlashCommand(raw);
+  const expanded = parsed ? expandPromptSlashCommand(parsed, ["plan", "review", "diff"]) : null;
+  return expanded ? replaceTurnUserMessage(raw, expanded) : raw;
 }
 
 function errorText(value: unknown): string | null {
@@ -279,7 +290,9 @@ export async function* openDshTurn(input: TurnInput, log?: TurnLog): AsyncGenera
       const detail = stderr.trim()
         ? stderr.trim().split("\n").slice(-3).join(" ")
         : `DeepSeek Harness exited with code ${code ?? "unknown"}.`;
-      finish(code === 0 ? undefined : explainDshError(detail));
+      const silentFailure =
+        code === 0 && !sawText && /(?:UNSUPPORTED_|ValidationError|SERVER:|AUTH:|TRANSPORT:|Error:)/i.test(stderr);
+      finish(code === 0 && !silentFailure ? undefined : explainDshError(detail));
     }
   });
 

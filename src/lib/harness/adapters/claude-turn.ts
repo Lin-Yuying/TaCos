@@ -14,6 +14,8 @@ import path from "node:path";
 import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessions";
 import { ANTHROPIC_HOST, anthropicBaseUrl } from "@/lib/model-endpoint";
 import { writeClaudeBrief } from "../brief-file";
+import { extractTurnSlashCommand, replaceTurnUserMessage } from "../commands";
+import { rememberDiscoveredCommands } from "../discover-commands";
 import { findHarnessBinary } from "../detect-bin";
 import { ownEndpoint } from "../own-endpoint";
 import { claudePermissionFlags } from "../permission-map";
@@ -78,7 +80,13 @@ function userLine(text: string, images: NonNullable<TurnInput["images"]>): strin
   return JSON.stringify({ type: "user", message: { role: "user", content } });
 }
 
-export function claudeArgs(input: TurnInput, opts: { mcpFile: string | null; briefFile: string; model: string; resume: string | null }): string[] {
+export function claudeArgs(
+  input: TurnInput,
+  opts: { mcpFile: string | null; briefFile: string; model: string; resume: string | null; planMode?: boolean }
+): string[] {
+  const permFlags = opts.planMode
+    ? ["--tools", "", "--permission-mode", "plan"]
+    : claudePermissionFlags(input.approval, input.readOnly);
   const args = [
     "-p",
     "--bare",
@@ -86,7 +94,7 @@ export function claudeArgs(input: TurnInput, opts: { mcpFile: string | null; bri
     "stream-json",
     "--verbose",
     "--include-partial-messages",
-    ...claudePermissionFlags(input.approval, input.readOnly),
+    ...permFlags,
     "--append-system-prompt-file",
     opts.briefFile,
     // Per-machine details (cwd, env) move out of the system prompt, so its cache can be reused.
@@ -148,11 +156,22 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
     let stderr = "";
     let streamedText = false;
     let sawOutput = false;
+    let sawAnyText = false;
+    let needParaBreak = false;
     let thinkingText = "";
     let thinkingCount = 0;
     const images = input.images ?? [];
+    const rawMsg = messageText(input, Boolean(resume));
+    const parsedCmd = extractTurnSlashCommand(rawMsg);
+    const planMode = parsedCmd?.command === "plan";
+    const outgoingMsg = planMode
+      ? replaceTurnUserMessage(
+          rawMsg,
+          parsedCmd.args || "Analyze the current task and propose a clear step-by-step plan before making any edits."
+        )
+      : rawMsg;
     try {
-      child = spawn(binary, claudeArgs(input, { mcpFile, briefFile, model: own.model, resume }), {
+      child = spawn(binary, claudeArgs(input, { mcpFile, briefFile, model: own.model, resume, planMode }), {
         cwd: input.cwd,
         env: claudeEnv(process.env, own.key, own.endpoint.baseUrl, {}, input.proxy, own.endpoint.bearer),
         stdio: ["pipe", "pipe", "pipe"],
@@ -163,7 +182,7 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
     }
     const proc = child;
     proc.stdin?.on("error", () => {});
-    proc.stdin?.end(`${userLine(messageText(input, Boolean(resume)), images)}\n`);
+    proc.stdin?.end(`${userLine(outgoingMsg, images)}\n`);
 
     const handle = (line: string) => {
       let message: Record<string, unknown>;
@@ -181,8 +200,11 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
         if (Array.isArray(message.slash_commands) && message.slash_commands.length > 0) {
           const commands = message.slash_commands
             .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
-            .map((name) => ({ name: name.replace(/^\/+/, "").trim(), description: "", source: "native" as const }));
-          if (commands.length > 0) push({ type: "commands", commands });
+            .map((name) => ({ name: name.replace(/^\/+/, "").trim(), description: "", source: "discovered" as const }));
+          if (commands.length > 0) {
+            rememberDiscoveredCommands("claude", commands);
+            push({ type: "commands", commands });
+          }
         }
         return;
       }
@@ -202,7 +224,10 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
         if (delta?.type === "text_delta" && typeof delta.text === "string" && delta.text) {
           streamedText = true;
           sawOutput = true;
-          push({ type: "delta", text: delta.text });
+          const piece = needParaBreak && sawAnyText && !/^\s/.test(delta.text) ? `\n\n${delta.text}` : delta.text;
+          needParaBreak = false;
+          if (delta.text.trim()) sawAnyText = true;
+          push({ type: "delta", text: piece });
         }
         return;
       }
@@ -217,6 +242,7 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
           }
           if (block.type === "tool_use") {
             sawOutput = true;
+            if (sawAnyText) needParaBreak = true;
             push({ type: "step", id: String(block.id ?? block.name ?? "tool"), kind: "tool", title: String(block.name ?? "tool"), status: "running" });
           }
         }

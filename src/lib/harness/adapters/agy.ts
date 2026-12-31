@@ -55,6 +55,7 @@ function isTacosTool(toolCall: Record<string, unknown>): boolean {
 
 function launch(binary: string): AcpLaunch {
   return {
+    harnessId: "agy",
     binary,
     args: ["acp"],
     label: LABEL,

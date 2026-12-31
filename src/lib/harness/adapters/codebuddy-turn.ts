@@ -17,6 +17,8 @@ import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
 import { count, usageTotal } from "../usage";
 import { writeBriefFile } from "../brief-file";
+import { extractTurnSlashCommand, replaceTurnUserMessage } from "../commands";
+import { rememberDiscoveredCommands } from "../discover-commands";
 import { killProcessTree, sanitizedHarnessEnv, writeFileNoFollow } from "../safe-fs";
 
 const TURN_TIMEOUT_MS = 300_000;
@@ -105,13 +107,26 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
     return;
   }
 
+  const rawMsg = messageText(input);
+  const parsedCmd = extractTurnSlashCommand(rawMsg);
+  const planMode = parsedCmd?.command === "plan";
+  const outgoingMsg = planMode
+    ? replaceTurnUserMessage(
+        rawMsg,
+        parsedCmd.args || "Analyze the current task and propose a clear step-by-step plan before making any edits."
+      )
+    : rawMsg;
+
   const mcpFile = input.mcp ? writeMcpConfig(input.cwd, input.mcp) : null;
+  const permFlags = planMode
+    ? ["--tools", "", "--permission-mode", "plan"]
+    : codebuddyPermissionFlags(input.approval, input.readOnly);
   const args = [
     "--print",
     "--output-format",
     "stream-json",
     "--include-partial-messages",
-    ...codebuddyPermissionFlags(input.approval, input.readOnly),
+    ...permFlags,
     ...(input.readOnly ? ["--no-session-persistence"] : []),
     ...(input.nativeSessionId && !input.readOnly ? ["--resume", input.nativeSessionId] : []),
   ];
@@ -131,7 +146,7 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
   // Only stdin takes images.
   const images = input.images ?? [];
   if (images.length) args.push("--input-format", "stream-json");
-  else args.push("--", messageText(input));
+  else args.push("--", outgoingMsg);
 
   const queue: TurnEvent[] = [];
   let queuedBytes=0;
@@ -233,6 +248,8 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
   });
 
   let announcedSession = input.nativeSessionId ?? "";
+  let sawAnyText = false;
+  let needParaBreak = false;
   function handleLine(line: string) {
     let message: Record<string, unknown>;
     try {
@@ -249,6 +266,16 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
       push({ type: "session", id: candidateSession });
     }
     const type = String(message.type ?? "");
+    if (type === "system" && message.subtype === "init" && Array.isArray(message.slash_commands)) {
+      const commands = (message.slash_commands as unknown[])
+        .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+        .map((name) => ({ name: name.replace(/^\/+/, "").trim(), description: "", source: "discovered" as const }));
+      if (commands.length > 0) {
+        rememberDiscoveredCommands("codebuddy", commands);
+        push({ type: "commands", commands });
+      }
+      return;
+    }
 
     // Partial SSE-style deltas (with --include-partial-messages).
     if (type === "stream_event" || type === "content_block_delta") {
@@ -271,7 +298,10 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
         "";
       if (text) {
         streamedText = true;
-        push({ type: "delta", text });
+        const piece = needParaBreak && sawAnyText && !/^\s/.test(text) ? `\n\n${text}` : text;
+        needParaBreak = false;
+        if (text.trim()) sawAnyText = true;
+        push({ type: "delta", text: piece });
       }
       return;
     }
@@ -301,6 +331,7 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
             push({ type: "delta", text: block.text });
           }
           if (block.type === "tool_use") {
+            if (sawAnyText) needParaBreak = true;
             push({
               type: "step",
               id: String(block.id ?? block.name ?? "tool"),

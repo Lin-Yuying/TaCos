@@ -15,6 +15,7 @@ import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
 import { writeBriefFile } from "../brief-file";
+import { expandPromptSlashCommand, extractTurnSlashCommand, replaceTurnUserMessage } from "../commands";
 import { usageTotal } from "../usage";
 
 const TURN_TIMEOUT_MS = 300_000;
@@ -73,8 +74,10 @@ function buildEnv(input: TurnInput): NodeJS.ProcessEnv {
 // Decision 8: the brief reaches the harness through its instruction file, not the message.
 // A resumed OpenCode session already holds what it saw; it gets only what it missed.
 function messageText(input: TurnInput): string {
-  const text = input.nativeSessionId && input.prompt.resumeBody !== undefined ? input.prompt.resumeBody : input.prompt.body;
-  return text?.trim() || "Hello";
+  const raw = (input.nativeSessionId && input.prompt.resumeBody !== undefined ? input.prompt.resumeBody : input.prompt.body)?.trim() || "Hello";
+  const parsed = extractTurnSlashCommand(raw);
+  const expanded = parsed ? expandPromptSlashCommand(parsed, ["plan", "review", "diff"]) : null;
+  return expanded ? replaceTurnUserMessage(raw, expanded) : raw;
 }
 
 /** OpenCode keeps its own keys, so the fix is on its side, not in TaCos. The raw text stays in the turn log. */
@@ -98,7 +101,10 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
   const buildArgs = (resumeSession: string | null) => {
     const next = ["run", "--format", "json", "--thinking", "--auto", "--dir", input.cwd];
     if (resumeSession) next.push("--session", resumeSession);
-    next.push(resumeSession ? messageText(input) : (input.prompt.body?.trim() || "Hello"));
+    const raw = resumeSession ? messageText(input) : (input.prompt.body?.trim() || "Hello");
+    const parsed = !resumeSession ? extractTurnSlashCommand(raw) : null;
+    const expanded = parsed ? expandPromptSlashCommand(parsed, ["plan", "review", "diff"]) : null;
+    next.push(expanded ? replaceTurnUserMessage(raw, expanded) : raw);
     for (const image of input.images ?? []) next.splice(1, 0, "--file", image.path);
     if (input.model) next.splice(1, 0, "--model", input.model);
     if (input.effort) next.splice(1, 0, "--variant", input.effort);

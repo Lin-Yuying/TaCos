@@ -14,6 +14,8 @@ import { startCodexGateway, type CodexGateway } from "../codex-gateway";
 import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
 import { thinkingStep } from "../thinking";
 import { writeBriefFile } from "../brief-file";
+import { expandPromptSlashCommand, extractTurnSlashCommand, replaceTurnUserMessage } from "../commands";
+import { loadCodexCustomPrompt } from "../discover-commands";
 import { killProcessTree, sanitizedHarnessEnv, writeFileNoFollow } from "../safe-fs";
 import { isolateCodexMcpArgs } from "./codex-ambient-mcp";
 import {
@@ -207,16 +209,18 @@ function stepFromItem(item: CodexItem, completed: boolean): Extract<TurnEvent, {
       ? (item.arguments as Record<string, unknown>)
       : null;
     const rawTool = typeof item.tool === "string" ? item.tool : "tool";
-    const innerTool = rawTool === "call_tool" && typeof args?.name === "string" && args.name.trim()
-      ? args.name.trim()
-      : rawTool;
+    const isWrappedCall = rawTool === "call_tool" && typeof args?.name === "string" && Boolean(args.name.trim());
+    const innerTool = isWrappedCall ? String(args!.name).trim() : rawTool;
+    const innerArgs = isWrappedCall
+      ? (args?.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments) ? args.arguments : {})
+      : (item.arguments ?? null);
     return {
       type: "step",
       id,
       kind: "tool",
       title: `${item.server ?? "mcp"}.${innerTool}`,
       detail: JSON.stringify({
-        arguments: item.arguments ?? null,
+        arguments: innerArgs,
         result: item.result ?? null,
         error: item.error ?? null,
       }),
@@ -485,19 +489,123 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     });
   };
 
+  let directRpcKind:
+    | null
+    | "compact"
+    | "goal_get"
+    | "goal_set"
+    | "goal_clear"
+    | "mcp"
+    | "status"
+    | "undo_list"
+    | "undo_revert" = null;
+  let activeCodexThreadId = "";
+  let pendingGoalObjective = "";
+
+  const nextRpcId = () => {
+    turnRpcId = warmEntry ? ++warmEntry.nextRpcId : turnRpcId + 1;
+    return turnRpcId;
+  };
+
   const dispatchTurn = (threadId: string, isResumed: boolean) => {
     submitted = true;
+    activeCodexThreadId = threadId;
     input.markCodexPhase?.("turn_sent");
-    const turnText = isResumed ? input.prompt.resumeBody ?? input.prompt.body : input.prompt.body;
-    if (isResumed && /^\/compact(?:\s+|$)/i.test(turnText.trim())) {
-      send({
-        jsonrpc: "2.0",
-        id: turnRpcId,
-        method: "thread/compact/start",
-        params: { threadId },
-      });
-      return;
+    const rawTurnText = isResumed ? input.prompt.resumeBody ?? input.prompt.body : input.prompt.body;
+    const parsed = extractTurnSlashCommand(rawTurnText);
+
+    if (parsed) {
+      if (parsed.command === "compact") {
+        if (!isResumed) {
+          push({ type: "delta", text: "当前会话尚未建立可压缩的原生 Codex 历史记录，继续对话几轮后再使用 `/compact`。" });
+          finish();
+          return;
+        }
+        directRpcKind = "compact";
+        send({
+          jsonrpc: "2.0",
+          id: turnRpcId,
+          method: "thread/compact/start",
+          params: { threadId },
+        });
+        return;
+      }
+      if (parsed.command === "review") {
+        const baseMatch = /^(?:base|branch)\s+(\S+)$/i.exec(parsed.args);
+        const commitMatch = /^commit\s+([0-9a-f]{4,40})$/i.exec(parsed.args);
+        const target = !parsed.args
+          ? { type: "uncommittedChanges" }
+          : baseMatch
+            ? { type: "baseBranch", branch: baseMatch[1] }
+            : commitMatch
+              ? { type: "commit", sha: commitMatch[1] }
+              : { type: "custom", instructions: parsed.args };
+        send({
+          jsonrpc: "2.0",
+          id: turnRpcId,
+          method: "review/start",
+          params: { threadId, target },
+        });
+        return;
+      }
+      if (parsed.command === "goal") {
+        if (!parsed.args) {
+          directRpcKind = "goal_get";
+          send({ jsonrpc: "2.0", id: turnRpcId, method: "thread/goal/get", params: { threadId } });
+          return;
+        }
+        if (/^(?:clear|reset|off)$/i.test(parsed.args)) {
+          directRpcKind = "goal_clear";
+          send({ jsonrpc: "2.0", id: turnRpcId, method: "thread/goal/clear", params: { threadId, origin: "user" } });
+          return;
+        }
+        directRpcKind = "goal_set";
+        pendingGoalObjective = parsed.args;
+        send({
+          jsonrpc: "2.0",
+          id: turnRpcId,
+          method: "thread/goal/set",
+          params: { threadId, objective: parsed.args, status: "active", origin: "user" },
+        });
+        return;
+      }
+      if (parsed.command === "mcp") {
+        directRpcKind = "mcp";
+        send({ jsonrpc: "2.0", id: turnRpcId, method: "mcpServerStatus/list", params: { threadId } });
+        return;
+      }
+      if (parsed.command === "status") {
+        directRpcKind = "status";
+        send({ jsonrpc: "2.0", id: turnRpcId, method: "account/rateLimits/read", params: {} });
+        return;
+      }
+      if (parsed.command === "undo") {
+        if (!isResumed) {
+          push({ type: "delta", text: "当前会话暂无可回退的 Codex 轮次。" });
+          finish();
+          return;
+        }
+        directRpcKind = "undo_list";
+        send({
+          jsonrpc: "2.0",
+          id: turnRpcId,
+          method: "thread/turns/list",
+          params: { threadId, limit: 10, sortDirection: "desc" },
+        });
+        return;
+      }
     }
+
+    let turnText = rawTurnText;
+    if (parsed) {
+      const expanded =
+        expandPromptSlashCommand(parsed, ["plan", "diff", "init"]) ??
+        loadCodexCustomPrompt(parsed.command, parsed.args);
+      if (expanded) {
+        turnText = replaceTurnUserMessage(rawTurnText, expanded);
+      }
+    }
+
     send({
       jsonrpc: "2.0",
       id: turnRpcId,
@@ -655,6 +763,9 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
           input.markCodexPhase?.("answer_final_only");
           text = finalMessage.text;
           push({ type: "delta", text });
+        } else if (!text.trim() && directRpcKind === "compact") {
+          text = "已完成 Codex 原生会话历史压缩。";
+          push({ type: "delta", text });
         }
         return finish();
       }
@@ -724,7 +835,105 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
       dispatchTurn(threadId, resuming);
       return;
     }
-    if (message.id === turnRpcId && message.error) return finish(errorText(message.error));
+    if (message.id === turnRpcId) {
+      if (message.error) return finish(errorText(message.error));
+      const res = (message.result ?? {}) as Record<string, unknown>;
+      if (directRpcKind === "goal_get") {
+        const goal = (res.goal ?? res) as { objective?: unknown; status?: unknown; tokenBudget?: unknown } | null;
+        const objective = typeof goal?.objective === "string" ? goal.objective.trim() : "";
+        const status = typeof goal?.status === "string" ? goal.status : "";
+        const reply = objective
+          ? `**当前会话目标**${status ? `（${status}）` : ""}\n\n> ${objective}`
+          : "当前会话尚未设置目标。使用 `/goal <目标描述>` 可为本会话设定目标。";
+        text = reply;
+        push({ type: "delta", text: reply });
+        return finish();
+      }
+      if (directRpcKind === "goal_set") {
+        const reply = `已设置当前 Codex 会话目标：\n\n> ${pendingGoalObjective}`;
+        text = reply;
+        push({ type: "delta", text: reply });
+        return finish();
+      }
+      if (directRpcKind === "goal_clear") {
+        const reply = "已清除当前 Codex 会话目标。";
+        text = reply;
+        push({ type: "delta", text: reply });
+        return finish();
+      }
+      if (directRpcKind === "mcp") {
+        const list = Array.isArray(res.data)
+          ? (res.data as Record<string, unknown>[])
+          : Array.isArray(res.servers)
+            ? (res.servers as Record<string, unknown>[])
+            : [];
+        const lines = ["**已连接的 MCP 服务**", ""];
+        if (list.length === 0) {
+          lines.push("- 当前未检测到活跃的 MCP 服务。");
+        } else {
+          for (const item of list) {
+            const name = String(item.name ?? "mcp");
+            const auth = typeof item.authStatus === "string" ? item.authStatus : "";
+            const tools = item.tools && typeof item.tools === "object" ? Object.keys(item.tools as Record<string, unknown>).length : null;
+            const meta = [auth, tools !== null ? `${tools} 个工具` : ""].filter(Boolean).join(" · ");
+            lines.push(`- \`${name}\`${meta ? ` — ${meta}` : ""}`);
+          }
+        }
+        const reply = lines.join("\n");
+        text = reply;
+        push({ type: "delta", text: reply });
+        return finish();
+      }
+      if (directRpcKind === "status") {
+        const lines = [
+          "**Codex 会话状态**",
+          "",
+          `- **模型**：\`${input.model || "默认"}\`${effectiveEffort ? ` · 推理档位 \`${effectiveEffort}\`` : ""}`,
+          `- **会话 ID**：\`${activeCodexThreadId || "未分配"}\``,
+        ];
+        const limits = (res.rateLimits ?? res) as Record<string, unknown>;
+        const primary = limits.primary as { usedPercent?: number; resetsAt?: number | string } | undefined;
+        const secondary = limits.secondary as { usedPercent?: number; resetsAt?: number | string } | undefined;
+        const formatWindow = (label: string, win?: { usedPercent?: number; resetsAt?: number | string }) => {
+          if (!win || typeof win.usedPercent !== "number") return;
+          const left = Math.max(0, Math.min(100, Math.round(100 - win.usedPercent)));
+          const resetMs = typeof win.resetsAt === "number" ? (win.resetsAt > 1e12 ? win.resetsAt : win.resetsAt * 1000) : typeof win.resetsAt === "string" ? Date.parse(win.resetsAt) : NaN;
+          const resetText = Number.isFinite(resetMs) ? `（重置于 ${new Date(resetMs).toLocaleString("zh-CN")}）` : "";
+          lines.push(`- **${label}**：剩余 ${left}%${resetText}`);
+        };
+        formatWindow("短期额度", primary);
+        formatWindow("周期额度", secondary);
+        const reply = lines.join("\n");
+        text = reply;
+        push({ type: "delta", text: reply });
+        return finish();
+      }
+      if (directRpcKind === "undo_list") {
+        const turns = (Array.isArray(res.turns) ? res.turns : Array.isArray(res.data) ? res.data : []) as { id?: string }[];
+        const latestTurnId = turns.find((item) => typeof item?.id === "string" && item.id)?.id;
+        if (!latestTurnId) {
+          const reply = "当前会话没有找到可回退的历史轮次。";
+          text = reply;
+          push({ type: "delta", text: reply });
+          return finish();
+        }
+        directRpcKind = "undo_revert";
+        send({
+          jsonrpc: "2.0",
+          id: nextRpcId(),
+          method: "thread/revert",
+          params: { threadId: activeCodexThreadId, beforeTurnId: latestTurnId },
+        });
+        return;
+      }
+      if (directRpcKind === "undo_revert") {
+        const reply = "已回退上一轮 Codex 会话历史（不会撤回本地文件改动）。";
+        text = reply;
+        push({ type: "delta", text: reply });
+        return finish();
+      }
+      return;
+    }
   };
 
   const callbacks = {

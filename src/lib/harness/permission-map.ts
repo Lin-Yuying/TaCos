@@ -89,7 +89,7 @@ export function codebuddyPermissionFlags(approval: ApprovalMode, readOnly?: bool
 
 export function dshPermissionMode(approval: ApprovalMode, readOnly?: boolean): string {
   if (readOnly) return "read-only";
-  if (approval === "full") return "full-access";
-  if (approval === "auto") return "auto-edit";
+  if (approval === "full") return "danger-full-access";
+  if (approval === "auto") return "workspace-write";
   return "read-only";
 }

@@ -1,9 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { newApprovalRequestId, subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessions";
+import { expandPromptSlashCommand, extractTurnSlashCommand, replaceTurnUserMessage } from "@/lib/harness/commands";
+import { rememberDiscoveredCommands } from "@/lib/harness/discover-commands";
 import { findHarnessBinary } from "@/lib/harness/detect-bin";
 import { killProcessTree, sanitizedHarnessEnv } from "@/lib/harness/safe-fs";
-import type { ApprovalRequest, TurnEvent, TurnInput } from "@/lib/harness/types";
+import type { ApprovalRequest, HarnessId, TurnEvent, TurnInput } from "@/lib/harness/types";
 import type { TurnLog } from "@/lib/harness/turn-log";
 import { thinkingStep } from "@/lib/harness/thinking";
 
@@ -48,6 +50,7 @@ function acpMcpServers(input: TurnInput): Record<string, unknown>[] {
  * harness such as agy names its binary and subcommand, and may set things up on the new session.
  */
 export type AcpLaunch = {
+  harnessId?: HarnessId;
   binary: string;
   args: string[];
   label: string;
@@ -61,11 +64,22 @@ export type AcpLaunch = {
 
 function promptText(input: TurnInput, launch: AcpLaunch | null, resumed: boolean): string {
   // A loaded session already holds the brief and what it saw; it gets only what it missed.
-  if (resumed && input.prompt.resumeBody !== undefined) return input.prompt.resumeBody.trim() || "Hello";
-  if (launch?.briefInFile) return input.prompt.body?.trim() || "Hello";
-  const system = input.prompt.system?.trim() ?? "";
-  const body = input.prompt.body?.trim() ?? "";
-  return system && body ? `${system}\n\n${body}` : body || system;
+  const raw =
+    resumed && input.prompt.resumeBody !== undefined
+      ? input.prompt.resumeBody.trim() || "Hello"
+      : launch?.briefInFile
+        ? input.prompt.body?.trim() || "Hello"
+        : (() => {
+            const system = input.prompt.system?.trim() ?? "";
+            const body = input.prompt.body?.trim() ?? "";
+            return system && body ? `${system}\n\n${body}` : body || system;
+          })();
+  if (!launch?.harnessId || launch.harnessId === "acp") {
+    const parsed = extractTurnSlashCommand(raw);
+    const expanded = parsed ? expandPromptSlashCommand(parsed, ["review"]) : null;
+    if (expanded) return replaceTurnUserMessage(raw, expanded);
+  }
+  return raw;
 }
 
 function permissionOption(options: unknown): { allow: string | null; deny: string | null } {
@@ -313,9 +327,12 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
             name: String(cmd.name).replace(/^\/+/, "").trim(),
             description: typeof cmd.description === "string" ? cmd.description : "",
             ...(typeof cmd.input?.hint === "string" ? { argumentHint: cmd.input.hint } : {}),
-            source: "native" as const,
+            source: "discovered" as const,
           }));
-        if (commands.length > 0) push({ type: "commands", commands });
+        if (commands.length > 0) {
+          rememberDiscoveredCommands(launch?.harnessId ?? "acp", commands);
+          push({ type: "commands", commands });
+        }
         return;
       }
       if (!prompting) return;
