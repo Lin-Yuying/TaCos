@@ -5,6 +5,7 @@ import { listThreadTasksAction, loadAgentHistoryAction, loadAgentStepDetailActio
 import { ThreadSidebar, type SidebarViewer } from "@/components/thread-sidebar";
 import { ThreadMenu } from "@/components/thread-menu";
 import { AgentInspector, extractThreadOutputs, type InspectorMemoryItem, type InspectorPageRef } from "@/components/agent-inspector";
+import { AgentTurnScrubber } from "@/components/agent-turn-scrubber";
 import { AgentFace } from "@/components/team-view";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { HarnessGlyph } from "@/components/agent-harness-glyph";
@@ -3728,7 +3729,7 @@ function Conversation({
         </div>
       </header>
 
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative @container flex min-h-0 flex-1">
       <div ref={chatScroll} onScroll={(e) => {
         const element = e.currentTarget;
         const scrolledUp = element.scrollTop < lastScrollTopRef.current - 4;
@@ -3737,7 +3738,7 @@ function Conversation({
         if (scrolledUp && !atBottom) setFollow(false);
         else if (atBottom) setFollow(true);
       }} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-        <div className="px-[clamp(16px,4cqw,32px)]">
+        <div className="px-[clamp(16px,4cqw,32px)] @[540px]:pr-12">
         <div className="mx-auto flex w-full max-w-[680px] flex-col gap-6 pb-8 pt-6 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
           {messages.length === 0 && (
             <div className="pt-16 text-center">
@@ -3791,6 +3792,13 @@ function Conversation({
         </div>
         </div>
       </div>
+      <AgentTurnScrubber
+        scrollRef={chatScroll}
+        messages={messages}
+        liveMessage={liveMessage}
+        threadTitle={active.title}
+        onJump={() => setFollow(false)}
+      />
       </div>
 
       <div className="shrink-0 px-[clamp(16px,4cqw,32px)] pb-4 pt-1 max-[600px]:border-t max-[600px]:border-border max-[600px]:py-2">
@@ -4032,7 +4040,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
  }, [pages]);
  return <>{messages.map((message,index)=>{
             if (index === 0 && system && message.role === "user")
-              return <p key={message.id} data-testid="thread-system-line" className="flex items-center justify-center gap-1.5 text-small text-muted">{system}</p>;
+              return <p key={message.id} data-turn-id={message.id} data-testid="thread-system-line" className="flex items-center justify-center gap-1.5 text-small text-muted">{system}</p>;
             const synthetic = message.id.startsWith("local-") || message.id.startsWith("streaming-");
             const sharedForkButton =
               visibility === "shared" && !synthetic ? (
@@ -4078,7 +4086,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
             return message.role === "user" ? (
               <Fragment key={message.id}>
               {message.harnessNote && <SavedHarnessDivider note={message.harnessNote} />}
-              <div data-turn-anchor className="group/message flex flex-col items-end gap-1">
+              <div data-turn-anchor data-turn-id={message.id} className="group/message flex flex-col items-end gap-1 rounded-xl transition-colors">
                 {message.author && (
                   <span className="px-1 text-small text-faint" data-testid="message-author">
                     {message.author}

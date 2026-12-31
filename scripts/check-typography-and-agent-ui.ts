@@ -146,6 +146,7 @@ assert.ok(!agentChat.includes("max-h-[208px]"), "expanded step group must not in
 assert.ok(!agentChat.includes("max-h-[210px]"), "model picker must not introduce a nested scrollbar");
 assert.ok(agentChat.includes("scrollContent={false}") && agentChat.includes("padded={false}") && agentChat.includes('data-testid="composer-harness-models"') && agentChat.includes("nativeEffortLabel"), "harness/model popover must use 1A two-column layout with pinned native effort pills and single-scroll model list");
 assert.ok(!agentChat.includes("Jump to message"), "right-side black minimap rail must be removed");
+assert.ok(agentChat.includes("<AgentTurnScrubber") && agentChat.includes("data-turn-id={message.id}"), "My Agent chat must mount the refined right-edge dot-and-capsule AgentTurnScrubber");
 assert.ok(agentChat.includes("{active.temporary && ("), "Temporary toggle must not show on saved non-temporary chats");
 assert.ok(agentChat.includes("<PermissionModeChip"), "unified composer must expose real write approval mode switcher");
 assert.ok(agentChat.includes("<ContextRing"), "unified composer must render clickable context meter");

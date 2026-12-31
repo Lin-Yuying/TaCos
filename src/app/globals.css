@@ -270,6 +270,15 @@ html[data-desktop] .app-windowbar .app-windowbar-left[data-rail] {
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 14px), transparent 100%);
 }
 
+@keyframes tacos-turn-flash {
+  0% { background-color: rgba(36, 91, 219, 0.08); }
+  100% { background-color: transparent; }
+}
+
+.tacos-turn-flash {
+  animation: tacos-turn-flash 1.2s ease-out;
+}
+
 html[data-desktop] .app-windowbar .app-windowbar-left > * {
   -webkit-app-region: no-drag;
 }
