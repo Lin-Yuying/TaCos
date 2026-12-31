@@ -1316,6 +1316,8 @@ type ContextBreakdown = {
   windowTokens: number;
   measured: boolean;
   cachedTokens: number;
+  /** Cumulative input tokens billed across all tool-call rounds of the latest turn (when multi-step). */
+  billedTurnTokens: number;
   engineLabel: string;
   parts: ContextPart[];
 };
@@ -1480,12 +1482,33 @@ function buildContextBreakdown(input: {
   }
 
   const estimatedTotal = parts.reduce((sum, item) => sum + item.tokens, 0);
-  const measuredInput =
-    input.latestUsage && input.latestUsage.inputTokens > 0 && input.latestUsage.engine === input.engine
-      ? input.latestUsage.inputTokens
+  const windowTokens = inferContextWindow(input.engine, input.model, input.knownWindow);
+  const usage =
+    input.latestUsage && input.latestUsage.engine === input.engine ? input.latestUsage : null;
+  // Separate real single-request context window occupancy (`contextTokens`) from cumulative
+  // multi-step billed input (`inputTokens`). Legacy rows (contextTokens === 0) with >1 step
+  // or inputTokens >= windowTokens are cumulative multi-call sums, never context fill.
+  const exactContext = usage && usage.contextTokens > 0 ? usage.contextTokens : 0;
+  const legacySingleCallContext =
+    usage &&
+    usage.contextTokens === 0 &&
+    usage.latestTurnSteps <= 1 &&
+    usage.inputTokens > 0 &&
+    usage.inputTokens < windowTokens
+      ? usage.inputTokens
       : 0;
+  const measuredInput = exactContext || legacySingleCallContext;
   const measured = measuredInput > 0;
-  const cachedTokens = measured ? Math.min(measuredInput, input.latestUsage?.cachedTokens ?? 0) : 0;
+  const cachedTokens = exactContext
+    ? Math.min(exactContext, usage?.lastCachedTokens ?? 0)
+    : legacySingleCallContext
+      ? Math.min(legacySingleCallContext, usage?.cachedTokens ?? 0)
+      : 0;
+  const billedTurnTokens =
+    usage && usage.inputTokens > 0 && (!measured || usage.inputTokens > measuredInput * 1.15)
+      ? usage.inputTokens
+      : 0;
+
   if (measured && measuredInput > estimatedTotal) {
     const engineOverhead = measuredInput - estimatedTotal;
     const toolsPart = parts.find((p) => p.id === "tools");
@@ -1493,11 +1516,21 @@ function buildContextBreakdown(input: {
       toolsPart.tokens += engineOverhead;
       toolsPart.detail = t("Harness prompt & tool schemas");
     }
+  } else if (!measured && usage && usage.baselineContextTokens > 0 && usage.baselineContextTokens < windowTokens) {
+    // Anchor legacy multi-step threads using the latest single-step baseline from the same engine.
+    const baselineOverhead = Math.min(24_000, Math.max(0, usage.baselineContextTokens - 6_000));
+    if (baselineOverhead > 0) {
+      const toolsPart = parts.find((p) => p.id === "tools");
+      if (toolsPart) {
+        toolsPart.tokens += baselineOverhead;
+        toolsPart.detail = t("Harness prompt & tool schemas");
+      }
+    }
   }
-  const totalTokens = measured ? Math.max(measuredInput, estimatedTotal) : estimatedTotal;
-  const windowTokens = inferContextWindow(input.engine, input.model, input.knownWindow);
+  const adjustedEstimatedTotal = parts.reduce((sum, item) => sum + item.tokens, 0);
+  const totalTokens = measured ? Math.max(measuredInput, adjustedEstimatedTotal) : adjustedEstimatedTotal;
   const engineLabel = t(HARNESS_LABEL[input.engine] ?? input.engine);
-  return { totalTokens, windowTokens, measured, cachedTokens, engineLabel, parts };
+  return { totalTokens, windowTokens, measured, cachedTokens, billedTurnTokens, engineLabel, parts };
 }
 
 /** Interactive circular context meter inside the composer toolbar: shows real measured or estimated context composition. */
@@ -1584,7 +1617,8 @@ function ContextRing({
 
           <div className="mt-2.5 space-y-1.5">
             {breakdown.parts.map((part) => {
-              const share = part.tokens > 0 ? Math.max(1, Math.round((part.tokens / breakdown.totalTokens) * 100)) : 0;
+              const rawShare = part.tokens > 0 ? (part.tokens / breakdown.totalTokens) * 100 : 0;
+              const shareText = part.tokens <= 0 ? "—" : rawShare < 1 ? "<1%" : `${Math.round(rawShare)}%`;
               return (
                 <div key={part.id} className="flex items-center justify-between gap-2 text-small">
                   <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -1604,8 +1638,8 @@ function ContextRing({
                     <span className={part.muted ? "text-caption text-faint" : "text-caption text-muted"}>
                       {part.tokens > 0 ? `${prefix}${formatCompactTokens(part.tokens)}` : "0"}
                     </span>
-                    <span className="w-7 text-right text-caption text-faint">
-                      {part.tokens > 0 ? `${share}%` : "—"}
+                    <span className="w-8 text-right text-caption text-faint">
+                      {shareText}
                     </span>
                   </div>
                 </div>
@@ -1614,7 +1648,16 @@ function ContextRing({
           </div>
 
           <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border-soft pt-2 text-caption text-faint">
-            <span className="truncate">
+            <span
+              className="truncate"
+              title={
+                breakdown.billedTurnTokens > 0
+                  ? t("Last turn billed total across tool calls: {count}", {
+                      count: formatCompactTokens(breakdown.billedTurnTokens),
+                    })
+                  : undefined
+              }
+            >
               {breakdown.measured && breakdown.cachedTokens > 0
                 ? t("{harness} cache hit ({count})", {
                     harness: breakdown.engineLabel,
@@ -1622,7 +1665,11 @@ function ContextRing({
                   })
                 : breakdown.measured
                   ? t("Measured last turn · {window} window", { window: windowLabel })
-                  : t("Estimated from injected context · {window} window", { window: windowLabel })}
+                  : breakdown.billedTurnTokens > 0
+                    ? t("Estimated · multi-step turn used {count}", {
+                        count: formatCompactTokens(breakdown.billedTurnTokens),
+                      })
+                    : t("Estimated from injected context · {window} window", { window: windowLabel })}
             </span>
             {onCompact && !busy && (
               <button

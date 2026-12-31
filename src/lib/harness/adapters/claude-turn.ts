@@ -160,6 +160,9 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
     let needParaBreak = false;
     let thinkingText = "";
     let thinkingCount = 0;
+    let lastContextTokens = 0;
+    let lastCachedTokens = 0;
+    let sawToolUse = false;
     const images = input.images ?? [];
     const rawMsg = messageText(input, Boolean(resume));
     const parsedCmd = extractTurnSlashCommand(rawMsg);
@@ -232,7 +235,17 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
         return;
       }
       if (type === "assistant") {
-        const content = (message.message as { content?: unknown } | undefined)?.content;
+        const assistantMsg = message.message as { content?: unknown; usage?: Record<string, unknown> } | undefined;
+        if (assistantMsg?.usage) {
+          const num = (value: unknown) => (Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0);
+          const read = num(assistantMsg.usage.cache_read_input_tokens);
+          const callInput = num(assistantMsg.usage.input_tokens) + read + num(assistantMsg.usage.cache_creation_input_tokens);
+          if (callInput > 0) {
+            lastContextTokens = callInput;
+            lastCachedTokens = read;
+          }
+        }
+        const content = assistantMsg?.content;
         if (!Array.isArray(content)) return;
         for (const part of content) {
           const block = (part ?? {}) as { type?: string; text?: string; name?: string; id?: string };
@@ -242,6 +255,7 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
           }
           if (block.type === "tool_use") {
             sawOutput = true;
+            sawToolUse = true;
             if (sawAnyText) needParaBreak = true;
             push({ type: "step", id: String(block.id ?? block.name ?? "tool"), kind: "tool", title: String(block.name ?? "tool"), status: "running" });
           }
@@ -264,14 +278,18 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
         if (usage) {
           const num = (value: unknown) => (Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0);
           const read = num(usage.cache_read_input_tokens);
+          const inputTokens = num(usage.input_tokens) + read + num(usage.cache_creation_input_tokens);
+          const contextTokens = lastContextTokens > 0 ? lastContextTokens : !sawToolUse ? inputTokens : 0;
+          const contextCached = lastContextTokens > 0 ? lastCachedTokens : !sawToolUse ? read : 0;
           // Anthropic counts cache reads and writes apart from input_tokens; TaCos counts all input.
           push({
             type: "usage",
             usage: {
-              inputTokens: num(usage.input_tokens) + read + num(usage.cache_creation_input_tokens),
+              inputTokens,
               outputTokens: num(usage.output_tokens),
               cachedTokens: read,
               reasoningTokens: 0,
+              ...(contextTokens > 0 ? { contextTokens, lastCachedTokens: contextCached } : {}),
             },
           });
         }

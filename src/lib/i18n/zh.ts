@@ -3433,6 +3433,8 @@ const zh: Record<string, string> = {
   "{count} turns": "{count} 轮",
   "Waiting for reply…": "等待回复…",
   "{current} of {total}": "{current} / {total}",
+  "Last turn billed total across tool calls: {count}": "上轮多步工具调用累计输入：{count}",
+  "Estimated · multi-step turn used {count}": "估算 · 上轮多步累计 {count}",
   "Fetch models": "获取模型列表",
   "Fetching models…": "正在获取模型…",
   "Test selected": "检测已选模型",

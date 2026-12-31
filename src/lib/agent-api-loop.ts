@@ -203,7 +203,14 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
     }
 
     if (turnUsage) {
-      totalUsage = addUsage(totalUsage, turnUsage);
+      totalUsage = {
+        ...addUsage(totalUsage, turnUsage),
+        ...(turnUsage.inputTokens > 0
+          ? { contextTokens: turnUsage.inputTokens, lastCachedTokens: turnUsage.cachedTokens }
+          : totalUsage.contextTokens
+            ? { contextTokens: totalUsage.contextTokens, lastCachedTokens: totalUsage.lastCachedTokens }
+            : {}),
+      };
       reported = true;
       yield usageEvent(totalUsage);
     }

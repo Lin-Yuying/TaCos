@@ -345,6 +345,8 @@ export async function POST(request: Request) {
         outputTokens: number;
         cachedTokens: number;
         reasoningTokens: number;
+        contextTokens?: number;
+        lastCachedTokens?: number;
       }) =>
         void recordAgentUsage({
           workspaceId,

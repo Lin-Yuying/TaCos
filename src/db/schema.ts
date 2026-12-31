@@ -1022,6 +1022,8 @@ export const agentUsage = sqliteTable(
     outputTokens: integer("output_tokens").notNull().default(0),
     cachedTokens: integer("cached_tokens").notNull().default(0),
     reasoningTokens: integer("reasoning_tokens").notNull().default(0),
+    contextTokens: integer("context_tokens").notNull().default(0),
+    lastCachedTokens: integer("last_cached_tokens").notNull().default(0),
     durationMs: integer("duration_ms").notNull().default(0),
     createdAt: text("created_at").notNull(),
   },

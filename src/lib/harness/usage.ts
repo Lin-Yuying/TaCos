@@ -7,14 +7,19 @@ import type { TurnUsage } from "./types";
  * the provider's prompt cache.
  */
 export function usageTotal() {
-  const total: TurnUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0 };
+  const total: TurnUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0, contextTokens: 0, lastCachedTokens: 0 };
   return {
     add(part: { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; reasoning?: unknown }): TurnUsage {
       const read = count(part.cacheRead);
-      total.inputTokens += count(part.input) + read + count(part.cacheWrite);
+      const callInput = count(part.input) + read + count(part.cacheWrite);
+      total.inputTokens += callInput;
       total.outputTokens += count(part.output);
       total.cachedTokens += read;
       total.reasoningTokens += count(part.reasoning);
+      if (callInput > 0) {
+        total.contextTokens = callInput;
+        total.lastCachedTokens = read;
+      }
       return { ...total };
     },
   };

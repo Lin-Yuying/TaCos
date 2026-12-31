@@ -17,7 +17,7 @@ type TacosFrame =
   | StepFrame
   | { type: "approval"; request: unknown }
   | { type: "approval_done"; requestId: string; decision: string }
-  | { type: "usage"; usage: { inputTokens?: number; outputTokens?: number; cachedTokens?: number; reasoningTokens?: number } }
+  | { type: "usage"; usage: { inputTokens?: number; outputTokens?: number; cachedTokens?: number; reasoningTokens?: number; contextTokens?: number; lastCachedTokens?: number } }
   | { type: "session"; id: string }
   | { type: "commands"; commands: HarnessCommand[] };
 
@@ -34,7 +34,7 @@ export function recordTurn(
     /** Runs only after an uncancelled reply has persisted and before releasing the lock. */
     onComplete?: () => void;
     /** #79: called once with the last usage frame this turn reported. Never stops the turn. */
-    onUsage?: (usage: { inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number }) => void;
+    onUsage?: (usage: { inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number; contextTokens?: number; lastCachedTokens?: number }) => void;
     /** #79: called when the adapter names its own session id. */
     onSession?: (id: string) => void | Promise<void>;
   }
@@ -49,7 +49,7 @@ export function recordTurn(
   let settled = false;
   let failure: string | null = null;
   let cancellation: Error | null = null;
-  let usage: { inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number } | null = null;
+  let usage: { inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number; contextTokens?: number; lastCachedTokens?: number } | null = null;
 
   const recordStep = async (step: StepFrame["step"], contentOffset: number) => {
     // A step's codex item id is stable across started/completed, but not every item has
@@ -95,11 +95,14 @@ export function recordTurn(
       }
       if (frame.tacos?.type === "usage") {
         const raw = frame.tacos.usage;
+        const contextTokens = Number(raw?.contextTokens ?? 0) || 0;
+        const lastCachedTokens = Number(raw?.lastCachedTokens ?? 0) || 0;
         usage = {
           inputTokens: Number(raw?.inputTokens ?? 0) || 0,
           outputTokens: Number(raw?.outputTokens ?? 0) || 0,
           cachedTokens: Number(raw?.cachedTokens ?? 0) || 0,
           reasoningTokens: Number(raw?.reasoningTokens ?? 0) || 0,
+          ...(contextTokens > 0 ? { contextTokens, lastCachedTokens } : {}),
         };
       }
       if (frame.tacos?.type === "session" && typeof frame.tacos.id === "string") {

@@ -277,6 +277,8 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
   let text = "";
   /** The thread's usage before this turn's first request (see thread/tokenUsage/updated). */
   let usageBase: TurnUsage | null = null;
+  let lastContextTokens = 0;
+  let lastCachedTokens = 0;
   let turnStarted = false;
   let messageItemId: string | undefined;
   let stderr = "";
@@ -706,8 +708,19 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
           return;
         }
         const last = codexBreakdown((usage && "last" in usage ? usage.last : undefined) as Record<string, unknown> | undefined);
+        if (last && last.inputTokens > 0) {
+          lastContextTokens = last.inputTokens;
+          lastCachedTokens = last.cachedTokens;
+        }
         usageBase ??= last ? minusUsage(total, last) : ZERO_USAGE;
-        push({ type: "usage", usage: minusUsage(total, usageBase) });
+        const delta = minusUsage(total, usageBase);
+        push({
+          type: "usage",
+          usage: {
+            ...delta,
+            ...(lastContextTokens > 0 ? { contextTokens: lastContextTokens, lastCachedTokens } : {}),
+          },
+        });
         return;
       }
       if (method === "mcpServer/startupStatus/updated") {
@@ -736,13 +749,16 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
           };
         } | undefined;
         if (turn?.usage) {
+          const inputTokens = Math.max(0, Number(turn.usage.input_tokens) || 0);
+          const cachedTokens = Math.max(0, Number(turn.usage.cached_input_tokens) || 0);
           push({
             type: "usage",
             usage: {
-              inputTokens: Math.max(0, Number(turn.usage.input_tokens) || 0),
+              inputTokens,
               outputTokens: Math.max(0, Number(turn.usage.output_tokens) || 0),
-              cachedTokens: Math.max(0, Number(turn.usage.cached_input_tokens) || 0),
+              cachedTokens,
               reasoningTokens: Math.max(0, Number(turn.usage.reasoning_output_tokens) || 0),
+              ...(lastContextTokens > 0 ? { contextTokens: lastContextTokens, lastCachedTokens } : {}),
             },
           });
         }

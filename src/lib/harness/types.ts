@@ -108,10 +108,16 @@ export type TurnInput = {
 
 /** Tokens one turn reported. Observe-only: no limit reads this. */
 export type TurnUsage = {
+  /** Total input tokens across all LLM calls in this turn (cumulative for usage/billing). */
   inputTokens: number;
   outputTokens: number;
+  /** Total cached input tokens across all LLM calls in this turn. */
   cachedTokens: number;
   reasoningTokens: number;
+  /** Single-request input tokens of the final LLM call in this turn (= real context window occupancy). */
+  contextTokens?: number;
+  /** Cached input tokens of that final LLM call. */
+  lastCachedTokens?: number;
 };
 
 export type TurnEvent =

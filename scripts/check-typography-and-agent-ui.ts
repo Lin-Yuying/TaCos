@@ -149,6 +149,7 @@ assert.ok(!agentChat.includes("Jump to message"), "right-side black minimap rail
 assert.ok(agentChat.includes("<AgentTurnScrubber") && agentChat.includes("data-turn-id={message.id}"), "My Agent chat must mount the refined right-edge dot-and-capsule AgentTurnScrubber");
 assert.ok(agentChat.includes('data-testid="jump-to-latest"') && agentChat.includes("behavior: \"smooth\"") && agentChat.includes("<ArrowDown"), "scroll-to-bottom control must be a floating circular arrow with smooth scroll");
 assert.ok(agentChat.includes('data-testid="agent-optimistic-launch"') && agentChat.includes("initialPending"), "new chat send must transition optimistically on frame 0 without blocking on SSR navigation");
+assert.ok(agentChat.includes("usage.contextTokens") && read("src/lib/harness/adapters/codex-turn.ts").includes("contextTokens: lastContextTokens"), "context meter must use single-request contextTokens instead of cumulative multi-step billed input_tokens");
 assert.ok(agentChat.includes("{active.temporary && ("), "Temporary toggle must not show on saved non-temporary chats");
 assert.ok(agentChat.includes("<PermissionModeChip"), "unified composer must expose real write approval mode switcher");
 assert.ok(agentChat.includes("<ContextRing"), "unified composer must render clickable context meter");

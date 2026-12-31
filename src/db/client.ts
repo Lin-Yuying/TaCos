@@ -1079,6 +1079,8 @@ CREATE TABLE IF NOT EXISTS agent_usage (
   output_tokens INTEGER NOT NULL DEFAULT 0,
   cached_tokens INTEGER NOT NULL DEFAULT 0,
   reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+  context_tokens INTEGER NOT NULL DEFAULT 0,
+  last_cached_tokens INTEGER NOT NULL DEFAULT 0,
   duration_ms INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
@@ -2176,6 +2178,9 @@ function bootstrap(sqlite: Database.Database) {
   addColumnIfMissing(sqlite, "agent_threads", "temporary", "INTEGER NOT NULL DEFAULT 0");
   // Chronological interleaving: char offset into assistant content where a step started.
   addColumnIfMissing(sqlite, "agent_steps", "content_offset", "INTEGER");
+  // True single-request context window occupancy (separate from cumulative multi-step billed input_tokens).
+  addColumnIfMissing(sqlite, "agent_usage", "context_tokens", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(sqlite, "agent_usage", "last_cached_tokens", "INTEGER NOT NULL DEFAULT 0");
   // design-final p23/02: "Approved by you" on the agent's runs.
   addColumnIfMissing(sqlite, "agent_runs", "reviewed_by", "TEXT");
   // Legacy links have no credential provenance; require one fresh sign-in for auto-resume.

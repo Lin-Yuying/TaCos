@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { agentUsage, issues, users, workspaceAgents } from "@/db/schema";
+import { agentSteps, agentUsage, issues, users, workspaceAgents } from "@/db/schema";
 import type { TurnUsage } from "@/lib/harness/types";
 
 // #79: the token ledger. Observe-only — nothing here can stop a turn, and there is no
@@ -80,6 +80,8 @@ export async function recordAgentUsage(input: {
     outputTokens: finiteNonNeg(usage.outputTokens),
     cachedTokens: finiteNonNeg(usage.cachedTokens),
     reasoningTokens: finiteNonNeg(usage.reasoningTokens),
+    contextTokens: finiteNonNeg(usage.contextTokens),
+    lastCachedTokens: finiteNonNeg(usage.lastCachedTokens),
     durationMs: finiteNonNeg(input.durationMs),
     createdAt: new Date().toISOString(),
   });
@@ -96,9 +98,18 @@ export async function usageForThread(threadId: string): Promise<UsageTotals> {
 }
 
 export type LatestThreadUsage = {
+  /** Cumulative input tokens billed across all LLM calls in the latest turn. */
   inputTokens: number;
   outputTokens: number;
   cachedTokens: number;
+  /** Exact single-request context window fill of the final LLM call (0 for legacy pre-3.1.14 rows). */
+  contextTokens: number;
+  /** Cached input tokens of that final single request. */
+  lastCachedTokens: number;
+  /** Number of tool/thinking steps on the latest turn's assistant message (distinguishes single-call vs multi-call legacy rows). */
+  latestTurnSteps: number;
+  /** Most recent single-step turn's inputTokens on the same engine, for anchoring legacy multi-step threads. */
+  baselineContextTokens: number;
   engine: string;
   model: string;
   createdAt: string;
@@ -106,11 +117,14 @@ export type LatestThreadUsage = {
 
 /** Latest harness-reported token measurement for a thread's context window watermark. */
 export async function latestUsageForThread(threadId: string): Promise<LatestThreadUsage | null> {
-  const [row] = await getDb()
+  const rows = await getDb()
     .select({
+      messageId: agentUsage.messageId,
       inputTokens: agentUsage.inputTokens,
       outputTokens: agentUsage.outputTokens,
       cachedTokens: agentUsage.cachedTokens,
+      contextTokens: agentUsage.contextTokens,
+      lastCachedTokens: agentUsage.lastCachedTokens,
       engine: agentUsage.engine,
       model: agentUsage.model,
       createdAt: agentUsage.createdAt,
@@ -118,12 +132,47 @@ export async function latestUsageForThread(threadId: string): Promise<LatestThre
     .from(agentUsage)
     .where(eq(agentUsage.threadId, threadId))
     .orderBy(desc(agentUsage.createdAt))
-    .limit(1);
+    .limit(12);
+  const row = rows[0];
   if (!row || (!row.inputTokens && !row.outputTokens)) return null;
+
+  const messageIds = [...new Set(rows.map((r) => r.messageId).filter((id): id is string => Boolean(id)))];
+  const stepCounts = new Map<string, number>();
+  if (messageIds.length > 0) {
+    const steps = await getDb()
+      .select({ messageId: agentSteps.messageId })
+      .from(agentSteps)
+      .where(inArray(agentSteps.messageId, messageIds));
+    for (const step of steps) {
+      stepCounts.set(step.messageId, (stepCounts.get(step.messageId) ?? 0) + 1);
+    }
+  }
+
+  const latestTurnSteps = row.messageId ? (stepCounts.get(row.messageId) ?? 0) : 0;
+  let baselineContextTokens = 0;
+  if (finiteNonNeg(row.contextTokens) === 0 && latestTurnSteps > 1) {
+    for (const candidate of rows.slice(1)) {
+      if (candidate.engine !== row.engine) continue;
+      if (finiteNonNeg(candidate.contextTokens) > 0) {
+        baselineContextTokens = finiteNonNeg(candidate.contextTokens);
+        break;
+      }
+      const steps = candidate.messageId ? (stepCounts.get(candidate.messageId) ?? 0) : 0;
+      if (steps <= 1 && finiteNonNeg(candidate.inputTokens) > 0) {
+        baselineContextTokens = finiteNonNeg(candidate.inputTokens);
+        break;
+      }
+    }
+  }
+
   return {
     inputTokens: finiteNonNeg(row.inputTokens),
     outputTokens: finiteNonNeg(row.outputTokens),
     cachedTokens: finiteNonNeg(row.cachedTokens),
+    contextTokens: finiteNonNeg(row.contextTokens),
+    lastCachedTokens: finiteNonNeg(row.lastCachedTokens),
+    latestTurnSteps,
+    baselineContextTokens,
     engine: row.engine,
     model: row.model,
     createdAt: row.createdAt,
