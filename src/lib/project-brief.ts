@@ -1,15 +1,23 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { agentRuns, artifacts, projects, workspaceAgents, users } from "@/db/schema";
+import { artifacts, projectResources, projects } from "@/db/schema";
 import { PRIORITY_META, STATUS_META } from "@/lib/constants";
-import { getProject, listIssues, type IssueWithLabels } from "@/lib/issues";
+import { getOverviewAccess, getProject, listIssues, type IssueWithLabels } from "@/lib/issues";
 import { listActiveMcpAgents } from "@/lib/mcp-presence";
 import { listPages } from "@/lib/pages";
+import { listProjectMilestones } from "@/lib/planning/milestones";
 import { listBoardMessages } from "@/lib/project-board";
+import { PROJECT_HEALTH, PROJECT_PHASES, PROJECT_URGENCIES, type ProjectUpdate } from "@/lib/project-overview-details";
+import {
+  countProjectOverviewUpdates,
+  listProjectOverviewUpdatesUnfiltered,
+  readProjectOverviewDetails,
+} from "@/lib/project-overview-store";
 import { isProjectPaused, readRawProjectProperties } from "@/lib/project-pause-guard";
 import { taskRunLine } from "@/lib/task-run-line";
 
 const MAX_OVERVIEW_CHARS = 2_400;
+const MAX_LATEST_UPDATE_CHARS = 2_400;
 const MAX_BRIEF_TASKS = 45;
 const MAX_RECENT_BOARD = 8;
 
@@ -25,7 +33,7 @@ export type ProjectBriefData = {
 };
 
 /**
- * Compact 5-section panoramic project situational brief shared by:
+ * Compact panoramic project situational brief shared by:
  * - internal Runner / API `agentContext` (src/lib/ai.ts)
  * - internal agent tool `get_project_brief` (src/lib/agent-tools.ts)
  * - external MCP tool `get_project_brief` & Resource `tacos://projects/{key}/brief`
@@ -58,17 +66,39 @@ export async function buildProjectBrief(input: {
     .get();
   const rawProps = readRawProjectProperties(project.id);
   const paused = isProjectPaused(input.workspaceId, project.id);
+  const canViewOverview = input.viewerId
+    ? (await getOverviewAccess(input.workspaceId, project.id, input.viewerId)).canView
+    : true;
 
-  const [issues, board, pages] = await Promise.all([
+  const [issues, board, pages, overviewDetails, milestones] = await Promise.all([
     listIssues(input.workspaceId, {
       projectId: project.id,
       ...(input.viewerId ? { viewerId: input.viewerId } : {}),
     }),
     listBoardMessages(input.workspaceId, project.id, input.viewerId ?? null),
     input.viewerId ? listPages(input.workspaceId, input.viewerId) : Promise.resolve([]),
+    canViewOverview && input.viewerId
+      ? readProjectOverviewDetails(input.workspaceId, project.id, input.viewerId)
+      : Promise.resolve(null),
+    listProjectMilestones(input.workspaceId, project.id),
   ]);
 
-  const projectPages = pages.filter((p) => p.projectId === project.id && p.shared);
+  const latestUpdate: ProjectUpdate | null = canViewOverview
+    ? (overviewDetails?.latest ?? (input.viewerId ? null : listProjectOverviewUpdatesUnfiltered(project.id, 1)[0] ?? null))
+    : null;
+  const updateCount = canViewOverview ? countProjectOverviewUpdates(project.id) : 0;
+
+  const projectPages = pages.filter((p) => p.projectId === project.id && (p.shared || p.createdBy === input.viewerId));
+  const resourceLinks = canViewOverview
+    ? db
+        .select({
+          title: projectResources.title,
+          url: projectResources.url,
+        })
+        .from(projectResources)
+        .where(and(eq(projectResources.projectId, project.id), eq(projectResources.kind, "link")))
+        .all()
+    : [];
   const projectArtifacts = db
     .select({
       id: artifacts.id,
@@ -115,15 +145,46 @@ export async function buildProjectBrief(input: {
   lines.push(`# Project Brief: ${project.name} (${project.key})`);
   if (paused) {
     lines.push("!! PROJECT STATUS: PAUSED — All agent write tools are frozen until a human resumes this project. Do not attempt writes.");
-  } else if (typeof rawProps.status === "string" && rawProps.status) {
-    lines.push(`Status: ${rawProps.status}`);
+  }
+  const metaParts: string[] = [];
+  if (canViewOverview) {
+    const statusVal = overviewDetails?.properties.status ?? (rawProps.status as keyof typeof PROJECT_PHASES | null);
+    const priorityVal = overviewDetails?.properties.priority ?? (rawProps.priority as keyof typeof PROJECT_URGENCIES | null);
+    const targetDateVal = overviewDetails?.properties.targetDate ?? rawProps.targetDate;
+    if (statusVal && statusVal in PROJECT_PHASES) metaParts.push(`Status: ${PROJECT_PHASES[statusVal]}`);
+    else if (typeof rawProps.status === "string" && rawProps.status) metaParts.push(`Status: ${rawProps.status}`);
+    if (priorityVal && priorityVal in PROJECT_URGENCIES) metaParts.push(`Priority: ${PROJECT_URGENCIES[priorityVal]}`);
+    if (targetDateVal) metaParts.push(`Target date: ${targetDateVal}`);
+  }
+  if (metaParts.length > 0) lines.push(metaParts.join(" · "));
+
+  // 1. Latest Project Update ("最新进展")
+  if (canViewOverview) {
+    lines.push("", "## 1. Latest Project Update");
+    if (!latestUpdate) {
+      lines.push("(No project updates posted yet)");
+    } else {
+      const healthLabel = PROJECT_HEALTH[latestUpdate.health] ?? latestUpdate.health;
+      const authorLabel = latestUpdate.name ? `${latestUpdate.name}, ` : "";
+      const moreNote = updateCount > 1 ? ` (${updateCount} total updates; call list_project_updates for earlier history)` : "";
+      lines.push(`[${healthLabel}] ${authorLabel}${latestUpdate.createdAt.slice(0, 16)}${moreNote}`);
+      const body = latestUpdate.body.trim();
+      if (body.length > MAX_LATEST_UPDATE_CHARS) {
+        lines.push(body.slice(0, MAX_LATEST_UPDATE_CHARS).trimEnd());
+        lines.push(`…(truncated ${body.length - MAX_LATEST_UPDATE_CHARS} chars; call list_project_updates for full text)`);
+      } else {
+        lines.push(body);
+      }
+    }
   }
 
-  // 1. Project Overview Summary
-  const doc = (projectRow?.doc ?? "").trim();
-  lines.push("", "## 1. Project Overview");
-  if (!doc) {
-    lines.push("(No overview text yet)");
+  // 2. Project Overview Summary
+  const doc = canViewOverview ? (projectRow?.doc ?? "").trim() : "";
+  lines.push("", "## 2. Project Overview");
+  if (!canViewOverview) {
+    lines.push("(Overview access restricted)");
+  } else if (!doc) {
+    lines.push(project.description ? project.description : "(No overview text yet)");
   } else if (doc.length > MAX_OVERVIEW_CHARS) {
     lines.push(doc.slice(0, MAX_OVERVIEW_CHARS).trimEnd());
     lines.push(`…(truncated ${doc.length - MAX_OVERVIEW_CHARS} chars; call get_overview to read the full document)`);
@@ -131,8 +192,8 @@ export async function buildProjectBrief(input: {
     lines.push(doc);
   }
 
-  // 2. Pinned Board Directives + Recent Messages
-  lines.push("", "## 2. Project Message Board (Pinned Directives & Recent Updates)");
+  // 3. Pinned Board Directives + Recent Messages
+  lines.push("", "## 3. Project Message Board (Pinned Directives & Recent Messages)");
   if (board.pinned.length > 0) {
     lines.push("Pinned directives (acknowledge with react_board_message(messageId, \"✅\") once read):");
     for (const msg of board.pinned) {
@@ -152,8 +213,8 @@ export async function buildProjectBrief(input: {
     }
   }
 
-  // 3. Live Concurrent Agents & Claims
-  lines.push("", "## 3. Active Concurrent Agents & Claims");
+  // 4. Live Concurrent Agents & Claims
+  lines.push("", "## 4. Active Concurrent Agents & Claims");
   const activeLines: string[] = [];
   for (const run of runningRows) {
     const task = run.issueId ? issueById.get(run.issueId) : undefined;
@@ -172,11 +233,17 @@ export async function buildProjectBrief(input: {
   if (activeLines.length === 0) lines.push("- No other active runs or locks.");
   else lines.push(...activeLines);
 
-  // 4. Tasks Panorama
+  // 5. Milestones & Tasks Panorama
   lines.push(
     "",
-    `## 4. Tasks (${open.length} open: ${inProgress} in progress, ${todo} todo; ${done} done, ${canceled} canceled)`
+    `## 5. Tasks (${open.length} open: ${inProgress} in progress, ${todo} todo; ${done} done, ${canceled} canceled)`
   );
+  if (milestones.length > 0) {
+    lines.push("Milestones:");
+    for (const ms of milestones) {
+      lines.push(`- ${ms.name}${ms.targetDate ? ` (target ${ms.targetDate})` : ""}${ms.description ? `: ${ms.description.slice(0, 120)}` : ""}`);
+    }
+  }
   if (open.length === 0) {
     lines.push("- (no open tasks)");
   } else {
@@ -201,13 +268,16 @@ export async function buildProjectBrief(input: {
     }
   }
 
-  // 5. Shared Documents & Published Artifacts
-  lines.push("", "## 5. Shared Project Documents & Published Artifacts");
-  if (projectPages.length === 0 && projectArtifacts.length === 0) {
+  // 6. Documents, Resource Links & Published Artifacts
+  lines.push("", "## 6. Project Documents, Links & Artifacts");
+  if (projectPages.length === 0 && resourceLinks.length === 0 && projectArtifacts.length === 0) {
     lines.push("- (none yet)");
   } else {
     for (const page of projectPages.slice(0, 20)) {
-      lines.push(`- Doc: ${page.title} (id=${page.id})`);
+      lines.push(`- Doc: ${page.title} (id=${page.id}${page.shared ? "" : ", private"})`);
+    }
+    for (const link of resourceLinks.slice(0, 15)) {
+      lines.push(`- Link: ${link.title}${link.url ? ` (${link.url})` : ""}`);
     }
     for (const art of projectArtifacts.slice(-15)) {
       const kb = art.sizeBytes < 1024 ? `${art.sizeBytes}B` : `${(art.sizeBytes / 1024).toFixed(1)}KB`;

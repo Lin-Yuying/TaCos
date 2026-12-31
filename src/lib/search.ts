@@ -84,6 +84,7 @@ type Ctx = {
   assignee: string | null;
   status: string | null;
   seesAll: boolean;
+  seesAllOverviews: boolean;
   canManageAutomations: boolean;
   limit: number;
 };
@@ -103,6 +104,8 @@ const PROJECT_AWARE = new Set<SearchKind>([
   "doc",
   "doc_comment",
   "project",
+  "project_update",
+  "board_message",
   "agent_thread",
   "attachment",
 ]);
@@ -261,6 +264,28 @@ function projectVisible(projectAlias: string, ctx: Ctx): SQL {
       )
     )
   )`;
+}
+
+/** Overview/update visibility matching getOverviewAccess: owner, admin, project creator, or project_grants. */
+function overviewVisible(projectAlias: string, ctx: Ctx): SQL {
+  if (ctx.seesAllOverviews) return sql`1`;
+  const alias = sql.raw(projectAlias);
+  return sql`(${alias}.created_by = ${ctx.viewerId} OR EXISTS (
+    SELECT 1 FROM project_grants pg
+    WHERE pg.project_id = ${alias}.id AND pg.user_id = ${ctx.viewerId}
+  ))`;
+}
+
+function isOverviewAdmin(workspaceId: string, viewerId: string): boolean {
+  if (!viewerId) return true;
+  const row = getDb().$client
+    .prepare(
+      `SELECT 1 AS ok FROM workspaces w
+       LEFT JOIN workspace_members wm ON wm.workspace_id = w.id AND wm.user_id = ?
+       WHERE w.id = ? AND (w.created_by = ? OR wm.role = 'admin') LIMIT 1`
+    )
+    .get(viewerId, workspaceId, viewerId) as { ok: number } | undefined;
+  return Boolean(row?.ok);
 }
 
 function assigneeConditions(issueAlias: string, ctx: Ctx): SQL[] {
@@ -515,6 +540,86 @@ function projectCount(ctx: Ctx): number {
   return countOf(sql`SELECT COUNT(*) AS n FROM search_fts JOIN projects pr ON pr.id = search_fts.ref_id WHERE ${join(conds)}`);
 }
 
+function projectUpdateRows(ctx: Ctx): Row[] {
+  const conds = [
+    sql`search_fts.workspace_id = ${ctx.workspaceId}`,
+    sql`search_fts.kind = 'project_update'`,
+    ctx.match,
+    sql`pr.deleted_at IS NULL`,
+    overviewVisible("pr", ctx),
+    ...dateConditions("upd.created_at", "upd.created_at", ctx.filters),
+  ];
+  if (ctx.projectId) conds.push(sql`pr.id = ${ctx.projectId}`);
+  return getDb().all<Row>(sql`
+    SELECT upd.id, pr.id AS open_id, pr.name AS title, pr.key AS ref,
+           upd.body, usr.display_name AS byline, pr.key AS context,
+           upd.created_at, upd.created_at AS updated_at
+    FROM search_fts
+    JOIN project_overview_updates upd ON upd.id = search_fts.ref_id
+    JOIN projects pr ON pr.id = upd.project_id
+    LEFT JOIN users usr ON usr.id = upd.created_by
+    WHERE ${join(conds)}
+    ORDER BY ${orderClause(ctx, "upd.created_at", "upd.created_at", "upd.id")} LIMIT ${ctx.limit}`).map(
+    (row) => ({ ...row, href: `/${ctx.workspaceId}/projects/${row.open_id}?tab=overview` })
+  );
+}
+
+function projectUpdateCount(ctx: Ctx): number {
+  const conds = [
+    sql`search_fts.workspace_id = ${ctx.workspaceId}`,
+    sql`search_fts.kind = 'project_update'`,
+    ctx.match,
+    sql`pr.deleted_at IS NULL`,
+    overviewVisible("pr", ctx),
+    ...dateConditions("upd.created_at", "upd.created_at", ctx.filters),
+  ];
+  if (ctx.projectId) conds.push(sql`pr.id = ${ctx.projectId}`);
+  return countOf(sql`SELECT COUNT(*) AS n FROM search_fts
+    JOIN project_overview_updates upd ON upd.id = search_fts.ref_id
+    JOIN projects pr ON pr.id = upd.project_id WHERE ${join(conds)}`);
+}
+
+function boardMessageRows(ctx: Ctx): Row[] {
+  const conds = [
+    sql`search_fts.workspace_id = ${ctx.workspaceId}`,
+    sql`search_fts.kind = 'board_message'`,
+    ctx.match,
+    sql`m.deleted_at IS NULL`,
+    sql`pr.deleted_at IS NULL`,
+    projectVisible("m", ctx),
+    ...dateConditions("m.created_at", "m.created_at", ctx.filters),
+  ];
+  if (ctx.projectId) conds.push(sql`m.project_id = ${ctx.projectId}`);
+  return getDb().all<Row>(sql`
+    SELECT m.id, pr.id AS open_id, pr.name AS title, pr.key AS ref,
+           m.body, coalesce(m.agent_label, usr.display_name) AS byline, pr.name AS context,
+           m.created_at, m.created_at AS updated_at
+    FROM search_fts
+    JOIN project_board_messages m ON m.id = search_fts.ref_id
+    JOIN projects pr ON pr.id = m.project_id
+    LEFT JOIN users usr ON usr.id = m.author_id
+    WHERE ${join(conds)}
+    ORDER BY ${orderClause(ctx, "m.created_at", "m.created_at", "m.id")} LIMIT ${ctx.limit}`).map(
+    (row) => ({ ...row, href: `/${ctx.workspaceId}/projects/${row.open_id}?tab=board` })
+  );
+}
+
+function boardMessageCount(ctx: Ctx): number {
+  const conds = [
+    sql`search_fts.workspace_id = ${ctx.workspaceId}`,
+    sql`search_fts.kind = 'board_message'`,
+    ctx.match,
+    sql`m.deleted_at IS NULL`,
+    sql`pr.deleted_at IS NULL`,
+    projectVisible("m", ctx),
+    ...dateConditions("m.created_at", "m.created_at", ctx.filters),
+  ];
+  if (ctx.projectId) conds.push(sql`m.project_id = ${ctx.projectId}`);
+  return countOf(sql`SELECT COUNT(*) AS n FROM search_fts
+    JOIN project_board_messages m ON m.id = search_fts.ref_id
+    JOIN projects pr ON pr.id = m.project_id WHERE ${join(conds)}`);
+}
+
 function personRows(ctx: Ctx): Row[] {
   const conds = [
     sql`search_fts.workspace_id = ${ctx.workspaceId}`,
@@ -746,6 +851,8 @@ const ROWS: Record<SearchKind, (ctx: Ctx) => Row[]> = {
   doc: docRows,
   doc_comment: docCommentRows,
   project: projectRows,
+  project_update: projectUpdateRows,
+  board_message: boardMessageRows,
   person: personRows,
   label: labelRows,
   agent_thread: threadRows,
@@ -759,6 +866,8 @@ const COUNTS: Record<SearchKind, (ctx: Ctx) => number> = {
   doc: docCount,
   doc_comment: docCommentCount,
   project: projectCount,
+  project_update: projectUpdateCount,
+  board_message: boardMessageCount,
   person: personCount,
   label: labelCount,
   agent_thread: threadCount,
@@ -861,6 +970,7 @@ export async function search(
     assignee,
     status,
     seesAll,
+    seesAllOverviews: isOverviewAdmin(workspaceId, viewerId),
     canManageAutomations,
     limit: fetchLimit,
   };

@@ -56,6 +56,14 @@ import {
 import { pageLimit, paginateList, paginateListDesc } from "../src/lib/pagination";
 import { assertProjectNotPaused } from "../src/lib/project-pause-guard";
 import { buildProjectBrief } from "../src/lib/project-brief";
+import { PROJECT_HEALTH } from "../src/lib/project-overview-details";
+import {
+  countProjectOverviewUpdates,
+  listProjectOverviewUpdates,
+  listProjectOverviewUpdatesUnfiltered,
+  publishProjectOverviewUpdate,
+  readProjectOverviewDetails,
+} from "../src/lib/project-overview-store";
 import { recordMcpPresence, sanitizeAgentName } from "../src/lib/mcp-presence";
 import { searchWorkspace } from "../src/lib/search";
 import {
@@ -95,6 +103,7 @@ export const MCP_READ_TOOL_NAMES = [
   "get_project",
   "get_project_brief",
   "get_overview",
+  "list_project_updates",
   "search_workspace",
   "list_project_tasks",
   "list_pages",
@@ -113,6 +122,7 @@ export const MCP_WRITE_TOOL_NAMES = [
   "create_label",
   "create_project",
   "update_project",
+  "post_project_update",
   "set_task_fields",
   "add_dependency",
   "remove_dependency",
@@ -1378,7 +1388,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
       "get_overview",
       {
         title: "Get project overview",
-        description: "Read a project's Overview markdown document and description.",
+        description: "Read a project's Overview markdown document, description, properties, and Latest update.",
         inputSchema: {
           project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
         },
@@ -1388,6 +1398,9 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
           name: z.string(),
           description: z.string(),
           doc: z.string(),
+          properties: itemSchema.nullable(),
+          latestUpdate: itemSchema.nullable(),
+          updateCount: z.number(),
         }),
         annotations: readAnnotations,
       },
@@ -1396,12 +1409,106 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
           const resolved = await resolveProject(project);
           touchPresence(resolved.id);
           const full = await getProject(workspaceId, resolved.id, viewerId ?? undefined);
+          const details = viewerId
+            ? await readProjectOverviewDetails(workspaceId, resolved.id, viewerId)
+            : null;
+          const latest = details?.latest ?? (viewerId ? null : listProjectOverviewUpdatesUnfiltered(resolved.id, 1)[0] ?? null);
+          const updateCount = viewerId ? (details ? countProjectOverviewUpdates(resolved.id) : 0) : countProjectOverviewUpdates(resolved.id);
           return ok({
             projectId: resolved.id,
             key: resolved.key,
             name: resolved.name,
             description: resolved.description,
             doc: full?.doc ?? "",
+            properties: details?.properties ?? null,
+            latestUpdate: latest
+              ? {
+                  id: latest.id,
+                  health: latest.health,
+                  healthLabel: PROJECT_HEALTH[latest.health] ?? latest.health,
+                  author: latest.name,
+                  createdAt: latest.createdAt,
+                  body: latest.body,
+                }
+              : null,
+            updateCount,
+          });
+        })
+    );
+  }
+
+  if (enabled("list_project_updates")) {
+    server.registerTool(
+      "list_project_updates",
+      {
+        title: "List project updates",
+        description:
+          'List a project\'s status updates ("Latest update" / "最新进展" history), newest first, with health, author, timestamp, and markdown body.',
+        inputSchema: {
+          project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
+          limit: z.number().optional().describe("Max updates to return (default 20, max 100)"),
+        },
+        outputSchema: z.looseObject({
+          project: z.string(),
+          total: z.number(),
+          count: z.number(),
+          updates: z.array(itemSchema),
+        }),
+        annotations: readAnnotations,
+      },
+      async ({ project, limit }) =>
+        guard(async () => {
+          const resolved = await resolveProject(project);
+          touchPresence(resolved.id);
+          const max = Math.min(100, Math.max(1, Math.trunc(limit ?? 20)));
+          const allUpdates = viewerId
+            ? await listProjectOverviewUpdates(workspaceId, resolved.id, viewerId)
+            : listProjectOverviewUpdatesUnfiltered(resolved.id, 200);
+          const shown = allUpdates.slice(0, max);
+          return ok({
+            project: resolved.key,
+            total: allUpdates.length,
+            count: shown.length,
+            updates: shown.map((upd) => ({
+              id: upd.id,
+              health: upd.health,
+              healthLabel: PROJECT_HEALTH[upd.health] ?? upd.health,
+              author: upd.name,
+              createdAt: upd.createdAt,
+              body: upd.body,
+            })),
+          });
+        })
+    );
+  }
+
+  if (enabled("post_project_update")) {
+    server.registerTool(
+      "post_project_update",
+      {
+        title: "Post project update",
+        description: 'Publish a new project status update ("Latest update") with health status and markdown body.',
+        inputSchema: {
+          project: z.string().optional().describe("Project key (e.g. CORE) or id; defaults to the first available project"),
+          health: z.enum(["on_track", "at_risk", "off_track"]).describe("Project health status"),
+          body: z.string().describe("Markdown body of the status update (1 to 12,000 characters)"),
+        },
+        annotations: createAnnotations,
+      },
+      async ({ project, health, body }) =>
+        guard(async () => {
+          const person = requirePerson("post_project_update");
+          const resolved = await resolveProject(project);
+          assertProjectNotPaused(workspaceId, resolved.id);
+          touchPresence(resolved.id);
+          const created = await publishProjectOverviewUpdate(workspaceId, resolved.id, person, health, body);
+          return ok({
+            project: resolved.key,
+            id: created.id,
+            health: created.health,
+            healthLabel: PROJECT_HEALTH[created.health],
+            createdAt: created.createdAt,
+            body: created.body,
           });
         })
     );
@@ -1438,6 +1545,12 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
                 ? await getPage(workspaceId, hit.openId, viewerId)
                 : await getPageUnfiltered(workspaceId, hit.openId);
               if (page?.projectId && !allowedProjectIds.includes(page.projectId)) continue;
+            }
+            if (
+              allowedProjectIds !== null &&
+              (hit.kind === "project" || hit.kind === "project_update" || hit.kind === "board_message")
+            ) {
+              if (!allowedProjectIds.includes(hit.openId)) continue;
             }
             filtered.push(hit);
             if (filtered.length >= max) break;

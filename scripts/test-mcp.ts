@@ -132,7 +132,7 @@ async function main() {
   const readOnlyNames = (await readOnly.listTools()).tools.map((tool) => tool.name).sort();
   if (
     readOnlyNames.join(",") !==
-    "fetch_artifact,get_issue,get_overview,get_page,get_project,get_project_brief,list_artifacts,list_board_messages,list_issues,list_labels,list_members,list_page_comments,list_pages,list_project_tasks,list_projects,search_workspace"
+    "fetch_artifact,get_issue,get_overview,get_page,get_project,get_project_brief,list_artifacts,list_board_messages,list_issues,list_labels,list_members,list_page_comments,list_pages,list_project_tasks,list_project_updates,list_projects,search_workspace"
   ) {
     throw new Error(`read-only tools: ${readOnlyNames.join(",")}`);
   }

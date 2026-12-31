@@ -22,6 +22,8 @@ const ICONS: Record<SearchKind, typeof FileText> = {
   doc: FileText,
   doc_comment: MessageSquare,
   project: FolderKanban,
+  project_update: FolderKanban,
+  board_message: MessageSquare,
   person: User,
   label: Tag,
   agent_thread: Bot,

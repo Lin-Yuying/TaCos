@@ -66,8 +66,14 @@ async function main() {
   );
   const unboundJson = (await unboundRes.json()) as { tools: Array<{ name: string }> };
   const unboundBytes = Buffer.byteLength(JSON.stringify(unboundJson.tools));
-  assert(unboundJson.tools.length === 4, `expected 4 unbound progressive tools, got ${unboundJson.tools.length}`);
-  assert(unboundBytes < 2_500, `unbound progressive tools too large: ${unboundBytes} bytes`);
+  assert(unboundJson.tools.length === 9, `expected 9 unbound progressive tools, got ${unboundJson.tools.length}`);
+  assert(
+    unboundJson.tools.some((t) => t.name === "list_project_updates") &&
+      unboundJson.tools.some((t) => t.name === "get_project_brief") &&
+      unboundJson.tools.some((t) => t.name === "get_overview"),
+    "unbound progressive tools must expose core project read tools directly"
+  );
+  assert(unboundBytes < 6_500, `unbound progressive tools too large: ${unboundBytes} bytes`);
 
   const boundRes = await GET(
     new Request("http://local/api/agent/tools", {
@@ -76,9 +82,9 @@ async function main() {
   );
   const boundJson = (await boundRes.json()) as { tools: Array<{ name: string }> };
   const boundBytes = Buffer.byteLength(JSON.stringify(boundJson.tools));
-  assert(boundJson.tools.length === 7, `expected 7 bound progressive tools, got ${boundJson.tools.length}`);
-  assert(boundBytes < 5_500, `bound progressive tools too large: ${boundBytes} bytes`);
-  assert(boundBytes < fullBytes * 0.25, `expected >75% schema reduction (${boundBytes} vs ${fullBytes})`);
+  assert(boundJson.tools.length === 10, `expected 10 bound progressive tools, got ${boundJson.tools.length}`);
+  assert(boundBytes < 8_500, `bound progressive tools too large: ${boundBytes} bytes`);
+  assert(boundBytes < fullBytes * 0.35, `expected >65% schema reduction (${boundBytes} vs ${fullBytes})`);
 
   const fullRes = await GET(
     new Request("http://local/api/agent/tools?full=1", {
@@ -102,6 +108,21 @@ async function main() {
     discovered.tools.some((t) => t.name === "post_board_message" && Boolean(t.inputSchema)),
     "discover_tools(board) must include post_board_message with inputSchema"
   );
+
+  // 2b. discover_tools({ category: "all" }) returns a compact catalog that never truncates mid-JSON
+  const discoverAllRes = await POST(
+    new Request("http://local/api/agent/tools", {
+      method: "POST",
+      headers: { authorization: `Bearer ${boundGrant.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "discover_tools", arguments: { category: "all" } }),
+    })
+  );
+  const discoverAllBody = (await discoverAllRes.json()) as { content: Array<{ text: string }> };
+  const rawAll = discoverAllBody.content[0].text;
+  assert(!rawAll.includes("[Result cut at"), "discover_tools(all) must never truncate");
+  const parsedAll = JSON.parse(rawAll) as { count: number; tools: Array<{ name: string; inputSchema?: unknown }> };
+  assert(parsedAll.count >= 35, `expected full compact catalog, got ${parsedAll.count}`);
+  assert(parsedAll.tools.every((t) => !t.inputSchema), "discover_tools(all) stays compact without full inputSchemas");
 
   // 3. call_tool preserves H-P5-26 delete confirmation card even on approval="full" + autoApproveTurn
   const cards: ToolApprovalCard[] = [];

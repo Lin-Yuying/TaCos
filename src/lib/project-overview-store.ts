@@ -63,15 +63,28 @@ function latestUpdate(projectId: string) {
     WHERE upd.project_id=? ORDER BY upd.created_at DESC, upd.rowid DESC LIMIT 1`).get(projectId) as ProjectUpdate | undefined) ?? null;
 }
 
+export function countProjectOverviewUpdates(projectId: string): number {
+  const row = client()
+    .prepare("SELECT COUNT(*) AS n FROM project_overview_updates WHERE project_id=?")
+    .get(projectId) as { n: number } | undefined;
+  return Number(row?.n ?? 0);
+}
+
+/** Trusted internal/stdio MCP read when no viewerId is present. */
+export function listProjectOverviewUpdatesUnfiltered(projectId: string, limit = 20): ProjectUpdate[] {
+  const capped = Math.min(200, Math.max(1, Math.trunc(limit)));
+  return client().prepare(`SELECT upd.id, upd.health, upd.body, upd.created_at AS createdAt,
+    upd.created_by AS authorId, u.display_name AS name, u.avatar
+    FROM project_overview_updates upd LEFT JOIN users u ON u.id=upd.created_by
+    WHERE upd.project_id=? ORDER BY upd.created_at DESC, upd.rowid DESC LIMIT ?`).all(projectId, capped) as ProjectUpdate[];
+}
+
 /** design-final p03/01 "All updates": every update of the project, newest first. */
 export async function listProjectOverviewUpdates(workspaceId: string, projectId: string, viewerId: string): Promise<ProjectUpdate[]> {
   if (!(await getOverviewAccess(workspaceId, projectId, viewerId)).canView) throw new TacosError("Project not found", 404);
   const project = await getProject(workspaceId, projectId, viewerId);
   if (!project) throw new TacosError("Project not found", 404);
-  return client().prepare(`SELECT upd.id, upd.health, upd.body, upd.created_at AS createdAt,
-    upd.created_by AS authorId, u.display_name AS name, u.avatar
-    FROM project_overview_updates upd LEFT JOIN users u ON u.id=upd.created_by
-    WHERE upd.project_id=? ORDER BY upd.created_at DESC, upd.rowid DESC LIMIT 200`).all(project.id) as ProjectUpdate[];
+  return listProjectOverviewUpdatesUnfiltered(project.id, 200);
 }
 
 /** design-final p08/01: each project's status, target date and the health of its latest update. */

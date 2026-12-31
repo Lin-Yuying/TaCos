@@ -5,8 +5,10 @@ import {
   createProject,
   deleteIssue,
   getIssueDetail,
+  getOverviewAccess,
   getProject,
   listIssuesPage,
+  listOverviewComments,
   listProjects,
   normalizePriority,
   normalizeStatus,
@@ -29,6 +31,14 @@ import { createPage, getPage, listPages, undoAgentEdit, updatePage } from "./pag
 import { togglePageCommentReaction } from "./page-comments";
 import { PRIORITY_NAMES, STATUS_META } from "./constants";
 import { buildProjectBrief } from "./project-brief";
+import { listProjectMilestones } from "./planning/milestones";
+import { PROJECT_HEALTH, type ProjectHealth } from "./project-overview-details";
+import {
+  countProjectOverviewUpdates,
+  listProjectOverviewUpdates,
+  publishProjectOverviewUpdate,
+  readProjectOverviewDetails,
+} from "./project-overview-store";
 import {
   listBoardMessages,
   postBoardMessage,
@@ -167,9 +177,68 @@ const TOOLS: AgentToolSpec[] = [
   },
   {
     name: "get_overview",
-    description: `Read a project's Overview document (markdown) and its description. Defaults to this project. Up to ${TEXT_PAGE.toLocaleString("en-US")} characters per call; when nextOffset is set, call again with that offset.`,
+    description: `Read a project's Overview document (markdown), description, properties (status, priority, target date), Latest update ("最新进展"), and milestones. Defaults to this project. Up to ${TEXT_PAGE.toLocaleString("en-US")} characters per call; when nextOffset is set, call again with that offset.`,
     write: false,
     inputSchema: { type: "object", properties: { offset: TEXT_OFFSET, workspace: READ_WORKSPACE, project: READ_PROJECT } },
+  },
+  {
+    name: "list_project_updates",
+    description:
+      'List a project\'s status updates ("Latest update" / "最新进展" history), newest first, with health (On track / At risk / Off track), author, timestamp and full markdown body.',
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: READ_WORKSPACE,
+        project: READ_PROJECT,
+        limit: { type: "number", description: "Max updates to return (default 10, max 50)" },
+      },
+    },
+  },
+  {
+    name: "post_project_update",
+    description:
+      'Post a new project status update ("Latest update" / "最新进展") with health status and markdown summary.',
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        health: {
+          type: "string",
+          enum: ["on_track", "at_risk", "off_track"],
+          description: 'Project health: "on_track" (On track), "at_risk" (At risk), or "off_track" (Off track)',
+        },
+        body: { type: "string", description: "Markdown body of the update (1 to 12,000 characters)" },
+      },
+      required: ["health", "body"],
+    },
+  },
+  {
+    name: "list_overview_comments",
+    description: "Read comments posted on a project's Overview document.",
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: READ_WORKSPACE,
+        project: READ_PROJECT,
+        limit: { type: "number", description: "Max recent comments to return (default 30, max 100)" },
+      },
+    },
+  },
+  {
+    name: "list_docs",
+    description: "List documents in the workspace library that this person can see, optionally filtered by project or title keyword.",
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: READ_WORKSPACE,
+        project: READ_PROJECT,
+        q: { type: "string", description: "Optional substring match on document title" },
+        limit: { type: "number", description: "Max documents to return (default 40, max 100)" },
+      },
+    },
   },
   {
     name: "create_tasks",
@@ -684,18 +753,22 @@ const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">>
   pin_board_message: "board",
   react_board_message: "board",
   react_comment: "board",
+  list_docs: "docs",
   get_doc: "docs",
   create_doc: "docs",
   edit_doc: "docs",
   undo_doc_edit: "docs",
   get_overview: "docs",
   update_overview: "docs",
+  list_overview_comments: "docs",
   list_artifacts: "artifacts",
   fetch_artifact: "artifacts",
   publish_artifact: "artifacts",
   list_workspaces: "projects",
   list_projects: "projects",
   get_project_brief: "projects",
+  list_project_updates: "projects",
+  post_project_update: "projects",
   create_project: "projects",
   list_memories: "memory",
   remember: "memory",
@@ -705,14 +778,14 @@ const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">>
 export const DISCOVER_TOOLS_SPEC: Pick<AgentToolSpec, "name" | "description" | "inputSchema"> = {
   name: "discover_tools",
   description:
-    "Load inputSchema details for additional TaCos tools before invoking them via call_tool. Categories — tasks: create_tasks, add_comment, claim_task, release_task, set_task_fields, report_blocker, delete_task; board: list_board_messages, post_board_message, pin_board_message, react_board_message, react_comment; docs: get_doc, create_doc, edit_doc, undo_doc_edit, get_overview, update_overview; artifacts: list_artifacts, fetch_artifact, publish_artifact; projects: list_workspaces, create_project; memory: list_memories, remember, forget_memory.",
+    "Load inputSchema details for additional TaCos tools before invoking them via call_tool. Categories — tasks: list_tasks, get_task, create_tasks, update_tasks, add_comment, claim_task, release_task, set_task_fields, report_blocker, delete_task; board: list_board_messages, post_board_message, pin_board_message, react_board_message, react_comment; docs: list_docs, get_doc, create_doc, edit_doc, undo_doc_edit, get_overview, update_overview, list_overview_comments; artifacts: list_artifacts, fetch_artifact, publish_artifact; projects: list_workspaces, list_projects, get_project_brief, list_project_updates, post_project_update, create_project; memory: list_memories, remember, forget_memory.",
   inputSchema: {
     type: "object",
     properties: {
       category: {
         type: "string",
         enum: ["tasks", "board", "docs", "projects", "artifacts", "memory", "all"],
-        description: "Tool category to inspect",
+        description: 'Tool category to inspect. Pass a specific category (not "all") or names to include full inputSchema.',
       },
       names: {
         type: "array",
@@ -761,15 +834,18 @@ export function listProgressiveAgentTools(opts: {
         description: tool.description,
         inputSchema: tool.inputSchema,
       }));
-  const coreNames = opts.hasProject
-    ? [
-        "get_project_brief",
-        "search_workspace",
-        "list_tasks",
-        "get_task",
-        ...(opts.readOnly ? ["suggest"] : ["update_tasks"]),
-      ]
-    : ["search_workspace", "list_projects", ...(opts.readOnly ? ["suggest"] : [])];
+  // Core read tools stay directly callable whether or not the chat is bound to a project,
+  // so asking about any project's latest update, overview, or tasks never wastes discovery turns.
+  const coreNames = [
+    "list_projects",
+    "get_project_brief",
+    "get_overview",
+    "list_project_updates",
+    "search_workspace",
+    "list_tasks",
+    "get_task",
+    ...(opts.readOnly ? ["suggest"] : opts.hasProject ? ["update_tasks"] : []),
+  ];
   return [...pick(coreNames), DISCOVER_TOOLS_SPEC, CALL_TOOL_SPEC];
 }
 
@@ -790,7 +866,9 @@ export function discoverAgentTools(
     return true;
   });
 
-  const hasFilter = Boolean((category && category !== "all") || (names && names.size > 0) || query);
+  // Include full inputSchema only when narrowed by specific category, names, or query;
+  // category="all" (or unfiltered) returns a compact catalog that never overflows MAX_TOOL_RESULT.
+  const includeSchema = Boolean((category && category !== "all") || (names && names.size > 0) || query);
   const matched = eligible.filter((tool) => {
     const toolCat = TOOL_CATEGORY_MAP[tool.name] ?? "tasks";
     if (names && names.size > 0 && !names.has(tool.name)) return false;
@@ -808,14 +886,16 @@ export function discoverAgentTools(
     write: tool.write,
     ...(tool.delete ? { delete: true } : {}),
     description: tool.description,
-    ...(hasFilter || category === "all" ? { inputSchema: tool.inputSchema } : {}),
+    ...(includeSchema ? { inputSchema: tool.inputSchema } : {}),
   }));
 
   return capToolResult(
     JSON.stringify(
       {
         count: items.length,
-        hint: "Call any tool via call_tool({ name, arguments }).",
+        hint: includeSchema
+          ? "Call any tool via call_tool({ name, arguments })."
+          : 'Compact catalog shown. Pass a specific category (e.g. "docs", "board", "tasks", "projects") or names: [...] to load full inputSchema, then call via call_tool({ name, arguments }).',
         tools: items,
       },
       null,
@@ -1136,6 +1216,9 @@ async function searchTool(ctx: AgentToolContext, args: ToolArgs) {
         const detail = await getIssueDetail(target.id, hit.openId, ctx.userId);
         if (!detail || !ctx.allowedProjectIds.includes(detail.issue.projectId)) continue;
       }
+      if (ctx.allowedProjectIds != null && (hit.kind === "project" || hit.kind === "project_update" || hit.kind === "board_message")) {
+        if (!ctx.allowedProjectIds.includes(hit.openId)) continue;
+      }
       results.push({
         ...(target.key ? { workspace: target.key } : {}),
         kind: hit.kind,
@@ -1454,10 +1537,149 @@ async function runAgentTool(
       if (!scope.projectId) throw new TacosError("Name the project too, with project.");
       const project = await getProject(scope.workspaceId, scope.projectId, ctx.userId);
       if (!project) throw new TacosError("Project not found", 404);
-      const overview = textPage(project.doc, args.offset);
+      const access = await getOverviewAccess(scope.workspaceId, project.id, ctx.userId);
+      const details = access.canView
+        ? await readProjectOverviewDetails(scope.workspaceId, project.id, ctx.userId)
+        : null;
+      const milestones = await listProjectMilestones(scope.workspaceId, project.id);
+      const updateCount = access.canView ? countProjectOverviewUpdates(project.id) : 0;
+      const docText = access.canView ? project.doc : "";
+      const overview = textPage(docText, args.offset);
       return {
         text: JSON.stringify(
-          { project: project.name, key: project.key, description: project.description, characters: project.doc.length, ...overview.more, overview: overview.part },
+          {
+            project: project.name,
+            key: project.key,
+            description: project.description,
+            properties: details?.properties ?? null,
+            latestUpdate: details?.latest
+              ? {
+                  id: details.latest.id,
+                  health: details.latest.health,
+                  healthLabel: PROJECT_HEALTH[details.latest.health] ?? details.latest.health,
+                  author: details.latest.name,
+                  createdAt: details.latest.createdAt,
+                  body: details.latest.body,
+                }
+              : null,
+            updateCount,
+            milestones: milestones.map((m) => ({
+              id: m.id,
+              name: m.name,
+              targetDate: m.targetDate,
+              description: m.description,
+            })),
+            characters: docText.length,
+            ...overview.more,
+            overview: overview.part,
+          },
+          null,
+          2
+        ),
+      };
+    }
+    case "list_project_updates": {
+      const scope = await readScope(ctx, args);
+      if (!scope.projectId) throw new TacosError("Name the project too, with project.");
+      const allUpdates = await listProjectOverviewUpdates(scope.workspaceId, scope.projectId, ctx.userId);
+      const limit = Math.min(50, Math.max(1, Number(args.limit) || 10));
+      const shown = allUpdates.slice(0, limit);
+      return {
+        text: JSON.stringify(
+          {
+            project: scope.projectKey,
+            total: allUpdates.length,
+            count: shown.length,
+            updates: shown.map((upd) => ({
+              id: upd.id,
+              health: upd.health,
+              healthLabel: PROJECT_HEALTH[upd.health] ?? upd.health,
+              author: upd.name,
+              createdAt: upd.createdAt,
+              body: upd.body,
+            })),
+          },
+          null,
+          2
+        ),
+      };
+    }
+    case "post_project_update": {
+      if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
+      const health = str(args.health) as ProjectHealth;
+      const body = str(args.body);
+      if (!Object.hasOwn(PROJECT_HEALTH, health)) {
+        throw new TacosError('health must be "on_track", "at_risk", or "off_track"');
+      }
+      if (!body) throw new TacosError("Update body is required");
+      const created = await publishProjectOverviewUpdate(ctx.workspaceId, ctx.projectId, ctx.userId, health, body);
+      return {
+        text: JSON.stringify(
+          {
+            project: ctx.projectKey,
+            id: created.id,
+            health: created.health,
+            healthLabel: PROJECT_HEALTH[created.health],
+            createdAt: created.createdAt,
+          },
+          null,
+          2
+        ),
+      };
+    }
+    case "list_overview_comments": {
+      const scope = await readScope(ctx, args);
+      if (!scope.projectId) throw new TacosError("Name the project too, with project.");
+      const access = await getOverviewAccess(scope.workspaceId, scope.projectId, ctx.userId);
+      if (!access.canView) throw new TacosError("Project overview not accessible", 403);
+      const comments = await listOverviewComments(scope.workspaceId, scope.projectId, ctx.userId);
+      const limit = Math.min(100, Math.max(1, Number(args.limit) || 30));
+      const shown = comments.slice(-limit);
+      return {
+        text: JSON.stringify(
+          {
+            project: scope.projectKey,
+            total: comments.length,
+            count: shown.length,
+            comments: shown.map((c) => ({
+              id: c.id,
+              author: c.author?.displayName ?? "Member",
+              body: c.body,
+              quote: c.quote ?? null,
+              createdAt: c.createdAt,
+            })),
+          },
+          null,
+          2
+        ),
+      };
+    }
+    case "list_docs": {
+      const scope = await readScope(ctx, args);
+      const query = str(args.q).toLowerCase();
+      const limit = Math.min(100, Math.max(1, Number(args.limit) || 40));
+      let docs = (await listPages(scope.workspaceId, ctx.userId)).filter(
+        (page) => ctx.allowPrivateDocs !== false || page.shared
+      );
+      if (str(args.project) && scope.projectId) {
+        docs = docs.filter((page) => page.projectId === scope.projectId);
+      }
+      if (query) {
+        docs = docs.filter((page) => page.title.toLowerCase().includes(query));
+      }
+      return {
+        text: JSON.stringify(
+          {
+            total: docs.length,
+            count: Math.min(docs.length, limit),
+            docs: docs.slice(0, limit).map((page) => ({
+              id: page.id,
+              title: page.title,
+              projectId: page.projectId,
+              shared: page.shared,
+              updatedAt: page.updatedAt,
+            })),
+          },
           null,
           2
         ),
