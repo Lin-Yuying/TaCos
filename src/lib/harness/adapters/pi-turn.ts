@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessions";
 import { findHarnessBinary } from "../detect-bin";
+import { wrapSandboxedSpawn } from "../sandbox";
 import { thinkingStep } from "../thinking";
 import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
 import type { TurnEvent, TurnInput } from "../types";
@@ -184,7 +185,12 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
   };
 
   try {
-    child = spawn(binary, args, {
+    const launch = wrapSandboxedSpawn(binary, args, input.sharedSandbox, {
+      cwd: input.cwd,
+      extraReadPaths: [agentDir],
+      extraReadFiles: input.mcp?.args[0] ? [input.mcp.args[0]] : [],
+    });
+    child = spawn(launch.command, launch.args, {
       cwd: input.cwd,
       env: buildEnv(input.proxy, agentDir, input.mcp?.env ?? {}, own ? { [own.endpoint.envVar]: own.key } : undefined),
       stdio: ["ignore", "pipe", "pipe"],

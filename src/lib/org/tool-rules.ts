@@ -12,9 +12,47 @@ export type ToolRule = "allow" | "ask" | "deny";
 export type RuleGroupId = "tasks" | "docs" | "comments";
 
 export const RULE_GROUPS: { id: RuleGroupId; tools: string[]; fallback: ToolRule | null }[] = [
-  { id: "tasks", tools: ["create_tasks", "update_tasks", "claim_task", "create_project"], fallback: null },
-  { id: "docs", tools: ["create_doc", "edit_doc", "undo_doc_edit", "update_overview", "post_project_update"], fallback: null },
-  { id: "comments", tools: ["add_comment"], fallback: "ask" },
+  {
+    id: "tasks",
+    tools: [
+      "create_tasks",
+      "update_tasks",
+      "claim_task",
+      "release_task",
+      "set_task_fields",
+      "report_blocker",
+      "add_dependency",
+      "remove_dependency",
+      "create_project",
+      "upsert_milestone",
+    ],
+    fallback: null,
+  },
+  {
+    id: "docs",
+    tools: [
+      "create_doc",
+      "edit_doc",
+      "undo_doc_edit",
+      "update_overview",
+      "post_project_update",
+      "publish_artifact",
+      "record_project_note",
+    ],
+    fallback: null,
+  },
+  {
+    id: "comments",
+    tools: [
+      "add_comment",
+      "post_board_message",
+      "pin_board_message",
+      "react_board_message",
+      "react_comment",
+      "send_peer_message",
+    ],
+    fallback: "ask",
+  },
 ];
 
 /** The groups the person cannot change: shown as "Always allowed", "Never asks", "Always asks". */
@@ -25,6 +63,11 @@ export const FIXED_GROUPS = {
     "list_tasks",
     "list_projects",
     "list_workspaces",
+    "list_members",
+    "list_skills",
+    "list_inbox",
+    "list_project_notes",
+    "list_peer_threads",
     "get_project_brief",
     "get_overview",
     "list_project_updates",

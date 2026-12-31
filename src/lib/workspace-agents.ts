@@ -13,6 +13,7 @@ import { assertCanManageAgent, canManageAgent } from "@/lib/org/managers";
 import { dropAgentSkills } from "@/lib/org/skills";
 import { dropFromSquads, squadLedBy } from "@/lib/org/squads";
 import { instructionsChange, recordAgentHistory } from "@/lib/org/agent-history";
+import { normalizeSandboxReadonlyPaths, parseSandboxReadonlyPaths } from "@/lib/harness/sandbox";
 
 // #79: agents are teammates with an identity. A workspace can name shared agents; each
 // member also has one personal agent (the old "hand my task to my Agent" run). Delegation
@@ -34,6 +35,8 @@ export type AgentView = {
   approval: AgentApproval;
   /** Standing instructions, written into each run's brief (design-final p23/08). */
   instructions: string;
+  /** Host-granted read-only directories for shared agents (empty = strictly sandbox-only). */
+  sandboxReadonlyPaths: string[];
   projectIds: string[];
   enabled: boolean;
   personal: boolean;
@@ -166,6 +169,7 @@ async function toViews(
       effort: row.effort,
       approval: asAgentApproval(row.approval),
       instructions: row.instructions,
+      sandboxReadonlyPaths: parseSandboxReadonlyPaths(row.sandboxReadonlyPaths),
       projectIds: projectIdsOf(row.projectIds),
       enabled: Boolean(row.enabled),
       personal: Boolean(row.personal),
@@ -301,6 +305,7 @@ export async function createAgent(input: {
   model?: string;
   approval?: string;
   instructions?: string;
+  sandboxReadonlyPaths?: string[];
   projectIds?: string[];
   personal?: boolean;
 }): Promise<AgentView> {
@@ -325,6 +330,7 @@ export async function createAgent(input: {
     model: (input.model ?? "").trim().slice(0, 200),
     approval: asAgentApproval(input.approval),
     instructions: (input.instructions ?? "").trim().slice(0, 4000),
+    sandboxReadonlyPaths: JSON.stringify(normalizeSandboxReadonlyPaths(input.sandboxReadonlyPaths)),
     projectIds: JSON.stringify(projectIds),
     enabled: 1,
     personal: input.personal ? 1 : 0,
@@ -351,6 +357,7 @@ export async function updateAgent(input: {
     effort?: string;
     approval?: string;
     instructions?: string;
+    sandboxReadonlyPaths?: string[];
     projectIds?: string[];
     enabled?: boolean;
   };
@@ -381,6 +388,9 @@ export async function updateAgent(input: {
     patch.projectIds = JSON.stringify(await validateProjects(input.workspaceId, input.patch.projectIds));
   }
   if (input.patch.instructions !== undefined) patch.instructions = input.patch.instructions.trim().slice(0, 4000);
+  if (input.patch.sandboxReadonlyPaths !== undefined) {
+    patch.sandboxReadonlyPaths = JSON.stringify(normalizeSandboxReadonlyPaths(input.patch.sandboxReadonlyPaths));
+  }
   if (input.patch.enabled !== undefined) patch.enabled = input.patch.enabled ? 1 : 0;
   await db.update(workspaceAgents).set(patch).where(eq(workspaceAgents.id, input.agentId));
   // The agent's Activity (design-final p23/10): one row per setting that changed.

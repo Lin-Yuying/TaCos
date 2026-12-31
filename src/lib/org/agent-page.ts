@@ -124,7 +124,7 @@ function blankAgent(viewerId: string, installedHarnesses: string[]): import("@/l
   const defaultHarness = installedHarnesses.includes("codex") ? "codex" : installedHarnesses[0];
   return {
     id: "", name: "", description: "", source: defaultHarness ? "harness" : "api", engine: defaultHarness ?? "api", model: "", effort: "", approval: "ask", instructions: "",
-    projectIds: [], enabled: true, personal: false, createdBy: viewerId, createdByName: "", mine: true,
+    sandboxReadonlyPaths: [], projectIds: [], enabled: true, personal: false, createdBy: viewerId, createdByName: "", mine: true,
     managerId: viewerId, managerName: null, paused: false, formerManagerName: null, managerLeftAt: null,
     canManage: true, available: true, availabilityHint: null,
   };

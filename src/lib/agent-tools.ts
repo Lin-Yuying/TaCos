@@ -1,6 +1,7 @@
 import { getDb } from "@/db/client";
 import {
   addComment,
+  addDependency,
   claimIssue,
   createIssue,
   createProject,
@@ -9,11 +10,14 @@ import {
   getOverviewAccess,
   getProject,
   listIssuesPage,
+  listMembers,
+  listNotifications,
   listOverviewComments,
   listProjects,
   normalizePriority,
   normalizeStatus,
   releaseIssue,
+  removeDependency,
   reportBlocker,
   resolveAssigneeIds,
   TacosError,
@@ -32,7 +36,9 @@ import { createPage, getPage, listPages, undoAgentEdit, updatePage } from "./pag
 import { togglePageCommentReaction } from "./page-comments";
 import { PRIORITY_NAMES, STATUS_META } from "./constants";
 import { buildProjectBrief } from "./project-brief";
-import { listProjectMilestones } from "./planning/milestones";
+import { createMilestone, listProjectMilestones, updateMilestone } from "./planning/milestones";
+import { listProjectNotes, recordProjectNote } from "./org/project-notes";
+import { listPeerThreads, sendPeerAgentMessage } from "./org/peer-messaging";
 import { PROJECT_HEALTH, type ProjectHealth } from "./project-overview-details";
 import {
   countProjectOverviewUpdates,
@@ -290,7 +296,7 @@ const TOOLS: AgentToolSpec[] = [
   },
   {
     name: "update_tasks",
-    description: "Change one or more tasks in this project (title, description, status, priority, due date, estimate, parent): one call for all of them.",
+    description: "Change one or more tasks in this project (title, description, status, priority, due date, estimate, parent, assignees): one call for all of them.",
     write: true,
     inputSchema: {
       type: "object",
@@ -312,12 +318,140 @@ const TOOLS: AgentToolSpec[] = [
                 type: "string",
                 description: "Identifier of the parent task. Empty string detaches this task.",
               },
+              assignees: {
+                type: "array",
+                items: { type: "string" },
+                description: "Replace assignees with these member usernames (empty array clears assignees)",
+              },
             },
             required: ["id"],
           },
         },
       },
       required: ["updates"],
+    },
+  },
+  {
+    name: "add_dependency",
+    description: "Mark a task as blocked by another task (task cannot finish until blockedBy completes).",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Blocked task identifier or id" },
+        blockedBy: { type: "string", description: "Prerequisite task identifier or id" },
+      },
+      required: ["id", "blockedBy"],
+    },
+  },
+  {
+    name: "remove_dependency",
+    description: "Remove a blocking dependency between two tasks.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Task identifier or id" },
+        blockedBy: { type: "string", description: "Prerequisite task identifier or id to remove" },
+      },
+      required: ["id", "blockedBy"],
+    },
+  },
+  {
+    name: "list_members",
+    description: "List workspace members (usernames, display names, roles) and shared agents available in this workspace.",
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: { workspace: READ_WORKSPACE },
+    },
+  },
+  {
+    name: "list_skills",
+    description: "List reusable team skills available in this workspace.",
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: { workspace: READ_WORKSPACE },
+    },
+  },
+  {
+    name: "list_inbox",
+    description: "Read this person's recent Inbox notifications (mentions, assignments, review requests). Personal agent only.",
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: { type: "number", description: "Max notifications (default 20, max 50)" },
+        unreadOnly: { type: "boolean", description: "Only return unread notifications" },
+      },
+    },
+  },
+  {
+    name: "upsert_milestone",
+    description: "Create a new project milestone or update an existing one by id or exact name.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Optional existing milestone id to update" },
+        name: { type: "string", description: "Milestone name" },
+        targetDate: { type: "string", description: "Optional target date (YYYY-MM-DD)" },
+        description: { type: "string", description: "Optional milestone description" },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "record_project_note",
+    description: "Record an excluded path (dead end not worth repeating) or a key project decision into the project's shared memory.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: {
+          type: "string",
+          enum: ["excluded", "decision"],
+          description: '"excluded" (dead end / ruled-out path) or "decision" (settled project rule)',
+        },
+        title: { type: "string", description: "Short clear summary" },
+        reason: { type: "string", description: "Evidence or reason so later rounds do not retry it" },
+        sourceTask: { type: "string", description: "Optional related task identifier, e.g. STAR-4" },
+      },
+      required: ["title"],
+    },
+  },
+  {
+    name: "list_project_notes",
+    description: "List excluded paths and key decisions recorded for this project.",
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: READ_WORKSPACE,
+        project: READ_PROJECT,
+        limit: { type: "number", description: "Max notes to return (default 25)" },
+      },
+    },
+  },
+  {
+    name: "list_peer_threads",
+    description: "List public-to-public conversations between your personal agent and teammates' personal agents.",
+    write: false,
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "send_peer_message",
+    description:
+      "Send a public-to-public work message to a teammate's personal agent (creates or reuses a thread both owners can watch and join). Never include private personal memories.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        to: { type: "string", description: "Teammate's username or display name" },
+        body: { type: "string", description: "Clear, work-only message to send" },
+      },
+      required: ["to", "body"],
     },
   },
   {
@@ -706,8 +840,8 @@ const TOOLS: AgentToolSpec[] = [
 ];
 
 // Documents are found by id, so editing one needs no project.
-// A new project names only its workspace.
-const WORKSPACE_ONLY_WRITES = new Set(["edit_doc", "undo_doc_edit", "create_project"]);
+// A new project or peer message names only its workspace (project optional).
+const WORKSPACE_ONLY_WRITES = new Set(["edit_doc", "undo_doc_edit", "create_project", "send_peer_message"]);
 
 // A write always says where it goes, so nothing lands in a workspace by assumption, and the
 // approval card shows the target.
@@ -755,12 +889,16 @@ const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">>
   release_task: "tasks",
   set_task_fields: "tasks",
   report_blocker: "tasks",
+  add_dependency: "tasks",
+  remove_dependency: "tasks",
   delete_task: "tasks",
   list_board_messages: "board",
   post_board_message: "board",
   pin_board_message: "board",
   react_board_message: "board",
   react_comment: "board",
+  list_peer_threads: "board",
+  send_peer_message: "board",
   list_docs: "docs",
   get_doc: "docs",
   create_doc: "docs",
@@ -774,10 +912,16 @@ const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">>
   publish_artifact: "artifacts",
   list_workspaces: "projects",
   list_projects: "projects",
+  list_members: "projects",
+  list_skills: "projects",
+  list_inbox: "projects",
   get_project_brief: "projects",
   list_project_updates: "projects",
   post_project_update: "projects",
   create_project: "projects",
+  upsert_milestone: "projects",
+  record_project_note: "projects",
+  list_project_notes: "projects",
   list_memories: "memory",
   remember: "memory",
   forget_memory: "memory",
@@ -786,7 +930,7 @@ const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">>
 export const DISCOVER_TOOLS_SPEC: Pick<AgentToolSpec, "name" | "description" | "inputSchema"> = {
   name: "discover_tools",
   description:
-    "Load inputSchema details for additional TaCos tools before invoking them via call_tool. Categories — tasks: list_tasks, get_task, create_tasks, update_tasks, add_comment, claim_task, release_task, set_task_fields, report_blocker, delete_task; board: list_board_messages, post_board_message, pin_board_message, react_board_message, react_comment; docs: list_docs, get_doc, create_doc, edit_doc, undo_doc_edit, get_overview, update_overview, list_overview_comments; artifacts: list_artifacts, fetch_artifact, publish_artifact; projects: list_workspaces, list_projects, get_project_brief, list_project_updates, post_project_update, create_project; memory: list_memories, remember, forget_memory.",
+    "Load inputSchema details for additional TaCos tools before invoking them via call_tool. Categories — tasks: list_tasks, get_task, create_tasks, update_tasks, add_comment, claim_task, release_task, set_task_fields, report_blocker, add_dependency, remove_dependency, delete_task; board: list_board_messages, post_board_message, pin_board_message, react_board_message, react_comment, list_peer_threads, send_peer_message; docs: list_docs, get_doc, create_doc, edit_doc, undo_doc_edit, get_overview, update_overview, list_overview_comments; artifacts: list_artifacts, fetch_artifact, publish_artifact; projects: list_workspaces, list_projects, list_members, list_skills, list_inbox, get_project_brief, list_project_updates, post_project_update, create_project, upsert_milestone, record_project_note, list_project_notes; memory: list_memories, remember, forget_memory.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1025,17 +1169,60 @@ function boardAgentLabel(ctx: AgentToolContext): string {
   return "Agent";
 }
 
-function chatActor(ctx: AgentToolContext) {
+function isPersonalAgentContext(ctx: AgentToolContext): boolean {
+  if (!ctx.agentId) return false;
+  try {
+    const row = getDb().$client
+      .prepare("SELECT personal, created_by AS createdBy FROM workspace_agents WHERE id = ? AND workspace_id = ?")
+      .get(ctx.agentId, ctx.workspaceId) as { personal: number; createdBy: string } | undefined;
+    return Boolean(row && row.personal === 1 && row.createdBy === ctx.userId);
+  } catch {
+    return false;
+  }
+}
+
+function canPersonalAgentCloseTask(
+  ctx: AgentToolContext,
+  issue: { id: string; createdBy: string | null; publishedBy?: string | null; assignees: { id: string }[] }
+): boolean {
+  if (!isPersonalAgentContext(ctx)) return false;
+  const pendingReview = getDb().$client
+    .prepare("SELECT 1 FROM agent_runs WHERE issue_id = ? AND review_status = 'pending' LIMIT 1")
+    .get(issue.id);
+  if (pendingReview) return false;
+  const assigneeIds = issue.assignees.map((a) => a.id);
+  if (assigneeIds.some((id) => id !== ctx.userId)) return false;
+  const isOwner = issue.createdBy === ctx.userId || issue.publishedBy === ctx.userId;
+  const isSoleAssignee = assigneeIds.length === 1 && assigneeIds[0] === ctx.userId;
+  return isOwner || isSoleAssignee;
+}
+
+function chatActor(ctx: AgentToolContext, opts?: { allowAgentClose?: boolean }) {
   const sharedName = lookupSharedAgentName(ctx.agentId);
   if (sharedName) {
     return { kind: "key" as const, label: sharedName, via: "mcp" as const, byAgent: true };
   }
-  return { kind: "key" as const, label: "codex", via: "mcp" as const, onBehalfOf: ctx.userId, byAgent: true };
+  return {
+    kind: "key" as const,
+    label: "codex",
+    via: "mcp" as const,
+    onBehalfOf: ctx.userId,
+    byAgent: true,
+    ...(opts?.allowAgentClose ? { allowAgentClose: true } : {}),
+  };
 }
 
-// Tasks that an agent publishes name the person who ran it and wait for review (H-COLLAB-02).
-function publishingActor(ctx: AgentToolContext) {
-  return { ...chatActor(ctx), publishedBy: ctx.userId, sourceThreadId: ctx.threadId };
+// Tasks that an agent publishes name the person who ran it. A personal agent creating
+// a self-owned / self-assigned subtask enters the active pool directly; shared agents
+// or tasks assigned to teammates wait for review unless the project opts into auto-approve.
+function publishingActor(ctx: AgentToolContext, assigneeIds: string[] = []) {
+  const selfOnly = isPersonalAgentContext(ctx) && assigneeIds.every((id) => id === ctx.userId);
+  return {
+    ...chatActor(ctx),
+    publishedBy: ctx.userId,
+    sourceThreadId: ctx.threadId,
+    ...(selfOnly ? { autoApprove: true } : {}),
+  };
 }
 
 // One approval covers a whole batch, so a batch is capped rather than trusted.
@@ -1092,7 +1279,7 @@ async function createOne(ctx: AgentToolContext, args: ToolArgs): Promise<string>
       parent: str(args.parent) || undefined,
       dedupKey: str(args.dedupKey) || undefined,
     },
-    publishingActor(ctx)
+    publishingActor(ctx, assigneeIds)
   );
   return `Created ${detail.issue.identifier} — ${detail.issue.title}`;
 }
@@ -1111,17 +1298,50 @@ async function updateOne(ctx: AgentToolContext, args: ToolArgs): Promise<string>
       args.estimate === null || args.estimate === "" ? null : Number(args.estimate);
   }
   if (args.parent !== undefined) patch.parent = str(args.parent) || null;
+  if (args.assignees !== undefined) {
+    const usernames = Array.isArray(args.assignees)
+      ? args.assignees.map((value) => String(value)).filter(Boolean)
+      : [];
+    patch.assigneeIds = usernames.length ? await resolveAssigneeIds(ctx.workspaceId, usernames) : [];
+  }
   if (Object.keys(patch).length === 0) throw new TacosError("Nothing to change");
   const { issue } = await requireProjectTask(ctx, str(args.id));
-  if (patch.status && (patch.status === "done" || patch.status === "canceled")) {
+  const closing = Boolean(patch.status && (patch.status === "done" || patch.status === "canceled"));
+  const allowAgentClose = closing && canPersonalAgentCloseTask(ctx, issue);
+  if (closing && !allowAgentClose) {
     throw new TacosError(
       "An agent cannot finish or cancel a task",
       403,
       "Hand the result in for review; the person who reviews it marks the task done"
     );
   }
-  const detail = await updateIssue(ctx.workspaceId, issue.identifier, patch, chatActor(ctx));
+  const detail = await updateIssue(ctx.workspaceId, issue.identifier, patch, chatActor(ctx, { allowAgentClose }));
   return `Updated ${detail.issue.identifier} — ${detail.issue.title}`;
+}
+
+/** True when create_tasks / update_tasks assigns a task to someone other than the caller (middle-ring outreach). */
+export async function reachesOtherPeople(ctx: AgentToolContext, name: string, rawArgs: unknown): Promise<boolean> {
+  if (name !== "create_tasks" && name !== "update_tasks") return false;
+  const args = asRecord(rawArgs);
+  const items = name === "create_tasks" ? args.tasks : args.updates;
+  if (!Array.isArray(items)) return false;
+  const usernames: string[] = [];
+  for (const item of items) {
+    const rec = asRecord(item);
+    if (Array.isArray(rec.assignees)) {
+      for (const u of rec.assignees) {
+        const s = String(u ?? "").trim();
+        if (s) usernames.push(s);
+      }
+    }
+  }
+  if (usernames.length === 0) return false;
+  try {
+    const ids = await resolveAssigneeIds(ctx.workspaceId, usernames);
+    return ids.some((id) => id !== ctx.userId);
+  } catch {
+    return true;
+  }
 }
 
 // Unjoined and nonexistent read the same, so a refusal says nothing about other people's workspaces.
@@ -1429,6 +1649,166 @@ async function runAgentTool(
       const { issue } = await requireProjectTask(ctx, str(args.id));
       await reportBlocker(ctx.workspaceId, issue.id, body, chatActor(ctx), { reportedById: ctx.userId });
       return { text: `Reported blocker on ${issue.identifier}` };
+    }
+    case "add_dependency": {
+      const { issue } = await requireProjectTask(ctx, str(args.id));
+      const blocker = await requireProjectTask(ctx, str(args.blockedBy));
+      await addDependency(ctx.workspaceId, issue.id, blocker.issue.id, ctx.userId, chatActor(ctx));
+      return { text: `Linked ${issue.identifier} as blocked by ${blocker.issue.identifier}` };
+    }
+    case "remove_dependency": {
+      const { issue } = await requireProjectTask(ctx, str(args.id));
+      const blocker = await requireProjectTask(ctx, str(args.blockedBy));
+      await removeDependency(ctx.workspaceId, issue.id, blocker.issue.id, ctx.userId, chatActor(ctx));
+      return { text: `Removed dependency ${issue.identifier} ← ${blocker.issue.identifier}` };
+    }
+    case "list_members": {
+      const scope = await readScope(ctx, args);
+      const members = await listMembers(scope.workspaceId);
+      const sharedAgents = getDb().$client
+        .prepare(
+          `SELECT a.id, a.name, a.description, a.engine, a.enabled, a.manager_id AS managerId, u.display_name AS managerName
+           FROM workspace_agents a
+           LEFT JOIN users u ON u.id = a.manager_id
+           WHERE a.workspace_id = ? AND a.personal = 0
+           ORDER BY a.created_at DESC`
+        )
+        .all(scope.workspaceId) as Array<{
+        id: string;
+        name: string;
+        description: string;
+        engine: string;
+        enabled: number;
+        managerId: string | null;
+        managerName: string | null;
+      }>;
+      return {
+        text: JSON.stringify(
+          {
+            members: members.map((m) => ({
+              username: m.username,
+              displayName: m.displayName,
+              role: m.role,
+              you: m.id === ctx.userId,
+            })),
+            sharedAgents: sharedAgents.map((a) => ({
+              id: a.id,
+              name: a.name,
+              description: a.description,
+              engine: a.engine,
+              accepting: Boolean(a.enabled) && Boolean(a.managerId),
+              managerName: a.managerName,
+            })),
+          },
+          null,
+          2
+        ),
+      };
+    }
+    case "list_skills": {
+      const scope = await readScope(ctx, args);
+      const rows = getDb().$client
+        .prepare(
+          `SELECT id, slug, name, description, updated_at AS updatedAt
+           FROM skills WHERE workspace_id = ? ORDER BY name ASC LIMIT 100`
+        )
+        .all(scope.workspaceId);
+      return { text: JSON.stringify({ count: rows.length, skills: rows }, null, 2) };
+    }
+    case "list_inbox": {
+      if (lookupSharedAgentName(ctx.agentId)) {
+        throw new TacosError("Shared agents cannot read a member's personal Inbox", 403);
+      }
+      const limit = Math.min(50, Math.max(1, Number(args.limit) || 20));
+      const all = await listNotifications(ctx.workspaceId, ctx.userId);
+      const filtered = args.unreadOnly ? all.filter((n) => n.state === "unread") : all;
+      return {
+        text: JSON.stringify(
+          {
+            total: filtered.length,
+            notifications: filtered.slice(0, limit).map((n) => ({
+              id: n.id,
+              type: n.type,
+              state: n.state,
+              issueIdentifier: n.issueIdentifier ?? null,
+              issueTitle: n.issueTitle ?? null,
+              body: n.body,
+              createdAt: n.createdAt,
+            })),
+          },
+          null,
+          2
+        ),
+      };
+    }
+    case "upsert_milestone": {
+      if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
+      const nameVal = str(args.name);
+      if (!nameVal) throw new TacosError("Milestone name is required");
+      const existingList = await listProjectMilestones(ctx.workspaceId, ctx.projectId);
+      const byId = str(args.id) ? existingList.find((m) => m.id === str(args.id)) : undefined;
+      const byName = existingList.find((m) => m.name.toLowerCase() === nameVal.toLowerCase());
+      const target = byId ?? byName;
+      const milestone = target
+        ? await updateMilestone(ctx.workspaceId, ctx.projectId, target.id, {
+            name: nameVal,
+            ...(args.description !== undefined ? { description: String(args.description ?? "") } : {}),
+            ...(args.targetDate !== undefined ? { targetDate: str(args.targetDate) || null } : {}),
+          })
+        : await createMilestone(
+            ctx.workspaceId,
+            ctx.projectId,
+            {
+              name: nameVal,
+              description: str(args.description) || undefined,
+              targetDate: str(args.targetDate) || null,
+            },
+            ctx.userId
+          );
+      return { text: JSON.stringify({ milestone, updated: Boolean(target) }, null, 2) };
+    }
+    case "record_project_note": {
+      if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
+      const note = await recordProjectNote({
+        workspaceId: ctx.workspaceId,
+        projectId: ctx.projectId,
+        viewerId: ctx.userId,
+        kind: str(args.kind) || "excluded",
+        title: str(args.title),
+        reason: str(args.reason),
+        sourceTask: str(args.sourceTask) || null,
+        createdBy: ctx.userId,
+        agentLabel: boardAgentLabel(ctx),
+      });
+      return { text: JSON.stringify(note, null, 2) };
+    }
+    case "list_project_notes": {
+      const scope = await readScope(ctx, args);
+      if (!scope.projectId) throw new TacosError("Name the project too, with project.");
+      const limit = Math.min(100, Math.max(1, Number(args.limit) || 25));
+      const notes = listProjectNotes(scope.workspaceId, scope.projectId, limit);
+      return { text: JSON.stringify({ project: scope.projectKey, count: notes.length, notes }, null, 2) };
+    }
+    case "list_peer_threads": {
+      if (lookupSharedAgentName(ctx.agentId)) {
+        throw new TacosError("Only personal agents can list peer-agent threads", 403);
+      }
+      const list = listPeerThreads(ctx.workspaceId, ctx.userId);
+      return { text: JSON.stringify({ count: list.length, threads: list }, null, 2) };
+    }
+    case "send_peer_message": {
+      if (lookupSharedAgentName(ctx.agentId)) {
+        throw new TacosError("Shared agents cannot send personal peer-agent messages", 403);
+      }
+      const sent = await sendPeerAgentMessage({
+        workspaceId: ctx.workspaceId,
+        fromUserId: ctx.userId,
+        toMember: str(args.to),
+        body: str(args.body),
+        projectId: ctx.projectId || "",
+        fromHuman: false,
+      });
+      return { text: JSON.stringify(sent, null, 2) };
     }
     case "get_project_brief": {
       const scope = await readScope(ctx, args);

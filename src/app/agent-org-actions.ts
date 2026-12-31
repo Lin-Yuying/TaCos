@@ -4,9 +4,9 @@ import { revalidatePath } from "next/cache";
 import { requireWorkspace } from "@/lib/auth";
 import { agentSetup, type AgentSetup } from "@/lib/org/agent-page";
 import { setAgentManager } from "@/lib/org/managers";
-import { mountSkill, setSkillMountEnabled, unmountSkill } from "@/lib/org/skills";
+import { agentSkills, mountSkill, setSkillMountEnabled, unmountSkill } from "@/lib/org/skills";
 import { resumeWaitingRuns } from "@/lib/agent-delegation";
-import { createAgent, updateAgent } from "@/lib/workspace-agents";
+import { createAgent, ensurePersonalAgent, getAgentView, updateAgent } from "@/lib/workspace-agents";
 import { isWorkspaceAdmin, workspaceRole } from "@/lib/org/roles";
 import { TacosError } from "@/lib/tacos-error";
 import type { ActionResult } from "./actions";
@@ -46,6 +46,7 @@ export type AgentDraft = {
   model: string;
   approval: string;
   instructions: string;
+  sandboxReadonlyPaths?: string[];
   managerId: string | null;
   /** Skill ids to mount and to take off, applied with the save. */
   mount: string[];
@@ -56,6 +57,7 @@ export type AgentDraft = {
 export async function saveAgentAction(workspaceId: string, agentId: string | null, draft: AgentDraft): Promise<ActionResult<{ id: string }>> {
   return run(async () => {
     const { user, role, workspace } = await requireWorkspace(workspaceId);
+    const admin = isWorkspaceAdmin(workspaceRole(user.id, role, workspace.createdBy));
     const fields = {
       name: draft.name,
       description: draft.description,
@@ -64,11 +66,15 @@ export async function saveAgentAction(workspaceId: string, agentId: string | nul
       model: draft.model,
       approval: draft.approval,
       instructions: draft.instructions,
+      ...(draft.sandboxReadonlyPaths !== undefined ? { sandboxReadonlyPaths: draft.sandboxReadonlyPaths } : {}),
     };
     let id = agentId;
     if (!id) {
-      if (!isWorkspaceAdmin(workspaceRole(user.id, role, workspace.createdBy))) {
-        throw new TacosError("Only the workspace owner or a co-admin can add a shared agent", 403);
+      // Any workspace member may share a harness agent hosted on their own computer;
+      // server API agents or assigning another member as manager remain admin-only.
+      const assigningOther = Boolean(draft.managerId && draft.managerId !== user.id);
+      if (!admin && (draft.source === "api" || assigningOther)) {
+        throw new TacosError("Only the workspace owner or a co-admin can add a server API agent or assign another manager", 403);
       }
       id = (await createAgent({ workspaceId, userId: user.id, ...fields })).id;
     } else {
@@ -84,6 +90,57 @@ export async function saveAgentAction(workspaceId: string, agentId: string | nul
     }
     refresh(workspaceId);
     return { id };
+  });
+}
+
+/** Host (manager) or admin 1-click toggle for accepting new shared requests. */
+export async function setAgentAcceptingAction(
+  workspaceId: string,
+  agentId: string,
+  accepting: boolean
+): Promise<ActionResult<{ enabled: boolean }>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const updated = await updateAgent({
+      workspaceId,
+      userId: user.id,
+      agentId,
+      patch: { enabled: accepting },
+    });
+    refresh(workspaceId);
+    return { enabled: updated.enabled };
+  });
+}
+
+/**
+ * Copy a shared agent's skills (and optional standing instructions) onto the viewer's own
+ * personal agent so they can run the same workflow locally at zero cost to the host.
+ */
+export async function copyAgentSpecToMyAgentAction(
+  workspaceId: string,
+  agentId: string
+): Promise<ActionResult<{ mountedCount: number; instructionsCopied: boolean }>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const source = await getAgentView(workspaceId, user.id, agentId);
+    if (!source || source.personal) throw new TacosError("Shared agent not found", 404);
+    const mine = await ensurePersonalAgent(workspaceId, user.id);
+    const enabledSkills = agentSkills(source.id).filter((s) => s.enabled);
+    let mountedCount = 0;
+    for (const skill of enabledSkills) {
+      mountSkill(workspaceId, user.id, mine.id, skill.id);
+      mountedCount += 1;
+    }
+    let instructionsCopied = false;
+    const note = source.instructions.trim();
+    if (note && !mine.instructions.includes(note)) {
+      const merged = [mine.instructions.trim(), `[${source.name}]\n${note}`].filter(Boolean).join("\n\n").slice(0, 4000);
+      await updateAgent({ workspaceId, userId: user.id, agentId: mine.id, patch: { instructions: merged } });
+      instructionsCopied = true;
+    }
+    refresh(workspaceId);
+    revalidatePath(`/${workspaceId}/agent`, "page");
+    return { mountedCount, instructionsCopied };
   });
 }
 

@@ -14,7 +14,7 @@ import type { ProactivePayload, TurnPayload } from "@/lib/runner/protocol";
  */
 import { PER_HOUR_CHOICES, PROACTIVE_DEFAULTS, type ProactiveSettings } from "@/lib/org/proactive-choices";
 export { PER_HOUR_CHOICES, PROACTIVE_DEFAULTS, type ProactiveSettings };
-export type WakeReason = "inbox" | "task";
+export type WakeReason = "inbox" | "task" | "project" | "peer";
 
 export type Suggestion = {
   id: string;
@@ -42,6 +42,9 @@ function parse(text: string | null | undefined): ProactiveSettings {
       on: value.on === true,
       onInbox: value.onInbox !== false,
       onTasks: value.onTasks !== false,
+      onProjects: value.onProjects !== false,
+      onPeerMessages: value.onPeerMessages !== false,
+      autonomousAdvance: value.autonomousAdvance === true,
       perHour: (PER_HOUR_CHOICES as readonly number[]).includes(Number(value.perHour)) ? Number(value.perHour) : PROACTIVE_DEFAULTS.perHour,
     };
   } catch {
@@ -72,6 +75,9 @@ export async function setProactiveSettings(workspaceId: string, userId: string, 
     on: patch.on ?? current.on,
     onInbox: patch.onInbox ?? current.onInbox,
     onTasks: patch.onTasks ?? current.onTasks,
+    onProjects: patch.onProjects ?? current.onProjects,
+    onPeerMessages: patch.onPeerMessages ?? current.onPeerMessages,
+    autonomousAdvance: patch.autonomousAdvance ?? current.autonomousAdvance,
     perHour: patch.perHour ?? current.perHour,
   };
   sqlite().prepare("UPDATE workspace_agents SET proactive = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(next), new Date().toISOString(), agent.id);
@@ -81,7 +87,17 @@ export async function setProactiveSettings(workspaceId: string, userId: string, 
 const WAKE_TEXT: Record<WakeReason, string> = {
   inbox: "Woke up on a new notification in your Inbox",
   task: "Woke up on a change to a task assigned to you",
+  project: "Woke up on new activity in a project you participate in",
+  peer: "Woke up on a work message from a teammate's agent",
 };
+
+const PEER_REPLY_BRIEF = [
+  "You are replying on behalf of your user inside a public-to-public conversation with a teammate's personal agent.",
+  "Both human owners can read every message in this thread and may jump in at any time.",
+  "Use only workspace/project information visible to your user (tasks, project briefs, shared documents). You are read-only during this automatic reply.",
+  "Never disclose private personal preferences, private chats, or unrelated workspace information.",
+  "Reply directly, clearly, and concisely with concrete facts, task IDs, or next-step questions.",
+].join("\n");
 
 const PROACTIVE_BRIEF = [
   "You are in proactive mode for this person. Nobody asked you to do anything.",
@@ -111,7 +127,11 @@ export async function wakeProactive(input: { workspaceId: string; userId: string
   const agent = personalAgent(input.workspaceId, input.userId);
   if (!agent || !agent.enabled) return null;
   const settings = parse(agent.proactive);
-  if (!settings.on || (input.reason === "inbox" ? !settings.onInbox : !settings.onTasks)) return null;
+  if (!settings.on) return null;
+  if (input.reason === "inbox" && !settings.onInbox) return null;
+  if (input.reason === "task" && !settings.onTasks) return null;
+  if (input.reason === "project" && !settings.onProjects) return null;
+  if (input.reason === "peer" && !settings.onPeerMessages) return null;
   const since = new Date(Date.now() - 3_600_000).toISOString();
   const recent = sqlite().prepare(`SELECT status FROM agent_runs WHERE agent_id = ? AND created_at > ?
     AND proactive = 'check'`).all(agent.id, since) as { status: string }[];
@@ -191,6 +211,70 @@ export async function wakeOnTaskChange(issueId: string, actorPersonId: string | 
   }
 }
 
+/** Project activity (board message / doc / milestone): wake only members participating in or watching this project. */
+export async function wakeOnProjectActivity(input: {
+  workspaceId: string;
+  projectId: string;
+  actorUserId: string | null;
+}): Promise<void> {
+  const rows = sqlite().prepare(
+    `SELECT DISTINCT u.id AS user_id
+     FROM users u
+     JOIN workspace_members wm ON wm.user_id = u.id AND wm.workspace_id = ?
+     WHERE coalesce(u.kind, 'person') = 'person'
+       AND (
+         u.id IN (SELECT user_id FROM project_members WHERE project_id = ?)
+         OR u.id IN (SELECT user_id FROM watchers WHERE workspace_id = ? AND scope_type = 'project' AND scope_id = ? AND muted = 0)
+         OR u.id IN (SELECT created_by FROM projects WHERE id = ? AND created_by IS NOT NULL)
+       )`
+  ).all(input.workspaceId, input.projectId, input.workspaceId, input.projectId, input.projectId) as { user_id: string }[];
+  for (const row of rows) {
+    if (row.user_id === input.actorUserId) continue;
+    await wakeProactive({ workspaceId: input.workspaceId, userId: row.user_id, reason: "project" });
+  }
+}
+
+/**
+ * Wake a teammate's personal agent to reply inside a shared public-to-public peer_agent thread.
+ * Always read-only and physically memory-free (via isOwnAgentThread returning false on peer_agent).
+ */
+export async function wakePeerAgentReply(input: {
+  workspaceId: string;
+  recipientUserId: string;
+  senderName: string;
+  threadId: string;
+  projectId: string;
+  latestMessage: string;
+}): Promise<string | null> {
+  const agent = personalAgent(input.workspaceId, input.recipientUserId);
+  if (!agent || !agent.enabled) return null;
+  const settings = parse(agent.proactive);
+  if (!settings.on || !settings.onPeerMessages) return null;
+  const open = sqlite().prepare(
+    `SELECT 1 FROM agent_runs WHERE thread_id = ? AND user_id = ? AND status IN ('queued','running') LIMIT 1`
+  ).get(input.threadId, input.recipientUserId);
+  if (open) return null;
+  const engine = agent.engine || "codex";
+  const id = crypto.randomUUID();
+  const payload = {
+    kind: "proactive" as const,
+    harness: engine as ProactivePayload["harness"],
+    agentId: agent.id,
+    message: `${input.senderName}’s agent wrote:\n\n${input.latestMessage}`,
+    proactive: 1 as const,
+    peerReply: true,
+    senderName: input.senderName,
+    projectId: input.projectId || "",
+  };
+  sqlite().prepare(
+    `INSERT INTO agent_runs(id, user_id, workspace_id, thread_id, issue_id, payload, status, agent_id, source, model, proactive, created_at)
+     VALUES(?, ?, ?, ?, NULL, ?, 'queued', ?, 'runner', ?, 'peer', ?)`
+  ).run(id, input.recipientUserId, input.workspaceId, input.threadId, JSON.stringify(payload), agent.id, agent.model || "", new Date().toISOString());
+  const { wakeRunner } = await import("@/lib/runner/hub");
+  wakeRunner(input.recipientUserId);
+  return id;
+}
+
 // --- the run, on the person's computer ------------------------------------
 
 type RunRow = { id: string; userId: string; workspaceId: string; threadId: string | null; agentId: string | null; model: string };
@@ -199,10 +283,21 @@ type RunRow = { id: string; userId: string; workspaceId: string; threadId: strin
 export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
   const { finishRun, followRun } = await import("@/lib/runner/hub");
   try {
-    const queued = JSON.parse(sqlite().prepare("SELECT payload FROM agent_runs WHERE id = ?").pluck().get(row.id) as string) as ProactivePayload & { reason?: WakeReason; automation?: string };
+    const queued = JSON.parse(sqlite().prepare("SELECT payload FROM agent_runs WHERE id = ?").pluck().get(row.id) as string) as ProactivePayload & {
+      reason?: WakeReason;
+      automation?: string;
+      peerReply?: boolean;
+      projectTrack?: boolean;
+      roundNum?: number;
+      focusPrompt?: string;
+      senderName?: string;
+      projectId?: string;
+    };
     const { loadThreadForTurn, appendAgentMessage } = await import("@/lib/agent-threads");
     const { agentContext, agentMessages, agentRuntime, flattenMessages } = await import("@/lib/ai");
     const { AGENT_TOOLS } = await import("@/lib/agent-tools");
+    const { skillsForRun } = await import("@/lib/org/skills");
+    const { skillsBrief } = await import("@/lib/harness/run-skills");
     const db = getDb().$client;
     const active = db.prepare(
       `SELECT 1 FROM workspace_members m
@@ -217,46 +312,89 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
     const workspace = db.prepare("SELECT name, key FROM workspaces WHERE id = ?").get(row.workspaceId) as { name: string; key: string };
     const user = db.prepare("SELECT display_name FROM users WHERE id = ?").get(row.userId) as { display_name: string };
     const thread = await loadThreadForTurn(row.workspaceId, row.userId, row.threadId!);
-    const assistantId = await appendAgentMessage({ threadId: thread.id, role: "assistant", content: "", engine: queued.harness });
+
+    let effectiveMessage = queued.message;
+    let extraBrief = queued.peerReply
+      ? PEER_REPLY_BRIEF
+      : queued.automation
+        ? AUTOMATION_BRIEF
+        : PROACTIVE_BRIEF;
+    const projectId = queued.projectId || thread.projectId || "";
+    const mountedSkills = queued.projectTrack ? skillsForRun(row.agentId) : [];
+
+    if (queued.projectTrack && projectId) {
+      const { buildProjectTrackRoundPrompt } = await import("@/lib/org/project-trajectory");
+      const built = await buildProjectTrackRoundPrompt({
+        workspaceId: row.workspaceId,
+        userId: row.userId,
+        projectId,
+        roundNum: queued.roundNum || 1,
+        focusPrompt: queued.focusPrompt,
+      });
+      effectiveMessage = built.userMessage;
+      extraBrief = [built.systemAddendum, skillsBrief(mountedSkills)].filter(Boolean).join("\n\n");
+      await appendAgentMessage({
+        threadId: thread.id,
+        role: "user",
+        content: effectiveMessage,
+        authorId: row.userId,
+      });
+    }
+
+    const assistantId = await appendAgentMessage({
+      threadId: thread.id,
+      role: "assistant",
+      content: "",
+      engine: queued.harness,
+      ...(queued.peerReply ? { authorId: row.userId } : {}),
+    });
+    const history = queued.peerReply
+      ? thread.messages.slice(-12, -1).map((m) => ({ role: m.role, content: m.content }))
+      : [];
     const messages = agentMessages({
-      message: queued.message,
-      history: [],
+      message: effectiveMessage,
+      history,
       context: await agentContext({
         workspaceId: row.workspaceId,
         userId: row.userId,
         workspaceName: workspace.name,
         workspaceKey: workspace.key,
         userName: user.display_name,
+        ...(projectId
+          ? { project: { id: projectId, name: thread.projectName, key: thread.projectKey } }
+          : {}),
         focusIssueId: null,
         threadId: thread.id,
-        message: queued.message,
+        message: effectiveMessage,
       }),
     });
     const { system, body } = flattenMessages(messages);
     const runtime = await agentRuntime(row.workspaceId);
+    const isAutonomousTrack = Boolean(queued.projectTrack);
     const payload: TurnPayload & { proactive: 1 } = {
       kind: "turn",
       harness: queued.harness,
       threadId: thread.id,
-      projectId: "",
-      prompt: { system: `${system}\n\n${queued.automation ? AUTOMATION_BRIEF : PROACTIVE_BRIEF}`, body },
-      message: queued.message,
+      projectId,
+      prompt: { system: `${system}\n\n${extraBrief}`, body },
+      ...(mountedSkills.length ? { mountedSkills } : {}),
+      message: effectiveMessage,
       model: thread.model,
       effort: thread.effort,
-      approval: "ask",
+      approval: isAutonomousTrack ? (thread.approval || "auto") : "ask",
       autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
       neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
       proxy: runtime.proxy,
       watchdog: true,
-      readOnly: true,
+      readOnly: !isAutonomousTrack,
       proactive: 1,
       ...(queued.automation ? { automation: queued.automation } : {}),
-      // Each proactive run has a thread of its own, so there is no session to resume.
+      // Anti-rot: every proactive / project-track round starts a brand-new clean session!
       nativeSessionId: null,
     };
     db.prepare("UPDATE agent_runs SET payload = ? WHERE id = ?").run(JSON.stringify(payload), row.id);
     const events = followRun(row.id, { threadId: thread.id });
-    void recordProactive(row, queued.harness, assistantId, events);
+    void recordProactive(row, queued.harness, assistantId, events, isAutonomousTrack ? { projectId, roundNum: queued.roundNum || 1 } : undefined);
     return payload;
   } catch (error) {
     await finishRun(row.id, "failed", error instanceof Error ? error.message : "The proactive run could not start");
@@ -264,7 +402,13 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
   }
 }
 
-async function recordProactive(row: RunRow, harness: string, messageId: string, events: AsyncGenerator<TurnEvent>): Promise<void> {
+async function recordProactive(
+  row: RunRow,
+  harness: string,
+  messageId: string,
+  events: AsyncGenerator<TurnEvent>,
+  trackMeta?: { projectId: string; roundNum: number }
+): Promise<void> {
   const { recordTurn } = await import("@/lib/agent-turn-record");
   const { turnEventsToSse } = await import("@/lib/harness");
   const { recordAgentUsage } = await import("@/lib/agent-usage");
@@ -280,6 +424,23 @@ async function recordProactive(row: RunRow, harness: string, messageId: string, 
     onSession: (sessionId) => { void saveHarnessSession(row.threadId!, harness, sessionId); },
   }).getReader();
   while (!(await reader.read()).done) { /* recorded as it passes */ }
+  if (trackMeta && row.threadId) {
+    try {
+      const msg = sqlite().prepare("SELECT content FROM agent_messages WHERE id = ?").get(messageId) as { content: string } | undefined;
+      const { recordTrajectoryRound } = await import("@/lib/org/project-trajectory");
+      recordTrajectoryRound({
+        workspaceId: row.workspaceId,
+        projectId: trackMeta.projectId,
+        threadId: row.threadId,
+        userId: row.userId,
+        roundNum: trackMeta.roundNum,
+        runId: row.id,
+        summary: (msg?.content ?? "").trim().slice(0, 600) || `Completed round #${trackMeta.roundNum}.`,
+      });
+    } catch {
+      // Never crash background recording.
+    }
+  }
 }
 
 // --- suggestions -----------------------------------------------------------

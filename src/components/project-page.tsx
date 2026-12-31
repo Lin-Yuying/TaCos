@@ -41,6 +41,7 @@ import { readProjectOverviewDetails } from "@/lib/project-overview-store";
 import { listBoardMessages } from "@/lib/project-board";
 import { EMPTY_PROJECT_PROPERTIES } from "@/lib/project-overview-details";
 import { listProjectMilestones, type Milestone } from "@/lib/planning/milestones";
+import { listAgents } from "@/lib/workspace-agents";
 
 // Both the project route and its legacy /issues sub-route render this, so the
 // Overview/Tasks pills can switch in place instead of navigating.
@@ -140,7 +141,13 @@ export async function ProjectPage({
     : [[], [], [], 0, [], {}, [], {}];
   const overviewDetails = access.canView ? await readProjectOverviewDetails(workspaceId, project.id, user.id)
     : { properties: EMPTY_PROJECT_PROPERTIES, latest: null, cover: null, spacing: {} };
-  const boardView = await listBoardMessages(workspaceId, project.id, user.id);
+  const [boardView, allAgents] = await Promise.all([
+    listBoardMessages(workspaceId, project.id, user.id),
+    listAgents(workspaceId, user.id),
+  ]);
+  const sharedAgents = allAgents
+    .filter((a) => !a.personal && a.enabled && !a.paused)
+    .map((a) => ({ id: a.id, name: a.name, engine: a.engine }));
   const pages: PageContext = {
     lookup: pageLookup(pageRefs),
     base: `/${workspaceId}/docs/`,
@@ -181,6 +188,7 @@ export async function ProjectPage({
       trashedTitles={trashedTitles}
       milestones={milestones}
       boardView={boardView}
+      sharedAgents={sharedAgents}
     />
   );
 }

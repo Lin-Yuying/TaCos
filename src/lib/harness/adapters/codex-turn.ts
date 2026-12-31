@@ -26,6 +26,7 @@ import {
   registerWarmCodex,
   type WarmCodexEntry,
 } from "./codex-pool";
+import { isOsSandboxSupported, prepareIsolatedCodexHome, wrapSandboxedSpawn } from "../sandbox";
 
 const TURN_TIMEOUT_MS = 300_000;
 
@@ -348,6 +349,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     const canPark =
       !failed &&
       !input.signal?.aborted &&
+      !input.sharedSandbox &&
       isCodexPoolEnabled() &&
       Boolean(warmEntry?.nativeThreadId) &&
       warmEntry?.proc.exitCode === null;
@@ -368,7 +370,18 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
 
   const own = ownEndpoint(input);
   const effectiveEffort = input.effort || (own ? "medium" : "");
-  const sandbox = input.readOnly ? "read-only" : input.approval === "full" ? "danger-full-access" : "workspace-write";
+  // When TaCos wraps Codex inside an outer macOS Seatbelt sandbox (`sharedSandbox` on darwin),
+  // macOS forbids nested `sandbox-exec` calls inside Codex's shell tool (exit code 71). Passing
+  // `danger-full-access` tells Codex to skip its own nested Seatbelt wrapper while TaCos's outer
+  // kernel Seatbelt profile strictly confines the entire process tree to `cwd` + `readonlyPaths`.
+  const outerOsSandboxed = Boolean(input.sharedSandbox && isOsSandboxSupported());
+  const sandbox = input.readOnly
+    ? "read-only"
+    : outerOsSandboxed
+      ? "danger-full-access"
+      : input.approval === "full" && !input.sharedSandbox
+        ? "danger-full-access"
+        : "workspace-write";
   const fingerprint = JSON.stringify({
     binary,
     cwd: input.cwd,
@@ -967,7 +980,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     },
   };
 
-  warmEntry = acquireWarmCodex(input.sessionId, fingerprint, input.nativeSessionId, callbacks);
+  warmEntry = input.sharedSandbox ? null : acquireWarmCodex(input.sessionId, fingerprint, input.nativeSessionId, callbacks);
   if (warmEntry) {
     reusedWarm = true;
     proc = warmEntry.proc;
@@ -1025,10 +1038,16 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
     }
 
     try {
-      proc = spawn(binary, args, {
+      const isolatedCodexHome = input.sharedSandbox ? prepareIsolatedCodexHome(input.cwd) : null;
+      const launch = wrapSandboxedSpawn(binary, args, input.sharedSandbox, {
+        cwd: input.cwd,
+        extraReadFiles: input.mcp?.args[0] ? [input.mcp.args[0]] : [],
+      });
+      proc = spawn(launch.command, launch.args, {
         cwd: input.cwd,
         env: {
           ...childEnv,
+          ...(isolatedCodexHome ? { CODEX_HOME: isolatedCodexHome } : {}),
           // The gateway is on this machine: a proxy must not stand between Codex and it.
           ...(own && gateway
             ? { [own.endpoint.envVar]: gateway.key, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" }
@@ -1063,6 +1082,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
       proc,
       gateway,
       callbacks,
+      ephemeral: Boolean(input.sharedSandbox),
     });
   }
 

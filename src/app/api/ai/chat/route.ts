@@ -43,6 +43,9 @@ import {
   openCliStream,
   skillsInText,
 } from "@/lib/cli-agents";
+import { skillsForRun } from "@/lib/org/skills";
+import { skillsBrief, skillsInline, writeRunSkills } from "@/lib/harness/run-skills";
+import { recordPeerHumanIntervention } from "@/lib/org/peer-messaging";
 import { getHarnessAdapter, getPersonalHarnessPrefs, resolveTurnModel, turnEventsToSse } from "@/lib/harness";
 import { expandPromptSlashCommand, parseLeadingSlashCommand } from "@/lib/harness/commands";
 import { harnessKeysFor, harnessesWithKeys, modelAccessFor } from "@/lib/model-keys";
@@ -360,7 +363,24 @@ export async function POST(request: Request) {
           issueId: thread.focusIssueId,
           durationMs: Date.now() - startedAt,
         });
-      const turnPrompt = session ? session.prompt(flatPrompt) : flatPrompt;
+      const threadMeta = getDb().$client
+        .prepare("SELECT agent_id AS agentId, thread_kind AS threadKind FROM agent_threads WHERE id = ?")
+        .get(threadId) as { agentId: string | null; threadKind: string | null } | undefined;
+      const personalAgentRow = !threadMeta?.agentId
+        ? (getDb().$client
+            .prepare("SELECT id FROM workspace_agents WHERE workspace_id = ? AND personal = 1 AND created_by = ? LIMIT 1")
+            .get(workspaceId, actorId) as { id: string } | undefined)
+        : undefined;
+      const effectiveAgentId = threadMeta?.agentId ?? personalAgentRow?.id ?? null;
+      if (threadMeta?.threadKind === "peer_agent") {
+        void recordPeerHumanIntervention(workspaceId, threadId, actorId, message).catch(() => {});
+      }
+      const mountedSkills = effectiveAgentId ? skillsForRun(effectiveAgentId) : [];
+      const mountedBriefText = skillsBrief(mountedSkills);
+      const baseTurnPrompt = session ? session.prompt(flatPrompt) : flatPrompt;
+      const turnPrompt = mountedBriefText
+        ? { ...baseTurnPrompt, system: `${baseTurnPrompt.system}\n\n${mountedBriefText}` }
+        : baseTurnPrompt;
       const trackSession = (id: string) => session?.onSession(id);
       const markSession = () => session?.onComplete(assistantId);
 
@@ -420,7 +440,9 @@ export async function POST(request: Request) {
           model: resolvedApiModel,
           signal: request.signal,
         });
-        const system = messages.find((entry) => entry.role === "system")?.content ?? "";
+        const rawSystem = messages.find((entry) => entry.role === "system")?.content ?? "";
+        const inlineSkillsText = skillsInline(mountedSkills);
+        const system = inlineSkillsText ? `${rawSystem}\n\n${inlineSkillsText}` : rawSystem;
         const apiMessages: ApiChatMessage[] = [{ role: "system", content: system }];
         if (prepared.summary) {
           apiMessages.push({
@@ -458,6 +480,7 @@ export async function POST(request: Request) {
           projectId: thread.projectId,
           projectKey: thread.projectKey,
           userId: actorId,
+          agentId: effectiveAgentId,
           approval: thread.approval,
           autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
           neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
@@ -526,6 +549,7 @@ export async function POST(request: Request) {
             threadId,
             projectId: thread.projectId,
             prompt: turnPrompt,
+            mountedSkills,
             message: storedMessage,
             model: thread.model,
             effort: thread.effort,
@@ -557,6 +581,7 @@ export async function POST(request: Request) {
         projectId: thread.projectId,
         projectKey: thread.projectKey,
         userId: actorId,
+        agentId: effectiveAgentId,
         approval: thread.approval,
         autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
         neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
@@ -574,6 +599,7 @@ export async function POST(request: Request) {
       const cwd = path.join(DATA_DIR, "agent", workspaceId, thread.projectId || "general", threadId);
       // A missing cwd makes spawn report ENOENT for the binary, on every harness's first turn here.
       fs.mkdirSync(cwd, { recursive: true });
+      const writtenSkills = writeRunSkills(cwd, mountedSkills);
       const { prompt, images } = attachTurnFiles(
         engine,
         turnPrompt,
@@ -610,6 +636,7 @@ export async function POST(request: Request) {
           effort: resolvedEffort,
           approval: thread.approval,
           skills: skills.length > 0 ? skills : undefined,
+          skillDirs: writtenSkills.length > 0 ? writtenSkills.map((skill) => skill.dir) : undefined,
           autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
           neverAutoApproveTools: extra.neverAutoApproveTools,
           isTurnApproved,

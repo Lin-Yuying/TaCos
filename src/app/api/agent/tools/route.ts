@@ -5,6 +5,7 @@ import {
   listProgressiveAgentTools,
   namesWriteTarget,
   NO_WRITE_TARGET,
+  reachesOtherPeople,
   writesElsewhere,
 } from "@/lib/agent-tools";
 import { decideToolApproval, deniedText } from "@/lib/agent-tool-policy";
@@ -114,7 +115,14 @@ export async function POST(request: Request) {
   };
   let approvalMs = 0;
   // Plan items 10–11: a proactive run only reads; a personal agent's Deny rule refuses.
-  const decision = decideToolApproval(spec, grant, toolRulesForThread(grant.threadId, grant.userId));
+  const threadRules = toolRulesForThread(grant.threadId, grant.userId);
+  let decision = decideToolApproval(spec, grant, threadRules);
+  // Influence-radius guard: assigning tasks to other teammates falls under the outreach ("comments") rule.
+  if (decision !== "deny" && (await reachesOtherPeople(toolContext, name, toolArgs))) {
+    const outreachRule = threadRules.add_comment;
+    if (outreachRule === "deny") decision = "deny";
+    else if (outreachRule === "ask" || (!outreachRule && grant.approval === "ask")) decision = "confirm";
+  }
   if (decision === "deny") return denied(deniedText(name, grant));
   // TaCos mediates approval for every harness. Delete always confirms (H-P5-26), and so does a
   // write to another workspace/project: text read in one scope must not reach into another unasked.

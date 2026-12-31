@@ -223,7 +223,11 @@ export function ThreadSidebar({
   const isLiveChat = (thread: AgentThread) => runningThreadId === thread.id;
   const isWorking = (thread: AgentThread) => {
     const state = stateOf(thread);
-    return isLiveChat(thread) || (state.kind === "task" && (state.state === "running" || state.state === "queued"));
+    return (
+      isLiveChat(thread) ||
+      (state.kind === "task" && (state.state === "running" || state.state === "queued")) ||
+      (state.kind === "project_track" && state.running)
+    );
   };
   const needsYou = (thread: AgentThread) => {
     const state = stateOf(thread);
@@ -269,6 +273,8 @@ export function ThreadSidebar({
       Boolean(thread.pinnedAt) ||
       isWorking(thread) ||
       needsYou(thread) ||
+      state.kind === "project_track" ||
+      (state.kind === "peer_agent" && (thread.unread || state.autoRounds > 0)) ||
       (state.kind === "proactive" && (state.suggestions > 0 || thread.unread))
     );
   };
@@ -276,7 +282,11 @@ export function ThreadSidebar({
   const row = (thread: AgentThread, elevatedOngoing = false) => {
     const state = stateOf(thread);
     const live = isLiveChat(thread);
-    const isAgentInitiated = state.kind === "proactive";
+    const isAgentInitiated =
+      state.kind === "proactive" ||
+      state.kind === "project_track" ||
+      state.kind === "peer_agent" ||
+      state.kind === "briefing";
     const title =
       state.kind === "task"
         ? (thread.title.startsWith(`${state.identifier} `)
@@ -284,14 +294,16 @@ export function ThreadSidebar({
             : thread.title) || t("New chat")
         : state.kind === "proactive"
           ? formatPersonalAutomationTitle(thread.title, t) || t("New chat")
-          : thread.title || t("New chat");
+          : state.kind === "briefing"
+            ? t("Daily briefing")
+            : thread.title || t("New chat");
 
     let rightSlot: React.ReactNode = (
       <span suppressHydrationWarning className="text-meta tabular-nums text-faint">
         {timeLabel(thread.updatedAt)}
       </span>
     );
-    if (live || (state.kind === "task" && state.state === "running")) {
+    if (live || (state.kind === "task" && state.state === "running") || (state.kind === "project_track" && state.running)) {
       rightSlot = (
         <span
           title={t("Running")}

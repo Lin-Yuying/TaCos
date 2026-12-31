@@ -158,7 +158,7 @@ export type AgentSkill = {
   name: string;
   path: string;
   description: string;
-  scope: "user" | "repo" | "system" | "admin";
+  scope: "user" | "repo" | "system" | "admin" | "workspace";
   // True when the skill is a plain folder in ~/.codex/skills or ~/.agents/skills, which is
   // what the Skill dialog may delete. Plugin, system and repo skills are read-only here.
   managed?: boolean;

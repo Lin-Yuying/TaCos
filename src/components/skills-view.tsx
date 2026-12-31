@@ -2,14 +2,15 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { BookOpen, Check, ChevronDown, ChevronRight, Ellipsis, FileCode, FileText, Info, Lock, Pencil, Plus, Search, X } from "lucide-react";
+import { BookOpen, Check, ChevronDown, ChevronRight, Ellipsis, FileCode, FileText, Info, Lock, Pencil, Plus, Search, Share2, X } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { useT } from "@/components/i18n-context";
 import { Menu, MenuItem } from "@/components/menu";
 import { AgentFace } from "@/components/team-view";
 import { DialogFrame, Switch } from "@/components/ui/dialog-frame";
 import { ICON_BTN, PageHead, PRIMARY_BTN, type PageTab } from "@/components/ui/page-head";
-import { createSkillAction, deleteSkillAction, setSkillOnAgentAction, updateSkillAction } from "@/app/skill-actions";
+import { createSkillAction, deleteSkillAction, setSkillOnAgentAction, shareMachineSkillAction, updateSkillAction } from "@/app/skill-actions";
+import { useUI } from "@/components/ui-context";
 import type { SkillFile, SkillSummary } from "@/lib/org/skills";
 import type { SkillAgent, SkillPageData, SkillsList } from "@/lib/org/skill-page";
 
@@ -64,9 +65,10 @@ function Faces({ count }: { count: number }) {
 
 function MountedOn({ skill }: { skill: SkillSummary }) {
   const t = useT();
+  const label = (name: string) => (name === "My agent" ? t("My agent") : name);
   const on = skill.mounts.filter((mount) => mount.enabled);
-  if (on.length) return <><Faces count={on.length} /><span className="truncate">{on.map((mount) => mount.agentName).join(", ")}</span></>;
-  if (skill.mounts.length) return <span className="truncate text-faint">{t("{names} · off", { names: skill.mounts.map((mount) => mount.agentName).join(", ") })}</span>;
+  if (on.length) return <><Faces count={on.length} /><span className="truncate">{on.map((mount) => label(mount.agentName)).join(", ")}</span></>;
+  if (skill.mounts.length) return <span className="truncate text-faint">{t("{names} · off", { names: skill.mounts.map((mount) => label(mount.agentName)).join(", ") })}</span>;
   return <span className="text-faint">{t("Not mounted")}</span>;
 }
 
@@ -76,9 +78,11 @@ const GRID = "grid grid-cols-[20px_minmax(0,1fr)_190px_150px_90px] items-center 
 
 export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: string; viewerId: string; tabs: PageTab[]; data: SkillsList }) {
   const t = useT();
+  const { toast } = useUI();
   const router = useRouter();
   const now = useMemo(() => new Date(), []);
   const [creating, setCreating] = useState(false);
+  const [sharing, setSharing] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const [machineOpen, setMachineOpen] = useState(true);
@@ -154,7 +158,23 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
                     <span className="mt-0.5 block truncate text-small text-faint">{skill.path}</span>
                   </span>
                   <span className="text-small text-muted">—</span>
-                  <span className="text-small text-muted">—</span>
+                  <span className="flex items-center">
+                    <button
+                      type="button"
+                      disabled={sharing === skill.name}
+                      onClick={() => {
+                        setSharing(skill.name);
+                        void shareMachineSkillAction(workspaceId, skill.name).then((res) => {
+                          setSharing(null);
+                          if (!res.ok) toast(t(res.error));
+                          else router.push(`/${workspaceId}/team/skills/${res.data.id}`);
+                        });
+                      }}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-small text-muted transition-colors hover:bg-active hover:text-text disabled:opacity-50"
+                    >
+                      <Share2 size={12} aria-hidden />{t("Share to team")}
+                    </button>
+                  </span>
                   <span className="text-right text-meta tabular-nums text-faint">{skill.updatedAt ? dayLabel(skill.updatedAt, now, t) : "—"}</span>
                 </div>
               ))}
@@ -303,7 +323,7 @@ function NewSkillDialog({ workspaceId, agents, onClose }: { workspaceId: string;
                     onClick={() => setMountOn((list) => (on ? list.filter((id) => id !== agent.id) : [...list, agent.id]))}
                     className={`inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-lg border bg-bg px-[9px] text-small [&>svg]:size-[13px] [&>svg]:text-muted ${on ? "border-border-strong text-text" : "border-border"} ${agent.canManage ? "text-text" : "text-faint"}`}>
                     <AgentFace size={18} />
-                    {agent.canManage || !agent.managerName ? agent.name : t("{name} · managed by {manager}", { name: agent.name, manager: agent.managerName.split(/\s+/)[0] })}
+                    {agent.personal ? t("My agent") : agent.canManage || !agent.managerName ? agent.name : t("{name} · managed by {manager}", { name: agent.name, manager: agent.managerName.split(/\s+/)[0] })}
                     {on && <Check />}
                   </button>
                 );
@@ -435,14 +455,21 @@ export function SkillPage({ workspaceId, viewerId, viewerName, data }: { workspa
         <div>
           <div className="mb-2 text-small text-faint">{t("Mounted on")}</div>
           {agents.map((agent, index) => {
-            const managed = agent.managerId === viewerId ? t("Managed by you") : agent.managerName ? t("Managed by {name}", { name: agent.managerName }) : t("No manager");
+            const label = agent.personal ? t("My agent") : agent.name;
+            const managed = agent.personal
+              ? t("Your personal agent")
+              : agent.managerId === viewerId
+                ? t("Managed by you")
+                : agent.managerName
+                  ? t("Managed by {name}", { name: agent.managerName })
+                  : t("No manager");
             return (
               <div key={agent.id} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-[9px] ${index ? "border-t border-border" : ""}`} data-skill-agent={agent.name}>
                 <div className="min-w-0">
-                  <b className={`block truncate text-body font-medium ${agent.mounted && agent.enabled ? "" : "text-muted"}`}>{agent.name}</b>
+                  <b className={`block truncate text-body font-medium ${agent.mounted && agent.enabled ? "" : "text-muted"}`}>{label}</b>
                   <div className="truncate text-small text-faint">{agent.mounted ? managed : t("{managed} · not mounted", { managed })}</div>
                 </div>
-                <Switch checked={agent.mounted && agent.enabled} disabled={!agent.canManage} label={t("Use on {name}", { name: agent.name })} onChange={(next) => void toggle(agent, next)} />
+                <Switch checked={agent.mounted && agent.enabled} disabled={!agent.canManage} label={t("Use on {name}", { name: label })} onChange={(next) => void toggle(agent, next)} />
               </div>
             );
           })}

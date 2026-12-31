@@ -2062,7 +2062,7 @@ function Composer({
                   </span>
                 </span>
                 <span className="mt-1 shrink-0 rounded-full border border-border px-1.5 text-caption leading-4 text-faint">
-                  {t(skill.name.includes(":") ? "plugin" : skill.scope)}
+                  {skill.path.startsWith("workspace:") ? t("Team") : t(skill.name.includes(":") ? "plugin" : skill.scope)}
                 </span>
               </button>
             ))}
@@ -2244,7 +2244,12 @@ function Composer({
                           }}
                         >
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate">@{skillToken(skill)}</span>
+                            <span className="flex items-center gap-1.5">
+                              <span className="truncate">@{skillToken(skill)}</span>
+                              {skill.path.startsWith("workspace:") && (
+                                <span className="shrink-0 rounded-full bg-surface px-1.5 text-micro text-faint">{t("Team")}</span>
+                              )}
+                            </span>
                             <span
                               className="block truncate text-caption text-faint"
                               title={skill.description}
@@ -3911,7 +3916,7 @@ function Conversation({
             </>
           )}
           <span className="inline-flex shrink-0 items-center">
-            {view?.kind === "proactive" ? (
+            {view?.kind === "proactive" || view?.kind === "project_track" || view?.kind === "peer_agent" || view?.kind === "briefing" ? (
               <AgentFace size={18} />
             ) : (
               <AssigneeAvatar
@@ -3924,6 +3929,21 @@ function Conversation({
           <h1 className="min-w-0 truncate text-body font-semibold text-text max-[600px]:flex-1 max-[600px]:text-lead" title={threadTitle}>
             {threadTitle}
           </h1>
+          {view?.kind === "project_track" && (
+            <span className="ml-1.5 hidden shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-meta text-muted @[540px]:inline-flex" data-testid="project-track-badge">
+              {view.roundCount ? t("Project progress · Round {n}", { n: String(view.roundCount) }) : t("Project progress")}
+            </span>
+          )}
+          {view?.kind === "peer_agent" && (
+            <span className="ml-1.5 hidden shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-meta text-muted @[540px]:inline-flex" data-testid="peer-agent-badge">
+              {t("Between agents · Work only")}
+            </span>
+          )}
+          {view?.kind === "briefing" && (
+            <span className="ml-1.5 hidden shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-meta text-muted @[540px]:inline-flex">
+              {t("Daily briefing")}
+            </span>
+          )}
           {view?.kind === "task" && view.identifier && (
             <Link href={`/${workspaceId}/issue/${view.identifier}`} data-testid="run-task-chip" className="ml-1.5 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] border border-border px-2 text-meta tabular-nums text-muted hover:bg-elevated max-[600px]:hidden">
               {view.taskStatus && <StatusIcon status={view.taskStatus as Status} size={11} />}
@@ -4049,6 +4069,27 @@ function Conversation({
                     {t(suggestion)}
                   </button>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {view?.kind === "peer_agent" && (
+            <div
+              data-testid="peer-agent-banner"
+              className="flex items-start gap-2.5 rounded-xl border border-border-soft bg-surface px-3.5 py-2.5 text-small leading-relaxed text-muted"
+            >
+              <AgentFace size={20} />
+              <div className="min-w-0 flex-1">
+                <p className="m-0 text-text font-medium">
+                  {view.peerName
+                    ? t("Shared with {name} — you can watch live or reply directly", { name: view.peerName })
+                    : t("Shared between both owners — you can watch live or reply directly")}
+                </p>
+                <p className="m-0 mt-0.5 text-small text-faint">
+                  {view.peerAutoRounds && view.peerAutoRounds >= 3
+                    ? t("The agents paused after 3 automatic replies. Reply directly below to continue.")
+                    : t("This conversation discusses workspace work only and never includes personal memories.")}
+                </p>
               </div>
             </div>
           )}

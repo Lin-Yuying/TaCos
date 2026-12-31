@@ -16,6 +16,7 @@ import { expandPromptSlashCommand, extractTurnSlashCommand, replaceTurnUserMessa
 import { findHarnessBinary } from "../detect-bin";
 import { ownEndpoint } from "../own-endpoint";
 import { dshPermissionMode } from "../permission-map";
+import { wrapSandboxedSpawn } from "../sandbox";
 import { killProcessTree, mkdirNoFollow, sanitizedHarnessEnv, writeFileNoFollow } from "../safe-fs";
 import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
@@ -46,7 +47,7 @@ function buildEnv(input: TurnInput, mcpEnv: Record<string, string>): NodeJS.Proc
   if (input.proxy) {
     for (const key of PROXY_KEYS) env[key] = input.proxy;
   }
-  env.DSH_PERMISSION_MODE = dshPermissionMode(input.approval, input.readOnly);
+  env.DSH_PERMISSION_MODE = dshPermissionMode(input.approval, input.readOnly, Boolean(input.sharedSandbox));
   return env;
 }
 
@@ -239,7 +240,11 @@ export async function* openDshTurn(input: TurnInput, log?: TurnLog): AsyncGenera
   };
 
   try {
-    child = spawn(binary, args, {
+    const launch = wrapSandboxedSpawn(binary, args, input.sharedSandbox, {
+      cwd: input.cwd,
+      extraReadFiles: input.mcp?.args[0] ? [input.mcp.args[0]] : [],
+    });
+    child = spawn(launch.command, launch.args, {
       cwd: input.cwd,
       env: buildEnv(input, input.mcp?.env ?? {}),
       stdio: ["pipe", "pipe", "pipe"],

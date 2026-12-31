@@ -269,6 +269,18 @@ export async function postBoardMessage(input: {
     }
   }
 
+  // Wake personal agents of project participants (strictly scoped to this project).
+  try {
+    const { wakeOnProjectActivity } = await import("@/lib/org/proactive");
+    void wakeOnProjectActivity({
+      workspaceId: input.workspaceId,
+      projectId: input.projectId,
+      actorUserId: input.authorId ?? null,
+    }).catch(() => {});
+  } catch {
+    // Wake-up errors never block posting.
+  }
+
   const view = await listBoardMessages(input.workspaceId, input.projectId, input.authorId ?? null);
   const found =
     view.messages.find((m) => m.id === id) ??

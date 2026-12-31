@@ -4,7 +4,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  Bot, Brain, Check, ChevronDown, CircleDot, Ellipsis, FileText, Lock, MessageSquare, Pencil, Plus, Settings, ShieldCheck, Sparkles, X,
+  BookOpen, Bot, Brain, Check, ChevronDown, CircleDot, Ellipsis, FileText, Lock, MessageSquare, Pencil, Plus, Settings, ShieldCheck, X,
 } from "lucide-react";
 import { AgentFace } from "@/components/team-view";
 import { Menu, MenuItem } from "@/components/menu";
@@ -14,20 +14,20 @@ import { useUI } from "@/components/ui-context";
 import { useAgentModelChoices } from "@/lib/ui/agent-model-choices";
 import { nativeEffortLabel, type AgentEngineId, type AgentHarnessOption, type CodexModel } from "@/lib/ai-constants";
 import { HARNESS_LABEL } from "@/lib/org/harness-labels";
-import { PER_HOUR_CHOICES, type ProactiveSettings } from "@/lib/org/proactive-choices";
+import type { ProactiveSettings } from "@/lib/org/proactive-choices";
 import type { MemoryRowView } from "@/lib/org/my-agent";
 import { formatAutomationSchedule, WEEKDAY_NAMES, type PersonalAutomation } from "@/lib/org/personal-automation-text";
 import {
-  addMemoryAction, addPersonalAutomationAction, forgetMemoryAction, removePersonalAutomationAction, setPersonalAutomationAction, myAgentSettingsAction, setMyAgentRuleAction, setMyProactiveAction, updateMemoryAction, updateMyAgentAction,
-  type MyAgentSettings, type RuleGroupView,
+  addMemoryAction, addPersonalAutomationAction, forgetMemoryAction, removePersonalAutomationAction, setPersonalAutomationAction, myAgentSettingsAction, setMyAgentRuleAction, setMyProactiveAction, toggleMyAgentSkillAction, updateMemoryAction, updateMyAgentAction,
+  type MyAgentSettings, type MyAgentSkillRow, type RuleGroupView,
 } from "@/app/my-agent-actions";
 
 /**
- * design-final p16/01–05: My agent's settings, one dialog with five sections. It opens from the
+ * design-final p16/01–05: My agent's settings, one dialog with six sections. It opens from the
  * sliders button on the My agent page, from "Change the default in My agent settings" and from
  * "See memory", by putting ?settings=<section> on the URL.
  */
-export const MY_AGENT_SECTIONS = ["general", "instructions", "memory", "rules", "proactive"] as const;
+export const MY_AGENT_SECTIONS = ["general", "instructions", "skills", "memory", "rules", "proactive"] as const;
 export type MyAgentSection = (typeof MY_AGENT_SECTIONS)[number];
 
 /** The link that opens the dialog on this page, keeping the open conversation. */
@@ -118,6 +118,7 @@ export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: s
   const nav: { id: MyAgentSection; label: string; icon: ReactNode; note?: string }[] = [
     { id: "general", label: t("General"), icon: <Settings size={14} /> },
     { id: "instructions", label: t("Instructions"), icon: <FileText size={14} /> },
+    { id: "skills", label: t("Skills"), icon: <BookOpen size={14} />, note: data ? String(data.skills.filter((s) => s.enabled).length) : undefined },
     { id: "memory", label: t("Memory"), icon: <Brain size={14} />, note: data ? String(data.memories.length) : undefined },
     { id: "rules", label: t("Rules"), icon: <ShieldCheck size={14} /> },
     { id: "proactive", label: t("Proactive"), icon: <Bot size={14} />, note: data ? t(data.proactive.on ? "On" : "Off") : undefined },
@@ -172,6 +173,7 @@ export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: s
                 : !data ? <p role="status" className="text-small text-faint">{t("Loading…")}</p>
                 : section === "general" ? <General workspaceId={workspaceId} engines={engines} data={data} onChange={patch} />
                 : section === "instructions" ? <Instructions workspaceId={workspaceId} data={data} onChange={patch} />
+                : section === "skills" ? <MySkills workspaceId={workspaceId} skills={data.skills} onChange={(skills) => patch({ skills })} />
                 : section === "memory" ? <Memory workspaceId={workspaceId} memories={data.memories} onChange={(memories) => patch({ memories })} />
                 : section === "rules" ? <Rules workspaceId={workspaceId} rules={data.rules} approval={data.approval} onChange={(rules) => patch({ rules })} />
                 : <>
@@ -427,6 +429,54 @@ function Instructions({ workspaceId, data, onChange }: { workspaceId: string; da
   );
 }
 
+function MySkills({ workspaceId, skills, onChange }: { workspaceId: string; skills: MyAgentSkillRow[]; onChange: (next: MyAgentSkillRow[]) => void }) {
+  const t = useT();
+  const { toast } = useUI();
+  const router = useRouter();
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const toggle = async (skill: MyAgentSkillRow, on: boolean) => {
+    setBusyId(skill.id);
+    const result = await toggleMyAgentSkillAction(workspaceId, skill.id, on);
+    setBusyId(null);
+    if (!result.ok) { toast(t(result.error)); return; }
+    onChange(result.data);
+    router.refresh();
+  };
+  return (
+    <>
+      <Head
+        title={t("Skills")}
+        note={t("Team skills enabled here are available in My agent conversations and run on your own computer.")}
+        action={
+          <button type="button" onClick={() => router.push(`/${workspaceId}/team?tab=skills`)} className="inline-flex h-[30px] items-center gap-1.5 rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text">
+            {t("Manage team skills")}
+          </button>
+        }
+      />
+      {skills.length === 0 ? (
+        <p className="text-body text-muted">{t("No team skills yet. Add or share skills under Team › Skills.")}</p>
+      ) : (
+        <div className={LIST} data-testid="my-agent-skills">
+          {skills.map((skill) => (
+            <div key={skill.id} className="grid grid-cols-[1fr_auto] items-center gap-3 rounded-[9px] py-2.5 pl-3 pr-2.5 transition-colors hover:bg-surface">
+              <div className="min-w-0">
+                <span className="block truncate text-body text-text">{skill.name}</span>
+                <span className="mt-0.5 block truncate text-small text-faint">{skill.description}</span>
+              </div>
+              <Switch
+                checked={skill.enabled}
+                disabled={busyId === skill.id}
+                label={t("Use {name}", { name: skill.name })}
+                onChange={(on) => void toggle(skill, on)}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 const DAY = 86_400_000;
 const startOfDay = (at: Date) => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
 function dayLabel(iso: string, t: ReturnType<typeof useT>, locale: string) {
@@ -579,9 +629,9 @@ function Memory({ workspaceId, memories, onChange }: { workspaceId: string; memo
 
 // p16/04. The tool names are the ones a person would recognise; every tool in a group follows its rule.
 const RULE_ROWS: Record<RuleGroupView["id"], { title: string; note: string; tools: string }> = {
-  tasks: { title: "Create and edit tasks", note: "Can’t set Done or Canceled", tools: "create_tasks, update_tasks" },
-  docs: { title: "Edit documents", note: "Edits can be undone", tools: "edit_doc" },
-  comments: { title: "Comment and mention", note: "Teammates get a notification", tools: "add_comment" },
+  tasks: { title: "Create, edit and finish your own tasks", note: "Can close tasks assigned only to you; teammate tasks still wait for review", tools: "create_tasks, update_tasks, add_dependency" },
+  docs: { title: "Edit documents", note: "Edits can be undone", tools: "create_doc, edit_doc, update_overview" },
+  comments: { title: "Comment, post and message teammates", note: "Reaches other teammates or their agents", tools: "add_comment, post_board_message, send_peer_message" },
 };
 
 function Rules({ workspaceId, rules, approval, onChange }: { workspaceId: string; rules: RuleGroupView[]; approval: string; onChange: (next: RuleGroupView[]) => void }) {
@@ -663,7 +713,7 @@ function Proactive({ workspaceId, value, onChange }: { workspaceId: string; valu
     onChange(result.data);
     router.refresh();
   };
-  const box = (on: boolean, label: string, key: "onInbox" | "onTasks") => (
+  const box = (on: boolean, label: string, key: "onInbox" | "onTasks" | "onProjects" | "onPeerMessages") => (
     <label className="flex cursor-pointer items-center gap-2.5 text-body text-text">
       <input type="checkbox" className="peer sr-only" checked={on} onChange={(event) => void set({ [key]: event.target.checked })} />
       <span className={`grid size-4 place-items-center rounded-[4px] border-[1.5px] peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${on ? "border-control-accent bg-control-accent text-white" : "border-border-strong"}`}>
@@ -674,29 +724,25 @@ function Proactive({ workspaceId, value, onChange }: { workspaceId: string; valu
   );
   return (
     <>
-      <Head title={t("Proactive")} note={t("My agent looks for things it can do for you and sends suggestions to your Inbox. It only reads; nothing runs until you press Let it do it.")} />
+      <Head title={t("Proactive")} note={t("When your computer is awake, My agent watches for updates in your work, replies to teammates’ agents on work matters, and brings you summaries.")} />
       <div className="flex flex-col gap-3 rounded-[12px] border border-border px-4 py-3.5" data-testid="proactive-card">
         <div className="flex items-center gap-3 text-body">
           <Switch checked={value.on} onChange={(on) => void set({ on })} label={t("Proactive mode")} />
-          <div><div className="text-body text-text">{t("Proactive mode")}</div><div className="mt-0.5 text-small text-faint">{t("Uses your plan while it runs. Off by default.")}</div></div>
+          <div><div className="text-body text-text">{t("Proactive mode")}</div><div className="mt-0.5 text-small text-faint">{t("Runs while this computer is online. Pauses when it sleeps.")}</div></div>
         </div>
         <div className="-mx-4 h-px bg-border-soft" />
         <p className={SECTION_LABEL}>{t("Wake it when")}</p>
         {box(value.onInbox, t("A new notification lands in your Inbox"), "onInbox")}
         {box(value.onTasks, t("A task assigned to you changes"), "onTasks")}
-        <div className="flex items-center gap-3 text-body text-text">
-          <span>{t("At most")}</span>
-          <Menu
-            width={180}
-            triggerClassName="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-[9px] text-small text-text"
-            trigger={<span data-testid="proactive-per-hour" className="inline-flex items-center gap-1.5">{t(value.perHour === 1 ? "1 run an hour" : "{count} runs an hour", { count: String(value.perHour) })}<ChevronDown size={13} className="text-muted" aria-hidden /></span>}
-          >
-            {(close) => PER_HOUR_CHOICES.map((count) => (
-              <MenuItem key={count} active={count === value.perHour} onSelect={() => { close(); void set({ perHour: count }); }}>
-                {t(count === 1 ? "1 run an hour" : "{count} runs an hour", { count: String(count) })}
-              </MenuItem>
-            ))}
-          </Menu>
+        {box(value.onProjects, t("Projects or documents you follow are updated"), "onProjects")}
+        {box(value.onPeerMessages, t("A teammate’s agent sends a work message"), "onPeerMessages")}
+        <div className="-mx-4 h-px bg-border-soft" />
+        <div className="flex items-center gap-3 text-body">
+          <Switch checked={value.autonomousAdvance} onChange={(autonomousAdvance) => void set({ autonomousAdvance })} label={t("Advance my tasks automatically")} />
+          <div>
+            <div className="text-body text-text">{t("Advance my tasks automatically")}</div>
+            <div className="mt-0.5 text-small text-faint">{t("Lets My agent move your own project tasks forward in the background, still asking before messaging teammates or deleting anything.")}</div>
+          </div>
         </div>
       </div>
     </>

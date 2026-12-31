@@ -49,6 +49,14 @@ export type AgentThread = {
   temporary: boolean;
   /** The agent the chat is with: the person's own agent for a chat they start on My agent. */
   agentId: string | null;
+  /** chat | project_track | peer_agent | briefing */
+  threadKind: "chat" | "project_track" | "peer_agent" | "briefing";
+  /** For peer_agent threads: the other human participant. */
+  peerUserId: string | null;
+  /** Display name of the other human participant in peer_agent threads. */
+  peerName: string | null;
+  /** Consecutive auto replies between peer agents without human intervention. */
+  peerAutoRounds: number;
   /** Plain-text snippet of the most recent non-empty message for sidebar preview rows. */
   lastPreview?: string;
 };
@@ -139,8 +147,17 @@ function previewFromMessage(content: string): string {
   return "";
 }
 
+function asThreadKind(value: unknown): AgentThread["threadKind"] {
+  if (value === "project_track" || value === "peer_agent" || value === "briefing") return value;
+  return "chat";
+}
+
 function visibleTo(userId: string) {
-  return or(eq(agentThreads.visibility, "shared"), eq(agentThreads.createdBy, userId));
+  return or(
+    eq(agentThreads.visibility, "shared"),
+    eq(agentThreads.createdBy, userId),
+    and(eq(agentThreads.threadKind, "peer_agent"), eq(agentThreads.peerUserId, userId))
+  );
 }
 
 // A session is the agent_threads row and its messages. The id is the session identity.
@@ -217,10 +234,22 @@ export async function listAgentThreads(
   page?:{query:string;offset:number}
 ): Promise<AgentThread[]> {
   const db = getDb();
-  // design-final p04/01: the My agent page lists the person's own chats with their own agent;
-  // a shared agent's runs live on its page, and a temporary chat is never listed.
-  const conditions = [eq(agentThreads.workspaceId, workspaceId), eq(agentThreads.createdBy, userId), eq(agentThreads.temporary, 0),
-    sql`(${agentThreads.agentId} IS NULL OR ${agentThreads.agentId} IN (SELECT id FROM workspace_agents WHERE personal = 1 AND created_by = ${userId}))`];
+  // design-final p04/01: the My agent page lists the person's own chats with their own agent,
+  // plus their participant-only peer-agent threads; shared agents' runs live on their pages.
+  const conditions = [
+    eq(agentThreads.workspaceId, workspaceId),
+    eq(agentThreads.temporary, 0),
+    or(
+      and(
+        eq(agentThreads.createdBy, userId),
+        sql`(${agentThreads.agentId} IS NULL OR ${agentThreads.agentId} IN (SELECT id FROM workspace_agents WHERE personal = 1 AND created_by = ${userId}))`
+      ),
+      and(
+        eq(agentThreads.threadKind, "peer_agent"),
+        or(eq(agentThreads.createdBy, userId), eq(agentThreads.peerUserId, userId))
+      )
+    ),
+  ];
   if (projectId) conditions.push(eq(agentThreads.projectId, projectId));
   if(page?.query.trim())conditions.push(sql`(instr(lower(${agentThreads.title}),lower(${page.query.trim()})) > 0 OR EXISTS (SELECT 1 FROM agent_messages m WHERE m.thread_id=${agentThreads.id} AND instr(lower(m.content),lower(${page.query.trim()}))>0))`);
   const recent = db.select({id:agentThreads.id}).from(agentThreads).where(and(...conditions)).orderBy(desc(agentThreads.updatedAt)).limit(100);
@@ -255,6 +284,23 @@ export async function listAgentThreads(
       .from(users)
       .where(inArray(users.id, turnIds))) {
       turnNames.set(u.id, u.name);
+    }
+  }
+  const peerIds = [
+    ...new Set(
+      rows
+        .filter((row) => row.thread.threadKind === "peer_agent")
+        .map((row) => (row.thread.createdBy === userId ? row.thread.peerUserId : row.thread.createdBy))
+        .filter((id): id is string => Boolean(id))
+    ),
+  ];
+  const peerNames = new Map<string, string>();
+  if (peerIds.length) {
+    for (const u of await db
+      .select({ id: users.id, name: users.displayName })
+      .from(users)
+      .where(inArray(users.id, peerIds))) {
+      peerNames.set(u.id, u.name);
     }
   }
   const counts = await db
@@ -296,20 +342,27 @@ export async function listAgentThreads(
       previewByThread.set(item.threadId, previewFromMessage(item.content));
     }
   }
-  return rows.map(({ thread, ...rest }) =>
-    threadRow(
+  return rows.map(({ thread, ...rest }) => {
+    const otherPeerId =
+      thread.threadKind === "peer_agent"
+        ? thread.createdBy === userId
+          ? thread.peerUserId
+          : thread.createdBy
+        : null;
+    return threadRow(
       thread,
       {
         ...rest,
         turnUserId: thread.turnUserId ?? null,
         turnUserName: thread.turnUserId ? (turnNames.get(thread.turnUserId) ?? null) : null,
+        peerName: otherPeerId ? (peerNames.get(otherPeerId) ?? null) : null,
         contextChars: charsByThread.get(thread.id) ?? 0,
         lastPreview: previewByThread.get(thread.id) ?? "",
       },
       userId,
       countByThread.get(thread.id) ?? 0
-    )
-  );
+    );
+  });
 }
 
 function threadOnly(detail: AgentThreadDetail): AgentThread {
@@ -330,6 +383,7 @@ function threadRow(
     unread: number | null;
     turnUserId: string | null;
     turnUserName: string | null;
+    peerName?: string | null;
     contextChars: number;
     lastPreview?: string;
   },
@@ -364,6 +418,10 @@ function threadRow(
     turnUserName: meta.turnUserName ?? null,
     temporary: Boolean(thread.temporary),
     agentId: thread.agentId ?? null,
+    threadKind: asThreadKind(thread.threadKind),
+    peerUserId: thread.peerUserId ?? null,
+    peerName: meta.peerName ?? null,
+    peerAutoRounds: Number(thread.peerAutoRounds ?? 0),
     lastPreview: meta.lastPreview ?? "",
   };
 }
@@ -419,6 +477,18 @@ async function requireThreadRow(
       .where(eq(users.id, row.turnUserId))
       .limit(1);
     turnUserName = turnUser?.name ?? null;
+  }
+  let peerName: string | null = null;
+  if (row.thread.threadKind === "peer_agent") {
+    const otherId = row.thread.createdBy === userId ? row.thread.peerUserId : row.thread.createdBy;
+    if (otherId) {
+      const [otherUser] = await db
+        .select({ name: users.displayName })
+        .from(users)
+        .where(eq(users.id, otherId))
+        .limit(1);
+      peerName = otherUser?.name ?? null;
+    }
   }
 
   const [total]=await db
@@ -484,6 +554,7 @@ async function requireThreadRow(
         unread: row.unread,
         turnUserId: row.turnUserId ?? null,
         turnUserName,
+        peerName,
         contextChars: Number(total.chars),
       },
       userId,

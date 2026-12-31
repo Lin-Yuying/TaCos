@@ -806,6 +806,36 @@ CREATE INDEX IF NOT EXISTS api_keys_workspace_idx ON api_keys (workspace_id);
 -- Agent conversations live beside the workspace they belong to: each one is bound to a
 -- project, the way a Codex thread is bound to a folder. Messages and trajectory steps
 -- are kept so a thread can be reopened later.
+CREATE TABLE IF NOT EXISTS project_excluded_notes (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'excluded',
+  title TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  source_task TEXT,
+  created_by TEXT,
+  agent_label TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS project_excluded_notes_proj_idx ON project_excluded_notes (project_id, created_at);
+
+CREATE TABLE IF NOT EXISTS project_trajectory_rounds (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  round_num INTEGER NOT NULL,
+  run_id TEXT,
+  summary TEXT NOT NULL,
+  next_step TEXT NOT NULL DEFAULT '',
+  touched_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS project_trajectory_rounds_thread_idx ON project_trajectory_rounds (thread_id, round_num);
+CREATE INDEX IF NOT EXISTS project_trajectory_rounds_proj_idx ON project_trajectory_rounds (workspace_id, project_id, user_id);
+
 CREATE TABLE IF NOT EXISTS agent_threads (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL,
@@ -2260,6 +2290,12 @@ function bootstrap(sqlite: Database.Database) {
   sqlite.exec("CREATE INDEX IF NOT EXISTS issues_squad_idx ON issues (squad_id)");
   sqlite.exec("CREATE INDEX IF NOT EXISTS issues_claimed_idx ON issues (claimed_by)");
   addColumnIfMissing(sqlite, "agent_threads", "agent_id", "TEXT");
+  addColumnIfMissing(sqlite, "agent_threads", "thread_kind", "TEXT NOT NULL DEFAULT 'chat'");
+  addColumnIfMissing(sqlite, "agent_threads", "peer_user_id", "TEXT");
+  addColumnIfMissing(sqlite, "agent_threads", "peer_auto_rounds", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(sqlite, "workspace_agents", "sandbox_readonly_paths", "TEXT NOT NULL DEFAULT '[]'");
+  sqlite.exec("CREATE INDEX IF NOT EXISTS agent_threads_kind_idx ON agent_threads (workspace_id, thread_kind, project_id)");
+  sqlite.exec("CREATE INDEX IF NOT EXISTS agent_threads_peer_idx ON agent_threads (workspace_id, peer_user_id)");
   addColumnIfMissing(sqlite, "agent_threads", "context_summary", "TEXT");
   addColumnIfMissing(sqlite, "agent_threads", "context_summary_through", "TEXT");
   addColumnIfMissing(sqlite, "agent_runs", "agent_id", "TEXT");

@@ -10,6 +10,7 @@ import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessio
 import { findHarnessBinary } from "../detect-bin";
 import { ownEndpoint } from "../own-endpoint";
 import { opencodePermissionMap } from "../permission-map";
+import { wrapSandboxedSpawn } from "../sandbox";
 import { killProcessTree, sanitizedHarnessEnv } from "../safe-fs";
 import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
@@ -52,7 +53,7 @@ function buildConfig(input: TurnInput): Record<string, unknown> {
         }
       : {}),
     // Strategy B: map TaCos approval mode (Ask / Auto / Full) & readOnly to OpenCode permissions.
-    permission: opencodePermissionMap(input.approval, input.readOnly),
+    permission: opencodePermissionMap(input.approval, input.readOnly, Boolean(input.sharedSandbox)),
   };
 }
 
@@ -61,7 +62,7 @@ function buildEnv(input: TurnInput): NodeJS.ProcessEnv {
     ...sanitizedHarnessEnv(process.env),
     OPENCODE_CONFIG_CONTENT: JSON.stringify(buildConfig(input)),
     OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-    OPENCODE_PERMISSION: JSON.stringify(opencodePermissionMap(input.approval, input.readOnly)),
+    OPENCODE_PERMISSION: JSON.stringify(opencodePermissionMap(input.approval, input.readOnly, Boolean(input.sharedSandbox))),
   };
   if (input.proxy) {
     for (const key of PROXY_KEYS) env[key] = input.proxy;
@@ -167,7 +168,11 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
     announcedSession = resumeSession ?? "";
     let proc: ChildProcess;
     try {
-      proc = spawn(binary, buildArgs(resumeSession), {
+      const launch = wrapSandboxedSpawn(binary, buildArgs(resumeSession), input.sharedSandbox, {
+        cwd: input.cwd,
+        extraReadFiles: input.mcp?.args[0] ? [input.mcp.args[0]] : [],
+      });
+      proc = spawn(launch.command, launch.args, {
         cwd: input.cwd,
         env: buildEnv(input),
         stdio: ["ignore", "pipe", "pipe"],

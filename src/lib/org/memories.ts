@@ -114,6 +114,7 @@ export function isTemporaryThread(threadId: string): boolean {
 export async function isOwnAgentThread(userId: string, threadId: string): Promise<boolean> {
   const thread = getDb().$client.prepare(
     `SELECT t.created_by AS createdBy, t.temporary, t.visibility, t.agent_id AS agentId,
+            t.thread_kind AS threadKind, t.peer_user_id AS peerUserId,
             a.personal AS agentPersonal, a.created_by AS agentOwner
      FROM agent_threads t
      LEFT JOIN workspace_agents a ON a.id = t.agent_id
@@ -123,12 +124,16 @@ export async function isOwnAgentThread(userId: string, threadId: string): Promis
     temporary: number;
     visibility: string;
     agentId: string | null;
+    threadKind: string | null;
+    peerUserId: string | null;
     agentPersonal: number | null;
     agentOwner: string | null;
   } | undefined;
   if (!thread) return false;
   if (thread.temporary) return false;
   if (thread.visibility !== "private") return false;
+  // Cross-agent public-to-public threads must never receive or write personal memories.
+  if (thread.threadKind === "peer_agent" || thread.peerUserId) return false;
   if (thread.createdBy !== userId) return false;
   if (thread.agentId && (!thread.agentPersonal || thread.agentOwner !== userId)) return false;
   const runs = await getDb()

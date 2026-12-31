@@ -51,6 +51,8 @@ export type TurnPayload = {
   watchdog?: boolean;
   /** Plan item 11: a proactive run; TaCos refuses every write except the person's memory and suggestions. */
   readOnly?: boolean;
+  /** Dedicated host OS sandbox for shared-agent runs (personal = 0). */
+  sharedSandbox?: import("@/lib/harness/sandbox").SharedAgentSandbox | null;
 };
 
 /** Plan item 11: a proactive run, queued by a wake-up. `beginProactive` swaps it for a TurnPayload. */

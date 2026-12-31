@@ -16,7 +16,7 @@ import { ProjectMeta, MetaRowsItems, useMetaRows } from "@/components/project-me
 import { ProjectOverview, type ProjectOverviewControls } from "@/components/project-overview";
 import { ProjectDocuments } from "@/components/project-documents";
 import { ProjectTimeline } from "@/components/project-timeline";
-import { ProjectBoard } from "@/components/project-board";
+import { ProjectBoard, type BoardAgentMention } from "@/components/project-board";
 import type { ProjectBoardView } from "@/lib/project-board";
 import type { Milestone } from "@/lib/planning/milestones";
 import { STATUS_META, type Status } from "@/lib/constants";
@@ -72,6 +72,7 @@ export function ProjectWorkspace({
   fieldValues,taskQuery,taskPage,initialView,
   milestones,
   boardView,
+  sharedAgents = [],
 }: {
   fields: TaskField[];
   taskQuery?:TaskQuery;taskPage?:Awaited<ReturnType<typeof queryTaskView>>;
@@ -79,6 +80,7 @@ export function ProjectWorkspace({
   fieldValues: FieldValues;
   milestones: Milestone[];
   boardView?: ProjectBoardView;
+  sharedAgents?: BoardAgentMention[];
   workspaceId: string;
   project: ProjectDetail;
   shareOrigin?: string;
@@ -269,6 +271,7 @@ export function ProjectWorkspace({
           projectName={project.name}
           initialView={boardView ?? { pinned: [], messages: [], repliesByParent: {} }}
           members={workspaceMembers}
+          agents={sharedAgents}
           issues={issues}
           currentUserId={currentUserId}
           paused={overviewDetails.properties.status === "paused"}

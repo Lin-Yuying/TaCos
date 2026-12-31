@@ -5,6 +5,7 @@ import { canManageAgent } from "@/lib/org/managers";
 import { getSkill, listSkills, type SkillDetail, type SkillSummary } from "@/lib/org/skills";
 import { runnerViewFor } from "@/lib/runner/hub";
 import { isServerMode } from "@/lib/server-mode";
+import { ensurePersonalAgent } from "@/lib/workspace-agents";
 
 /**
  * Team › Skills (design-final-20261204 p23/04-07): the workspace library, the skills on the
@@ -16,6 +17,7 @@ export type MachineSkill = { name: string; path: string; updatedAt: string | nul
 export type SkillAgent = {
   id: string;
   name: string;
+  personal?: boolean;
   managerId: string | null;
   managerName: string | null;
   /** The viewer may mount the skill on it or turn the mount off: its manager or an admin. */
@@ -43,19 +45,21 @@ export async function machineSkills(viewerId: string): Promise<MachineSkill[]> {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function sharedAgents(workspaceId: string, viewerId: string, skillId: string | null): SkillAgent[] {
-  const rows = getDb().$client.prepare(`SELECT a.id, a.name, a.manager_id, u.display_name AS manager_name, s.enabled
+function mountableAgents(workspaceId: string, viewerId: string, skillId: string | null): SkillAgent[] {
+  const rows = getDb().$client.prepare(`SELECT a.id, a.name, a.personal, a.manager_id, u.display_name AS manager_name, s.enabled
     FROM workspace_agents a LEFT JOIN users u ON u.id = a.manager_id
     LEFT JOIN agent_skills s ON s.agent_id = a.id AND s.skill_id = ?
-    WHERE a.workspace_id = ? AND a.personal = 0 ORDER BY a.created_at, a.rowid`).all(skillId ?? "", workspaceId) as {
-    id: string; name: string; manager_id: string | null; manager_name: string | null; enabled: number | null;
+    WHERE a.workspace_id = ? AND (a.personal = 0 OR (a.personal = 1 AND a.created_by = ?))
+    ORDER BY a.personal DESC, a.created_at, a.rowid`).all(skillId ?? "", workspaceId, viewerId) as {
+    id: string; name: string; personal: number; manager_id: string | null; manager_name: string | null; enabled: number | null;
   }[];
   return rows.map((row) => ({
     id: row.id,
-    name: row.name,
+    name: row.personal ? "My agent" : row.name,
+    personal: Boolean(row.personal),
     managerId: row.manager_id,
     managerName: row.manager_name,
-    canManage: canManageAgent(workspaceId, viewerId, row.id),
+    canManage: row.personal ? true : canManageAgent(workspaceId, viewerId, row.id),
     mounted: row.enabled !== null,
     enabled: row.enabled === 1,
   }));
@@ -64,18 +68,25 @@ function sharedAgents(workspaceId: string, viewerId: string, skillId: string | n
 export type SkillsList = { skills: SkillSummary[]; machine: MachineSkill[]; agents: SkillAgent[] };
 
 export async function skillsList(workspaceId: string, viewerId: string): Promise<SkillsList> {
-  return { skills: listSkills(workspaceId), machine: await machineSkills(viewerId), agents: sharedAgents(workspaceId, viewerId, null) };
+  await ensurePersonalAgent(workspaceId, viewerId).catch(() => {});
+  return {
+    skills: listSkills(workspaceId, viewerId),
+    machine: await machineSkills(viewerId),
+    agents: mountableAgents(workspaceId, viewerId, null),
+  };
 }
 
 export type SkillPageData = { skill: SkillDetail; agents: SkillAgent[] };
 
 /**
- * One skill. "Mounted on" lists the agents it is on, then the agents the viewer manages that
- * it is not on yet (p23/06: "Managed by you · not mounted").
+ * One skill. "Mounted on" lists My agent (always mountable by the viewer), then shared agents
+ * it is mounted on or that the viewer manages.
  */
 export function skillPage(workspaceId: string, viewerId: string, skillId: string): SkillPageData {
   const skill = getSkill(workspaceId, viewerId, skillId);
-  const agents = sharedAgents(workspaceId, viewerId, skillId).filter((agent) => agent.mounted || agent.managerId === viewerId);
+  const agents = mountableAgents(workspaceId, viewerId, skillId).filter(
+    (agent) => agent.personal || agent.mounted || agent.managerId === viewerId
+  );
   return { skill, agents };
 }
 

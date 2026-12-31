@@ -76,6 +76,16 @@ const TOOL_LABELS: Record<string, { label: string; iconKind: StepIconKind }> = {
   list_memories: { label: "Check memory", iconKind: "read" },
   remember: { label: "Save memory", iconKind: "write" },
   forget_memory: { label: "Forget memory", iconKind: "write" },
+  add_dependency: { label: "Add dependency", iconKind: "write" },
+  remove_dependency: { label: "Remove dependency", iconKind: "write" },
+  list_skills: { label: "List skills", iconKind: "read" },
+  list_inbox: { label: "Check inbox", iconKind: "read" },
+  upsert_milestone: { label: "Update milestone", iconKind: "write" },
+  record_project_note: { label: "Record project note", iconKind: "write" },
+  list_project_notes: { label: "Read project notes", iconKind: "read" },
+  list_peer_threads: { label: "List peer chats", iconKind: "read" },
+  send_peer_message: { label: "Message teammate's agent", iconKind: "write" },
+  suggest: { label: "Post suggestion", iconKind: "write" },
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {

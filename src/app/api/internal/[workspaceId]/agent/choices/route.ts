@@ -3,6 +3,7 @@ import { listAgentHarnessOptions } from "@/lib/ai";
 import { agentApiModels } from "@/lib/agent-api-config";
 import { AGENT_ENGINE_IDS, type AgentEngineId, type CodexModel } from "@/lib/ai-constants";
 import { listCodexSkills } from "@/lib/cli-agents";
+import { listSkills } from "@/lib/org/skills";
 import { HARNESS_META } from "@/lib/harness/meta";
 import { commandsForHarness } from "@/lib/harness/commands";
 import { discoverHarnessCommands, getRuntimeDiscoveredCommands } from "@/lib/harness/discover-commands";
@@ -20,8 +21,21 @@ export async function GET(request: Request, { params }: { params: Promise<{ work
     const { user } = await requireWorkspace(workspaceId);
     const search = new URL(request.url).searchParams;
     if (search.get("skills") === "1") {
-      const skills = isServerMode() ? (await runnerViewFor(user.id)).capabilities?.skills ?? [] : await listCodexSkills();
-      return Response.json({ skills });
+      const localSkills = isServerMode() ? (await runnerViewFor(user.id)).capabilities?.skills ?? [] : await listCodexSkills();
+      const teamSkills = listSkills(workspaceId, user.id).map((skill) => ({
+        name: skill.slug,
+        path: `workspace:${skill.id}`,
+        description: skill.description || skill.name,
+        scope: "workspace" as const,
+        managed: false,
+        updatedAt: skill.updatedAt,
+      }));
+      const seen = new Set(teamSkills.map((s) => s.name.toLowerCase()));
+      const merged = [
+        ...teamSkills,
+        ...localSkills.filter((s) => !seen.has(s.name.toLowerCase())),
+      ];
+      return Response.json({ skills: merged });
     }
     const candidate = search.get("engine");
     if (!candidate || !(AGENT_ENGINE_IDS as readonly string[]).includes(candidate)) {

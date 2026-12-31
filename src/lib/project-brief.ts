@@ -6,6 +6,7 @@ import { getOverviewAccess, getProject, listIssues, type IssueWithLabels } from 
 import { listActiveMcpAgents } from "@/lib/mcp-presence";
 import { listPages } from "@/lib/pages";
 import { listProjectMilestones } from "@/lib/planning/milestones";
+import { listProjectNotes } from "@/lib/org/project-notes";
 import { listBoardMessages } from "@/lib/project-board";
 import { PROJECT_HEALTH, PROJECT_PHASES, PROJECT_URGENCIES, type ProjectUpdate } from "@/lib/project-overview-details";
 import {
@@ -292,6 +293,16 @@ export async function buildProjectBrief(input: {
     for (const art of projectArtifacts.slice(-15)) {
       const kb = art.sizeBytes < 1024 ? `${art.sizeBytes}B` : `${(art.sizeBytes / 1024).toFixed(1)}KB`;
       lines.push(`- Artifact: ${art.name} (${kb}, id=${art.id}${art.agentLabel ? `, by ${art.agentLabel}` : ""})`);
+    }
+  }
+
+  const projectNotes = listProjectNotes(input.workspaceId, project.id, 12);
+  if (projectNotes.length > 0) {
+    lines.push("", "## 7. Settled Decisions & Ruled-Out Approaches");
+    for (const note of projectNotes) {
+      const tag = note.kind === "decision" ? "Decision" : "Ruled out";
+      const taskRef = note.sourceTask ? ` (${note.sourceTask})` : "";
+      lines.push(`- [${tag}] ${note.title}${taskRef}${note.reason ? `: ${note.reason.slice(0, 260)}` : ""}`);
     }
   }
 

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { SquadFace } from "@/components/squads-view";
 import {
-  BookOpen, ChevronDown, CircleCheck, CirclePause, CircleSlash, CircleX, Clock, Eye, ListFilter, LoaderCircle, Plus, RotateCcw, Settings, User, X,
+  BookOpen, ChevronDown, CircleCheck, CirclePause, CircleSlash, CircleX, Clock, Copy, Eye, ListFilter, LoaderCircle, Play, Plus, RotateCcw, Settings, User, X,
 } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { useT } from "@/components/i18n-context";
@@ -14,7 +14,7 @@ import { useUI } from "@/components/ui-context";
 import { DialogFrame, Switch } from "@/components/ui/dialog-frame";
 import { PageHead, PRIMARY_BTN } from "@/components/ui/page-head";
 import {
-  agentSetupAction, chooseManagerAction, mountSkillAction, saveAgentAction, setSkillMountAction, type AgentDraft,
+  agentSetupAction, chooseManagerAction, copyAgentSpecToMyAgentAction, mountSkillAction, saveAgentAction, setAgentAcceptingAction, setSkillMountAction, type AgentDraft,
 } from "@/app/agent-org-actions";
 import type { AgentHistoryEntry } from "@/lib/org/agent-history";
 import type { AgentRunRow, AgentSetup, RunnerPlace, SetupPerson } from "@/lib/org/agent-page";
@@ -283,6 +283,32 @@ function SideCard({ workspaceId, setup, viewerId, serverMode }: { workspaceId: s
         <dt className="text-muted">{t("Runs on")}</dt>
         <dd className={`m-0 truncate ${offline ? "text-muted" : ""}`}>{offline ? t("{place} · offline", { place: runsOn }) : runsOn}</dd>
         <dt className="text-muted">{t("Approval")}</dt><dd className="m-0">{t(APPROVAL_LABEL[agent.approval] ?? agent.approval)}</dd>
+        {agent.managerId && (
+          <>
+            <dt className="text-muted">{t("Requests")}</dt>
+            <dd className="m-0 flex items-center justify-between gap-2">
+              <span className="truncate">{agent.enabled ? t("Accepting") : t("Paused")}</span>
+              {agent.canManage && (
+                <Switch
+                  checked={agent.enabled}
+                  disabled={pending}
+                  label={t("Accept requests")}
+                  onChange={(next) => act(() => setAgentAcceptingAction(workspaceId, agent.id, next))}
+                />
+              )}
+            </dd>
+          </>
+        )}
+        {agent.source !== "api" && (
+          <>
+            <dt className="text-muted">{t("Local files")}</dt>
+            <dd className="m-0 text-small text-muted">
+              {agent.sandboxReadonlyPaths.length > 0
+                ? t("{n} read-only folders", { n: agent.sandboxReadonlyPaths.length })
+                : t("Isolated folder only")}
+            </dd>
+          </>
+        )}
         {setup.squad && (
           <>
             <dt className="text-muted">{t("Squad")}</dt>
@@ -341,15 +367,29 @@ export function AgentPage({ workspaceId, viewerId, setup, runs, total, history, 
   serverMode: boolean;
 }) {
   const t = useT();
+  const router = useRouter();
+  const { toast } = useUI();
   const [editing, setEditing] = useState(false);
   const [choosing, setChoosing] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const [filter, setFilter] = useState<"all" | RunKind>("all");
   const [changes, setChanges] = useState<ChangeFilter>("all");
   const { agent } = setup;
   const base = `/${workspaceId}/team/agents/${agent.id}`;
-  const paused = !agent.managerId;
+  const pausedNoManager = !agent.managerId;
+  const pausedByHost = Boolean(agent.managerId && !agent.enabled);
+  const paused = pausedNoManager || pausedByHost;
   const left = agent.managerLeftAt ? new Date(agent.managerLeftAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : null;
   const filterLabel = FILTERS.find((item) => item.key === filter)?.label ?? "All runs";
+
+  const copySpec = async () => {
+    setCopying(true);
+    const res = await copyAgentSpecToMyAgentAction(workspaceId, agent.id);
+    setCopying(false);
+    if (!res.ok) toast(t(res.error));
+    else toast(t("Copied to My agent"));
+  };
 
   return (
     <div className="flex min-h-0 flex-1 gap-2 bg-surface max-[600px]:flex-col max-[600px]:gap-0 max-[600px]:overflow-y-auto max-[600px]:bg-bg" data-agent-page={agent.id}>
@@ -362,7 +402,16 @@ export function AgentPage({ workspaceId, viewerId, setup, runs, total, history, 
             { label: t("Shared agents"), href: `/${workspaceId}/team?tab=agents` },
             { label: agent.name },
           ]}
-          actions={agent.canManage && !paused ? <button type="button" onClick={() => setEditing(true)} className={GHOST_BTN}><Settings />{t("Edit agent")}</button> : null}
+          actions={(
+            <div className="flex items-center gap-1">
+              <button type="button" disabled={copying} onClick={() => void copySpec()} data-testid="copy-agent-spec" className={GHOST_BTN}>
+                <Copy />{t("Copy to My agent")}
+              </button>
+              {agent.canManage && !pausedNoManager && (
+                <button type="button" onClick={() => setEditing(true)} className={GHOST_BTN}><Settings />{t("Edit agent")}</button>
+              )}
+            </div>
+          )}
           tabs={[
             { label: t("Runs"), count: total, href: base, on: tab === "runs" },
             { label: t("Activity"), href: `${base}?tab=activity`, on: tab === "activity" },
@@ -384,7 +433,7 @@ export function AgentPage({ workspaceId, viewerId, setup, runs, total, history, 
           )}
         />
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {paused && (
+          {pausedNoManager && (
             <div className="mx-5 mt-3 mb-1 flex items-center gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3 text-body" data-agent-paused>
               <CirclePause size={16} className="shrink-0 text-[#f2994a]" />
               <div className="flex-1 leading-[1.55]">
@@ -396,6 +445,29 @@ export function AgentPage({ workspaceId, viewerId, setup, runs, total, history, 
                 </span>
               </div>
               {setup.isAdmin && <button type="button" onClick={() => setChoosing(true)} className={`${GHOST_BTN} [&>svg]:text-[#f2994a]`}><User />{t("Choose new manager")}</button>}
+            </div>
+          )}
+          {pausedByHost && (
+            <div className="mx-5 mt-3 mb-1 flex items-center gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3 text-body" data-agent-host-paused>
+              <CirclePause size={16} className="shrink-0 text-[#f2994a]" />
+              <div className="flex-1 leading-[1.55]">
+                {t("{name} is not taking new requests right now", { name: agent.name })}
+                <span className="block text-small text-muted">
+                  {t("You can still copy its skills and instructions to My agent to run them on your own computer.")}
+                </span>
+              </div>
+              {agent.canManage && (
+                <button type="button" disabled={resuming} onClick={() => {
+                  setResuming(true);
+                  void setAgentAcceptingAction(workspaceId, agent.id, true).then((res) => {
+                    setResuming(false);
+                    if (!res.ok) toast(t(res.error));
+                    else router.refresh();
+                  });
+                }} className={GHOST_BTN}>
+                  <Play />{t("Resume requests")}
+                </button>
+              )}
             </div>
           )}
           {tab === "runs"
@@ -447,6 +519,7 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
   const [model, setModel] = useState(agent.model);
   const [approval, setApproval] = useState(agent.approval);
   const [instructions, setInstructions] = useState(agent.instructions);
+  const [readonlyText, setReadonlyText] = useState((agent.sandboxReadonlyPaths ?? []).join("\n"));
   const [managerId, setManagerId] = useState<string | null>(agent.managerId);
   const [mounted, setMounted] = useState<string[]>(setup.mounts.map((mount) => mount.id));
   const [busy, setBusy] = useState(false);
@@ -463,8 +536,13 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
     if (!name.trim()) { setError(t("Give the agent a name")); return; }
     setBusy(true);
     const before = setup.mounts.map((mount) => mount.id);
+    const sandboxReadonlyPaths = readonlyText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
     const draft: AgentDraft = {
       name: name.trim(), description: description.trim(), source, engine: source === "api" ? "api" : engine, model, approval, instructions,
+      sandboxReadonlyPaths,
       managerId, mount: mounted.filter((id) => !before.includes(id)), unmount: before.filter((id) => !mounted.includes(id)),
     };
     const result = await saveAgentAction(workspaceId, creating ? null : agent.id, draft);
@@ -508,7 +586,7 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1.5"><span className={LABEL}>{t("Harness")}</span>
             <Select label={t("Harness")} width={310} value={<span className="truncate">{harnessText(chosen)}</span>}>
-              {(close) => [...HARNESS_CHOICES, "api" as const].map((id) => {
+              {(close) => [...HARNESS_CHOICES, ...(setup.isAdmin || chosen === "api" ? ["api" as const] : [])].map((id) => {
                 const installed = id === "api" || (setup.installedHarnesses ?? []).includes(id);
                 const unavailable = !installed && (!serverMode || managerId === viewerId);
                 return (
@@ -564,6 +642,14 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
             className={`${FIELD} h-auto min-h-16 resize-none items-start py-2 leading-[1.6] placeholder:text-faint`} />
           <span className={HINT}>{t("Written into the harness’s own instruction file for each run, after the squad instructions.")}</span>
         </label>
+        {source !== "api" && (
+          <label className="flex flex-col gap-1.5"><span className={LABEL}>{t("Read-only local folders (optional)")}</span>
+            <textarea value={readonlyText} onChange={(event) => setReadonlyText(event.target.value)} rows={2} aria-label={t("Read-only local folders (optional)")}
+              placeholder={t("/path/to/reference-data")}
+              className={`${FIELD} h-auto min-h-14 resize-none items-start py-2 font-mono text-small leading-[1.6] placeholder:text-faint`} />
+            <span className={HINT}>{t("One folder path per line. By default this agent runs in its own isolated folder and cannot access your other files.")}</span>
+          </label>
+        )}
         <div className="flex flex-col gap-1.5"><span className={LABEL}>{t("Skills")}</span>
           <div className="flex flex-wrap gap-1.5">
             {mounted.map((id) => (

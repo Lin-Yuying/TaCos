@@ -7,21 +7,22 @@ import type { ApprovalMode } from "./types";
  * on all `tacos.*` delete tools in `/api/agent/tools`.
  */
 
-export function claudePermissionFlags(approval: ApprovalMode, readOnly?: boolean): string[] {
+export function claudePermissionFlags(approval: ApprovalMode, readOnly?: boolean, sharedSandbox?: boolean): string[] {
   if (readOnly) {
     return ["--tools", "Read,Glob,Grep", "--permission-mode", "plan"];
   }
-  if (approval === "full") {
+  const effective: ApprovalMode = sharedSandbox && approval === "full" ? "auto" : approval;
+  if (effective === "full") {
     return ["--permission-mode", "bypassPermissions"];
   }
-  if (approval === "auto") {
+  if (effective === "auto") {
     return ["--permission-mode", "acceptEdits"];
   }
   // ask: read-only native tools run smoothly; TaCos MCP writes wait for approval cards.
   return ["--permission-mode", "default"];
 }
 
-export function opencodePermissionMap(approval: ApprovalMode, readOnly?: boolean): Record<string, "allow" | "ask" | "deny"> {
+export function opencodePermissionMap(approval: ApprovalMode, readOnly?: boolean, sharedSandbox?: boolean): Record<string, "allow" | "ask" | "deny"> {
   if (readOnly) {
     return {
       read: "allow",
@@ -35,7 +36,8 @@ export function opencodePermissionMap(approval: ApprovalMode, readOnly?: boolean
       "*": "deny",
     };
   }
-  if (approval === "full") {
+  const effective: ApprovalMode = sharedSandbox && approval === "full" ? "auto" : approval;
+  if (effective === "full") {
     return {
       edit: "allow",
       bash: "allow",
@@ -48,7 +50,7 @@ export function opencodePermissionMap(approval: ApprovalMode, readOnly?: boolean
       "*": "allow",
     };
   }
-  if (approval === "auto") {
+  if (effective === "auto") {
     return {
       read: "allow",
       glob: "allow",
@@ -74,22 +76,24 @@ export function opencodePermissionMap(approval: ApprovalMode, readOnly?: boolean
   };
 }
 
-export function codebuddyPermissionFlags(approval: ApprovalMode, readOnly?: boolean): string[] {
+export function codebuddyPermissionFlags(approval: ApprovalMode, readOnly?: boolean, sharedSandbox?: boolean): string[] {
   if (readOnly) {
     return ["--tools", "DeferExecuteTool", "--permission-mode", "bypassPermissions", "-y"];
   }
-  if (approval === "full") {
+  const effective: ApprovalMode = sharedSandbox && approval === "full" ? "auto" : approval;
+  if (effective === "full") {
     return ["--permission-mode", "bypassPermissions", "-y"];
   }
-  if (approval === "auto") {
+  if (effective === "auto") {
     return ["--permission-mode", "acceptEdits", "-y"];
   }
   return ["--permission-mode", "default"];
 }
 
-export function dshPermissionMode(approval: ApprovalMode, readOnly?: boolean): string {
+export function dshPermissionMode(approval: ApprovalMode, readOnly?: boolean, sharedSandbox?: boolean): string {
   if (readOnly) return "read-only";
-  if (approval === "full") return "danger-full-access";
-  if (approval === "auto") return "workspace-write";
+  const effective: ApprovalMode = sharedSandbox && approval === "full" ? "auto" : approval;
+  if (effective === "full") return "danger-full-access";
+  if (effective === "auto") return "workspace-write";
   return "read-only";
 }

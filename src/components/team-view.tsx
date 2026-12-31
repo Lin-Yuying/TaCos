@@ -1,6 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { Bot, Ellipsis, Lock, Plus, Search, UserPlus } from "lucide-react";
+import { Bot, Copy, Ellipsis, Lock, Pause, Play, Plus, Search, UserPlus } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { InviteDialog } from "@/components/invite-dialog";
@@ -11,6 +11,8 @@ import { ROLE_LABEL } from "@/lib/org/roles";
 import type { AgentRunPlace, TeamAgent, TeamOverview, TeamPerson } from "@/lib/org/team";
 import type { JoinInvite } from "@/lib/issues";
 import { EditAgentLoader } from "@/components/agent-page";
+import { copyAgentSpecToMyAgentAction, setAgentAcceptingAction } from "@/app/agent-org-actions";
+import { useUI } from "@/components/ui-context";
 import { HARNESS_LABEL } from "@/lib/org/harness-labels";
 import { SkillsTab } from "@/components/skills-view";
 import type { SkillsList } from "@/lib/org/skill-page";
@@ -115,7 +117,8 @@ function agentLine(agent: TeamAgent, viewerId: string, serverMode: boolean, t: R
 }
 
 export function AgentStatus({ agent, t }: { agent: TeamAgent; t: ReturnType<typeof useT> }) {
-  const [color, text] = agent.place === "paused" ? ["#f2994a", t("Paused · no manager")]
+  const [color, text] = !agent.managerId ? ["#f2994a", t("Paused · no manager")]
+    : !agent.enabled ? ["#f2994a", t("Paused")]
     : agent.running ? ["#f2c94c", t("Running {n}", { n: agent.running })]
     : agent.place === "runner-offline" ? ["#8a8f98", t("Runner offline")]
     : ["#4cb782", t("Ready")];
@@ -146,6 +149,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
   squadSetup?: { candidates: SquadCandidate[]; leaders: { agentId: string; name: string }[]; canCreate: boolean };
 }) {
   const t = useT();
+  const { toast } = useUI();
   const router = useRouter();
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
@@ -232,6 +236,25 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
         {(close) => (
           <>
             <MenuItem onSelect={() => { close(); router.push(`/${workspaceId}/team/agents/${agent.id}`); }}>{t("Open")}</MenuItem>
+            <MenuItem onSelect={() => {
+              close();
+              void copyAgentSpecToMyAgentAction(workspaceId, agent.id).then((res) => {
+                if (!res.ok) toast(t(res.error));
+                else toast(t("Copied to My agent"));
+              });
+            }}><Copy size={13} aria-hidden />{t("Copy to My agent")}</MenuItem>
+            {(isAdmin || agent.managerId === viewerId) && agent.managerId && (
+              <MenuItem onSelect={() => {
+                close();
+                void setAgentAcceptingAction(workspaceId, agent.id, !agent.enabled).then((res) => {
+                  if (!res.ok) toast(t(res.error));
+                  else router.refresh();
+                });
+              }}>
+                {agent.enabled ? <Pause size={13} aria-hidden /> : <Play size={13} aria-hidden />}
+                {agent.enabled ? t("Pause requests") : t("Resume requests")}
+              </MenuItem>
+            )}
             {(isAdmin || agent.managerId === viewerId) && agent.managerId && <MenuItem onSelect={() => { close(); setEditing(agent.id); }}>{t("Edit agent")}</MenuItem>}
           </>
         )}
@@ -251,7 +274,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
         <PageHead
           title={t("Team")}
           tabs={tabs}
-          actions={isAdmin ? <button type="button" onClick={() => setEditing("")} className={PRIMARY_BTN}><Plus />{t("New agent")}</button> : null}
+          actions={<button type="button" onClick={() => setEditing("")} className={PRIMARY_BTN}><Plus />{t("New agent")}</button>}
         />
         <div className="min-h-0 flex-1 overflow-y-auto pb-6">
           <div className="max-w-[1160px] px-2 pt-2">
@@ -261,17 +284,10 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
             {team.agents.map(sharedRow)}
             {team.agents.length === 0 && (
               <p className="px-3 py-6 text-small text-faint">
-                {isAdmin
-                  ? t("No shared agents yet.")
-                  : t("No shared agents yet. Only the workspace owner or a co-admin can add a shared agent; you can use My agent for your own work.")}
+                {t("No shared agents yet. Share an agent from your computer so teammates can assign tasks to it or copy its skills.")}
               </p>
             )}
           </div>
-          {!isAdmin && team.agents.length > 0 && (
-            <div className="mx-5 mt-2 flex max-w-[1160px] items-center gap-1.5 text-small text-faint">
-              <Lock size={13} aria-hidden />{t("Only the workspace owner or a co-admin can add a shared agent.")}
-            </div>
-          )}
           <div className="mx-5 my-3 flex max-w-[1160px] items-center gap-1.5 text-small text-faint">
             <Lock size={13} aria-hidden />{t("Personal agents aren’t listed. Each member’s own agent is under My agent.")}
           </div>

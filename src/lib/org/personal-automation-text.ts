@@ -68,5 +68,7 @@ export function formatPersonalAutomationTitle(
       task: t(byDays[3]!),
     });
   }
+  if (trimmed === "Checked your Inbox") return t("Checked your Inbox");
+  if (trimmed === "Daily briefing") return t("Daily briefing");
   return title;
 }

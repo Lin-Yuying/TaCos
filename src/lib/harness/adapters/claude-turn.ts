@@ -19,6 +19,7 @@ import { rememberDiscoveredCommands } from "../discover-commands";
 import { findHarnessBinary } from "../detect-bin";
 import { ownEndpoint } from "../own-endpoint";
 import { claudePermissionFlags } from "../permission-map";
+import { wrapSandboxedSpawn } from "../sandbox";
 import { sanitizedHarnessEnv, writeFileNoFollow, killProcessTree } from "../safe-fs";
 import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
@@ -86,7 +87,7 @@ export function claudeArgs(
 ): string[] {
   const permFlags = opts.planMode
     ? ["--tools", "", "--permission-mode", "plan"]
-    : claudePermissionFlags(input.approval, input.readOnly);
+    : claudePermissionFlags(input.approval, input.readOnly, Boolean(input.sharedSandbox));
   const args = [
     "-p",
     "--bare",
@@ -174,7 +175,13 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
         )
       : rawMsg;
     try {
-      child = spawn(binary, claudeArgs(input, { mcpFile, briefFile, model: own.model, resume, planMode }), {
+      const launch = wrapSandboxedSpawn(
+        binary,
+        claudeArgs(input, { mcpFile, briefFile, model: own.model, resume, planMode }),
+        input.sharedSandbox,
+        { cwd: input.cwd, extraReadFiles: input.mcp?.args[0] ? [input.mcp.args[0]] : [] }
+      );
+      child = spawn(launch.command, launch.args, {
         cwd: input.cwd,
         env: claudeEnv(process.env, own.key, own.endpoint.baseUrl, {}, input.proxy, own.endpoint.bearer),
         stdio: ["pipe", "pipe", "pipe"],

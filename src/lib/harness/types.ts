@@ -76,6 +76,8 @@ export type TurnInput = {
   isolateAmbientMcp?: boolean;
   /** Enforce read-only sandbox (e.g. proactive/read-only runs). */
   readOnly?: boolean;
+  /** Dedicated OS-level sandbox for shared-agent runs (denies access to host personal files). */
+  sharedSandbox?: import("./sandbox").SharedAgentSandbox | null;
   /** Attached images; each adapter hands them over in its own way. */
   images?: TurnImage[];
   model: string | null;

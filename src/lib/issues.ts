@@ -3165,6 +3165,8 @@ export type MutationActor =
       sourceThreadId?: string;
       onBehalfOf?: string;
       byAgent?: boolean;
+      allowAgentClose?: boolean;
+      autoApprove?: boolean;
     };
 
 function actorViewerId(actor: MutationActor): string | undefined {
@@ -3452,7 +3454,7 @@ export async function createIssue(
   const now = nowIso();
   const actorUserId = actor.kind === "user" ? actor.userId : null;
   const publisherId = actor.kind === "user" ? actor.userId : actor.publishedBy ?? null;
-  const autoApprove = actor.kind === "key" && projectMcpAutoApprove(workspaceId, project.id);
+  const autoApprove = actor.kind === "key" && (Boolean(actor.autoApprove) || projectMcpAutoApprove(workspaceId, project.id));
   const reviewStatus: ReviewStatus = actor.kind === "key" && !autoApprove ? "pending" : "approved";
   const sourceThreadId = actor.kind === "key" ? actor.sourceThreadId ?? null : null;
   const dedupKey = typeof input.dedupKey === "string" && input.dedupKey.trim() ? input.dedupKey.trim().slice(0, 120) : null;
@@ -3580,7 +3582,7 @@ export async function createIssue(
 // (API keys, MCP) stay unrestricted so automated work can still progress.
 async function assertCanChangeStatus(row: IssueRow, actor: MutationActor, to: string) {
   if (actor.kind === "key") {
-    if (actor.byAgent && (to === "done" || to === "canceled")) {
+    if (actor.byAgent && !actor.allowAgentClose && (to === "done" || to === "canceled")) {
       throw new TacosError(
         "An agent cannot finish or cancel a task",
         403,

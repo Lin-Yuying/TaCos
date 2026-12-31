@@ -17,6 +17,7 @@ import { discoverAllHarnessCommands } from "@/lib/harness/discover-commands";
 import { FIRST_CLASS_HARNESS_IDS, getHarnessAdapter, listHarnessDetect, runHarnessInstall, runHarnessUpgrade } from "@/lib/harness/registry";
 import { acpAdapter } from "@/lib/harness/adapters/acp";
 import { resolveProjectWorkdir } from "@/lib/harness/project-workdir";
+import { prepareSharedAgentWorkdir } from "@/lib/harness/sandbox";
 import { attachTurnFiles, fileName, type TurnFile } from "@/lib/harness/turn-files";
 import { writeRunSkills } from "@/lib/harness/run-skills";
 import { turnTimer, writeTurnTiming, type TurnTimer } from "@/lib/harness/turn-timing";
@@ -151,10 +152,19 @@ function safeName(value: string, fallback: string): string {
   return /^[\w-]+$/.test(value) ? value : fallback;
 }
 
+function resolveMcpShimPath(): string {
+  const candidates = [
+    path.join(__dirname, "agent-mcp.mjs"),
+    path.resolve(__dirname, "../../scripts/agent-mcp.mjs"),
+    path.join(process.cwd(), "scripts", "agent-mcp.mjs"),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
+}
+
 function mcpShim(toolToken: string, timingFile: string) {
   return {
     command: process.execPath,
-    args: [path.join(__dirname, "agent-mcp.mjs")],
+    args: [resolveMcpShimPath()],
     env: {
       TACOS_AGENT_URL: SERVER,
       TACOS_AGENT_TOKEN: toolToken,
@@ -201,24 +211,33 @@ async function* turnEvents(
   const adapter = getHarnessAdapter(payload.harness);
   if (!adapter) throw new Error(`${payload.harness} is not available on this computer`);
   const config = readConfig();
-  const fallbackDir = path.join(
-    os.homedir(),
-    ".tacos",
-    "agent",
-    safeName(run.workspaceId, "workspace"),
-    safeName(payload.projectId, "general"),
-    // One folder per conversation, so its brief file (decision 8) is never another thread's.
-    safeName(payload.threadId, "thread")
-  );
-  // A missing cwd makes spawn report ENOENT for the binary, on every harness's first turn here.
-  fs.mkdirSync(fallbackDir, { recursive: true });
-  const workdir = resolveProjectWorkdir({
-    fallbackDir,
-    projectId: payload.projectId,
-    threadId: payload.threadId,
-    mount: config.projectMounts?.[payload.projectId] ?? null,
-  });
-  const cwd = workdir.cwd;
+  // Shared-agent runs NEVER mount host personal project folders: they always run inside
+  // their own dedicated sandbox directory wrapped with OS-level filesystem isolation.
+  let cwd: string;
+  if (payload.sharedSandbox) {
+    cwd = prepareSharedAgentWorkdir({
+      agentId: payload.sharedSandbox.agentId,
+      runId: payload.sharedSandbox.runId || run.id,
+    });
+  } else {
+    const fallbackDir = path.join(
+      process.env.TACOS_RUNNER_DIR || path.join(os.homedir(), ".tacos"),
+      "agent",
+      safeName(run.workspaceId, "workspace"),
+      safeName(payload.projectId, "general"),
+      // One folder per conversation, so its brief file (decision 8) is never another thread's.
+      safeName(payload.threadId, "thread")
+    );
+    // A missing cwd makes spawn report ENOENT for the binary, on every harness's first turn here.
+    fs.mkdirSync(fallbackDir, { recursive: true });
+    const workdir = resolveProjectWorkdir({
+      fallbackDir,
+      projectId: payload.projectId,
+      threadId: payload.threadId,
+      mount: config.projectMounts?.[payload.projectId] ?? null,
+    });
+    cwd = workdir.cwd;
+  }
   // Plan item 22: the agent's mounted skills, and none it no longer has.
   const mounted = writeRunSkills(cwd, payload.mountedSkills ?? []);
   const keys = keysForHarness(config.endpoints, payload.harness);
@@ -241,8 +260,9 @@ async function* turnEvents(
     images: attached.images,
     model: turnModel.model || defaults.model || null,
     effort: turnModel.effort || (!turnModel.model ? defaults.effort : "") || null,
-    approval: payload.approval,
+    approval: payload.sharedSandbox && payload.approval === "full" ? "auto" : payload.approval,
     readOnly: payload.readOnly,
+    sharedSandbox: payload.sharedSandbox ?? null,
     isolateAmbientMcp: payload.harness === "codex",
     skills: skills.length > 0 ? skills : undefined,
     skillDirs: mounted.length > 0 ? mounted.map((skill) => skill.dir) : undefined,

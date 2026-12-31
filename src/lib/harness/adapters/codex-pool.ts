@@ -136,9 +136,10 @@ export function registerWarmCodex(opts: {
   proc: ChildProcess;
   gateway: CodexGateway | null;
   callbacks: WarmCodexCallbacks;
+  ephemeral?: boolean;
 }): WarmCodexEntry {
   const map = state().entries;
-  evictWarmCodex(opts.sessionId);
+  if (!opts.ephemeral) evictWarmCodex(opts.sessionId);
   const entry: WarmCodexEntry = {
     sessionId: opts.sessionId,
     fingerprint: opts.fingerprint,
@@ -182,7 +183,7 @@ export function registerWarmCodex(opts: {
     cb?.onExit(code);
   });
 
-  if (isCodexPoolEnabled() && opts.sessionId) {
+  if (!opts.ephemeral && isCodexPoolEnabled() && opts.sessionId) {
     map.set(opts.sessionId, entry);
     pruneOverflow();
   }

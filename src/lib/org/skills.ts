@@ -212,14 +212,22 @@ export function deleteSkill(workspaceId: string, actorId: string, skillId: strin
   })();
 }
 
-function mountsOf(skillIds: string[]): Map<string, SkillSummary["mounts"]> {
+function mountsOf(skillIds: string[], viewerId?: string | null): Map<string, SkillSummary["mounts"]> {
   const map = new Map<string, SkillSummary["mounts"]>();
   if (!skillIds.length) return map;
-  const rows = sqlite().prepare(`SELECT s.skill_id, s.agent_id, s.enabled, a.name FROM agent_skills s JOIN workspace_agents a ON a.id = s.agent_id
-    WHERE a.personal = 0 AND s.skill_id IN (${skillIds.map(() => "?").join(",")}) ORDER BY a.created_at, a.rowid`).all(...skillIds) as { skill_id: string; agent_id: string; enabled: number; name: string }[];
+  const rows = viewerId
+    ? (sqlite().prepare(`SELECT s.skill_id, s.agent_id, s.enabled, a.name, a.personal
+        FROM agent_skills s JOIN workspace_agents a ON a.id = s.agent_id
+        WHERE (a.personal = 0 OR (a.personal = 1 AND a.created_by = ?))
+          AND s.skill_id IN (${skillIds.map(() => "?").join(",")})
+        ORDER BY a.personal DESC, a.created_at, a.rowid`).all(viewerId, ...skillIds) as { skill_id: string; agent_id: string; enabled: number; name: string; personal: number }[])
+    : (sqlite().prepare(`SELECT s.skill_id, s.agent_id, s.enabled, a.name, a.personal
+        FROM agent_skills s JOIN workspace_agents a ON a.id = s.agent_id
+        WHERE a.personal = 0 AND s.skill_id IN (${skillIds.map(() => "?").join(",")})
+        ORDER BY a.created_at, a.rowid`).all(...skillIds) as { skill_id: string; agent_id: string; enabled: number; name: string; personal: number }[]);
   for (const row of rows) {
     const list = map.get(row.skill_id) ?? [];
-    list.push({ agentId: row.agent_id, agentName: row.name, enabled: row.enabled === 1 });
+    list.push({ agentId: row.agent_id, agentName: row.personal ? "My agent" : row.name, enabled: row.enabled === 1 });
     map.set(row.skill_id, list);
   }
   return map;
@@ -227,8 +235,8 @@ function mountsOf(skillIds: string[]): Map<string, SkillSummary["mounts"]> {
 
 type SummaryRow = SkillRow & { creator_name: string | null; creator_avatar: string | null };
 
-function summaries(rows: SummaryRow[]): SkillSummary[] {
-  const mounts = mountsOf(rows.map((row) => row.id));
+function summaries(rows: SummaryRow[], viewerId?: string | null): SkillSummary[] {
+  const mounts = mountsOf(rows.map((row) => row.id), viewerId);
   return rows.map((row) => ({
     id: row.id,
     slug: row.slug,
@@ -247,8 +255,11 @@ const SUMMARY_SQL = `SELECT s.*, u.display_name AS creator_name, u.avatar AS cre
  * Team › Skills (p23/04): skills in use first, then those mounted but turned off, then those on
  * no agent; each group in the order the skills were added.
  */
-export function listSkills(workspaceId: string): SkillSummary[] {
-  const rows = summaries(sqlite().prepare(`${SUMMARY_SQL} WHERE s.workspace_id = ? ORDER BY s.created_at, s.rowid`).all(workspaceId) as SummaryRow[]);
+export function listSkills(workspaceId: string, viewerId?: string | null): SkillSummary[] {
+  const rows = summaries(
+    sqlite().prepare(`${SUMMARY_SQL} WHERE s.workspace_id = ? ORDER BY s.created_at, s.rowid`).all(workspaceId) as SummaryRow[],
+    viewerId
+  );
   const rank = (skill: SkillSummary) => (skill.mounts.some((mount) => mount.enabled) ? 0 : skill.mounts.length ? 1 : 2);
   return rows.map((skill, index) => ({ skill, index })).sort((a, b) => rank(a.skill) - rank(b.skill) || a.index - b.index).map(({ skill }) => skill);
 }
@@ -263,7 +274,7 @@ export function getSkill(workspaceId: string, viewerId: string, skillId: string)
     LEFT JOIN users u ON u.id = h.actor_id WHERE h.skill_id = ? ORDER BY h.created_at DESC, h.rowid DESC`).all(skillId) as {
     id: string; kind: "created" | "edited"; note: string; created_at: string; actor_name: string | null;
   }[]).map((entry) => ({ id: entry.id, kind: entry.kind, note: entry.note, actorName: entry.actor_name, createdAt: entry.created_at }));
-  return { ...summaries([row])[0], files, history, canEdit: canEditSkill(workspaceId, viewerId, row) };
+  return { ...summaries([row], viewerId)[0], files, history, canEdit: canEditSkill(workspaceId, viewerId, row) };
 }
 
 // --- mounts ------------------------------------------------------------------

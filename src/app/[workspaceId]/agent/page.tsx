@@ -14,6 +14,7 @@ import { isServerMode } from "@/lib/server-mode";
 import { listProjects } from "@/lib/issues";
 import { listPageMetadata } from "@/lib/pages";
 import { listMemories } from "@/lib/org/memories";
+import { listSkills } from "@/lib/org/skills";
 import { listSuggestions } from "@/lib/org/proactive";
 import { buildProjectBrief } from "@/lib/project-brief";
 import { estimateTextTokens } from "@/lib/agent-context.shared";
@@ -113,6 +114,20 @@ async function AgentContent({
   // or when there is a chat to read.
   const ready = gate.agentAllowed || engines.some((engine) => engine.available) || threads.length > 0 || Boolean(active);
   const hasMoreThreads = threads.filter((thread) => !thread.pinnedAt).length >= 100;
+  // Merge workspace team skills ahead of local machine skills so "@" and "+" offer both in server and local modes.
+  const teamSkillItems = listSkills(workspaceId, user.id).map((skill) => ({
+    name: skill.slug,
+    path: `workspace:${skill.id}`,
+    description: skill.description || skill.name,
+    scope: "workspace" as const,
+    managed: false,
+    updatedAt: skill.updatedAt,
+  }));
+  const teamSlugs = new Set(teamSkillItems.map((s) => s.name.toLowerCase()));
+  const initialSkills = [
+    ...teamSkillItems,
+    ...(computer?.skills ?? []).filter((s) => !teamSlugs.has(s.name.toLowerCase())),
+  ];
   return (
     <AgentWorkspace
       workspaceId={workspaceId}
@@ -124,7 +139,7 @@ async function AgentContent({
         .map((row) => ({ id: row.id as AgentEngineId, label: row.label, detail: row.version, available: false, hint: row.hint }))}
       defaultEngine={defaultEngine}
       modelsByEngine={modelsByEngine}
-      skills={computer?.skills ?? []}
+      skills={initialSkills}
       loadLocalSkills={!isServerMode()}
       serverMode={isServerMode()}
       codexDefault={

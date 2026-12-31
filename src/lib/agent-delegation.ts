@@ -47,6 +47,7 @@ import type { TurnPayload } from "@/lib/runner/protocol";
 import { skillsForRun } from "@/lib/org/skills";
 import { afterSquadRun, squadBrief } from "@/lib/org/squads";
 import { skillsBrief, skillsInline } from "@/lib/harness/run-skills";
+import { parseSandboxReadonlyPaths } from "@/lib/harness/sandbox";
 import { isServerMode } from "@/lib/server-mode";
 import {
   agentCoversProject,
@@ -798,11 +799,21 @@ export async function beginDelegation(row: RunRow): Promise<TurnPayload | null> 
       throw new TacosError("This task was closed while it waited");
     }
     const agentCheck = row.agentId
-      ? (db.$client.prepare("SELECT enabled FROM workspace_agents WHERE id = ?").get(row.agentId) as { enabled: number } | undefined)
+      ? (db.$client.prepare("SELECT enabled, personal, sandbox_readonly_paths AS sandboxReadonlyPaths FROM workspace_agents WHERE id = ?").get(row.agentId) as
+          | { enabled: number; personal: number; sandboxReadonlyPaths: string | null }
+          | undefined)
       : undefined;
     if (row.agentId && !agentCheck?.enabled) {
       throw new TacosError("This agent was disabled while waiting");
     }
+    const isSharedAgentRun = Boolean(row.agentId && agentCheck && agentCheck.personal === 0);
+    const sharedSandbox = isSharedAgentRun
+      ? {
+          agentId: row.agentId!,
+          runId: row.id,
+          readonlyPaths: parseSandboxReadonlyPaths(agentCheck?.sandboxReadonlyPaths),
+        }
+      : null;
     await touchIssue(row.issueId!);
     const [workspace] = await db.select().from(workspaces).where(eq(workspaces.id, row.workspaceId)).limit(1);
     const [user] = await db.select().from(users).where(eq(users.id, row.userId)).limit(1);
@@ -840,7 +851,7 @@ export async function beginDelegation(row: RunRow): Promise<TurnPayload | null> 
       message: queued.message,
       model: thread.model,
       effort: thread.effort,
-      approval: thread.approval,
+      approval: isSharedAgentRun && thread.approval === "full" ? "auto" : thread.approval,
       autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
       neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
       proxy: runtime.proxy,
@@ -849,6 +860,7 @@ export async function beginDelegation(row: RunRow): Promise<TurnPayload | null> 
       watchdog: true,
       approvalWaitMs: APPROVAL_WAIT_MS,
       nativeSessionId: session.plan.nativeSessionId,
+      sharedSandbox,
     };
     await db.update(agentRuns).set({ payload: JSON.stringify(payload) }).where(eq(agentRuns.id, row.id));
     const events = followRun(row.id, { threadId: thread.id, approvalWaitMs: APPROVAL_WAIT_MS });

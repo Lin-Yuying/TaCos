@@ -34,6 +34,8 @@ export type TeamAgent = {
   lastRunAt: string | null;
   source: "harness" | "api";
   engine: string;
+  /** False when the host temporarily paused accepting new runs. */
+  enabled: boolean;
   /** Skills mounted on it, on or off ("3 skills", p23/01). */
   skills: number;
   /** Runs going now ("Running 1"). */
@@ -88,7 +90,7 @@ export function teamOverview(workspaceId: string, now = new Date(), viewerId?: s
   const server = isServerMode();
   const runnerSince = now.getTime() - RUNNER_ONLINE_MS;
   const squadOf = agentSquads(workspaceId);
-  const agents = (db.prepare(`SELECT a.id, a.name, a.description, a.source, a.manager_id, u.display_name AS manager_name, u.avatar AS manager_avatar,
+  const agents = (db.prepare(`SELECT a.id, a.name, a.description, a.source, a.enabled, a.manager_id, u.display_name AS manager_name, u.avatar AS manager_avatar,
       r.last_seen_at AS runner_seen, r.capabilities AS runner_caps, a.engine,
       (SELECT max(created_at) FROM agent_runs WHERE agent_id = a.id) AS last_run,
       (SELECT count(*) FROM agent_runs WHERE agent_id = a.id AND status = 'running') AS running,
@@ -97,12 +99,12 @@ export function teamOverview(workspaceId: string, now = new Date(), viewerId?: s
     LEFT JOIN users u ON u.id = a.manager_id
     LEFT JOIN runner_status r ON r.user_id = a.manager_id
     WHERE a.workspace_id = ? AND a.personal = 0 ORDER BY a.created_at, a.rowid`).all(workspaceId) as {
-    id: string; name: string; description: string; source: string; manager_id: string | null; manager_name: string | null;
+    id: string; name: string; description: string; source: string; enabled: number; manager_id: string | null; manager_name: string | null;
     manager_avatar: string | null; runner_seen: string | null; runner_caps: string | null; engine: string; last_run: string | null;
     running: number; skills: number;
   }[]).map((row): TeamAgent => {
     let place: AgentRunPlace;
-    if (!row.manager_id) place = "paused";
+    if (!row.manager_id || !row.enabled) place = "paused";
     else if (row.source === "api") place = "server";
     else if (!server) place = "this-computer";
     else place = row.runner_seen && new Date(row.runner_seen).getTime() >= runnerSince ? "runner-online" : "runner-offline";
@@ -117,6 +119,7 @@ export function teamOverview(workspaceId: string, now = new Date(), viewerId?: s
       lastRunAt: row.last_run,
       source: row.source === "api" ? "api" : "harness",
       engine: row.engine,
+      enabled: Boolean(row.enabled),
       skills: row.skills,
       running: row.running,
       device: deviceOf(row.runner_caps),

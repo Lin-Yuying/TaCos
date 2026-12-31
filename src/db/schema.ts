@@ -790,6 +790,12 @@ export const agentThreads = sqliteTable(
     turnStartedAt: text("turn_started_at"),
     // #79: the workspace agent (or the author's personal agent) that opened this thread.
     agentId: text("agent_id"),
+    // chat | project_track | peer_agent | briefing
+    threadKind: text("thread_kind").notNull().default("chat"),
+    // For peer_agent threads: the other human participant who can spectate and intervene.
+    peerUserId: text("peer_user_id"),
+    // Consecutive auto replies between peer agents without human intervention (caps at 3).
+    peerAutoRounds: integer("peer_auto_rounds").notNull().default(0),
     // design-final p04/05: 1 for a temporary chat (no memory in or out).
     temporary: integer("temporary").notNull().default(0),
     // #79: compacted older history and the last message it covers.
@@ -993,6 +999,8 @@ export const workspaceAgents = sqliteTable(
     // Plan items 10–11: a personal agent's tool rules and proactive mode (JSON).
     toolRules: text("tool_rules").notNull().default("{}"),
     proactive: text("proactive").notNull().default("{}"),
+    // Shared agent host sandbox read-only directory allowlist (JSON string[]).
+    sandboxReadonlyPaths: text("sandbox_readonly_paths").notNull().default("[]"),
     // design-final p16/01: reasoning effort for new chats and handed-off tasks; empty is the model's default.
     effort: text("effort").notNull().default(""),
     createdAt: text("created_at").notNull(),
@@ -1527,3 +1535,44 @@ export const workspaceStorageSettings = sqliteTable("workspace_storage_settings"
   pathStyle: integer("path_style").notNull().default(1),
   updatedAt: text("updated_at").notNull(),
 });
+
+// Project excluded paths & key decisions so autonomous project runs never repeat dead ends.
+export const projectExcludedNotes = sqliteTable(
+  "project_excluded_notes",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    projectId: text("project_id").notNull(),
+    // excluded | decision
+    kind: text("kind").notNull().default("excluded"),
+    title: text("title").notNull(),
+    reason: text("reason").notNull().default(""),
+    sourceTask: text("source_task"),
+    createdBy: text("created_by"),
+    agentLabel: text("agent_label"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("project_excluded_notes_proj_idx").on(t.projectId, t.createdAt)]
+);
+
+// Structured per-round closures inside a single merged project trajectory thread.
+export const projectTrajectoryRounds = sqliteTable(
+  "project_trajectory_rounds",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    projectId: text("project_id").notNull(),
+    threadId: text("thread_id").notNull(),
+    userId: text("user_id").notNull(),
+    roundNum: integer("round_num").notNull(),
+    runId: text("run_id"),
+    summary: text("summary").notNull(),
+    nextStep: text("next_step").notNull().default(""),
+    touchedJson: text("touched_json").notNull().default("[]"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("project_trajectory_rounds_thread_idx").on(t.threadId, t.roundNum),
+    index("project_trajectory_rounds_proj_idx").on(t.workspaceId, t.projectId, t.userId),
+  ]
+);

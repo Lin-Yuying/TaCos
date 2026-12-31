@@ -12,6 +12,7 @@ import { subscribeToolApprovals, waitForAgentApproval } from "@/lib/agent-sessio
 import { findHarnessBinary } from "../detect-bin";
 import { ownEndpoint, type OwnEndpoint } from "../own-endpoint";
 import { codebuddyPermissionFlags } from "../permission-map";
+import { wrapSandboxedSpawn } from "../sandbox";
 import { thinkingStep } from "../thinking";
 import type { TurnEvent, TurnInput } from "../types";
 import type { TurnLog } from "../turn-log";
@@ -120,7 +121,7 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
   const mcpFile = input.mcp ? writeMcpConfig(input.cwd, input.mcp) : null;
   const permFlags = planMode
     ? ["--tools", "", "--permission-mode", "plan"]
-    : codebuddyPermissionFlags(input.approval, input.readOnly);
+    : codebuddyPermissionFlags(input.approval, input.readOnly, Boolean(input.sharedSandbox));
   const args = [
     "--print",
     "--output-format",
@@ -196,7 +197,11 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
   };
 
   try {
-    child = spawn(binary, args, {
+    const launch = wrapSandboxedSpawn(binary, args, input.sharedSandbox, {
+      cwd: input.cwd,
+      extraReadFiles: input.mcp?.args[0] ? [input.mcp.args[0]] : [],
+    });
+    child = spawn(launch.command, launch.args, {
       cwd: input.cwd,
       env: buildEnv(input.proxy, own, configDir),
       stdio: [images.length ? "pipe" : "ignore", "pipe", "pipe"],

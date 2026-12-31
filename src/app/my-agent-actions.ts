@@ -10,6 +10,7 @@ import { updateAgent } from "@/lib/workspace-agents";
 import { addMemory, deleteMemory, listMemories, updateMemory } from "@/lib/org/memories";
 import { memoryRows, type MemoryRowView } from "@/lib/org/my-agent";
 import { addPersonalAutomation, listPersonalAutomations, removePersonalAutomation, setPersonalAutomationEnabled, type PersonalAutomation } from "@/lib/org/personal-automations";
+import { agentSkills, listSkills, setSkillOnAgent } from "@/lib/org/skills";
 import type { ActionResult } from "./actions";
 
 /**
@@ -111,7 +112,17 @@ export async function forgetMemoryAction(workspaceId: string, id: string): Promi
  * design-final p16/01–05: everything the My agent settings dialog shows. Every piece is the
  * signed-in person's own: memories are read with their id, so nobody else's ever comes back.
  */
+export type MyAgentSkillRow = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  mounted: boolean;
+  enabled: boolean;
+};
+
 export type MyAgentSettings = {
+  agentId: string;
   name: string;
   engine: string;
   model: string;
@@ -120,15 +131,30 @@ export type MyAgentSettings = {
   instructions: string;
   memories: MemoryRowView[];
   rules: RuleGroupView[];
+  skills: MyAgentSkillRow[];
   proactive: ProactiveSettings;
   automations: PersonalAutomation[];
 };
+
+function myAgentSkillRows(workspaceId: string, agentId: string): MyAgentSkillRow[] {
+  const all = listSkills(workspaceId);
+  const mounted = new Map(agentSkills(agentId).map((m) => [m.id, m.enabled]));
+  return all.map((skill) => ({
+    id: skill.id,
+    slug: skill.slug,
+    name: skill.name,
+    description: skill.description,
+    mounted: mounted.has(skill.id),
+    enabled: mounted.get(skill.id) === true,
+  }));
+}
 
 export async function myAgentSettingsAction(workspaceId: string): Promise<ActionResult<MyAgentSettings>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
     const agent = await ensurePersonalAgent(workspaceId, user.id);
     return {
+      agentId: agent.id,
       name: agent.name,
       engine: agent.source === "api" ? "api" : agent.engine,
       model: agent.model,
@@ -137,9 +163,24 @@ export async function myAgentSettingsAction(workspaceId: string): Promise<Action
       instructions: agent.instructions,
       memories: memoryRows(workspaceId, await listMemories(workspaceId, user.id)),
       rules: agentRuleGroups(agent.id),
+      skills: myAgentSkillRows(workspaceId, agent.id),
       proactive: proactiveSettings(workspaceId, user.id),
       automations: listPersonalAutomations(workspaceId, user.id),
     };
+  });
+}
+
+export async function toggleMyAgentSkillAction(
+  workspaceId: string,
+  skillId: string,
+  on: boolean
+): Promise<ActionResult<MyAgentSkillRow[]>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const agent = await ensurePersonalAgent(workspaceId, user.id);
+    setSkillOnAgent(workspaceId, user.id, agent.id, skillId, on);
+    refresh(workspaceId);
+    return myAgentSkillRows(workspaceId, agent.id);
   });
 }
 
