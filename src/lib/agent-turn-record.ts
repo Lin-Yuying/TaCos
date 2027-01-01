@@ -43,6 +43,7 @@ export function recordTurn(
   const reader = upstream.getReader();
   const stepIds = new Map<string, string>();
   const runningSteps = new Map<string, string>();
+  const lastStepWriteAt = new Map<string, number>();
   let buffer = "";
   let text = "";
   let queue: Promise<unknown> = Promise.resolve();
@@ -57,8 +58,18 @@ export function recordTurn(
     const key = step.key || `${step.kind}|${step.title}`;
     const known = stepIds.get(key);
     if (known) {
-      await finishAgentStep(known, step.status, step.detail ?? undefined);
-      if (step.status !== "running") runningSteps.delete(key);
+      // Live thinking streams every ~80ms to the browser; throttle intermediate SQLite writes
+      // while always persisting the final completed state with full title & detail.
+      if (step.kind === "thinking" && step.status === "running") {
+        const now = Date.now();
+        if (now - (lastStepWriteAt.get(key) ?? 0) < 1500) return;
+        lastStepWriteAt.set(key, now);
+      }
+      await finishAgentStep(known, step.status, step.detail ?? undefined, step.title);
+      if (step.status !== "running") {
+        runningSteps.delete(key);
+        lastStepWriteAt.delete(key);
+      }
       return;
     }
     const id = await appendAgentStep({
@@ -71,7 +82,10 @@ export function recordTurn(
       contentOffset,
     });
     stepIds.set(key, id);
-    if (step.status === "running") runningSteps.set(key, id);
+    if (step.status === "running") {
+      runningSteps.set(key, id);
+      lastStepWriteAt.set(key, Date.now());
+    }
   };
 
   const consume = (block: string) => {

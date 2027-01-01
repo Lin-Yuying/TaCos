@@ -1132,7 +1132,8 @@ export async function appendAgentStep(input: {
 export async function finishAgentStep(
   stepId: string,
   status: AgentStepRecord["status"],
-  detail?: string | null
+  detail?: string | null,
+  title?: string
 ): Promise<void> {
   const db = getDb();
   const [row] = await db
@@ -1142,7 +1143,11 @@ export async function finishAgentStep(
     .limit(1);
   await db
     .update(agentSteps)
-    .set({ status, ...(detail !== undefined ? { detail } : {}) })
+    .set({
+      status,
+      ...(detail !== undefined ? { detail } : {}),
+      ...(title && title.trim() ? { title } : {}),
+    })
     .where(eq(agentSteps.id, stepId));
   if (row?.threadId) {
     await db

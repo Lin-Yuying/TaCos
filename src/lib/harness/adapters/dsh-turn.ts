@@ -220,11 +220,22 @@ export async function* openDshTurn(input: TurnInput, log?: TurnLog): AsyncGenera
   let announcedSession = input.nativeSessionId ?? "";
   let thought = "";
   let thoughtSeq = 0;
+  let activeThoughtId = "";
+  let lastThoughtPushAt = 0;
   const totalUsage = usageTotal();
 
   const flushThought = () => {
-    const step = thinkingStep(`dsh-thought-${++thoughtSeq}`, thought);
+    if (!thought.trim()) {
+      thought = "";
+      activeThoughtId = "";
+      lastThoughtPushAt = 0;
+      return;
+    }
+    const id = activeThoughtId || `dsh-thought-${++thoughtSeq}`;
+    const step = thinkingStep(id, thought, "done");
     thought = "";
+    activeThoughtId = "";
+    lastThoughtPushAt = 0;
     if (step) push(step);
   };
 
@@ -324,7 +335,16 @@ export async function* openDshTurn(input: TurnInput, log?: TurnLog): AsyncGenera
 
     if (type === "thinking" || type === "thinking_delta" || type === "reasoning_delta") {
       const piece = typeof message.text === "string" ? message.text : typeof message.delta === "string" ? message.delta : "";
-      if (piece) thought += piece;
+      if (piece) {
+        if (!activeThoughtId) activeThoughtId = `dsh-thought-${++thoughtSeq}`;
+        thought += piece;
+        const now = Date.now();
+        if (thought.trim() && (lastThoughtPushAt === 0 || now - lastThoughtPushAt >= 80 || piece.includes("\n"))) {
+          lastThoughtPushAt = now;
+          const step = thinkingStep(activeThoughtId, thought, "running");
+          if (step) push(step);
+        }
+      }
       return;
     }
 

@@ -11,7 +11,8 @@ import { harnessViewFor } from "@/lib/model-keys";
 import { agentApiModels } from "@/lib/agent-api-config";
 import { runnerViewFor } from "@/lib/runner/hub";
 import { isServerMode } from "@/lib/server-mode";
-import { listProjects } from "@/lib/issues";
+import { listIssues, listProjects } from "@/lib/issues";
+import { listArtifactsForProjects } from "@/lib/artifacts";
 import { listPageMetadata } from "@/lib/pages";
 import { listMemories } from "@/lib/org/memories";
 import { listSkills } from "@/lib/org/skills";
@@ -77,14 +78,20 @@ async function AgentContent({
   const computer = isServerMode() ? (await runnerViewFor(user.id)).capabilities : undefined;
   const sp = await searchParams;
   const threadId = typeof sp.thread === "string" ? sp.thread : "";
-  const [projects, threads, apiModels, active, memories, pages] = await Promise.all([
+  const [projects, threads, apiModels, active, memories, pages, workspaceIssues] = await Promise.all([
     listProjects(workspaceId, user.id),
     listAgentThreads(workspaceId, user.id),
     agentApiModels(user.id),
     threadId ? getAgentThreadPage(workspaceId, user.id, threadId).catch(() => null) : null,
     listMemories(workspaceId, user.id).catch(() => []),
     listPageMetadata(workspaceId, user.id).catch(() => []),
+    listIssues(workspaceId, { viewerId: user.id, summary: true, limit: 200 }).catch(() => []),
   ]);
+  const workspaceArtifacts = listArtifactsForProjects(
+    workspaceId,
+    projects.map((project) => project.id),
+    120
+  );
   const [activeProjectBriefTokens, activeLatestUsage] = active
     ? await Promise.all([
         active.projectId
@@ -158,6 +165,20 @@ async function AgentContent({
         id: page.id,
         title: page.title,
         projectId: page.projectId ?? null,
+      }))}
+      issues={workspaceIssues.map((issue) => ({
+        id: issue.id,
+        identifier: issue.identifier,
+        title: issue.title,
+        priority: issue.priority,
+        status: issue.status,
+      }))}
+      artifacts={workspaceArtifacts.map((artifact) => ({
+        id: artifact.id,
+        name: artifact.name,
+        mime: artifact.mime,
+        sizeBytes: artifact.sizeBytes,
+        downloadUrl: artifact.downloadUrl,
       }))}
       memories={memories.map((memory) => ({
         id: memory.id,

@@ -161,6 +161,8 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
     let needParaBreak = false;
     let thinkingText = "";
     let thinkingCount = 0;
+    let activeThinkingId = "";
+    let lastThinkingPushAt = 0;
     let lastContextTokens = 0;
     let lastCachedTokens = 0;
     let sawToolUse = false;
@@ -222,12 +224,22 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
         const event = (message.event ?? {}) as Record<string, unknown>;
         const delta = event.delta as Record<string, unknown> | undefined;
         if (delta?.type === "thinking_delta" && typeof delta.thinking === "string") {
+          if (!activeThinkingId) activeThinkingId = `thinking-${++thinkingCount}`;
           thinkingText += delta.thinking;
+          const now = Date.now();
+          if (thinkingText.trim() && (lastThinkingPushAt === 0 || now - lastThinkingPushAt >= 80 || delta.thinking.includes("\n"))) {
+            lastThinkingPushAt = now;
+            const step = thinkingStep(activeThinkingId, thinkingText, "running");
+            if (step) push(step);
+          }
           return;
         }
         if (event.type === "content_block_stop" && thinkingText) {
-          const step = thinkingStep(`thinking-${++thinkingCount}`, thinkingText);
+          const id = activeThinkingId || `thinking-${++thinkingCount}`;
+          const step = thinkingStep(id, thinkingText, "done");
           thinkingText = "";
+          activeThinkingId = "";
+          lastThinkingPushAt = 0;
           if (step) push(step);
           return;
         }

@@ -3929,5 +3929,6 @@ const zh: Record<string, string> = {
   "List peer chats": "查看跨智能体对话",
   "Message teammate's agent": "联系队友的智能体",
   "Post suggestion": "提出建议",
+  "Output file": "产出文件",
 }
 export default zh;

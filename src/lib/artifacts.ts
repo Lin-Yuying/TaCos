@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { artifacts, workspaceStorageSettings } from "@/db/schema";
 import { getProject, nowIso } from "@/lib/issues";
@@ -240,6 +240,22 @@ export function listProjectArtifacts(workspaceId: string, projectId: string): Ar
     .from(artifacts)
     .where(and(eq(artifacts.workspaceId, workspaceId), eq(artifacts.projectId, projectId)))
     .orderBy(desc(artifacts.createdAt))
+    .all()
+    .map((r) => toRecord(r));
+}
+
+export function listArtifactsForProjects(
+  workspaceId: string,
+  projectIds: string[],
+  limit = 120
+): ArtifactRecord[] {
+  if (projectIds.length === 0) return [];
+  return getDb()
+    .select()
+    .from(artifacts)
+    .where(and(eq(artifacts.workspaceId, workspaceId), inArray(artifacts.projectId, projectIds)))
+    .orderBy(desc(artifacts.createdAt))
+    .limit(Math.max(1, Math.min(300, limit)))
     .all()
     .map((r) => toRecord(r));
 }

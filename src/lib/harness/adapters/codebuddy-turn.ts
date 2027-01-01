@@ -179,6 +179,8 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
   let streamedText = false;
   let thinkingText = "";
   let thinkingCount = 0;
+  let activeThinkingId = "";
+  let lastThinkingPushAt = 0;
 
   // After the process exits: it keeps writing logs to this dir until then.
   const removeConfig = () => {
@@ -288,12 +290,24 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
       const delta = event.delta as Record<string, unknown> | undefined;
       // A thinking block becomes one row when it ends, ahead of the reply it led to.
       if (delta?.type === "thinking_delta") {
-        if (typeof delta.thinking === "string") thinkingText += delta.thinking;
+        if (typeof delta.thinking === "string") {
+          if (!activeThinkingId) activeThinkingId = `thinking-${++thinkingCount}`;
+          thinkingText += delta.thinking;
+          const now = Date.now();
+          if (thinkingText.trim() && (lastThinkingPushAt === 0 || now - lastThinkingPushAt >= 80 || delta.thinking.includes("\n"))) {
+            lastThinkingPushAt = now;
+            const step = thinkingStep(activeThinkingId, thinkingText, "running");
+            if (step) push(step);
+          }
+        }
         return;
       }
       if (event.type === "content_block_stop" && thinkingText) {
-        const step = thinkingStep(`thinking-${++thinkingCount}`, thinkingText);
+        const id = activeThinkingId || `thinking-${++thinkingCount}`;
+        const step = thinkingStep(id, thinkingText, "done");
         thinkingText = "";
+        activeThinkingId = "";
+        lastThinkingPushAt = 0;
         if (step) push(step);
         return;
       }

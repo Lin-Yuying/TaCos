@@ -24,6 +24,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
   Bot,
   Check,
   ChevronDown,
@@ -38,11 +39,13 @@ import {
   FileText,
   Folder,
   GitBranch,
+  Globe,
   Info,
   Link2,
   Loader2,
   Lock,
   MoreHorizontal,
+  Package,
   PanelLeft,
   PanelRight,
   Pencil,
@@ -67,7 +70,14 @@ import { ProjectIcon, StatusIcon } from "@/components/icons";
 import { Menu, MenuItem } from "@/components/menu";
 import { useUI } from "@/components/ui-context";
 import { ThreadGeneratedTasks } from "@/components/thread-generated-tasks";
-import { Markdown } from "@/components/markdown";
+import {
+  Markdown,
+  type ArtifactContext,
+  type ArtifactRefEntry,
+  type IssueContext,
+  type IssueRefEntry,
+  type PageContext,
+} from "@/components/markdown";
 import { commandsForHarness, isLocalTacosCommand, parseLeadingSlashCommand } from "@/lib/harness/commands";
 import type { HarnessCommand } from "@/lib/harness/types";
 import {
@@ -303,13 +313,14 @@ function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boole
     else runs.push([step]);
   }
   return (
-    <div className="space-y-0.5">
+    <div className="space-y-1">
       {runs.map((run, index) => {
         if (run[0].kind === "thinking") return run.map((step) => <StepLine key={step.key} step={step} />);
         const grouped = groupAgentSteps(run, t);
         const isLastLive = live && index === runs.length - 1;
-        // A single isolated step reads directly on one quiet line; 2+ completed steps fold behind a clean summary.
-        if (run.length === 1 && grouped.length === 1) {
+        // Once settled, a single isolated step reads directly on one quiet line.
+        // While live, keep the unified group container from step 1 so adding step 2 never jumps layout.
+        if (!live && run.length === 1 && grouped.length === 1) {
           return grouped.map((entry) => <StepLine key={entry.key} step={entry.step} group={entry} />);
         }
         const failed = run.filter((step) => step.status === "error" || step.status === "denied").length;
@@ -323,25 +334,35 @@ function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boole
         }
         const actionHint = distinctActions.join(" · ");
         return (
-          <StepGroup key={run[0].key} grouped={grouped} live={isLastLive}>
-            <summary className="flex w-fit max-w-full cursor-pointer list-none items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 -ml-1.5 text-small tabular-nums text-faint transition-colors hover:bg-surface hover:text-text [&::-webkit-details-marker]:hidden">
-              <ChevronRight size={12} className="shrink-0 text-faint transition-transform group-open/run:rotate-90" />
-              <span className="shrink-0">{t("{count} steps", { count: String(run.length) })}</span>
-              {running ? (
-                <>
-                  <Loader2 size={11} className="shrink-0 animate-spin text-muted" />
-                  {activeLabel && <span className="min-w-0 truncate text-meta text-faint">{activeLabel.action}{activeLabel.target ? ` · ${activeLabel.target}` : ""}</span>}
-                </>
-              ) : actionHint ? (
-                <span className="min-w-0 truncate text-meta text-faint">· {actionHint}</span>
-              ) : null}
-              {failed > 0 && (
-                <span className="shrink-0 text-caption text-danger">
-                  {t("{count} failed", { count: String(failed) })}
-                </span>
-              )}
-            </summary>
-          </StepGroup>
+          <StepGroup
+            key={run[0].key}
+            grouped={grouped}
+            live={isLastLive}
+            summary={(open) => (
+              <>
+                <ChevronRight
+                  size={12}
+                  className={`shrink-0 text-faint transition-transform duration-200 ${open ? "rotate-90" : ""}`}
+                />
+                {running && <Loader2 size={11} className="shrink-0 animate-spin text-muted" />}
+                <span className="shrink-0">{t("{count} steps", { count: String(run.length) })}</span>
+                {running ? (
+                  activeLabel && (
+                    <span className="min-w-0 truncate text-meta text-faint">
+                      · {activeLabel.action}{activeLabel.target ? ` · ${activeLabel.target}` : ""}
+                    </span>
+                  )
+                ) : actionHint ? (
+                  <span className="min-w-0 truncate text-meta text-faint">· {actionHint}</span>
+                ) : null}
+                {failed > 0 && (
+                  <span className="shrink-0 text-caption text-danger">
+                    {t("{count} failed", { count: String(failed) })}
+                  </span>
+                )}
+              </>
+            )}
+          />
         );
       })}
     </div>
@@ -350,7 +371,15 @@ function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boole
 
 const StepList = memo(StepListContent);
 const STEP_GROUP_PREVIEW_LIMIT = 8;
-function StepGroup({ grouped, live, children }: { grouped: GroupedStepItem[]; live: boolean; children: ReactNode }) {
+function StepGroup({
+  grouped,
+  live,
+  summary,
+}: {
+  grouped: GroupedStepItem[];
+  live: boolean;
+  summary: (open: boolean) => ReactNode;
+}) {
   const t = useT();
   const [opened, setOpened] = useState<boolean | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -358,46 +387,55 @@ function StepGroup({ grouped, live, children }: { grouped: GroupedStepItem[]; li
   const hiddenCount = !showAll && grouped.length > STEP_GROUP_PREVIEW_LIMIT ? grouped.length - STEP_GROUP_PREVIEW_LIMIT : 0;
   const visible = hiddenCount > 0 ? grouped.slice(-STEP_GROUP_PREVIEW_LIMIT) : grouped;
   return (
-    <details
-      className="group/run"
-      open={open}
-      onToggle={(event) => {
-        if (event.currentTarget.open !== open) setOpened(event.currentTarget.open);
-      }}
-    >
-      {children}
-      {open && (
-        <div
-          data-testid="step-group-list"
-          className="ml-2 mt-1 space-y-0.5 border-l border-border-soft pl-2.5"
-        >
-          {hiddenCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowAll(true)}
-              className="mb-0.5 rounded px-1 py-0.5 text-caption text-faint transition-colors hover:bg-surface hover:text-text"
-            >
-              {t("Show {count} more steps", { count: String(hiddenCount) })}
-            </button>
-          )}
-          {visible.map((entry) => (
-            <StepLine key={entry.key} step={entry.step} group={entry} />
-          ))}
-          {showAll && grouped.length > STEP_GROUP_PREVIEW_LIMIT && (
-            <button
-              type="button"
-              onClick={() => setShowAll(false)}
-              className="mt-0.5 rounded px-1 py-0.5 text-caption text-faint transition-colors hover:bg-surface hover:text-text"
-            >
-              {t("Hide earlier steps")}
-            </button>
-          )}
+    <div className="min-w-0" data-step-group>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpened(!open)}
+        className="flex w-fit max-w-full cursor-pointer items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 -ml-1.5 text-small tabular-nums text-faint transition-colors hover:bg-surface hover:text-text"
+      >
+        {summary(open)}
+      </button>
+      <div className="tc-fold" data-open={open ? "true" : "false"}>
+        <div className="tc-fold-inner">
+          <div
+            data-testid="step-group-list"
+            className="ml-[5px] mt-1 mb-0.5 space-y-0.5 border-l border-border-soft pl-3"
+          >
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAll(true)}
+                className="mb-0.5 rounded px-1 py-0.5 text-caption text-faint transition-colors hover:bg-surface hover:text-text"
+              >
+                {t("Show {count} more steps", { count: String(hiddenCount) })}
+              </button>
+            )}
+            {visible.map((entry) => (
+              <StepLine key={entry.key} step={entry.step} group={entry} />
+            ))}
+            {showAll && grouped.length > STEP_GROUP_PREVIEW_LIMIT && (
+              <button
+                type="button"
+                onClick={() => setShowAll(false)}
+                className="mt-0.5 rounded px-1 py-0.5 text-caption text-faint transition-colors hover:bg-surface hover:text-text"
+              >
+                {t("Hide earlier steps")}
+              </button>
+            )}
+          </div>
         </div>
-      )}
-    </details>
+      </div>
+    </div>
   );
 }
-const StepContext = createContext<{ workspaceId: string; threadId: string } | null>(null);
+const StepContext = createContext<{
+  workspaceId: string;
+  threadId: string;
+  pages?: PageContext;
+  issues?: IssueContext;
+  artifacts?: ArtifactContext;
+} | null>(null);
 function TurnStatus({ inline = false }: { inline?: boolean }) {
   const t = useT();
   const [seconds, setSeconds] = useState(0);
@@ -407,10 +445,10 @@ function TurnStatus({ inline = false }: { inline?: boolean }) {
   }, []);
   return (
     <span
-      className={`inline-flex items-center gap-1.5 tabular-nums text-faint ${inline ? "mt-2 text-meta" : "text-small"}`}
+      className={`inline-flex items-center gap-2 tabular-nums text-faint ${inline ? "mt-2 text-meta" : "text-small"}`}
       data-testid="turn-status"
     >
-      <Loader2 size={12} className="shrink-0 animate-spin text-muted" aria-hidden />
+      <span className="tc-pulse-dot h-1.5 w-1.5 shrink-0 rounded-full bg-muted" aria-hidden />
       <span>{seconds > 0 ? t("Thinking… {seconds}s", { seconds: String(seconds) }) : t("Thinking…")}</span>
     </span>
   );
@@ -473,23 +511,59 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
     }
   }, [isTerminalError, source.detail, source.detailAvailable, loaded, load]);
   const t = useT();
-  const [expanded, setExpanded] = useState(false);
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
   if (step.kind === "thinking") {
+    const isStreaming = step.status === "running";
+    const open = userExpanded ?? isStreaming;
+    const toggle = () => {
+      const next = !open;
+      setUserExpanded(next);
+      if (next) load();
+    };
+    const showBody = open && Boolean(loadError || step.detail || step.title);
     return (
-      <details className="group/step" data-testid="thinking-step" onToggle={(event) => { setExpanded(event.currentTarget.open); if (event.currentTarget.open) load(); }}>
-        <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-small leading-[18px] text-muted transition-colors hover:bg-elevated hover:text-text [&::-webkit-details-marker]:hidden">
-          <Sparkles size={12} className="shrink-0 text-faint" />
-          <span className="shrink-0">{t("Thinking")}</span>
-          <span className="min-w-0 truncate text-meta text-faint">{step.title}</span>
-        </summary>
-        {expanded && (
-          <div className="mb-1 ml-5 mt-1 border-l border-border-soft pl-3 text-small text-muted">
-            {loadError ? <p className="text-danger">{t(loadError)}</p> : <Markdown source={step.detail ?? step.title} />}
+      <div className="min-w-0" data-testid="thinking-step">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={toggle}
+          className="flex w-fit max-w-full cursor-pointer items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 -ml-1.5 text-small leading-[18px] text-faint transition-colors hover:bg-surface hover:text-text"
+        >
+          <ChevronRight
+            size={12}
+            className={`shrink-0 text-faint transition-transform duration-200 ${open ? "rotate-90" : ""}`}
+          />
+          {isStreaming ? (
+            <Loader2 size={11} className="shrink-0 animate-spin text-muted" />
+          ) : (
+            <Sparkles size={12} className="shrink-0 text-faint" />
+          )}
+          <span className="shrink-0 text-muted">{t(isStreaming ? "Thinking…" : "Thinking")}</span>
+          {!open && step.title && (
+            <span className="min-w-0 truncate text-meta text-faint">· {step.title}</span>
+          )}
+        </button>
+        <div className="tc-fold" data-open={showBody ? "true" : "false"}>
+          <div className="tc-fold-inner">
+            <div className="ml-[5px] mt-1 mb-1 border-l border-border-soft pl-3.5 text-small leading-[1.65] text-muted">
+              {loadError ? (
+                <p className="text-danger">{t(loadError)}</p>
+              ) : (
+                <Markdown
+                  source={step.detail ?? step.title}
+                  preset="thinking"
+                  pages={context?.pages}
+                  issues={context?.issues}
+                  artifacts={context?.artifacts}
+                />
+              )}
+            </div>
           </div>
-        )}
-      </details>
+        </div>
+      </div>
     );
   }
+  const expanded = userExpanded ?? false;
   if (isTerminalError) {
     const reason = (loadError ?? stepDetail(step)).trim();
     const [message, log] = reason ? reason.split(" Log: ") : ["", undefined];
@@ -510,6 +584,86 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
   const hasDetail = Boolean(step.detail || step.detailAvailable);
   const detail = expanded ? (loadError ?? stepDetail(step)) : "";
   const failed = step.status === "error" || step.status === "denied";
+
+  // Plan A: if a tool step's target matches a known workspace doc, artifact, task, or URL,
+  // render it as a quiet borderless click-to-open reference directly inside the step row!
+  const renderStepTarget = () => {
+    const rawTarget = display.target?.trim();
+    if (!rawTarget) return null;
+    const lower = rawTarget.toLowerCase();
+    const upper = rawTarget.replace(/^#/, "").toUpperCase();
+    const matchedArt = context?.artifacts?.lookup[lower];
+    if (matchedArt) {
+      return (
+        <a
+          href={matchedArt.downloadUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-ref-kind="artifact"
+          onClick={(e) => e.stopPropagation()}
+          className="tc-ref min-w-0 truncate text-meta leading-[18px]"
+        >
+          <span className="tc-ref-ico" aria-hidden><Package size={11.5} /></span>
+          <span className="truncate">{matchedArt.name}</span>
+        </a>
+      );
+    }
+    const matchedPage = context?.pages?.lookup[lower];
+    if (matchedPage && context?.pages?.onOpen) {
+      return (
+        <button
+          type="button"
+          data-ref-kind="doc"
+          onClick={(e) => { e.stopPropagation(); context.pages?.onOpen?.(matchedPage.id); }}
+          className="tc-ref min-w-0 truncate text-meta leading-[18px]"
+        >
+          <span className="tc-ref-ico" aria-hidden><FileText size={11.5} /></span>
+          <span className="truncate">{matchedPage.title}</span>
+        </button>
+      );
+    }
+    const matchedIssue = context?.issues
+      ? Object.values(context.issues.lookup).find((it) => it.identifier.toUpperCase() === upper)
+      : undefined;
+    if (matchedIssue && context?.issues?.onOpen) {
+      return (
+        <button
+          type="button"
+          data-ref-kind="task"
+          onClick={(e) => { e.stopPropagation(); context.issues?.onOpen?.(matchedIssue.id); }}
+          className="tc-ref min-w-0 truncate text-meta leading-[18px]"
+        >
+          <span className="font-mono text-[0.9em] font-normal text-faint">{matchedIssue.identifier}</span>
+          {matchedIssue.title && <span className="truncate">{matchedIssue.title}</span>}
+        </button>
+      );
+    }
+    if (/^https?:\/\//i.test(rawTarget)) {
+      return (
+        <a
+          href={rawTarget}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-ref-kind="web"
+          onClick={(e) => e.stopPropagation()}
+          className="tc-ref min-w-0 truncate text-meta leading-[18px]"
+        >
+          <span className="tc-ref-ico" aria-hidden><Globe size={11.5} /></span>
+          <span className="truncate">{rawTarget.replace(/^https?:\/\/(www\.)?/i, "").slice(0, 44)}</span>
+          <span className="tc-ref-ext" aria-hidden><ArrowUpRight size={10} /></span>
+        </a>
+      );
+    }
+    return (
+      <span
+        className={`min-w-0 truncate text-meta leading-[18px] text-faint ${display.monoTarget ? "font-mono" : ""}`}
+        title={rawTarget}
+      >
+        {rawTarget}
+      </span>
+    );
+  };
+
   const rowContent = (
     <>
       {step.status === "running"
@@ -518,14 +672,7 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
       <span className={`shrink-0 text-small leading-[18px] ${step.status === "running" ? "text-text" : "text-muted"}`}>
         {display.action}
       </span>
-      {display.target && (
-        <span
-          className={`min-w-0 truncate text-meta leading-[18px] text-faint ${display.monoTarget ? "font-mono" : ""}`}
-          title={display.target}
-        >
-          {display.target}
-        </span>
-      )}
+      {renderStepTarget()}
       {repeatCount > 1 && (
         <span className="shrink-0 rounded bg-elevated px-1 text-caption tabular-nums text-faint">
           ×{repeatCount}
@@ -546,16 +693,38 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
     );
   }
   return (
-    <details className="group/step" data-testid="agent-step-line" onToggle={(event) => { setExpanded(event.currentTarget.open); if (event.currentTarget.open) load(); }}>
-      <summary className="flex min-w-0 cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:bg-elevated [&::-webkit-details-marker]:hidden">
+    <div className="min-w-0" data-testid="agent-step-line">
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        onClick={() => {
+          const next = !expanded;
+          setUserExpanded(next);
+          if (next) load();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            const next = !expanded;
+            setUserExpanded(next);
+            if (next) load();
+          }
+        }}
+        className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:bg-elevated"
+      >
         {rowContent}
-      </summary>
-      {detail && (
-        <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md border border-border bg-surface p-2 font-mono text-meta leading-relaxed text-muted">
-          {detail}
-        </pre>
-      )}
-    </details>
+      </div>
+      <div className="tc-fold" data-open={Boolean(expanded && detail) ? "true" : "false"}>
+        <div className="tc-fold-inner">
+          {detail && (
+            <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md border border-border bg-surface p-2 font-mono text-meta leading-relaxed text-muted">
+              {detail}
+            </pre>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -2550,6 +2719,8 @@ export function AgentWorkspace({
   codexDefault,
   projects,
   pages = [],
+  issues = [],
+  artifacts = [],
   memories = [],
   openSuggestions = [],
   threads,
@@ -2583,6 +2754,8 @@ export function AgentWorkspace({
   codexDefault: { model: string; effort: string };
   projects: ProjectOption[];
   pages?: InspectorPageRef[];
+  issues?: IssueRefEntry[];
+  artifacts?: ArtifactRefEntry[];
   memories?: InspectorMemoryItem[];
   openSuggestions?: Suggestion[];
   threads: AgentThread[];
@@ -2985,6 +3158,8 @@ export function AgentWorkspace({
             activeLatestUsage={active ? activeLatestUsage : null}
             projects={projects}
             pages={pages}
+            issues={issues}
+            artifacts={artifacts}
             memories={memories}
             myAgent={myAgent}
             options={options}
@@ -3045,10 +3220,10 @@ export function AgentWorkspace({
                   <div className="flex flex-col items-end gap-1">
                     <UserMessageBody
                       content={messageWithAttachments(optimisticLaunch.text, optimisticLaunch.attachments)}
-                      bubbleClass="max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2.5 text-prose leading-[1.62]"
+                      bubbleClass="max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2.5 text-body leading-[1.65]"
                     />
                   </div>
-                  <div className="min-w-0 text-prose leading-[1.68]">
+                  <div className="min-w-0 text-body leading-[1.7]">
                     <TurnStatus />
                   </div>
                 </div>
@@ -3190,6 +3365,8 @@ function Conversation({
   activeLatestUsage = null,
   projects,
   pages = [],
+  issues = [],
+  artifacts = [],
   memories = [],
   myAgent,
   modelsByEngine,
@@ -3224,6 +3401,8 @@ function Conversation({
   serverMode?: boolean;
   projects: ProjectOption[];
   pages?: InspectorPageRef[];
+  issues?: IssueRefEntry[];
+  artifacts?: ArtifactRefEntry[];
   memories?: InspectorMemoryItem[];
   myAgent: MyAgentHeader;
   options: AgentHarnessOption[];
@@ -3475,14 +3654,103 @@ function Conversation({
   const lastScrollTopRef = useRef(0);
   useEffect(() => { followRef.current = follow; }, [follow]);
   useEffect(() => {
-    if (followRef.current) bottom.current?.scrollIntoView({ block: "end" });
+    if (!followRef.current) return;
+    const scroller = chatScroll.current;
+    if (scroller) {
+      scroller.scrollTop = scroller.scrollHeight;
+      lastScrollTopRef.current = scroller.scrollTop;
+    } else {
+      bottom.current?.scrollIntoView({ block: "end" });
+    }
   }, [messages, liveMessage, approval]);
 
+  // Adaptive 60fps smooth streamer: smooths out runner RTT bursts (40-150ms chunks) into a steady
+  // glide while snapping immediately on step transitions and turn completion so offsets stay exact.
   const stepIndexes=useRef(new WeakMap<AgentStepFrame[],Map<string,number>>());
   const patchQueue=useRef<((message:UiMessage)=>UiMessage)[]>([]),patchFrame=useRef(0);
-  const flushPatches=()=>{cancelAnimationFrame(patchFrame.current);patchFrame.current=0;const patches=patchQueue.current;patchQueue.current=[];if(!patches.length)return;const last=liveMessageRef.current;if(!last)return;const next=patches.reduce((message,patch)=>patch(message),last);liveMessageRef.current=next;setLiveMessage(next);};
-  useEffect(()=>()=>cancelAnimationFrame(patchFrame.current),[]);
-  function patchLastAssistant(patch:(message:UiMessage)=>UiMessage){patchQueue.current.push(patch);if(!patchFrame.current)patchFrame.current=requestAnimationFrame(flushPatches);}
+  const displayedLenRef = useRef(0);
+  const smoothFrameRef = useRef(0);
+  const smoothLastTsRef = useRef(0);
+
+  const safeSliceText = (full: string, targetLen: number): string => {
+    if (targetLen >= full.length) return full;
+    let end = Math.max(0, Math.floor(targetLen));
+    // Never slice between a UTF-16 surrogate pair (emoji / rare CJK).
+    const code = full.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff && end < full.length) end += 1;
+    return full.slice(0, end);
+  };
+
+  const publishLiveSlice = (full: UiMessage, len: number) => {
+    if (len >= full.content.length) {
+      displayedLenRef.current = full.content.length;
+      setLiveMessage(full);
+      return;
+    }
+    displayedLenRef.current = len;
+    setLiveMessage({
+      ...full,
+      content: safeSliceText(full.content, len),
+    });
+  };
+
+  const pumpSmoothStream = (now: number) => {
+    smoothFrameRef.current = 0;
+    const full = liveMessageRef.current;
+    if (!full) return;
+    const total = full.content.length;
+    if (displayedLenRef.current >= total) return;
+    const dt = smoothLastTsRef.current ? Math.min(48, Math.max(8, now - smoothLastTsRef.current)) : 16;
+    smoothLastTsRef.current = now;
+    const backlog = total - displayedLenRef.current;
+    const advance =
+      backlog > 180
+        ? Math.ceil(backlog * 0.32)
+        : backlog > 36
+          ? Math.max(2, Math.ceil(backlog * 0.16))
+          : Math.max(1, Math.round(dt * 0.125));
+    const nextLen = Math.min(total, displayedLenRef.current + advance);
+    publishLiveSlice(full, nextLen);
+    if (nextLen < total) {
+      smoothFrameRef.current = requestAnimationFrame(pumpSmoothStream);
+    } else {
+      smoothLastTsRef.current = 0;
+    }
+  };
+
+  const applyPendingPatches = (snapToEnd: boolean) => {
+    cancelAnimationFrame(patchFrame.current);
+    patchFrame.current = 0;
+    const patches = patchQueue.current;
+    patchQueue.current = [];
+    const last = liveMessageRef.current;
+    if (!last) return;
+    const next = patches.length ? patches.reduce((message, patch) => patch(message), last) : last;
+    liveMessageRef.current = next;
+    const stepsChanged = next.steps !== last.steps;
+    if (snapToEnd || stepsChanged || next.content.length <= displayedLenRef.current) {
+      cancelAnimationFrame(smoothFrameRef.current);
+      smoothFrameRef.current = 0;
+      smoothLastTsRef.current = 0;
+      publishLiveSlice(next, next.content.length);
+      return;
+    }
+    // Text-only delta arrived: kick the 60fps smooth streamer so bursty runner chunks glide smoothly.
+    if (!smoothFrameRef.current) {
+      smoothLastTsRef.current = performance.now();
+      smoothFrameRef.current = requestAnimationFrame(pumpSmoothStream);
+    }
+  };
+
+  const flushPatches = () => applyPendingPatches(true);
+  useEffect(() => () => {
+    cancelAnimationFrame(patchFrame.current);
+    cancelAnimationFrame(smoothFrameRef.current);
+  }, []);
+  function patchLastAssistant(patch:(message:UiMessage)=>UiMessage){
+    patchQueue.current.push(patch);
+    if(!patchFrame.current)patchFrame.current=requestAnimationFrame(() => applyPendingPatches(false));
+  }
 
   const forkAt=useCallback(async(messageId: string) => {
     if (forkBusy) return;
@@ -3525,10 +3793,12 @@ function Conversation({
         },
       ]);
       const initial: UiMessage = { id: `streaming-${startedAt}`, role: "assistant", content: "", engine, steps: [] };
+      displayedLenRef.current = 0;
       liveMessageRef.current = initial;
       setLiveMessage(initial);
     } else if (!liveMessageRef.current) {
       const initial: UiMessage = { id: `streaming-${startedAt}`, role: "assistant", content: "", engine, steps: [] };
+      displayedLenRef.current = 0;
       liveMessageRef.current = initial;
       setLiveMessage(initial);
     }
@@ -4095,7 +4365,7 @@ function Conversation({
           )}
 
           {historyCursor&&<button disabled={loadingHistory} onClick={()=>void loadHistory()} className="text-small text-muted">{t(loadingHistory?"Loading…":"Load earlier messages")}</button>}
-          <MessageList messages={messages} live={false} visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} pages={pages} onFork={forkAt} onEdit={editMessage} onCopy={toast}
+          <MessageList messages={messages} live={false} visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} pages={pages} issues={issues} artifacts={artifacts} onFork={forkAt} onEdit={editMessage} onCopy={toast}
             system={historyCursor ? undefined : view?.kind === "task" && view.identifier
               ? <><User size={13} aria-hidden />{t("You assigned {task} to My agent", { task: view.identifier })} · <span suppressHydrationWarning>{clock(active.createdAt)}</span></>
               : view?.kind === "proactive" ? (
@@ -4105,7 +4375,7 @@ function Conversation({
                 </span>
               ) : undefined}/>
           {switchPending && answering !== lastReplyEngine && !liveMessage && <PendingHarnessDivider engine={answering} model={model} preview={preview} />}
-          {liveMessage&&<MessageList messages={[liveMessage]} live visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} pages={pages} onFork={forkAt} onEdit={editMessage} onCopy={toast}/>}
+          {liveMessage&&<MessageList messages={[liveMessage]} live visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} pages={pages} issues={issues} artifacts={artifacts} onFork={forkAt} onEdit={editMessage} onCopy={toast}/>}
 
           {view?.kind === "proactive" && <SuggestionCards workspaceId={workspaceId} suggestions={view.suggestions} />}
           {approval && (
@@ -4366,12 +4636,61 @@ function Conversation({
   );
 }
 
-const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,workspaceId,threadId,busy,pages=[],onFork,onEdit,onCopy,system}:{messages:UiMessage[];live:boolean;visibility:string;forkBusy:string|null;workspaceId:string;threadId:string;busy:boolean;pages?:InspectorPageRef[];onFork:(id:string)=>void;onEdit:(text:string)=>void;onCopy:(text:string)=>void;
+const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,workspaceId,threadId,busy,pages=[],issues=[],artifacts=[],onFork,onEdit,onCopy,system}:{messages:UiMessage[];live:boolean;visibility:string;forkBusy:string|null;workspaceId:string;threadId:string;busy:boolean;pages?:InspectorPageRef[];issues?:IssueRefEntry[];artifacts?:ArtifactRefEntry[];onFork:(id:string)=>void;onEdit:(text:string)=>void;onCopy:(text:string)=>void;
  /** design-final p04/02–03: the first message of a task run or a proactive check, as one line. */
  system?:ReactNode}){
  const t=useT();
- const { openPage } = useUI();
- const stepContext = useMemo(() => ({ workspaceId, threadId }), [workspaceId, threadId]);
+ const { openPage, openIssue } = useUI();
+ const pageCtx = useMemo<PageContext>(() => {
+   const lookup: PageContext["lookup"] = {};
+   for (const p of pages) {
+     const entry = { id: p.id, title: p.title, icon: null };
+     lookup[p.id] = entry;
+     if (p.title.trim()) lookup[p.title.trim().toLowerCase()] = entry;
+   }
+   return { base: `/${workspaceId}/docs/`, lookup, onOpen: (id) => openPage(id) };
+ }, [pages, workspaceId, openPage]);
+ const issueCtx = useMemo<IssueContext>(() => {
+   const lookup: IssueContext["lookup"] = {};
+   for (const item of issues) lookup[item.id] = item;
+   return { lookup, onOpen: (id) => openIssue(id) };
+ }, [issues, openIssue]);
+ const artifactCtx = useMemo<ArtifactContext>(() => {
+   const lookup: ArtifactContext["lookup"] = {};
+   for (const a of artifacts) {
+     lookup[a.id] = a;
+     if (a.name.trim()) lookup[a.name.trim().toLowerCase()] = a;
+   }
+   // Also index any artifact published live inside this conversation so it is immediately clickable!
+   for (const msg of messages) {
+     for (const step of msg.steps) {
+       if (step.kind !== "tool" || !step.detail) continue;
+       const dot = step.title.indexOf(".");
+       const toolName = dot > 0 ? step.title.slice(dot + 1) : step.title;
+       if (toolName !== "publish_artifact") continue;
+       try {
+         const parsed = JSON.parse(step.detail) as { output?: unknown; result?: unknown; arguments?: Record<string, unknown> };
+         const rawOut = typeof parsed.output === "string" ? parsed.output : typeof parsed.result === "string" ? parsed.result : "";
+         const outObj = rawOut ? (JSON.parse(rawOut) as { id?: string; name?: string; downloadUrl?: string; sizeBytes?: number }) : null;
+         if (outObj?.id && outObj.name) {
+           const rec: ArtifactRefEntry = {
+             id: outObj.id,
+             name: outObj.name,
+             sizeBytes: outObj.sizeBytes,
+             downloadUrl: outObj.downloadUrl || `/api/files/artifacts/${outObj.id}`,
+           };
+           lookup[rec.id] = rec;
+           lookup[rec.name.trim().toLowerCase()] = rec;
+         }
+       } catch { /* ignore partial detail */ }
+     }
+   }
+   return { lookup };
+ }, [artifacts, messages]);
+ const stepContext = useMemo(
+   () => ({ workspaceId, threadId, pages: pageCtx, issues: issueCtx, artifacts: artifactCtx }),
+   [workspaceId, threadId, pageCtx, issueCtx, artifactCtx]
+ );
  const pageByLower = useMemo(() => {
    const map = new Map<string, InspectorPageRef>();
    for (const page of pages) {
@@ -4396,29 +4715,41 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                   {t(forkBusy === message.id ? "Opening private chat…" : "Continue in private chat")}
                 </button>
               ) : null;
-            // Real document artifacts touched by this assistant turn
+            // Real document & artifact outputs produced/touched by this assistant turn
             const touchedDocs: InspectorPageRef[] = [];
-            if (message.role === "assistant" && !live && pages.length > 0 && message.steps.length > 0) {
-              const seen = new Set<string>();
+            const publishedArtifacts: ArtifactRefEntry[] = [];
+            if (message.role === "assistant" && !live && message.steps.length > 0) {
+              const seenDocs = new Set<string>();
+              const seenArts = new Set<string>();
               for (const step of message.steps) {
                 if (step.kind !== "tool") continue;
                 const dot = step.title.indexOf(".");
                 const toolName = dot > 0 ? step.title.slice(dot + 1) : step.title;
+                if (toolName === "publish_artifact") {
+                  const fmt = formatAgentStep(step, t);
+                  const hit = fmt.target ? artifactCtx.lookup[fmt.target.trim().toLowerCase()] : undefined;
+                  if (hit && !seenArts.has(hit.id)) {
+                    seenArts.add(hit.id);
+                    publishedArtifacts.push(hit);
+                  }
+                  continue;
+                }
                 if (
-                  toolName !== "get_doc" &&
-                  toolName !== "get_page" &&
-                  toolName !== "edit_doc" &&
-                  toolName !== "update_page" &&
-                  toolName !== "create_doc" &&
-                  toolName !== "create_page"
+                  pages.length === 0 ||
+                  (toolName !== "get_doc" &&
+                    toolName !== "get_page" &&
+                    toolName !== "edit_doc" &&
+                    toolName !== "update_page" &&
+                    toolName !== "create_doc" &&
+                    toolName !== "create_page")
                 ) {
                   continue;
                 }
                 const fmt = formatAgentStep(step, t);
                 if (fmt.target) {
                   const hit = pageByLower.get(fmt.target.trim().toLowerCase());
-                  if (hit && !seen.has(hit.id)) {
-                    seen.add(hit.id);
+                  if (hit && !seenDocs.has(hit.id)) {
+                    seenDocs.add(hit.id);
                     touchedDocs.push(hit);
                   }
                 }
@@ -4433,7 +4764,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                     {message.author}
                   </span>
                 )}
-                <UserMessageBody content={message.content} bubbleClass={"max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2.5 text-prose leading-[1.62]"} />
+                <UserMessageBody content={message.content} bubbleClass={"max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2.5 text-body leading-[1.65]"} />
                 {sharedForkButton}
                 <div className="flex items-center gap-1 text-meta text-faint opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100 [@media(hover:none)]:opacity-100">
                   {message.createdAt && <span suppressHydrationWarning className="mr-0.5 tabular-nums">{clock(message.createdAt)}</span>}
@@ -4469,12 +4800,24 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                   .map((block) => block.text)
                   .join("\n\n") || message.content;
               return (
-              <div key={message.id} data-turn-anchor style={{contentVisibility:"auto",containIntrinsicSize:"auto 150px"}} className="group/assistant min-w-0 text-prose leading-[1.68] [&_strong]:font-semibold">
+              <div
+                key={message.id}
+                data-turn-anchor
+                style={live ? undefined : { contentVisibility: "auto", containIntrinsicSize: "auto 150px" }}
+                className="group/assistant min-w-0 text-body leading-[1.7] [&_strong]:font-semibold"
+              >
                 {blocks.length > 0 ? (
                   <div className="space-y-2.5">
                     {blocks.map((block, blockIndex) =>
                       block.type === "text" ? (
-                        <Markdown key={`text-${blockIndex}`} source={block.text} prose />
+                        <Markdown
+                          key={`text-${blockIndex}`}
+                          source={block.text}
+                          preset="chat"
+                          pages={pageCtx}
+                          issues={issueCtx}
+                          artifacts={artifactCtx}
+                        />
                       ) : (
                         <StepContext.Provider key={`steps-${block.steps[0].key}`} value={stepContext}>
                           <StepList
@@ -4489,11 +4832,29 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                   <TurnStatus />
                 ) : null}
                 {isStreamingTail && blocks.length > 0 && !hasRunningStep && <TurnStatus inline />}
-                {!live && touchedDocs.length > 0 && (
+                {!live && (publishedArtifacts.length > 0 || touchedDocs.length > 0) && (
                   <div className="mt-3 flex flex-col gap-1.5">
+                    {publishedArtifacts.slice(0, 2).map((art) => (
+                      <a
+                        key={art.id}
+                        href={art.downloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-2.5 rounded-[10px] border border-border bg-surface px-3 py-2 transition-colors hover:border-border-strong hover:bg-bg"
+                      >
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-bg text-[#b45309]">
+                          <Package size={14} aria-hidden />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-small font-medium text-text">{art.name}</div>
+                          <div className="text-caption text-faint">{t("Output file")}</div>
+                        </div>
+                        <span className="inline-flex h-7 shrink-0 items-center rounded-[7px] border border-border bg-bg px-2.5 text-caption font-medium text-text transition-colors hover:bg-active">{t("Open")}</span>
+                      </a>
+                    ))}
                     {touchedDocs.slice(0, 2).map((doc) => (
-                      <div key={doc.id} className="flex items-center gap-2.5 rounded-[11px] border border-border bg-surface px-3 py-2 transition-colors hover:border-border-strong hover:bg-bg">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-bg text-muted">
+                      <div key={doc.id} className="flex items-center gap-2.5 rounded-[10px] border border-border bg-surface px-3 py-2 transition-colors hover:border-border-strong hover:bg-bg">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-bg text-[#245bdb]">
                           <FileText size={14} aria-hidden />
                         </span>
                         <div className="min-w-0 flex-1">

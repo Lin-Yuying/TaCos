@@ -4,7 +4,7 @@ import { DailyPaperFigure, DailyPaperFigureContext } from "./daily-paper-figure"
 import { memo } from "react";
 
 import Link from "next/link";
-import { FileText } from "lucide-react";
+import { ArrowUpRight, FileText, Globe, Package } from "lucide-react";
 import { splitMentions } from "@/lib/mentions";
 import {
   useEffect,
@@ -45,6 +45,22 @@ import { overviewSpacingKeys, paragraphSpacingVariables, type OverviewSpacing, t
 import { useT } from "@/components/i18n-context";
 
 export type PageRefEntry = { id: string; title: string; icon: string | null;path?:string };
+
+export type ArtifactRefEntry = {
+  id: string;
+  name: string;
+  mime?: string;
+  sizeBytes?: number;
+  downloadUrl: string;
+};
+
+export type ArtifactContext = {
+  /** Keyed by artifact id AND lowercased filename for exact lookup. */
+  lookup: Record<string, ArtifactRefEntry>;
+  onOpen?: (artifact: ArtifactRefEntry) => void;
+};
+
+export type MarkdownPreset = "default" | "chat" | "thinking";
 
 /** Everything needed to draw an inline task reference with its live priority. */
 export type IssueRefEntry = {
@@ -87,6 +103,291 @@ export type PageContext = {
 function findPage(ctx: PageContext | undefined, title: string, id?: string) {
   if (!ctx) return null;
   return (id ? ctx.lookup[id] : undefined) ?? ctx.lookup[title.trim().toLowerCase()] ?? null;
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function formatWebLabel(href: string): string {
+  try {
+    const url = new URL(href);
+    const host = url.hostname.replace(/^www\./i, "");
+    const rawPath = url.pathname.replace(/\/+$/, "");
+    if (!rawPath || rawPath === "/") return host;
+    const compact = `${host}${rawPath}`;
+    return compact.length > 44 ? `${compact.slice(0, 42)}…` : compact;
+  } catch {
+    return href.length > 44 ? `${href.slice(0, 42)}…` : href;
+  }
+}
+
+function MinimalDocRef({ target, ctx }: { target: PageRefEntry; ctx: PageContext }) {
+  const inner = (
+    <>
+      <span className="tc-ref-ico" aria-hidden>
+        <FileText size={12.5} />
+      </span>
+      <span className="break-words">{target.title}</span>
+    </>
+  );
+  if (ctx.onOpen) {
+    return (
+      <button
+        type="button"
+        data-ref-kind="doc"
+        data-page-ref={target.id}
+        title={target.title}
+        onClick={(event) => {
+          event.stopPropagation();
+          ctx.onOpen?.(target.id);
+        }}
+        className="tc-ref"
+      >
+        {inner}
+      </button>
+    );
+  }
+  return (
+    <Link href={`${ctx.base}${target.id}`} data-ref-kind="doc" data-page-ref={target.id} title={target.title} className="tc-ref">
+      {inner}
+    </Link>
+  );
+}
+
+function MinimalWebRef({ href, label }: { href: string; label?: string }) {
+  const text = label && label !== href ? label : formatWebLabel(href);
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-ref-kind="web"
+      title={href}
+      onClick={(event) => event.stopPropagation()}
+      className="tc-ref"
+    >
+      <span className="tc-ref-ico" aria-hidden>
+        <Globe size={12.5} />
+      </span>
+      <span className="break-words">{text}</span>
+      <span className="tc-ref-ext" aria-hidden>
+        <ArrowUpRight size={10} />
+      </span>
+    </a>
+  );
+}
+
+function MinimalArtifactRef({ entry, ctx }: { entry: ArtifactRefEntry; ctx?: ArtifactContext }) {
+  return (
+    <a
+      href={entry.downloadUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-ref-kind="artifact"
+      data-artifact-ref={entry.id}
+      title={entry.name}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (ctx?.onOpen) {
+          event.preventDefault();
+          ctx.onOpen(entry);
+        }
+      }}
+      className="tc-ref"
+    >
+      <span className="tc-ref-ico" aria-hidden>
+        <Package size={12.5} />
+      </span>
+      <span className="break-words">{entry.name}</span>
+    </a>
+  );
+}
+
+function MinimalTaskRef({ entry, ctx, showTitle = false }: { entry: IssueRefEntry; ctx?: IssueContext; showTitle?: boolean }) {
+  const inner = (
+    <>
+      <span className="tc-ref-ico" aria-hidden>
+        <PriorityIcon priority={entry.priority} size={12} />
+      </span>
+      <span className="font-mono text-[0.88em] font-normal text-faint">{entry.identifier}</span>
+      {showTitle && entry.title && <span className="break-words">{entry.title}</span>}
+    </>
+  );
+  if (ctx?.onOpen) {
+    return (
+      <button
+        type="button"
+        data-ref-kind="task"
+        data-issue-ref={entry.id}
+        title={`${entry.identifier} ${entry.title}`.trim()}
+        onClick={(event) => {
+          event.stopPropagation();
+          ctx.onOpen?.(entry.id);
+        }}
+        className="tc-ref"
+      >
+        {inner}
+      </button>
+    );
+  }
+  return (
+    <span data-ref-kind="task" data-issue-ref={entry.id} title={`${entry.identifier} ${entry.title}`.trim()} className="tc-ref cursor-default">
+      {inner}
+    </span>
+  );
+}
+
+type AutoRefIndex = {
+  regex: RegExp | null;
+  artifactsByLower: Map<string, ArtifactRefEntry>;
+  pagesByLower: Map<string, PageRefEntry>;
+  issuesByUpper: Map<string, IssueRefEntry>;
+};
+
+function buildAutoRefIndex(
+  pages?: PageContext,
+  issues?: IssueContext,
+  artifacts?: ArtifactContext
+): AutoRefIndex {
+  const artifactsByLower = new Map<string, ArtifactRefEntry>();
+  const pagesByLower = new Map<string, PageRefEntry>();
+  const issuesByUpper = new Map<string, IssueRefEntry>();
+  const tokens: string[] = [];
+  const seenTokens = new Set<string>();
+
+  const addToken = (raw: string) => {
+    const k = raw.toLowerCase();
+    if (seenTokens.has(k)) return;
+    seenTokens.add(k);
+    tokens.push(raw);
+  };
+
+  if (artifacts) {
+    for (const entry of Object.values(artifacts.lookup)) {
+      const name = entry.name.trim();
+      if (name.length < 3) continue;
+      const lower = name.toLowerCase();
+      if (!artifactsByLower.has(lower)) {
+        artifactsByLower.set(lower, entry);
+        addToken(name);
+      }
+    }
+  }
+  if (pages) {
+    for (const entry of Object.values(pages.lookup)) {
+      const title = entry.title.trim();
+      // Require >= 3 chars (or >= 4 for pure ASCII) so ordinary words never false-match.
+      const isAsciiOnly = /^[\x00-\x7F]+$/.test(title);
+      if (title.length < (isAsciiOnly ? 4 : 3) || title.length > 80) continue;
+      const lower = title.toLowerCase();
+      if (!pagesByLower.has(lower) && !artifactsByLower.has(lower)) {
+        pagesByLower.set(lower, entry);
+        addToken(title);
+      }
+    }
+  }
+  if (issues) {
+    for (const entry of Object.values(issues.lookup)) {
+      const ident = entry.identifier.trim().toUpperCase();
+      if (!/^[A-Z][A-Z0-9]{1,11}-\d+$/.test(ident)) continue;
+      if (!issuesByUpper.has(ident)) {
+        issuesByUpper.set(ident, entry);
+        addToken(`#${ident}`);
+        addToken(ident);
+      }
+    }
+  }
+
+  // Always match raw http(s) URLs in chat/thinking prose even when no local entities exist.
+  tokens.sort((a, b) => b.length - a.length);
+  const parts: string[] = ["https?:\\/\\/[^\\s<>()\\[\\]{}\"'，。；！？、]+"];
+  for (const token of tokens.slice(0, 140)) {
+    const escaped = escapeRegex(token);
+    if (/^[#]?[A-Za-z0-9_-]+$/.test(token)) {
+      parts.push(`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`);
+    } else {
+      parts.push(escaped);
+    }
+  }
+  return {
+    regex: new RegExp(parts.join("|"), "gi"),
+    artifactsByLower,
+    pagesByLower,
+    issuesByUpper,
+  };
+}
+
+function matchArtifactUrl(href: string, artifacts?: ArtifactContext): ArtifactRefEntry | null {
+  const m = /\/api\/files\/artifacts\/([A-Za-z0-9_-]+)/.exec(href);
+  if (!m) return null;
+  const id = m[1]!;
+  return artifacts?.lookup[id] ?? { id, name: "产出文件", downloadUrl: `/api/files/artifacts/${id}` };
+}
+
+function matchDocUrl(href: string, pages?: PageContext): PageRefEntry | null {
+  if (!pages) return null;
+  const m = /\/docs\/([A-Za-z0-9_-]+)(?:[?#].*)?$/.exec(href);
+  if (!m) return null;
+  return pages.lookup[m[1]!] ?? null;
+}
+
+function renderAutoRichText(
+  text: string,
+  key: string,
+  autoRefs: AutoRefIndex,
+  pages?: PageContext,
+  issues?: IssueContext,
+  artifacts?: ArtifactContext
+): ReactNode {
+  if (!autoRefs.regex || !text) return renderMentions(text, key);
+  autoRefs.regex.lastIndex = 0;
+  const out: ReactNode[] = [];
+  let end = 0;
+  for (const match of text.matchAll(autoRefs.regex)) {
+    const start = match.index;
+    const raw = match[0];
+    if (start > end) out.push(renderMentions(text.slice(end, start), `${key}-t${end}`));
+    const lower = raw.toLowerCase();
+    const upper = raw.replace(/^#/, "").toUpperCase();
+    if (/^https?:\/\//i.test(raw)) {
+      const href = raw.replace(/[.,;!?]+$/, "");
+      const artifactHit = matchArtifactUrl(href, artifacts);
+      const docHit = matchDocUrl(href, pages);
+      if (artifactHit) {
+        out.push(<MinimalArtifactRef key={`${key}-a${start}`} entry={artifactHit} ctx={artifacts} />);
+      } else if (docHit && pages) {
+        out.push(<MinimalDocRef key={`${key}-d${start}`} target={docHit} ctx={pages} />);
+      } else {
+        out.push(<MinimalWebRef key={`${key}-w${start}`} href={href} />);
+      }
+      end = start + href.length;
+      continue;
+    }
+    const art = autoRefs.artifactsByLower.get(lower);
+    if (art) {
+      out.push(<MinimalArtifactRef key={`${key}-af${start}`} entry={art} ctx={artifacts} />);
+      end = start + raw.length;
+      continue;
+    }
+    const pg = autoRefs.pagesByLower.get(lower);
+    if (pg && pages) {
+      out.push(<MinimalDocRef key={`${key}-pg${start}`} target={pg} ctx={pages} />);
+      end = start + raw.length;
+      continue;
+    }
+    const iss = autoRefs.issuesByUpper.get(upper);
+    if (iss) {
+      out.push(<MinimalTaskRef key={`${key}-is${start}`} entry={iss} ctx={issues} />);
+      end = start + raw.length;
+      continue;
+    }
+    out.push(renderMentions(raw, `${key}-f${start}`));
+    end = start + raw.length;
+  }
+  if (out.length === 0) return renderMentions(text, key);
+  if (end < text.length) out.push(renderMentions(text.slice(end), `${key}-tail${end}`));
+  return out;
 }
 
 function PageChip({
@@ -392,8 +693,12 @@ function renderInline(
   keyPrefix: string,
   pages?: PageContext,
   issues?: IssueContext,
-  prose?: boolean
+  prose?: boolean,
+  artifacts?: ArtifactContext,
+  preset: MarkdownPreset = "default",
+  autoRefs?: AutoRefIndex
 ): ReactNode[] {
+  const minimalRefs = preset === "chat" || preset === "thinking";
   return nodes.map((node, i) => {
     const key = `${keyPrefix}-${i}`;
     switch (node.type) {
@@ -419,25 +724,58 @@ function renderInline(
         return (
           <s key={key}>{node.text}</s>
         );
-      case "code":
+      case "code": {
+        // In chat/thinking, if backticked text is an exact artifact, workspace doc, or task id,
+        // promote it to a clickable Plan A minimal reference so users can open it in one click.
+        if (minimalRefs && autoRefs) {
+          const trimmed = node.text.trim();
+          const lower = trimmed.toLowerCase();
+          const upper = trimmed.replace(/^#/, "").toUpperCase();
+          const art = autoRefs.artifactsByLower.get(lower);
+          if (art) return <MinimalArtifactRef key={key} entry={art} ctx={artifacts} />;
+          const pg = autoRefs.pagesByLower.get(lower);
+          if (pg && pages) return <MinimalDocRef key={key} target={pg} ctx={pages} />;
+          const iss = autoRefs.issuesByUpper.get(upper);
+          if (iss) return <MinimalTaskRef key={key} entry={iss} ctx={issues} />;
+        }
         return (
           <code
             key={key}
-            className={`rounded-[5px] border border-border-soft bg-surface px-1.5 py-0.5 font-mono [overflow-wrap:anywhere] text-text ${prose ? "text-small" : "text-meta"}`}
+            className={
+              minimalRefs
+                ? "rounded-[4px] bg-surface px-[4.5px] py-[1px] font-mono text-[0.87em] [overflow-wrap:anywhere] text-text"
+                : `rounded-[5px] border border-border-soft bg-surface px-1.5 py-0.5 font-mono [overflow-wrap:anywhere] text-text ${prose ? "text-small" : "text-meta"}`
+            }
           >
             {node.text}
           </code>
         );
+      }
       case "color":
         return (
           <span key={key} style={{ color: node.color }}>
-            {renderInline(node.children, key, pages, issues, prose)}
+            {renderInline(node.children, key, pages, issues, prose, artifacts, preset, autoRefs)}
           </span>
         );
       case "link": {
         const linkedProject = node.href === node.text ? resolveProjectLink(node.href, issues?.projectLinks) : undefined;
         if (linkedProject && issues?.projectLinks)
           return <ProjectReferenceChip key={key} project={linkedProject} workspaceId={issues.projectLinks.workspaceId} />;
+        if (minimalRefs) {
+          const artifactHit = matchArtifactUrl(node.href, artifacts);
+          if (artifactHit) {
+            return (
+              <MinimalArtifactRef
+                key={key}
+                entry={node.text && node.text !== node.href ? { ...artifactHit, name: node.text } : artifactHit}
+                ctx={artifacts}
+              />
+            );
+          }
+          const docHit = matchDocUrl(node.href, pages);
+          if (docHit && pages) return <MinimalDocRef key={key} target={docHit} ctx={pages} />;
+          return <MinimalWebRef key={key} href={node.href} label={node.text} />;
+        }
         const link = (
           <a key={key} href={node.href} target="_blank" rel="noopener noreferrer"
             className="text-accent underline decoration-accent/40 underline-offset-2 [overflow-wrap:anywhere] hover:decoration-accent">
@@ -455,15 +793,23 @@ function renderInline(
         if (!target || !pages) {
           return <MissingPageRef key={key} title={node.text} />;
         }
-        return <PageChip key={key} target={target} ctx={pages} />;
+        return minimalRefs ? <MinimalDocRef key={key} target={target} ctx={pages} /> : <PageChip key={key} target={target} ctx={pages} />;
       }
-      case "issue":
+      case "issue": {
+        if (minimalRefs && issues) {
+          const entry = issues.lookup[node.issueId] ?? Object.values(issues.lookup).find((it) => it.identifier.toUpperCase() === node.text.replace(/^#/, "").toUpperCase());
+          if (entry) return <MinimalTaskRef key={key} entry={entry} ctx={issues} showTitle />;
+        }
         if (issues?.taskLinks && !issues.lookup[node.issueId]) {
           const href = entityHref(issues.taskLinks.workspaceId, { kind: "task", id: node.issueId });
           return <TaskUrlChip key={`${key}-${href}`} href={href} issues={issues} fallback={node.text} />;
         }
         return <IssueChip key={key} issueId={node.issueId} fallback={node.text} ctx={issues} />;
+      }
       default:
+        if (minimalRefs && autoRefs) {
+          return renderAutoRichText(node.text, key, autoRefs, pages, issues, artifacts);
+        }
         return issues && (issues.entityLinks || issues.taskLinks) ? renderPlainEntityLinks(node.text, key, issues) : renderMentions(node.text, key);
     }
   });
@@ -541,10 +887,13 @@ export function MarkdownBlock({
   onToggleCodeCollapsed,
   pages,
   issues,
+  artifacts,
   storageKey,
   listStart,
   leadTitle,
   prose,
+  preset = "default",
+  autoRefs,
   paragraphSpacing,
   itemSpacing,
   standaloneBulletLevel,
@@ -558,12 +907,16 @@ export function MarkdownBlock({
   onToggleCodeCollapsed?: () => void;
   pages?: PageContext;
   issues?: IssueContext;
+  artifacts?: ArtifactContext;
   storageKey?: string;
   /** Number of items before this list's first item, for a list drawn one item at a time. */
   listStart?: number;
   leadTitle?: boolean;
   /** Reading prose preset (15px / 1.68 airy weight, 13px inline code) for chat & comments. */
   prose?: boolean;
+  /** Chat (14px / 1.7 + quiet headings + Plan A refs) or thinking (13px / 1.65 + Plan A refs). */
+  preset?: MarkdownPreset;
+  autoRefs?: AutoRefIndex;
   paragraphSpacing?: ParagraphSpacing;
   itemSpacing?: Array<ParagraphSpacing | undefined>;
   standaloneBulletLevel?: number;
@@ -572,23 +925,46 @@ export function MarkdownBlock({
   const t = useT();
   const dailyPaperFigure = useContext(DailyPaperFigureContext);
   const inline = (nodes: Inline[], keyPrefix: string) =>
-    renderInline(nodes, keyPrefix, pages, issues, prose);
-  const bodySize = prose ? "text-prose leading-[1.68]" : "text-body leading-relaxed";
+    renderInline(nodes, keyPrefix, pages, issues, prose, artifacts, preset, autoRefs);
+  const bodySize =
+    preset === "thinking"
+      ? "text-small leading-[1.65]"
+      : preset === "chat"
+        ? "text-body leading-[1.7]"
+        : prose
+          ? "text-prose leading-[1.68]"
+          : "text-body leading-relaxed";
   switch (block.kind) {
     case "heading": {
-      const h4Size = prose ? "text-prose tracking-[-0.012em]" : "text-body tracking-[-0.008em]";
+      const h4Size =
+        preset === "thinking"
+          ? "text-small"
+          : preset === "chat"
+            ? "text-body tracking-[-0.008em]"
+            : prose
+              ? "text-prose tracking-[-0.012em]"
+              : "text-body tracking-[-0.008em]";
       const size = leadTitle && block.level === 1
         ? "text-display"
-        : ["text-heading", "text-title", "text-lead", h4Size, h4Size, h4Size][block.level - 1];
+        : preset === "thinking"
+          ? ["text-[13.5px]", "text-small", "text-small", h4Size, h4Size, h4Size][block.level - 1]
+          : preset === "chat"
+            ? ["text-[17px] tracking-[-0.018em]", "text-[15.5px] tracking-[-0.014em]", "text-[14.5px] tracking-[-0.01em]", h4Size, h4Size, h4Size][block.level - 1]
+            : ["text-heading", "text-title", "text-lead", h4Size, h4Size, h4Size][block.level - 1];
       // Asymmetric proximity: more space above than below so every level anchors to what follows.
-      const rhythm = [
-        "mt-7 mb-2",
-        "mt-6 mb-2",
-        "mt-5 mb-1.5",
-        prose ? "mt-[22px] mb-1.5" : "mt-5 mb-1",
-        prose ? "mt-[22px] mb-1.5" : "mt-5 mb-1",
-        prose ? "mt-[22px] mb-1.5" : "mt-5 mb-1",
-      ][block.level - 1];
+      const rhythm =
+        preset === "thinking"
+          ? ["mt-3 mb-1", "mt-2.5 mb-1", "mt-2 mb-0.5", "mt-2 mb-0.5", "mt-2 mb-0.5", "mt-2 mb-0.5"][block.level - 1]
+          : preset === "chat"
+            ? ["mt-5 mb-1.5", "mt-[18px] mb-1.5", "mt-3.5 mb-1", "mt-3 mb-1", "mt-3 mb-1", "mt-3 mb-1"][block.level - 1]
+            : [
+                "mt-7 mb-2",
+                "mt-6 mb-2",
+                "mt-5 mb-1.5",
+                prose ? "mt-[22px] mb-1.5" : "mt-5 mb-1",
+                prose ? "mt-[22px] mb-1.5" : "mt-5 mb-1",
+                prose ? "mt-[22px] mb-1.5" : "mt-5 mb-1",
+              ][block.level - 1];
       const Tag = (`h${block.level}` as unknown) as "h1";
       return (
         <Tag
@@ -724,7 +1100,7 @@ export function MarkdownBlock({
         </figure>
       );
     case "table":
-      return <TableBlock block={block} pages={pages} issues={issues} storageKey={storageKey} />;
+      return <TableBlock block={block} pages={pages} issues={issues} artifacts={artifacts} preset={preset} autoRefs={autoRefs} storageKey={storageKey} />;
     case "embed": {
       const target = findPage(pages, block.text, block.pageId);
       const body = target && pages?.embeds ? pages.embeds[target.id] : undefined;
@@ -842,11 +1218,17 @@ function TableBlock({
   block,
   pages,
   issues,
+  artifacts,
+  preset = "default",
+  autoRefs,
   storageKey,
 }: {
   block: Extract<Block, { kind: "table" }>;
   pages?: PageContext;
   issues?: IssueContext;
+  artifacts?: ArtifactContext;
+  preset?: MarkdownPreset;
+  autoRefs?: AutoRefIndex;
   storageKey?: string;
 }) {
   const t = useT();
@@ -872,7 +1254,7 @@ function TableBlock({
     return parts.map((part, i) => (
       <span key={i}>
         {i > 0 && <br />}
-        {renderInline(parseInline(part), `${keyPrefix}-${i}`, pages, issues)}
+        {renderInline(parseInline(part), `${keyPrefix}-${i}`, pages, issues, false, artifacts, preset, autoRefs)}
       </span>
     ));
   };
@@ -1115,13 +1497,65 @@ function TableBlock({
   );
 }
 
+const MemoChunk = memo(function MemoChunk({
+  raw,
+  isFirst,
+  titleFirst,
+  prose,
+  preset,
+  pages,
+  issues,
+  artifacts,
+  autoRefs,
+  preserveStandaloneBulletShape,
+  storageId,
+  chunkIndex,
+}: {
+  raw: string;
+  isFirst: boolean;
+  titleFirst?: boolean;
+  prose?: boolean;
+  preset: MarkdownPreset;
+  pages?: PageContext;
+  issues?: IssueContext;
+  artifacts?: ArtifactContext;
+  autoRefs?: AutoRefIndex;
+  preserveStandaloneBulletShape?: boolean;
+  storageId?: string;
+  chunkIndex: number;
+}) {
+  const blocks = useMemo(() => parseBlocks(raw), [raw]);
+  if (blocks.length === 0) return null;
+  return (
+    <>
+      {blocks.map((block, i) => (
+        <MarkdownBlock
+          key={i}
+          block={block}
+          leadTitle={titleFirst && isFirst && i === 0}
+          prose={prose}
+          preset={preset}
+          autoRefs={autoRefs}
+          preserveStandaloneBulletShape={preserveStandaloneBulletShape}
+          pages={pages}
+          issues={issues}
+          artifacts={artifacts}
+          storageKey={storageId && block.kind === "table" ? `tacos.table.${storageId}.${chunkIndex}-${i}` : undefined}
+        />
+      ))}
+    </>
+  );
+});
+
 function MarkdownContent({
   source,
   pages,
   issues,
+  artifacts,
   storageId,
   titleFirst,
   prose,
+  preset = "default",
   onSourceChange,
   overviewSpacing,
   preserveStandaloneBulletShape,
@@ -1129,8 +1563,10 @@ function MarkdownContent({
   source: string;
   titleFirst?: boolean;
   prose?: boolean;
+  preset?: MarkdownPreset;
   pages?: PageContext;
   issues?: IssueContext;
+  artifacts?: ArtifactContext;
   /** Document id used to remember dragged table layouts; omit for one-off rendering. */
   storageId?: string;
   /**
@@ -1141,15 +1577,51 @@ function MarkdownContent({
   overviewSpacing?: OverviewSpacing;
   preserveStandaloneBulletShape?: boolean;
 }) {
-  const blocks = useMemo(() => parseBlocks(source), [source]);
+  const minimalRefs = preset === "chat" || preset === "thinking";
+  const autoRefs = useMemo(
+    () => (minimalRefs ? buildAutoRefIndex(pages, issues, artifacts) : undefined),
+    [minimalRefs, pages, issues, artifacts]
+  );
+
+  // Fast O(1)-per-frame streaming path: split into raw block strings so completed blocks
+  // are strictly memoized and only the actively growing final block re-parses / re-highlights.
+  const canMemoChunks = !onSourceChange && !overviewSpacing;
+  const rawChunks = useMemo(() => (canMemoChunks ? splitBlocks(source) : null), [canMemoChunks, source]);
+  const blocks = useMemo(() => (canMemoChunks ? null : parseBlocks(source)), [canMemoChunks, source]);
   const dimensions = useMemo(() => {
-    if (!overviewSpacing) return [];
+    if (!overviewSpacing || !blocks) return [];
     const chunks = splitBlocks(source).map((raw, i) => blocks[i]?.kind === "list" ? raw.split("\n") : [raw]);
     const keys = overviewSpacingKeys(chunks.flat());
     let offset = 0;
     return chunks.map((group) => group.map(() => overviewSpacing[keys[offset++]]));
   }, [source, blocks, overviewSpacing]);
-  if (blocks.length === 0) return null;
+
+  if (canMemoChunks) {
+    if (!rawChunks || rawChunks.length === 0) return null;
+    return (
+      <div className={preset === "thinking" ? "tc-ref-thinking" : undefined}>
+        {rawChunks.map((raw, i) => (
+          <MemoChunk
+            key={i}
+            raw={raw}
+            isFirst={i === 0}
+            titleFirst={titleFirst}
+            prose={prose}
+            preset={preset}
+            pages={pages}
+            issues={issues}
+            artifacts={artifacts}
+            autoRefs={autoRefs}
+            preserveStandaloneBulletShape={preserveStandaloneBulletShape}
+            storageId={storageId}
+            chunkIndex={i}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  if (!blocks || blocks.length === 0) return null;
   let tables = 0;
   // The language picker rewrites the source, which only makes sense when the caller
   // can save it back (the issue description, not a comment thread).
@@ -1159,7 +1631,7 @@ function MarkdownContent({
   let todoCount=0;
   const todoBases=onSourceChange?blocks.map(block=>{const base=todoCount;if(block.kind==="todo")todoCount+=block.items.length;return base;}):[];
   return (
-    <div>
+    <div className={preset === "thinking" ? "tc-ref-thinking" : undefined}>
       {blocks.map((block, i) => {
         const base = todoBases[i];
         const codeIndex = block.kind === "code" ? codes++ : -1;
@@ -1169,11 +1641,14 @@ function MarkdownContent({
             block={block}
             leadTitle={titleFirst && i === 0}
             prose={prose}
+            preset={preset}
+            autoRefs={autoRefs}
             paragraphSpacing={dimensions[i]?.[0]}
             itemSpacing={dimensions[i]}
             preserveStandaloneBulletShape={preserveStandaloneBulletShape}
             pages={pages}
             issues={issues}
+            artifacts={artifacts}
             onToggleTodo={
               onSourceChange && block.kind === "todo"
                 ? (item, checked) => onSourceChange(setTodoChecked(source, base + item, checked))

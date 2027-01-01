@@ -293,7 +293,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
   let submitted = false;
   let threadRequestId = 2;
   let turnRpcId = 3;
-  const reasoning = new Map<string, { summary: string; content: string; announced: boolean }>();
+  const reasoning = new Map<string, { summary: string; content: string; announced: boolean; lastPushAt: number }>();
   let finalMessage: { id: string; text: string } | null = null;
 
   const grantFile = input.mcp ? path.join(input.cwd, ".tacos-mcp-grant.json") : null;
@@ -409,7 +409,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
   const startReasoning = (itemId: unknown) => {
     const id = typeof itemId === "string" ? itemId : "";
     if (!id) return null;
-    const state = reasoning.get(id) ?? { summary: "", content: "", announced: false };
+    const state = reasoning.get(id) ?? { summary: "", content: "", announced: false, lastPushAt: 0 };
     if (!state.announced) {
       push(reasoningStep(id, "", "running"));
       state.announced = true;
@@ -419,10 +419,18 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
   };
 
   const addReasoningDelta = (params: Record<string, unknown>, field: "summary" | "content") => {
-    const state = startReasoning(params.itemId);
+    const id = typeof params.itemId === "string" ? params.itemId : "";
+    const state = startReasoning(id);
     const delta = params.delta;
     if (!state || typeof delta !== "string" || !delta) return;
     state[field] += delta;
+    const liveText = (state.summary || state.content).trim();
+    if (!liveText) return;
+    const now = Date.now();
+    if (state.lastPushAt === 0 || now - state.lastPushAt >= 80 || delta.includes("\n")) {
+      state.lastPushAt = now;
+      push(reasoningStep(id, liveText, "running"));
+    }
   };
 
   const emitStep = (item: CodexItem, completed: boolean) => {
@@ -430,7 +438,7 @@ export async function* openCodexTurn(input: TurnInput, log?: TurnLog): AsyncGene
       const id = item.id ?? "";
       if (!id) return;
       const known = reasoning.get(id);
-      const state = known ?? { summary: "", content: "", announced: false };
+      const state = known ?? { summary: "", content: "", announced: false, lastPushAt: 0 };
       if (!completed) {
         startReasoning(id);
         return;
