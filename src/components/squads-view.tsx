@@ -51,7 +51,7 @@ function sameDay(a: Date, b: Date) {
 
 // --- Team › Squads (p22/05, p22/07) ----------------------------------------------
 
-const SQUAD_GRID = "grid grid-cols-[28px_minmax(0,1fr)_150px_300px_90px_40px] items-center gap-3 rounded-lg px-3";
+const SQUAD_GRID = "grid grid-cols-[28px_minmax(0,1fr)_150px_300px_90px_40px] items-center gap-3 rounded-lg px-3 max-[600px]:grid-cols-[28px_minmax(0,1fr)_auto] max-[600px]:gap-2 max-[600px]:px-2";
 
 export function SquadsTab({ workspaceId, tabs, squads, candidates, leaders, canCreate }: {
   workspaceId: string;
@@ -82,7 +82,7 @@ export function SquadsTab({ workspaceId, tabs, squads, candidates, leaders, canC
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto pb-6">
           <div className="max-w-[1160px] px-2 pt-2">
-            <div className={`${SQUAD_GRID} min-h-9 text-meta font-medium text-faint`} aria-hidden>
+            <div className={`${SQUAD_GRID} min-h-9 text-meta font-medium text-faint max-[600px]:hidden`} aria-hidden>
               <span /><span>{t("Squad")}</span><span>{t("Leader")}</span><span>{t("Members")}</span><span>{t("Open tasks")}</span><span />
             </div>
             {squads.map((squad) => (
@@ -93,8 +93,8 @@ export function SquadsTab({ workspaceId, tabs, squads, candidates, leaders, canC
                   <span className="block truncate text-text">{squad.name}</span>
                   {squad.description && <span className="mt-0.5 block truncate text-small text-faint">{squad.description}</span>}
                 </span>
-                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted"><AgentFace size={20} /><span className="truncate">{squad.leaderName}</span></span>
-                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted">
+                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[600px]:hidden"><AgentFace size={20} /><span className="truncate">{squad.leaderName}</span></span>
+                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[600px]:hidden">
                   <span className="flex shrink-0">
                     {squad.members.slice(0, 3).map((member, index) => (
                       <span key={index} className={index ? "-ml-1.5 rounded-full shadow-[0_0_0_2px_var(--color-bg)]" : ""}><MemberFace kind={member.kind} name={member.name} avatar={member.avatar} size={20} /></span>
@@ -102,7 +102,7 @@ export function SquadsTab({ workspaceId, tabs, squads, candidates, leaders, canC
                   </span>
                   <span className="truncate">{squad.memberNames}</span>
                 </span>
-                <span className="text-meta tabular-nums text-muted">{squad.openTasks}</span>
+                <span className="text-meta tabular-nums text-muted max-[600px]:hidden">{squad.openTasks > 0 ? squad.openTasks : "—"}</span>
                 <Menu align="right" width={200} ariaLabel={t("More for {name}", { name: squad.name })} triggerClassName={`${ICON_BTN} justify-self-end`} trigger={<Ellipsis size={16} />}>
                   {(close) => <MenuItem onSelect={() => { close(); router.push(`/${workspaceId}/team/squads/${squad.id}`); }}>{t("Open")}</MenuItem>}
                 </Menu>

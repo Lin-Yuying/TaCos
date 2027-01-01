@@ -13,8 +13,8 @@ export const SETTINGS_PRIMARY_BTN = `${SETTINGS_GHOST_BTN} font-medium`;
 /** A label on the left (160px) and its control on the right. */
 export function SettingsField({ label, htmlFor, children, align = "center" }: { label: string; htmlFor?: string; children: ReactNode; align?: "center" | "start" }) {
   return (
-    <div className={`mb-3.5 grid grid-cols-[160px_1fr] gap-4 ${align === "start" ? "items-start" : "items-center"}`}>
-      <label htmlFor={htmlFor} className={`text-body text-text ${align === "start" ? "pt-2" : ""}`}>{label}</label>
+    <div className={`mb-3.5 grid grid-cols-[160px_1fr] gap-4 max-[600px]:grid-cols-1 max-[600px]:gap-1.5 ${align === "start" ? "items-start" : "items-center"}`}>
+      <label htmlFor={htmlFor} className={`text-body text-text ${align === "start" ? "pt-2 max-[600px]:pt-0" : ""}`}>{label}</label>
       <div className="min-w-0">{children}</div>
     </div>
   );
@@ -36,7 +36,7 @@ export function SettingsGroup({ title, action, id, className, children, padded }
 /** One row of a group: 4px title-to-description proximity, airy padding and soft hover surface. */
 export function SettingsRow({ title, description, children }: { title: ReactNode; description?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="grid grid-cols-[1fr_auto] items-center gap-6 rounded-[6px] px-3 py-2.5 transition-colors hover:bg-surface">
+    <div className="grid grid-cols-[1fr_auto] items-center gap-6 rounded-[6px] px-3 py-2.5 transition-colors hover:bg-surface max-[600px]:gap-3 max-[600px]:px-2">
       <div className="min-w-0">
         <div className="text-body text-text">{title}</div>
         {description && <div className="mt-1 max-w-[56ch] text-small leading-relaxed text-faint">{description}</div>}

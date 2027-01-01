@@ -32,6 +32,7 @@ import {
 import { LIVE_EVENT } from "@/components/live-refresh";
 
 import { createContext,useContext,useCallback,memo, Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -1070,6 +1071,18 @@ function ComposerSubscription({
   );
 }
 
+function useIsPhone() {
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 600px)");
+    const update = () => setPhone(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return phone;
+}
+
 // Single-scroll, deduplicated engine + model + effort picker for this chat.
 function ChatHarnessChip({
   workspaceId,
@@ -1100,6 +1113,8 @@ function ChatHarnessChip({
   align?: "left" | "right";
 }) {
   const t = useT();
+  const isPhone = useIsPhone();
+  const [sheetOpen, setSheetOpen] = useState(false);
   const settingsHref = useMyAgentSettingsHref();
   const { scope } = useUI();
   const choices = useAgentModelChoices(workspaceId, scope, value, !disabled);
@@ -1160,6 +1175,177 @@ function ChatHarnessChip({
     </MenuItem>
   );
 
+  const renderSheetModelRow = (entry: CodexModel, showEndpointSource: boolean) => {
+    const active = entry.slug === model;
+    return (
+      <button
+        key={entry.slug}
+        type="button"
+        onClick={() => {
+          const nextEffort = entry.efforts.some((level) => level.id === effort) ? effort : entry.defaultEffort;
+          onModel(entry.slug, nextEffort);
+          if (entry.efforts.length <= 1) setSheetOpen(false);
+        }}
+        className={`flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-body transition-colors ${
+          active ? "bg-elevated font-medium text-text" : "text-text active:bg-surface"
+        }`}
+      >
+        <span className="min-w-0 flex-1 truncate">{modelName(entry)}</span>
+        {showEndpointSource && entry.description ? (
+          <span className="max-w-[110px] shrink-0 truncate text-caption text-faint">{entry.description}</span>
+        ) : entry.slug === defaultModel && entry.slug ? (
+          <span className="shrink-0 text-caption text-faint">{t("Default")}</span>
+        ) : null}
+        {active && <Check size={15} className="shrink-0 text-text" aria-hidden />}
+      </button>
+    );
+  };
+
+  if (isPhone) {
+    return (
+      <>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            choices.refresh();
+            setSheetOpen(true);
+          }}
+          className="flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-[7px] px-2 text-small text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:enabled:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <span data-testid="composer-harness" className="flex min-w-0 items-center gap-1.5">
+            <HarnessGlyph engine={value} size={12} />
+            <span className="max-w-[clamp(130px,56cqw,300px)] truncate">{label}</span>
+            <ChevronDown size={11} className="shrink-0 opacity-60" aria-hidden />
+          </span>
+        </button>
+
+        <Dialog.Root open={sheetOpen} onOpenChange={setSheetOpen}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-[75] bg-[rgba(13,13,13,0.34)]" />
+            <Dialog.Content
+              aria-describedby={undefined}
+              data-testid="composer-harness-menu"
+              className="fixed inset-x-0 bottom-0 z-[80] flex max-h-[82dvh] flex-col rounded-t-2xl bg-bg pb-[env(safe-area-inset-bottom)] shadow-[0_-10px_30px_rgba(0,0,0,0.14)] focus:outline-none"
+            >
+              <div className="mx-auto mt-2 mb-1 h-1 w-9 shrink-0 rounded-full bg-border-strong" aria-hidden />
+              <div className="flex shrink-0 items-center justify-between px-4 pb-2 pt-1">
+                <Dialog.Title className="m-0 text-lead font-semibold text-text">
+                  {t("Engine for this chat")}
+                </Dialog.Title>
+                <button
+                  type="button"
+                  onClick={() => setSheetOpen(false)}
+                  aria-label={t("Close")}
+                  className="grid size-8 place-items-center rounded-lg text-muted active:bg-elevated"
+                >
+                  <X size={16} aria-hidden />
+                </button>
+              </div>
+
+              {/* Engine pills */}
+              <div className="shrink-0 border-b border-border-soft px-4 pb-3">
+                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                  {readyEngines.map((entry) => {
+                    const selected = entry.id === value;
+                    const isDefault = entry.id === agentEngine;
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => onEngine(entry.id)}
+                        className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-small transition-colors ${
+                          selected
+                            ? "border-border-strong bg-elevated font-medium text-text"
+                            : "border-border bg-bg text-muted"
+                        }`}
+                      >
+                        <HarnessGlyph engine={entry.id} size={13} />
+                        <span>{shortEngineLabel(entry)}</span>
+                        {isDefault && (
+                          <span className="rounded bg-bg/80 px-1 py-px text-[10px] font-normal text-faint">
+                            {t("Default")}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Model list */}
+              <div className="flex shrink-0 items-center justify-between px-4 pb-1 pt-2.5">
+                <span className="text-caption font-medium text-faint">{t("Model")}</span>
+                {visibleModelCount > 0 && (
+                  <span className="text-caption tabular-nums text-faint">
+                    {t("{count} available", { count: visibleModelCount })}
+                  </span>
+                )}
+              </div>
+              <div data-testid="composer-harness-models" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pb-2">
+                {choices.loading && !list.length && <p role="status" className="px-2 py-2 text-small text-faint">{t("Loading…")}</p>}
+                {choices.stale && <p className="px-2 py-1.5 text-small text-muted">{t("Could not refresh models. Your selection has not changed.")}</p>}
+                {showModelGroups ? (
+                  <>
+                    <p className="px-3 pb-1 pt-1.5 text-caption text-faint">{t("Subscription models")}</p>
+                    {subscriptionModels.map((entry) => renderSheetModelRow(entry, false))}
+                    <p className="px-3 pb-1 pt-2.5 text-caption text-faint">{t("Custom API")}</p>
+                    {customApiModels.map((entry) => renderSheetModelRow(entry, true))}
+                  </>
+                ) : (
+                  list.map((entry) => renderSheetModelRow(entry, entry.slug.startsWith("endpoint-")))
+                )}
+              </div>
+
+              {/* Reasoning effort + subscription */}
+              <div className="shrink-0 border-t border-border-soft px-4 pt-2.5 pb-2">
+                {efforts.length > 1 && (
+                  <div className="mb-2">
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="text-caption font-medium text-faint">{t("Reasoning effort")}</span>
+                      <span className="font-mono text-caption text-faint">{effortLabel || "Default"}</span>
+                    </div>
+                    <div role="radiogroup" aria-label={t("Reasoning effort")} className="flex flex-wrap gap-1.5 rounded-xl bg-surface p-1">
+                      {efforts.map((level) => (
+                        <button
+                          key={level.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={level.id === effort}
+                          onClick={() => onModel(model, level.id)}
+                          className={`min-h-8 min-w-[44px] flex-1 rounded-lg px-2.5 text-small transition-colors ${
+                            level.id === effort
+                              ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.06]"
+                              : "text-muted"
+                          }`}
+                        >
+                          {level.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <ComposerSubscription workspaceId={workspaceId} engine={value} hideWhenUnreported />
+                <div className="mt-1.5 flex items-center justify-between gap-2 pt-1 text-caption">
+                  <Link
+                    href={settingsHref(workspaceId, "general")}
+                    scroll={false}
+                    onClick={() => setSheetOpen(false)}
+                    className="truncate text-muted"
+                  >
+                    {unreadyEngines.length > 0 ? t("Configure more engines…") : t("Change the default in My agent settings")}
+                  </Link>
+                  <span className="shrink-0 text-faint">{t("This chat only")}</span>
+                </div>
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      </>
+    );
+  }
+
   return (
     <Menu
       width={448}
@@ -1174,18 +1360,18 @@ function ChatHarnessChip({
       trigger={
         <span data-testid="composer-harness" className="flex min-w-0 items-center gap-1.5">
           <HarnessGlyph engine={value} size={12} />
-          <span className="max-w-[clamp(120px,40cqw,300px)] truncate">{label}</span>
+          <span className="max-w-[clamp(130px,56cqw,300px)] truncate">{label}</span>
           <ChevronDown size={11} className="shrink-0 opacity-60" aria-hidden />
         </span>
       }
     >
       {(close) => (
         <div data-testid="composer-harness-menu" className="flex min-h-0 flex-1 flex-col">
-          <div className="flex min-h-0 flex-1 max-[600px]:flex-col">
-            {/* Left rail: vertical engine list (horizontal strip on phones) */}
-            <div className="flex w-[136px] shrink-0 flex-col border-r border-border-soft bg-[#fafafa] p-1.5 sm:w-[144px] max-[600px]:w-full max-[600px]:border-b max-[600px]:border-r-0">
+          <div className="flex min-h-0 flex-1">
+            {/* Left rail: vertical engine list */}
+            <div className="flex w-[136px] shrink-0 flex-col border-r border-border-soft bg-[#fafafa] p-1.5 sm:w-[144px]">
               <SectionLabel>{t("Engine for this chat")}</SectionLabel>
-              <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain max-[600px]:flex max-[600px]:gap-1 max-[600px]:space-y-0 max-[600px]:overflow-x-auto max-[600px]:overflow-y-hidden max-[600px]:pb-0.5">
+              <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain">
                 {readyEngines.map((entry) => {
                   const selected = entry.id === value;
                   const isDefault = entry.id === agentEngine;
@@ -1197,7 +1383,7 @@ function ChatHarnessChip({
                       aria-pressed={selected}
                       title={fullLabel}
                       onClick={() => onEngine(entry.id)}
-                      className={`flex h-8 w-full items-center gap-2 rounded-[7px] px-2 text-left text-small transition-colors max-[600px]:w-auto max-[600px]:shrink-0 ${
+                      className={`flex h-8 w-full items-center gap-2 rounded-[7px] px-2 text-left text-small transition-colors ${
                         selected
                           ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(13,13,13,0.06)] ring-1 ring-black/[0.06]"
                           : "text-muted hover:bg-elevated/70 hover:text-text"
@@ -2387,111 +2573,115 @@ function Composer({
       {/* One row, the model name truncating first. Only a card too narrow for that wraps, so
           the send button never leaves it. z-10 keeps open menus above the row under the card. */}
       <div data-agent-composer-toolbar className="@container relative z-10 mt-1 px-0.5 pb-0.5">
-        <div className="flex flex-wrap items-center gap-x-0.5 gap-y-1 @[340px]:flex-nowrap">
-          {!onNew && (<button
-            type="button"
-            disabled={busy && !queueWhileBusy}
-            onClick={() => fileInput.current?.click()}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40"
-            aria-label={t("Attach files")}
-            title={t("Attach files")}
-          >
-            <Paperclip size={15} />
-          </button>)}
-          {onNew && (
-            <Menu
-              width={260}
-              align="left"
-              ariaLabel={t("Attach files or skills")}
-              triggerClassName="flex h-7 w-7 items-center justify-center rounded-[7px] text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.94]"
-              trigger={<Plus size={15} />}
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 @[380px]:flex-nowrap max-[600px]:flex-wrap">
+          <div className="flex min-w-0 items-center gap-0.5 max-[600px]:w-full">
+            {!onNew && (<button
+              type="button"
+              disabled={busy && !queueWhileBusy}
+              onClick={() => fileInput.current?.click()}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40"
+              aria-label={t("Attach files")}
+              title={t("Attach files")}
             >
-              {(close) => (
-                <>
-                  <MenuItem
-                    onSelect={() => {
-                      close();
-                      fileInput.current?.click();
-                    }}
-                  >
-                    <Paperclip size={13} /> {t("Attach files…")}
-                  </MenuItem>
-                  <div className="my-1 border-t border-border" />
-                  {/* Skills are made and changed under Team › Skills (design-final p23/04); this
-                      computer's skill folders are read only. Kept above the long list. */}
-                  <MenuItem
-                    onSelect={() => {
-                      close();
-                      router.push(`/${workspaceId}/team?tab=skills`);
-                    }}
-                  >
-                    <Wrench size={13} /> {t("Workspace skills…")}
-                  </MenuItem>
-                  <div className="my-1 border-t border-border" />
-                  {/* The same skills "@" offers, without having to remember a name. */}
-                  {visibleSkills.length > 0 ? (
-                    <>
-                      <div className="px-2 pb-1 pt-1 text-caption uppercase tracking-wide text-faint">
-                        {t("Skills")}
-                      </div>
-                      {visibleSkills.map((skill) => (
-                        <MenuItem
-                          key={skill.path}
-                          onSelect={() => {
-                            insertSkillFromMenu(skill);
-                            close();
-                          }}
-                        >
-                          <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-1.5">
-                              <span className="truncate">@{skillToken(skill)}</span>
-                              {skill.path.startsWith("workspace:") && (
-                                <span className="shrink-0 rounded-full bg-surface px-1.5 text-micro text-faint">{t("Team")}</span>
-                              )}
-                            </span>
-                            <span
-                              className="block truncate text-caption text-faint"
-                              title={skill.description}
-                            >
-                              {skill.description}
-                            </span>
-                          </span>
-                        </MenuItem>
-                      ))}
-                    </>
-                  ) : (
-                    <div className="px-2 py-1.5 text-small text-faint">
-                      {t("No skills found on this machine.")}
-                    </div>
-                  )}
-                  <div className="my-1 border-t border-border" />
-                  <MenuItem
-                    onSelect={() => {
-                      close();
-                      onNew();
-                    }}
-                  >
-                    <Plus size={13} /> {t("New conversation")}
-                  </MenuItem>
-                </>
-              )}
-            </Menu>
-          )}
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 whitespace-nowrap @[360px]:flex-nowrap">
-            {actions}
-            <div className="ml-auto flex min-w-0 items-center gap-1">
-              {rightActions}
-              <button
-                type="button"
-                onClick={() => (stopping && onStop ? onStop() : submitComposer())}
-                disabled={!stopping && (!canSend || submitDisabled)}
-                className={`flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] transition-[color,background-color,opacity,scale] duration-120 ease-out active:enabled:scale-[0.95] disabled:bg-elevated disabled:text-faint ${stopping ? "bg-text text-bg hover:bg-accent-hover" : "bg-accent text-white hover:bg-accent-hover"}`}
-                aria-label={t(stopping ? "Stop" : busy ? "Send after this reply" : "Send")}
-                title={t(stopping ? "Stop" : busy ? "Send after this reply" : "Send")}
+              <Paperclip size={15} />
+            </button>)}
+            {onNew && (
+              <Menu
+                width={260}
+                align="left"
+                ariaLabel={t("Attach files or skills")}
+                triggerClassName="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.94]"
+                trigger={<Plus size={15} />}
               >
-                {stopping ? <Square size={11} fill="currentColor" /> : <ArrowUp size={15} />}
-              </button>
+                {(close) => (
+                  <>
+                    <MenuItem
+                      onSelect={() => {
+                        close();
+                        fileInput.current?.click();
+                      }}
+                    >
+                      <Paperclip size={13} /> {t("Attach files…")}
+                    </MenuItem>
+                    <div className="my-1 border-t border-border" />
+                    {/* Skills are made and changed under Team › Skills (design-final p23/04); this
+                        computer's skill folders are read only. Kept above the long list. */}
+                    <MenuItem
+                      onSelect={() => {
+                        close();
+                        router.push(`/${workspaceId}/team?tab=skills`);
+                      }}
+                    >
+                      <Wrench size={13} /> {t("Workspace skills…")}
+                    </MenuItem>
+                    <div className="my-1 border-t border-border" />
+                    {/* The same skills "@" offers, without having to remember a name. */}
+                    {visibleSkills.length > 0 ? (
+                      <>
+                        <div className="px-2 pb-1 pt-1 text-caption uppercase tracking-wide text-faint">
+                          {t("Skills")}
+                        </div>
+                        {visibleSkills.map((skill) => (
+                          <MenuItem
+                            key={skill.path}
+                            onSelect={() => {
+                              insertSkillFromMenu(skill);
+                              close();
+                            }}
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center gap-1.5">
+                                <span className="truncate">@{skillToken(skill)}</span>
+                                {skill.path.startsWith("workspace:") && (
+                                  <span className="shrink-0 rounded-full bg-surface px-1.5 text-micro text-faint">{t("Team")}</span>
+                                )}
+                              </span>
+                              <span
+                                className="block truncate text-caption text-faint"
+                                title={skill.description}
+                              >
+                                {skill.description}
+                              </span>
+                            </span>
+                          </MenuItem>
+                        ))}
+                      </>
+                    ) : (
+                      <div className="px-2 py-1.5 text-small text-faint">
+                        {t("No skills found on this machine.")}
+                      </div>
+                    )}
+                    <div className="my-1 border-t border-border" />
+                    <MenuItem
+                      onSelect={() => {
+                        close();
+                        onNew();
+                      }}
+                    >
+                      <Plus size={13} /> {t("New conversation")}
+                    </MenuItem>
+                  </>
+                )}
+              </Menu>
+            )}
+            <div className="flex min-w-0 items-center gap-0.5 whitespace-nowrap">
+              {actions}
             </div>
+          </div>
+          <div className="ml-auto flex min-w-0 items-center gap-1 max-[600px]:ml-0 max-[600px]:w-full max-[600px]:justify-between">
+            <div className="flex min-w-0 items-center gap-1">
+              {rightActions}
+            </div>
+            <button
+              type="button"
+              onClick={() => (stopping && onStop ? onStop() : submitComposer())}
+              disabled={!stopping && (!canSend || submitDisabled)}
+              className={`flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] transition-[color,background-color,opacity,scale] duration-120 ease-out active:enabled:scale-[0.95] disabled:bg-elevated disabled:text-faint ${stopping ? "bg-text text-bg hover:bg-accent-hover" : "bg-accent text-white hover:bg-accent-hover"}`}
+              aria-label={t(stopping ? "Stop" : busy ? "Send after this reply" : "Send")}
+              title={t(stopping ? "Stop" : busy ? "Send after this reply" : "Send")}
+            >
+              {stopping ? <Square size={11} fill="currentColor" /> : <ArrowUp size={15} />}
+            </button>
           </div>
         </div>
       </div>
@@ -2707,7 +2897,7 @@ function StartComposer({
                       setText(prompt);
                       requestAnimationFrame(() => inputRef.current?.focus());
                     }}
-                    className="inline-flex h-8 items-center rounded-[8px] border border-border bg-bg px-3 text-small text-muted transition-[color,background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-active hover:text-text active:scale-[0.98]"
+                    className="inline-flex min-h-8 items-center rounded-[8px] border border-border bg-bg px-3 py-1.5 text-center text-small leading-snug text-muted transition-[color,background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-active hover:text-text active:scale-[0.98]"
                   >
                     {prompt}
                   </button>
@@ -3261,7 +3451,7 @@ export function AgentWorkspace({
                 </div>
               </div>
             </div>
-            <div className="shrink-0 px-[clamp(16px,4cqw,32px)] pb-4 pt-1 max-[600px]:border-t max-[600px]:border-border max-[600px]:py-2">
+            <div className="shrink-0 px-[clamp(16px,4cqw,32px)] pb-4 pt-1 max-[600px]:px-3 max-[600px]:pb-2.5 max-[600px]:pt-1">
               <div className="mx-auto w-full max-w-[680px]">
                 <Composer
                   workspaceId={workspaceId}
@@ -4465,7 +4655,7 @@ function Conversation({
       </button>
       </div>
 
-      <div className="shrink-0 px-[clamp(16px,4cqw,32px)] pb-4 pt-1 max-[600px]:border-t max-[600px]:border-border max-[600px]:py-2">
+      <div className="shrink-0 px-[clamp(16px,4cqw,32px)] pb-4 pt-1 max-[600px]:px-3 max-[600px]:pb-2.5 max-[600px]:pt-1">
         <div className="mx-auto w-full max-w-[680px]">
           {turnTaken && active.turnUserName && (
             <p className="mb-2 rounded-md border border-border bg-surface px-3 py-2 text-small text-text" data-testid="shared-turn-lock">

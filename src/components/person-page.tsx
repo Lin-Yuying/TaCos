@@ -103,8 +103,8 @@ export function PersonPage({
           { label: t("Activity"), href: `/${workspaceId}/team?tab=activity&person=${person.id}`, on: false },
         ]}
       />
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
-        <div className="min-h-0 min-w-0 overflow-y-auto px-3 pt-4" data-person-tasks>
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px] max-[600px]:flex max-[600px]:flex-col-reverse max-[600px]:overflow-y-auto">
+        <div className="min-h-0 min-w-0 overflow-y-auto px-3 pt-4 max-[600px]:overflow-visible max-[600px]:pb-6" data-person-tasks>
           {issues.length ? (
             <IssueTable
               issues={issues}
@@ -116,7 +116,7 @@ export function PersonPage({
             <p className="px-3 py-6 text-small text-faint">{tab === "created" ? t("No tasks created yet.") : t("Nothing assigned.")}</p>
           )}
         </div>
-        <aside className="flex min-h-0 flex-col gap-[18px] overflow-y-auto border-l border-border px-5 pt-6" data-person-side>
+        <aside className="flex min-h-0 flex-col gap-[18px] overflow-y-auto border-l border-border px-5 pt-6 max-[600px]:shrink-0 max-[600px]:overflow-visible max-[600px]:border-b max-[600px]:border-l-0 max-[600px]:px-4 max-[600px]:py-4" data-person-side>
           <div className="mb-0.5 flex items-center gap-3.5">
             <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={48} />
             <span className="min-w-0">

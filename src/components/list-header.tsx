@@ -119,7 +119,7 @@ export function TaskListHeading({
           )}
         </Menu>
       </h1>
-      <span data-task-result-count className="shrink-0 text-small text-faint">{matchingCount}</span>
+      {matchingCount > 0 && <span data-task-result-count className="shrink-0 text-small text-faint">{matchingCount}</span>}
       {projectName && (
         <span className="hidden max-w-[140px] shrink-0 truncate rounded-[5px] bg-elevated px-1.5 py-0.5 text-caption text-muted @min-[420px]:inline">
           {projectName}
@@ -198,7 +198,7 @@ function TaskSearchField({ q, onClose }: { q: string; onClose: () => void }) {
   const router = useRouter();
   const [value, setValue] = useState(q);
   return (
-    <div data-task-search className={`${SEARCH_FIELD} w-[190px]`}>
+    <div data-task-search className={`${SEARCH_FIELD} w-[190px] max-[600px]:w-28`}>
       <Search size={14} className="shrink-0" />
       <DebouncedInput
         autoFocus

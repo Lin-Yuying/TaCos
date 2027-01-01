@@ -49,7 +49,7 @@ type Draft = {
 };
 
 // design-final p12/03: Name / Projects / Owner / Target date / Progress.
-const ROW_GRID = "grid grid-cols-[1fr_150px_120px_110px_80px] items-center gap-4 rounded-lg px-3";
+const ROW_GRID = "grid grid-cols-[1fr_150px_120px_110px_80px] items-center gap-4 rounded-lg px-3 max-[600px]:grid-cols-[minmax(0,1fr)_auto] max-[600px]:gap-2 max-[600px]:px-2";
 
 const COMPACT_FIELD =
   "rounded-md border border-border bg-bg px-2 py-1 text-small text-text";
@@ -238,7 +238,7 @@ export function PlanningInitiatives({
           </div>
         ) : (
           <>
-            <div className={`${ROW_GRID} h-9 text-small text-faint`}>
+            <div className={`${ROW_GRID} h-9 text-small text-faint max-[600px]:hidden`}>
               <span>{t("Name")}</span><span>{t("Projects")}</span><span>{t("Owner")}</span><span>{t("Target date")}</span><span className="text-right">{t("Progress")}</span>
             </div>
             {shown.map((initiative) => (
@@ -250,17 +250,17 @@ export function PlanningInitiatives({
                   {initiative.description && <span className="block truncate text-small text-faint">{initiative.description}</span>}
                 </span>
                 {initiative.projects.length === 0 ? (
-                  <span className="text-small text-faint">{t("No projects linked")}</span>
+                  <span className="text-small text-faint max-[600px]:hidden">{t("No projects linked")}</span>
                 ) : (
-                  <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted">
+                  <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted max-[600px]:hidden">
                     {initiative.projects.slice(0, 3).map((project) => <ProjectIcon key={project.id} color={project.color} icon={project.icon} size={13} />)}
                     {initiative.projects.length === 1 ? t("1 project") : t("{count} projects", { count: initiative.projects.length })}
                   </span>
                 )}
-                <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted">
+                <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted max-[600px]:hidden">
                   {initiative.ownerName ? <><AssigneeAvatar displayName={initiative.ownerName} avatar={initiative.ownerAvatar} size={20} /><span className="truncate">{firstName(initiative)}</span></> : <span className="text-faint">{t("No owner")}</span>}
                 </span>
-                <span className={`whitespace-nowrap text-small ${initiative.targetDate ? "text-muted" : "text-faint"}`}>
+                <span className={`whitespace-nowrap text-small max-[600px]:hidden ${initiative.targetDate ? "text-muted" : "text-faint"}`}>
                   {initiative.targetDate ? formatDay(initiative.targetDate, locale) : t("No target date")}
                 </span>
                 <span className={`text-right text-small tabular-nums ${initiative.projects.length ? "text-muted" : "text-faint"}`}>

@@ -410,7 +410,7 @@ export function IssueTable({
               {!expanded && <ChevronRight size={14} className="text-faint" aria-hidden />}
               {group.key === "needs-you" ? <CircleAlert size={14} className="text-muted" aria-hidden /> : status ? <StatusIcon status={status} size={14} /> : null}
               {t(group.label)}
-              <span className="font-normal tabular-nums text-faint">{group.tasks.length}</span>
+              {group.tasks.length > 0 && <span className="font-normal tabular-nums text-faint">{group.tasks.length}</span>}
             </button>
             {status && <span className="relative z-[1] opacity-0 transition-opacity group-hover/gh:opacity-100 focus-within:opacity-100"><AddIssueButton status={status} /></span>}
           </div>

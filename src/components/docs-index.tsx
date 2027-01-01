@@ -24,7 +24,7 @@ import { Modal } from "@/components/ui/modal";
 import { ICON_BTN, PageHead, PRIMARY_BTN } from "@/components/ui/page-head";
 import { BADGE_ORANGE, BOX, LINE, SEARCH_FIELD, SEC, SEC_TITLE } from "@/lib/page-chrome";
 
-const GRID = "grid grid-cols-[20px_minmax(0,1fr)_150px_130px_110px] items-center gap-3 @max-[760px]:grid-cols-[20px_minmax(0,1fr)_110px]";
+const GRID = "grid grid-cols-[20px_minmax(0,1fr)_150px_130px_110px] items-center gap-3 @max-[760px]:grid-cols-[20px_minmax(0,1fr)_110px] max-[600px]:grid-cols-[20px_minmax(0,1fr)_auto] max-[600px]:gap-2";
 const WIDE = "@max-[760px]:hidden";
 const TOOL = "flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small text-muted hover:bg-elevated hover:text-text [&>svg]:size-3.5";
 const GHOST_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5";
@@ -222,7 +222,7 @@ export function DocsIndex({
     <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
       <PageHead title={t("Documents")} actions={<>
         {!empty && (searching || query ? (
-          <label className={`${SEARCH_FIELD} w-[220px]`}>
+          <label className={`${SEARCH_FIELD} w-[220px] max-[600px]:w-28`}>
             <Search size={13} className="shrink-0" aria-hidden />
             <input autoFocus={!query} aria-label={t("Search documents")} placeholder={t("Search documents")} value={query} onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => { if (event.key === "Escape" && !query) setSearching(false); }}
@@ -230,10 +230,10 @@ export function DocsIndex({
             <button type="button" aria-label={t("Clear search")} onClick={() => { setQuery(""); setSearching(false); }} className="shrink-0 text-faint hover:text-text"><X size={12} /></button>
           </label>
         ) : <button type="button" aria-label={t("Search documents")} title={t("Search documents")} onClick={() => setSearching(true)} className={ICON_BTN}><Search /></button>)}
-        {importMenu(<><Upload aria-hidden />{t("Import")}</>, `${TOOL} mx-1`)}
+        {importMenu(<><Upload aria-hidden /><span className="max-[600px]:hidden">{t("Import")}</span></>, `${TOOL} mx-1 max-[600px]:mx-0`)}
         <NewPageMenu workspaceId={workspaceId} className={PRIMARY_BTN} />
       </>} />
-      <div ref={scroller} data-doc-index-scroll className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain px-8 pb-8 pt-6">
+      <div ref={scroller} data-doc-index-scroll className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain px-8 pb-8 pt-6 max-[600px]:px-4 max-[600px]:pb-5 max-[600px]:pt-3">
         {/* Folder structure becomes the page tree, so subfolders arrive as subpages. */}
         <input
           ref={filesRef}
@@ -323,10 +323,10 @@ export function DocsIndex({
         ) : <>
           {!needle && <>
             <h2 className="m-0 text-meta font-medium text-faint">{t("Recent documents")}</h2>
-            <div data-testid="docs-recent" className="mb-8 mt-2.5 grid grid-cols-4 gap-3 @max-[760px]:grid-cols-2">
+            <div data-testid="docs-recent" className="mb-8 mt-2.5 grid grid-cols-4 gap-3 @max-[760px]:grid-cols-2 max-[600px]:mb-6 max-[600px]:gap-2">
               {recent.map((page) => (
                 <Link key={page.id} href={`/${workspaceId}/docs/${page.id}`} data-doc-recent={page.id}
-                  className="flex min-h-[120px] min-w-0 flex-col gap-2 rounded-xl border border-border p-3.5 transition-colors hover:bg-surface">
+                  className="flex min-h-[120px] min-w-0 flex-col gap-2 rounded-xl border border-border p-3.5 transition-colors hover:bg-surface max-[600px]:min-h-[96px] max-[600px]:p-2.5">
                   <span className="grid size-7 place-items-center rounded-lg bg-surface text-muted [&>svg]:size-[15px]">{page.icon ? <span className="text-body leading-none">{page.icon}</span> : <FileText aria-hidden />}</span>
                   <span className="line-clamp-2 text-body leading-[1.45] text-text">{!page.title || page.title === "Untitled" ? t("Untitled") : /^Untitled (\d+)$/.test(page.title) ? `${t("Untitled")} ${page.title.slice(9)}` : page.title}</span>
                   <span className="mt-auto flex min-w-0 items-center gap-1.5 text-meta tabular-nums text-faint">

@@ -1864,7 +1864,7 @@ export function WorkspaceShell({
           workspaceName={workspace.name}
           projects={projects}
           account={<UserMenu user={user} adminUrl={user.siteRole === "admin" ? "/admin" : workspace.role === "admin" ? `/admin/${workspace.id}` : null} />}
-          unread={unread ?? 0}
+          unread={(unread ?? 0) + activeReviewTasks}
           agentAllowed={agentAllowed}
           hidden={hiddenSections}
         />

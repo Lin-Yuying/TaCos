@@ -37,7 +37,7 @@ type Tab = "active" | "completed" | "all";
 type Sort = "target" | "name" | "updated" | "created";
 const SORTS: [Sort, string][] = [["target", "Target date"], ["name", "Name"], ["updated", "Last updated"], ["created", "Created"]];
 const HEALTH_TEXT = { on_track: "text-[#17694a]", at_risk: "text-[#8a6d0b]", off_track: "text-[#a9541a]" } as const;
-const GRID = "grid grid-cols-[minmax(0,1fr)_148px_136px_166px_126px_96px] items-center @max-[900px]:grid-cols-[minmax(0,1fr)_148px_92px]";
+const GRID = "grid grid-cols-[minmax(0,1fr)_148px_136px_166px_126px_96px] items-center @max-[900px]:grid-cols-[minmax(0,1fr)_148px_92px] max-[600px]:grid-cols-[minmax(0,1fr)_auto] max-[600px]:gap-2.5";
 const WIDE = "@max-[900px]:hidden";
 const TOOL = "flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small hover:bg-elevated hover:text-text [&>svg]:size-3.5";
 
@@ -112,7 +112,7 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
               <span className={`flex min-w-0 items-center gap-1.5 text-small text-text ${WIDE}`}>
                 {project.lead ? <><AssigneeAvatar displayName={project.lead.displayName} avatar={project.lead.avatar} size={18} /><span className="truncate">{project.lead.displayName.split(" ")[0]}</span></> : <span className="text-faint">—</span>}
               </span>
-              <span className={`text-meta tabular-nums ${project.targetDate ? "text-muted" : "text-faint"}`}>{date(project.targetDate)}</span>
+              <span className={`text-meta tabular-nums max-[600px]:hidden ${project.targetDate ? "text-muted" : "text-faint"}`}>{date(project.targetDate)}</span>
             </div>
           )}
         </EntityRow>
@@ -120,13 +120,41 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
     );
   };
 
+  const filterAndSort = (
+    <>
+      <Menu ariaLabel={t("Filter")} width={220} align="right" triggerClassName={`${TOOL} ${filters ? "bg-elevated text-text" : "text-muted"}`}
+        trigger={<><ListFilter aria-hidden />{t("Filter")}{filters > 0 && <span className="text-caption text-accent">{filters}</span>}</>}>
+        {(close) => <>
+          <div className="px-2 py-1 text-caption font-medium text-faint">{t("Health")}</div>
+          {([...Object.keys(PROJECT_HEALTH), "none"] as (ProjectHealth | "none")[]).map((value) => (
+            <MenuItem key={value} active={healthFilter === value} onSelect={() => { setHealthFilter(healthFilter === value ? null : value); close(); }}>
+              {value === "none" ? t("No update") : t(PROJECT_HEALTH[value])}
+            </MenuItem>
+          ))}
+          <div className="my-1 border-t border-border" />
+          <div className="px-2 py-1 text-caption font-medium text-faint">{t("Lead")}</div>
+          {leads.map((person) => (
+            <MenuItem key={person.id} active={leadFilter === person.id} onSelect={() => { setLeadFilter(leadFilter === person.id ? null : person.id); close(); }}>
+              <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={16} />{person.displayName}
+            </MenuItem>
+          ))}
+          {filters > 0 && <><div className="my-1 border-t border-border" /><MenuItem onSelect={() => { setLeadFilter(null); setHealthFilter(null); close(); }}>{t("Clear filters")}</MenuItem></>}
+        </>}
+      </Menu>
+      <Menu ariaLabel={t("Sort")} width={200} align="right" triggerClassName={`${TOOL} text-muted`}
+        trigger={<><ArrowDownUp aria-hidden />{t(SORTS.find(([value]) => value === sort)![1])}</>}>
+        {(close) => SORTS.map(([value, label]) => <MenuItem key={value} active={sort === value} onSelect={() => { setSort(value); close(); }}>{t(label)}</MenuItem>)}
+      </Menu>
+    </>
+  );
+
   return (
     <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
       <PageHead title={t("Projects")}
         tabs={(["active", "completed", "all"] as Tab[]).map((key) => ({ label: t(key === "active" ? "Active" : key === "completed" ? "Completed" : "All"), href: href(key), on: tab === key }))}
         actions={<>
           {searching || query ? (
-            <label className={`${SEARCH_FIELD} w-[220px]`}>
+            <label className={`${SEARCH_FIELD} w-[220px] max-[600px]:w-28`}>
               <Search size={13} className="shrink-0" aria-hidden />
               <input autoFocus={!query} aria-label={t("Search projects")} placeholder={t("Search projects")} value={query} onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => { if (event.key === "Escape" && !query) setSearching(false); }}
@@ -134,36 +162,15 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
               <button type="button" aria-label={t("Clear search")} onClick={() => { setQuery(""); setSearching(false); }} className="shrink-0 text-faint hover:text-text"><X size={12} /></button>
             </label>
           ) : <button type="button" aria-label={t("Search projects")} title={t("Search projects")} onClick={() => setSearching(true)} className={ICON_BTN}><Search /></button>}
-          <button type="button" data-testid="projects-new" onClick={() => setProjectComposerOpen(true)} className={`${PRIMARY_BTN} ml-1`}><Plus />{t("New project")}</button>
+          <button type="button" data-testid="projects-new" aria-label={t("New project")} title={t("New project")} onClick={() => setProjectComposerOpen(true)} className={`${PRIMARY_BTN} ml-1 max-[600px]:px-2`}><Plus /><span className="max-[600px]:hidden">{t("New project")}</span></button>
         </>}
-        tabsRight={<>
-          <Menu ariaLabel={t("Filter")} width={220} align="right" triggerClassName={`${TOOL} ${filters ? "bg-elevated text-text" : "text-muted"}`}
-            trigger={<><ListFilter aria-hidden />{t("Filter")}{filters > 0 && <span className="text-caption text-accent">{filters}</span>}</>}>
-            {(close) => <>
-              <div className="px-2 py-1 text-caption font-medium text-faint">{t("Health")}</div>
-              {([...Object.keys(PROJECT_HEALTH), "none"] as (ProjectHealth | "none")[]).map((value) => (
-                <MenuItem key={value} active={healthFilter === value} onSelect={() => { setHealthFilter(healthFilter === value ? null : value); close(); }}>
-                  {value === "none" ? t("No update") : t(PROJECT_HEALTH[value])}
-                </MenuItem>
-              ))}
-              <div className="my-1 border-t border-border" />
-              <div className="px-2 py-1 text-caption font-medium text-faint">{t("Lead")}</div>
-              {leads.map((person) => (
-                <MenuItem key={person.id} active={leadFilter === person.id} onSelect={() => { setLeadFilter(leadFilter === person.id ? null : person.id); close(); }}>
-                  <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={16} />{person.displayName}
-                </MenuItem>
-              ))}
-              {filters > 0 && <><div className="my-1 border-t border-border" /><MenuItem onSelect={() => { setLeadFilter(null); setHealthFilter(null); close(); }}>{t("Clear filters")}</MenuItem></>}
-            </>}
-          </Menu>
-          <Menu ariaLabel={t("Sort")} width={200} align="right" triggerClassName={`${TOOL} text-muted`}
-            trigger={<><ArrowDownUp aria-hidden />{t(SORTS.find(([value]) => value === sort)![1])}</>}>
-            {(close) => SORTS.map(([value, label]) => <MenuItem key={value} active={sort === value} onSelect={() => { setSort(value); close(); }}>{t(label)}</MenuItem>)}
-          </Menu>
-        </>} />
+        tabsRight={<div className="hidden items-center gap-1 min-[601px]:flex">{filterAndSort}</div>} />
+      <div className="hidden shrink-0 items-center gap-1 overflow-x-auto border-b border-border-soft px-3 py-1.5 max-[600px]:flex">
+        {filterAndSort}
+      </div>
       <div className="min-h-0 flex-1 overflow-auto px-2 pb-6 pt-1">
         <div className="max-w-[1160px]">
-        <div aria-hidden className={`${GRID} h-9 px-3 text-meta font-medium text-faint`}>
+        <div aria-hidden className={`${GRID} h-9 px-3 text-meta font-medium text-faint max-[600px]:hidden`}>
           <span>{t("Name")}</span><span>{t("Status")}</span><span className={WIDE}>{t("Health")}</span>
           <span className={WIDE}>{t("Progress")}</span><span className={WIDE}>{t("Lead")}</span><span>{t("Target")}</span>
         </div>

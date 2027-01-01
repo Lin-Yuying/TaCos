@@ -111,7 +111,7 @@ const FILTERS: { key: "all" | RunKind; label: string }[] = [
   { key: "paused", label: "Not started" },
 ];
 
-const RUN_GRID = "grid grid-cols-[72px_minmax(0,1fr)_150px_64px_56px] items-center gap-3 px-5";
+const RUN_GRID = "grid grid-cols-[72px_minmax(0,1fr)_150px_64px_56px] items-center gap-3 px-5 max-[600px]:grid-cols-[minmax(0,1fr)_auto] max-[600px]:gap-2 max-[600px]:px-4";
 
 function RunsTable({ runs, paused, viewerId, filter }: { runs: AgentRunRow[]; paused: boolean; viewerId: string; filter: "all" | RunKind }) {
   const t = useT();
@@ -120,16 +120,16 @@ function RunsTable({ runs, paused, viewerId, filter }: { runs: AgentRunRow[]; pa
     .filter(({ kind }) => filter === "all" || kind === filter || (filter === "paused" && kind === "waiting"));
   return (
     <div data-agent-runs>
-      <div className={`${RUN_GRID} mb-1 h-9 border-b border-border text-small text-faint`}>
+      <div className={`${RUN_GRID} mb-1 h-9 border-b border-border text-small text-faint max-[600px]:hidden`}>
         <span>{t("Task")}</span><span>{t("Title")}</span><span>{t("Run")}</span><span className="text-right">{t("Time")}</span><span className="text-right">{t("Tokens")}</span>
       </div>
       {rows.map(({ run, kind }) => (
         <button key={run.id} type="button" onClick={() => openIssue(run.issueId)} className={`${RUN_GRID} h-10 w-full text-left text-body hover:bg-active`} data-run-kind={kind}>
-          <span className="font-mono text-small text-faint">{run.identifier}</span>
+          <span className="font-mono text-small text-faint max-[600px]:hidden">{run.identifier}</span>
           <span className="truncate">{run.title}</span>
           <RunStatus run={run} kind={kind} viewerId={viewerId} t={t} />
-          <span className="text-right text-small tabular-nums text-muted">{minutes(run.durationMs)}</span>
-          <span className="text-right text-small tabular-nums text-muted">{tokens(run.tokens)}</span>
+          <span className="text-right text-small tabular-nums text-muted max-[600px]:hidden">{minutes(run.durationMs)}</span>
+          <span className="text-right text-small tabular-nums text-muted max-[600px]:hidden">{tokens(run.tokens)}</span>
         </button>
       ))}
       {rows.length === 0 && <p className="px-5 py-6 text-small text-faint">{runs.length ? t("No runs match this filter.") : t("No runs yet. Assign a task to this agent to start one.")}</p>}

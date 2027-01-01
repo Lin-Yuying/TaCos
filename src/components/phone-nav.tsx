@@ -16,7 +16,7 @@ function PhoneTab({ href, active, icon, badge, children }: {
     <Link href={href} aria-current={active ? "page" : undefined} className={`${TAB} ${active ? "font-semibold text-text" : "text-faint"}`}>
       {icon}
       {children}
-      {!!badge && <span className="absolute left-1/2 top-0.5 ml-2 text-caption font-medium leading-4 text-text tabular-nums">{badge}</span>}
+      {!!badge && <span aria-hidden className="absolute left-1/2 top-1.5 ml-2 size-[6px] rounded-full bg-accent" />}
     </Link>
   );
 }

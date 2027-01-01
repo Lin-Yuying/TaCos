@@ -55,7 +55,7 @@ export function PageHead({ title, count, crumbs, actions, tabs, tabsRight }: {
   }, [tabKey, tabs?.length]);
 
   const current = tabs?.find((tab) => tab.on) ?? tabs?.[0];
-  const count_ = (tab: PageTab) => tab.count !== undefined && tab.count !== null && <span className="font-normal tabular-nums text-faint">{tab.count}</span>;
+  const count_ = (tab: PageTab) => tab.count !== undefined && tab.count !== null && tab.count > 0 && <span className="font-normal tabular-nums text-faint">{tab.count}</span>;
 
   return (
     // Phones (design-final p21/03–08): a large title, or a back arrow and the current page for
@@ -65,7 +65,7 @@ export function PageHead({ title, count, crumbs, actions, tabs, tabsRight }: {
         <div ref={head} className="flex shrink-0 items-center max-w-[45%]">
         {title ? (
           <h1 className="m-0 flex min-w-0 items-baseline gap-2 text-prose font-semibold tracking-[-0.014em] text-text max-[600px]:text-heading"><span className="truncate">{title}</span>
-            {count !== undefined && <span className="text-meta font-normal tabular-nums text-faint">{count}</span>}</h1>
+            {count !== undefined && count > 0 && <span className="text-meta font-normal tabular-nums text-faint">{count}</span>}</h1>
         ) : (
           <nav className="flex min-w-0 items-center gap-1.5 text-body text-faint max-[600px]:text-lead">
             {(() => { const back = (crumbs ?? []).slice(0, -1).reverse().find((crumb) => crumb.href); return back ? (

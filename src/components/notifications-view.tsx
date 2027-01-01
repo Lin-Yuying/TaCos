@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
-  ArrowUpRight, AtSign, Bell, BellOff, Bot, Check, CheckCheck, ChevronRight, CircleAlert, CircleX, CornerDownLeft, Ellipsis,
+  ArrowUpRight, AtSign, Bell, BellOff, Bot, Check, CheckCheck, ChevronLeft, ChevronRight, CircleAlert, CircleX, CornerDownLeft, Ellipsis,
   Eye, Info, Inbox, ListFilter, MessageSquare, OctagonPause, Settings, Trash2, User, Users, X,
 } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
@@ -316,6 +316,7 @@ export function NotificationsView({
   const [prefs, setPrefs] = useState(initialPrefs);
   const [mutes, setMutes] = useState(initialMutes);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [pane, setPane] = useState<{ key: string; data: InboxPane | null } | null>(null);
   const [draft, setDraft] = useState("");
   const [snoozing, setSnoozing] = useState<string | null>(null);
@@ -519,8 +520,13 @@ export function NotificationsView({
   /** Picking a row shows it on the right and reads it at once, including the row already shown;
    * markRead keeps it in Unread until another row is read, so it does not slide away. The first row
    * shown on arrival was not picked and stays unread. */
+  useEffect(() => {
+    setMobileDetailOpen(false);
+  }, [view, show]);
+
   function select(key: string) {
     setSelectedKey(key);
+    setMobileDetailOpen(true);
     setDraft("");
     const item = items.find((row) => row.id === key);
     if (item?.state === "unread") void markRead(item);
@@ -839,7 +845,7 @@ export function NotificationsView({
       {zero ? (
         <>
           {tabs}
-          <div className="flex flex-1 flex-col items-center pt-[150px] text-center" data-inbox-zero>
+          <div className="flex flex-1 flex-col items-center pt-[150px] text-center max-[600px]:px-6 max-[600px]:pt-16" data-inbox-zero>
             <OtterMark className="mb-4 size-[72px] opacity-90" />
             <p className="m-0 mb-1.5 text-lead font-semibold">{t("You’re all caught up")}</p>
             <p className="m-0 mb-4 max-w-[360px] text-body leading-[1.6] text-muted">{t("Agents show up here when they need a decision or a review. Turn on proactive mode and My agent sends suggestions too.")}</p>
@@ -849,7 +855,7 @@ export function NotificationsView({
       ) : empty && view === "review" ? (
         <>
           <div className="border-b border-border">{tabs}</div>
-          <div className="flex flex-1 flex-col items-center pt-[176px] text-center" data-inbox-review-empty>
+          <div className="flex flex-1 flex-col items-center pt-[176px] text-center max-[600px]:px-6 max-[600px]:pt-16" data-inbox-review-empty>
             <OtterMark className="mb-4 size-[72px] opacity-90" />
             <p className="m-0 mb-1.5 text-lead font-semibold">{t("No tasks wait for review")}</p>
             <p className="m-0 max-w-[360px] text-body leading-[1.6] text-muted">{t("When a task you assigned, or an agent you manage, finishes a run, it lands here with the result.")}</p>
@@ -858,15 +864,15 @@ export function NotificationsView({
       ) : empty && view === "all" && show === "everything" && !initialQuery ? (
         <>
           <div className="border-b border-border">{tabs}</div>
-          <div className="flex flex-1 flex-col items-center pt-[176px] text-center" data-inbox-all-empty>
+          <div className="flex flex-1 flex-col items-center pt-[176px] text-center max-[600px]:px-6 max-[600px]:pt-16" data-inbox-all-empty>
             <OtterMark className="mb-4 size-[72px] opacity-90" />
             <p className="m-0 mb-1.5 text-lead font-semibold">{t("No notifications yet")}</p>
             <p className="m-0 max-w-[360px] text-body leading-[1.6] text-muted">{t("Mentions, assignments, reviews, and agent updates will show up here.")}</p>
           </div>
         </>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-[400px_minmax(0,1fr)]">
-          <div className="flex min-h-0 flex-col border-r border-border">
+        <div className="grid min-h-0 flex-1 grid-cols-[400px_minmax(0,1fr)] max-[600px]:relative max-[600px]:block">
+          <div className="flex h-full min-h-0 flex-col border-r border-border max-[600px]:border-r-0">
             {tabs}
             {snoozing && (
               <div className="flex flex-wrap items-center gap-1.5 border-y border-border px-4 py-2 text-small" data-inbox-snooze>
@@ -905,7 +911,9 @@ export function NotificationsView({
                 : <><span><Kbd>↑</Kbd><Kbd>↓</Kbd>{t("Move")}</span><span><Kbd>⏎</Kbd>{t("Reply")}</span><span><Kbd>E</Kbd>{t("Open task")}</span></>}
             </div>
           </div>
-          {renderPane()}
+          <div className={`flex h-full min-h-0 min-w-0 flex-col max-[600px]:absolute max-[600px]:inset-0 max-[600px]:z-20 max-[600px]:bg-bg ${mobileDetailOpen && selected ? "" : "max-[600px]:hidden"}`}>
+            {renderPane()}
+          </div>
         </div>
       )}
 
@@ -948,7 +956,7 @@ export function NotificationsView({
             ) : empty && view === "all" && show === "everything" && !initialQuery ? (
         <>
           <div className="border-b border-border">{tabs}</div>
-          <div className="flex flex-1 flex-col items-center pt-[176px] text-center" data-inbox-all-empty>
+          <div className="flex flex-1 flex-col items-center pt-[176px] text-center max-[600px]:px-6 max-[600px]:pt-16" data-inbox-all-empty>
             <OtterMark className="mb-4 size-[72px] opacity-90" />
             <p className="m-0 mb-1.5 text-lead font-semibold">{t("No notifications yet")}</p>
             <p className="m-0 max-w-[360px] text-body leading-[1.6] text-muted">{t("Mentions, assignments, reviews, and agent updates will show up here.")}</p>
@@ -1081,7 +1089,12 @@ export function NotificationsView({
       // Still loading, or a notice without a task (a document, a project, a deleted workspace).
       if (targetOf(selected) && pane?.key !== selected.key) return <div className="min-w-0" data-inbox-pane="loading" />;
       return (
-        <div className="flex min-w-0 flex-col px-10 pt-14" data-inbox-pane="notice">
+        <div className="flex min-w-0 flex-col px-10 pt-14 max-[600px]:px-4 max-[600px]:pt-3" data-inbox-pane="notice">
+          <div className="mb-3 hidden items-center max-[600px]:flex">
+            <button type="button" onClick={() => setMobileDetailOpen(false)} className="-ml-1.5 inline-flex h-8 items-center gap-1 rounded-lg px-2 text-small text-muted hover:bg-active hover:text-text">
+              <ChevronLeft size={16} aria-hidden />{t("Inbox")}
+            </button>
+          </div>
           <p className="m-0 max-w-[640px] text-prose leading-[1.68] text-text">{item ? sentence(item, t) : ""}</p>
           {item && (item.pageId || item.type === "project_commented") && (
             <div className="mt-4"><button type="button" onClick={openTarget} className={GHOST}>{item.pageId ? t("Open document") : t("Open project")}<ArrowUpRight /></button></div>
@@ -1091,9 +1104,12 @@ export function NotificationsView({
     }
     const canSend = !(data.card?.kind === "review" && !data.card.canReview);
     return (
-      <div className="flex min-h-0 min-w-0 flex-col" data-inbox-pane={data.card?.kind ?? "events"}>
-        <div className="flex h-11 shrink-0 items-center gap-2 pr-4 pl-10">
-          <span className="flex items-center gap-1.5 text-meta tabular-nums text-faint">{data.projectName}<ChevronRight size={12} />{data.identifier}</span>
+      <div className="flex h-full min-h-0 min-w-0 flex-col" data-inbox-pane={data.card?.kind ?? "events"}>
+        <div className="flex h-11 shrink-0 items-center gap-2 pr-4 pl-10 max-[600px]:border-b max-[600px]:border-border-soft max-[600px]:px-3">
+          <button type="button" aria-label={t("Inbox")} onClick={() => setMobileDetailOpen(false)} className="-ml-1 hidden size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-active hover:text-text max-[600px]:inline-flex">
+            <ChevronLeft size={18} aria-hidden />
+          </button>
+          <span className="flex min-w-0 items-center gap-1.5 truncate text-meta tabular-nums text-faint"><span className="truncate">{data.projectName}</span><ChevronRight size={12} className="shrink-0" /><span className="shrink-0">{data.identifier}</span></span>
           <span className="flex-1" />
           {data.card?.kind === "suggestion" && data.card.threadId && (
             <button
@@ -1107,9 +1123,9 @@ export function NotificationsView({
           )}
           <button type="button" onClick={openTarget} className={GHOST}>{t("Open task")}<ArrowUpRight /></button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-10 pt-3">
+        <div className="min-h-0 flex-1 overflow-y-auto px-10 pt-3 max-[600px]:px-4">
           <div className="flex max-w-[640px] flex-col">
-            <h2 className="m-0 mb-7 text-heading font-semibold">{data.title}</h2>
+            <h2 className="m-0 mb-7 text-heading font-semibold max-[600px]:mb-4 max-[600px]:text-lead">{data.title}</h2>
             <div className="flex flex-col gap-4">
               {data.events.map((event) => renderEvent(event))}
               {data.card && renderCard(data.card)}
@@ -1117,7 +1133,7 @@ export function NotificationsView({
           </div>
         </div>
         {canSend && (
-          <form className="mt-3 mr-10 mb-5 ml-20 flex h-11 max-w-[600px] shrink-0 items-center gap-2 rounded-xl border border-border pr-2 pl-3.5 shadow-[0_1px_2px_rgba(0,0,0,.04)] focus-within:border-border-strong"
+          <form className="mt-3 mr-10 mb-5 ml-20 flex h-11 max-w-[600px] shrink-0 items-center gap-2 rounded-xl border border-border pr-2 pl-3.5 shadow-[0_1px_2px_rgba(0,0,0,.04)] focus-within:border-border-strong max-[600px]:mx-3 max-[600px]:mb-3"
             onSubmit={(event) => { event.preventDefault(); void send(); }} data-inbox-composer={data.composer.mode}>
             <input ref={composer} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={t(data.composer.placeholder)} aria-label={t(data.composer.placeholder)}
               className="min-w-0 flex-1 bg-transparent text-body text-text outline-none placeholder:text-faint" />
@@ -1250,7 +1266,7 @@ export function NotificationsView({
           ) : empty && view === "all" && show === "everything" && !initialQuery ? (
         <>
           <div className="border-b border-border">{tabs}</div>
-          <div className="flex flex-1 flex-col items-center pt-[176px] text-center" data-inbox-all-empty>
+          <div className="flex flex-1 flex-col items-center pt-[176px] text-center max-[600px]:px-6 max-[600px]:pt-16" data-inbox-all-empty>
             <OtterMark className="mb-4 size-[72px] opacity-90" />
             <p className="m-0 mb-1.5 text-lead font-semibold">{t("No notifications yet")}</p>
             <p className="m-0 max-w-[360px] text-body leading-[1.6] text-muted">{t("Mentions, assignments, reviews, and agent updates will show up here.")}</p>

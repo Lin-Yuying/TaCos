@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
-import { listIssuesPage, listMembers, listProjects, type ListFilters, type Status } from "@/lib/issues";
+import { listMembers, listProjects, type ListFilters, type Status } from "@/lib/issues";
 import { TasksActions } from "@/components/list-header";
 import { getDb } from "@/db/client";
 import { inboxReviews } from "@/lib/org/inbox";
@@ -112,8 +112,6 @@ async function IssuesView({
   const issues=result.items;
 
   const {fields,values}=result;
-  const counts = await Promise.all(TABS.map(async (key) =>
-    (await listIssuesPage(workspaceId, { ...TAB_QUERY(key, user.id), viewerId: user.id, summary: true, limit: 1 })).total));
   // Assigned groups what waits on you first (p05/01): runs you asked for that wait for review,
   // and My agent asking before an action.
   const asks = tab === "assigned" || tab === "all" ? (getDb().$client.prepare(`SELECT DISTINCT issue_id AS id FROM notifications
@@ -128,7 +126,7 @@ async function IssuesView({
       <IssueLayout
         pageHead={{
           title: "Tasks",
-          tabs: TABS.map((key, index) => ({ label: TAB_LABEL[key], count: counts[index], href: tabHref(key), on: key === tab })),
+          tabs: TABS.map((key) => ({ label: TAB_LABEL[key], href: tabHref(key), on: key === tab })),
         }}
         toolbarEnd={<TasksActions q={q} />}
         listVariant={tab === "assigned" ? "mine" : tab === "unassigned" ? "claim" : "all"}
