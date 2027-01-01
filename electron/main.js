@@ -2,6 +2,7 @@ const {
   app,
   BrowserWindow,
   Menu,
+  clipboard,
   ipcMain,
   nativeTheme,
   net,
@@ -572,6 +573,70 @@ function createWindow() {
     return { action: "deny" };
   });
 
+  // Native right-click menu for inputs, textareas, selected text, and links.
+  // Chromium only fires Electron's `context-menu` event when the page did not call
+  // `event.preventDefault()`, so custom Radix context menus (tabs, doc editor) stay intact.
+  win.webContents.on("context-menu", (_event, params) => {
+    const template = [];
+    if (params.isEditable) {
+      if (params.misspelledWord) {
+        for (const suggestion of (params.dictionarySuggestions || []).slice(0, 5)) {
+          template.push({
+            label: suggestion,
+            click: () => win.webContents.replaceMisspelling(suggestion),
+          });
+        }
+        if (template.length > 0) template.push({ type: "separator" });
+        template.push({
+          label: "Add to Dictionary",
+          click: () => win.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
+        });
+        template.push({ type: "separator" });
+      }
+      template.push(
+        { role: "undo", enabled: Boolean(params.editFlags && params.editFlags.canUndo) },
+        { role: "redo", enabled: Boolean(params.editFlags && params.editFlags.canRedo) },
+        { type: "separator" },
+        { role: "cut", enabled: Boolean(params.editFlags && params.editFlags.canCut) },
+        { role: "copy", enabled: Boolean(params.editFlags && params.editFlags.canCopy) },
+        { role: "paste", enabled: Boolean(params.editFlags && params.editFlags.canPaste) },
+        { role: "pasteAndMatchStyle", enabled: Boolean(params.editFlags && params.editFlags.canPaste) },
+        { role: "delete", enabled: Boolean(params.editFlags && params.editFlags.canDelete) },
+        { type: "separator" },
+        { role: "selectAll", enabled: Boolean(params.editFlags && params.editFlags.canSelectAll) }
+      );
+    } else if (params.selectionText && params.selectionText.trim()) {
+      template.push(
+        { role: "copy" },
+        { role: "selectAll" }
+      );
+    }
+    if (params.linkURL) {
+      try {
+        const parsed = new URL(params.linkURL);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          const safeHref = parsed.toString();
+          if (template.length > 0) template.push({ type: "separator" });
+          template.push(
+            {
+              label: isMac ? "Copy Link" : "Copy Link Address",
+              click: () => clipboard.writeText(safeHref),
+            },
+            {
+              label: "Open Link in Browser",
+              click: () => shell.openExternal(safeHref),
+            }
+          );
+        }
+      } catch {
+        // ignore non-URL links
+      }
+    }
+    if (template.length > 0) {
+      Menu.buildFromTemplate(template).popup({ window: win });
+    }
+  });
+
   return win;
 }
 
@@ -753,7 +818,28 @@ function buildMenu() {
         },
       ],
     },
-    { role: "editMenu" },
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo" },
+        { role: "redo" },
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        ...(isMac
+          ? [
+              { role: "pasteAndMatchStyle" },
+              { role: "delete" },
+              { role: "selectAll" },
+            ]
+          : [
+              { role: "delete" },
+              { type: "separator" },
+              { role: "selectAll" },
+            ]),
+      ],
+    },
     {
       label: "View",
       submenu: [
@@ -806,6 +892,32 @@ function buildMenu() {
 }
 
 ipcMain.handle("tacos:get-server-url", (event) => (fromSetupOrError(event) || fromConnectedMainFrame(event) ? serverUrl || readSettings().serverUrl || DEFAULT_SERVER : ""));
+
+// Origin-gated clipboard bridge so copy/paste works seamlessly even when connected to a
+// self-hosted team server over plain HTTP (where Chromium leaves navigator.clipboard undefined).
+ipcMain.handle("tacos:clipboard:write-text", (event, text) => {
+  if (!fromConnectedMainFrame(event) && !fromSetupOrError(event)) return false;
+  if (typeof text !== "string" || text.length > 4_000_000) return false;
+  clipboard.writeText(text);
+  return true;
+});
+
+ipcMain.handle("tacos:clipboard:read-text", (event) => {
+  if (!fromConnectedMainFrame(event) && !fromSetupOrError(event)) return "";
+  return clipboard.readText();
+});
+
+ipcMain.handle("tacos:edit:paste", (event) => {
+  if (!fromConnectedMainFrame(event) && !fromSetupOrError(event)) return false;
+  event.sender.paste();
+  return true;
+});
+
+ipcMain.handle("tacos:edit:paste-plain", (event) => {
+  if (!fromConnectedMainFrame(event) && !fromSetupOrError(event)) return false;
+  event.sender.pasteAndMatchStyle();
+  return true;
+});
 
 ipcMain.handle("tacos:get-server-history", (event) => {
   if (!fromSetupOrError(event)) return [];

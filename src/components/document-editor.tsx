@@ -6,6 +6,7 @@ import { AiEditPanel } from "./ai-assist";
 import { useUIActions } from "./ui-context";
 import { blockBoundaryAtY, blockDropLeftInset } from "@/lib/editor/block-drop";
 import { entityHref } from "@/lib/ui/entity-actions";
+import { readClipboardText, shouldTreatPasteAsFiles, triggerNativePaste } from "@/lib/ui/clipboard";
 import type { OverviewBlockTurn } from "./markdown-editor";
 import { BlockActions, type BlockActionsMode } from "./ui/block-actions";
 import { BASIC_EDITOR_COMMANDS, EDITOR_GUTTER_BUTTON, EditorCommandMenu, filterEditorCommands, type BasicEditorCommand, type EditorCommand } from "./ui/editor-command-menu";
@@ -965,7 +966,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
       },
       markViews: linkMark ? { link: linkMark } : undefined,
       handlePaste: (view, event) => {
-        if (dropFiles(event.clipboardData?.files)) return true;
+        if (shouldTreatPasteAsFiles(event.clipboardData) && dropFiles(event.clipboardData?.files)) return true;
         const href = event.clipboardData?.getData("text/plain").trim() ?? "";
         if (!href || !entityLinks || view.state.selection.$from.parent.type.spec.code ||
           !resolveEntityHref(href, entityLinks, view.dom.ownerDocument.location.origin)) return false;
@@ -1491,7 +1492,9 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
             <Context.Content collisionPadding={8} onCloseAutoFocus={(event)=>{event.preventDefault();if(!skipMenuRestore.current)editor.view.focus();skipMenuRestore.current=false;}} className="z-[90] max-h-[80dvh] min-w-52 overflow-y-auto rounded-lg border border-border bg-overlay p-1 text-body shadow-xl" data-testid="doc-context-menu">
               <ContextItem disabled={!contextAt.range} onSelect={()=>{editor.view.focus();document.execCommand("cut");}}>{t("Cut")}<Shortcut keys="⌘X"/></ContextItem>
               <ContextItem disabled={!contextAt.range} onSelect={()=>{editor.view.focus();document.execCommand("copy");}}>{t("Copy")}<Shortcut keys="⌘C"/></ContextItem>
-              <ContextItem onSelect={()=>void navigator.clipboard.readText().then(text=>{if(text)editor.chain().focus().insertContent({type:"text",text}).run();}).catch(()=>undefined)}>{t("Paste as plain text")}<Shortcut keys="⌘⇧V"/></ContextItem>
+              <ContextItem onSelect={()=>void (async ()=>{await new Promise<void>((resolve)=>requestAnimationFrame(()=>resolve()));editor.view.focus();if(await triggerNativePaste(false))return;const text=await readClipboardText();if(text)editor.chain().focus().insertContent({type:"text",text}).run();})()}>{t("Paste")}<Shortcut keys="⌘V"/></ContextItem>
+              <ContextItem onSelect={()=>void (async ()=>{await new Promise<void>((resolve)=>requestAnimationFrame(()=>resolve()));editor.view.focus();if(await triggerNativePaste(true))return;const text=await readClipboardText();if(text)editor.chain().focus().insertContent({type:"text",text}).run();})()}>{t("Paste as plain text")}<Shortcut keys="⌘⇧V"/></ContextItem>
+              <ContextItem onSelect={()=>{editor.chain().focus().selectAll().run();}}>{t("Select all")}<Shortcut keys="⌘A"/></ContextItem>
               {contextAt.range && !editor.isActive("codeBlock") && !contextAt.image && (
                 <>
                   <Context.Separator className="my-1 h-px bg-border"/>

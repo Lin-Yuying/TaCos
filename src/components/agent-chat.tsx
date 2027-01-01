@@ -15,6 +15,7 @@ import { useStoredJson } from "@/lib/use-stored-json";
 import { persistDraft, useDraft } from "@/lib/ui/draft-store";
 import { readJson } from "@/lib/ui/request";
 import { useAgentModelChoices } from "@/lib/ui/agent-model-choices";
+import { copyText, shouldTreatPasteAsFiles } from "@/lib/ui/clipboard";
 import {
   appendSettledAssistantOnce,
   consumeCompletedThreadTurn,
@@ -2313,10 +2314,12 @@ function Composer({
         rows={1}
         placeholder={placeholder}
         onPaste={(event) => {
-          const files = event.clipboardData?.files;
-          if (files?.length) {
-            event.preventDefault();
-            addFiles(files);
+          if (shouldTreatPasteAsFiles(event.clipboardData)) {
+            const files = event.clipboardData?.files;
+            if (files?.length) {
+              event.preventDefault();
+              addFiles(files);
+            }
           }
         }}
         onChange={(event) => {
@@ -4785,7 +4788,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                     type="button"
                     title={t("Copy")}
                     aria-label={t("Copy")}
-                    onClick={() => void navigator.clipboard.writeText(message.content).then(() => onCopy(t("Copied"))).catch(() => onCopy(t("Could not copy")))}
+                    onClick={() => void copyText(message.content).then((ok) => onCopy(t(ok ? "Copied" : "Could not copy")))}
                     className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text"
                   >
                     <Copy size={12} aria-hidden />
@@ -4797,7 +4800,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
               const blocks = buildAssistantTimeline(message.content, message.steps);
               const isStreamingTail = live && index === messages.length - 1;
               const hasRunningStep = isStreamingTail && message.steps.some((step) => step.status === "running");
-              const copyText =
+              const copyTextValue =
                 blocks
                   .filter((block): block is Extract<AssistantBlock, { type: "text" }> => block.type === "text")
                   .map((block) => block.text)
@@ -4882,7 +4885,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                       type="button"
                       title={t("Copy")}
                       aria-label={t("Copy")}
-                      onClick={() => void navigator.clipboard.writeText(copyText).then(() => onCopy(t("Copied"))).catch(() => onCopy(t("Could not copy")))}
+                      onClick={() => void copyText(copyTextValue).then((ok) => onCopy(t(ok ? "Copied" : "Could not copy")))}
                       className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text"
                     >
                       <Copy size={12} aria-hidden />

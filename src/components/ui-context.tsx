@@ -15,6 +15,7 @@ import { ENTITY_RENAMED, PERSONAL_STATE_CHANGED, type PersonalPin, type TaskFavo
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { exportLocalDrafts, useStoredJson } from "@/lib/use-stored-json";
 import { recentWorkHrefs, recentWorkStorageKey } from "@/lib/ui/recent-work";
+import { installClipboardShim } from "@/lib/ui/clipboard";
 import { ConfirmDialog, type ConfirmOptions } from "@/components/ui/confirmation";
 import { X } from "lucide-react";
 import { useT } from "@/components/i18n-context";
@@ -317,6 +318,7 @@ export function UIProvider({
   // eslint-disable-next-line react-hooks/set-state-in-effect -- the URL drives which panel is open
   useEffect(() => { setOpenIssueId(params.get("issue"));setOpenPageId(params.get("issue")?null:params.get("doc")); }, [params]);
   useEffect(() => {
+    installClipboardShim();
     const failed = () => setStorageFull(true);
     window.addEventListener("tacos:storage-error", failed);
     return () => window.removeEventListener("tacos:storage-error", failed);

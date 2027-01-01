@@ -28,6 +28,12 @@ contextBridge.exposeInMainWorld("tacosDesktop", {
   retry: () => ipcRenderer.invoke("tacos:retry"),
   changeServer: () => ipcRenderer.invoke("tacos:change-server"),
   openLogs: () => ipcRenderer.invoke("tacos:open-logs"),
+  clipboard: {
+    writeText: (text) => ipcRenderer.invoke("tacos:clipboard:write-text", text),
+    readText: () => ipcRenderer.invoke("tacos:clipboard:read-text"),
+    paste: () => ipcRenderer.invoke("tacos:edit:paste"),
+    pastePlain: () => ipcRenderer.invoke("tacos:edit:paste-plain"),
+  },
   // Agent on this computer, for a TaCos server. Keys go in and only their last 4 characters come out.
   runner: {
     status: () => ipcRenderer.invoke("tacos:runner:status"),
