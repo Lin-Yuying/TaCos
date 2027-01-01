@@ -383,7 +383,7 @@ export function AgentTurnScrubber({
       ref={overlayRef}
       data-testid="agent-turn-scrubber"
       aria-label={t("Conversation outline")}
-      className="pointer-events-none absolute inset-0 z-20 hidden @[540px]:block"
+      className="pointer-events-none absolute inset-0 z-20 hidden @[540px]:block max-[600px]:hidden"
     >
       {/* Right-margin vertical spine, cleanly inset from the native scrollbar */}
       <div

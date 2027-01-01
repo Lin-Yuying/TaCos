@@ -40,7 +40,7 @@ export function teamTabs(workspaceId: string, team: TeamOverview, tab: TeamTab, 
   return tabs;
 }
 
-const GRID = "grid grid-cols-[minmax(0,1fr)_160px_130px_100px_30px] items-center gap-4 rounded-lg px-3";
+const GRID = "grid grid-cols-[minmax(0,1fr)_160px_130px_100px_30px] items-center gap-4 rounded-lg px-3 max-[600px]:grid-cols-[minmax(0,1fr)_auto_30px] max-[600px]:gap-2 max-[600px]:px-2";
 const ROW = `${GRID} h-14 text-body`;
 const CELL = "flex items-center gap-1.5 whitespace-nowrap text-small text-muted";
 
@@ -85,8 +85,8 @@ function personLastActive(person: TeamPerson, now: Date, t: ReturnType<typeof us
 }
 
 // Team › Shared agents: face, name over how it runs, manager, optional squad, status, quick copy + menu.
-const AGENT_GRID_WITH_SQUAD = "grid grid-cols-[28px_minmax(0,1fr)_160px_180px_120px_auto] items-center gap-3 rounded-lg px-3";
-const AGENT_GRID_CLEAN = "grid grid-cols-[28px_minmax(0,1fr)_160px_130px_auto] items-center gap-3 rounded-lg px-3";
+const AGENT_GRID_WITH_SQUAD = "grid grid-cols-[28px_minmax(0,1fr)_160px_180px_120px_auto] items-center gap-3 rounded-lg px-3 max-[600px]:grid-cols-[28px_minmax(0,1fr)_auto] max-[600px]:gap-2.5 max-[600px]:px-2";
+const AGENT_GRID_CLEAN = "grid grid-cols-[28px_minmax(0,1fr)_160px_130px_auto] items-center gap-3 rounded-lg px-3 max-[600px]:grid-cols-[28px_minmax(0,1fr)_auto] max-[600px]:gap-2.5 max-[600px]:px-2";
 
 /** "Codex · on Alex’s Mac · 3 skills", "Built-in API agent · runs on the server · 2 skills". */
 function agentLine(agent: TeamAgent, viewerId: string, serverMode: boolean, t: ReturnType<typeof useT>): string {
@@ -157,12 +157,17 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
         <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={32} />
         <span className="min-w-0">
           <span className="block truncate text-body text-text">{person.displayName}</span>
-          <span className="block truncate text-meta text-faint">{person.email ?? ""}</span>
+          <span className="block truncate text-meta text-faint">
+            {person.email ?? ""}
+            <span className="hidden max-[600px]:inline">
+              {person.email ? ` · ${t(ROLE_LABEL[person.role])}` : t(ROLE_LABEL[person.role])}
+            </span>
+          </span>
         </span>
       </span>
-      <span className={CELL}>{t(ROLE_LABEL[person.role])}</span>
+      <span className={`${CELL} max-[600px]:hidden`}>{t(ROLE_LABEL[person.role])}</span>
       <span className={CELL}><Dot on={person.online} />{person.online ? t("Online") : t("Away")}</span>
-      <span className={`${CELL} text-meta tabular-nums`}>{personLastActive(person, now, t)}</span>
+      <span className={`${CELL} text-meta tabular-nums max-[600px]:hidden`}>{personLastActive(person, now, t)}</span>
       <RowMenu label={t("More for {name}", { name: person.displayName })}>
         {() => (
           <>
@@ -182,18 +187,19 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
       <span className="min-w-0">
         <span className="block truncate text-body text-text">{agent.name}</span>
         <span className="block truncate text-meta text-faint">{agentLine(agent, viewerId, serverMode, t)}</span>
+        <span className="mt-0.5 hidden max-[600px]:flex"><AgentStatus agent={agent} t={t} /></span>
       </span>
-      <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted">
+      <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[600px]:hidden">
         {agent.managerId
           ? <><AssigneeAvatar displayName={agent.managerName ?? ""} avatar={agent.managerAvatar} size={20} /><span className="truncate">{agent.managerId === viewerId ? t("You") : agent.managerName}</span></>
           : <span className="text-faint">{t("No manager")}</span>}
       </span>
       {anyAgentHasSquad && (
         agent.squad
-          ? <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted"><SquadFace size={20} /><span className="truncate">{agent.squad.leader ? t("{squad} · leader", { squad: agent.squad.name }) : agent.squad.name}</span></span>
-          : <span className="truncate text-small text-faint">—</span>
+          ? <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[600px]:hidden"><SquadFace size={20} /><span className="truncate">{agent.squad.leader ? t("{squad} · leader", { squad: agent.squad.name }) : agent.squad.name}</span></span>
+          : <span className="truncate text-small text-faint max-[600px]:hidden">—</span>
       )}
-      <AgentStatus agent={agent} t={t} />
+      <span className="max-[600px]:hidden"><AgentStatus agent={agent} t={t} /></span>
       <span className="flex items-center justify-end gap-1">
         <button
           type="button"
@@ -203,7 +209,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
               else toast(t("Copied to My agent"));
             });
           }}
-          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-caption text-muted opacity-0 transition-opacity hover:bg-elevated hover:text-text focus-visible:opacity-100 group-hover:opacity-100"
+          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-caption text-muted opacity-0 transition-opacity hover:bg-elevated hover:text-text focus-visible:opacity-100 group-hover:opacity-100 max-[600px]:hidden"
         >
           <Copy size={12} aria-hidden />
           {t("Copy to My agent")}
@@ -261,7 +267,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
                   onKeyDown={(event) => { if (event.key === "Escape") { setQuery(""); setSearching(false); } }}
                   placeholder={t("Find a shared agent")}
                   aria-label={t("Find a shared agent")}
-                  className="mr-1 h-[30px] w-52 rounded-lg border border-border-strong bg-bg px-2.5 text-small text-text placeholder:text-faint focus:outline-none"
+                  className="mr-1 h-[30px] w-52 max-[600px]:w-32 rounded-lg border border-border-strong bg-bg px-2.5 text-small text-text placeholder:text-faint focus:outline-none"
                 />
               )}
               <button type="button" aria-label={t("Search shared agents")} aria-pressed={searching} onClick={() => { setSearching(!searching); setQuery(""); }} className={ICON_BTN}>
@@ -274,7 +280,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
         <div className="min-h-0 flex-1 overflow-y-auto pb-6">
           <div className="max-w-[1160px] px-2 pt-2">
             {agents.length > 0 && (
-              <div className={`${agentGrid} min-h-9 text-meta font-medium text-faint`} aria-hidden>
+              <div className={`${agentGrid} min-h-9 text-meta font-medium text-faint max-[600px]:hidden`} aria-hidden>
                 <span /><span>{t("Shared agent")}</span><span>{t("Host")}</span>{anyAgentHasSquad && <span>{t("Squad")}</span>}<span>{t("Status")}</span><span />
               </div>
             )}
@@ -311,7 +317,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
                 onKeyDown={(event) => { if (event.key === "Escape") { setQuery(""); setSearching(false); } }}
                 placeholder={t("Find a member")}
                 aria-label={t("Find a member")}
-                className="mr-1 h-[30px] w-52 rounded-lg border border-border-strong bg-bg px-2.5 text-small text-text placeholder:text-faint focus:outline-none"
+                className="mr-1 h-[30px] w-52 max-[600px]:w-32 rounded-lg border border-border-strong bg-bg px-2.5 text-small text-text placeholder:text-faint focus:outline-none"
               />
             )}
             <button type="button" aria-label={t("Search members")} aria-pressed={searching} onClick={() => { setSearching(!searching); setQuery(""); }} className={ICON_BTN}>
@@ -325,7 +331,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-6">
         <div className="max-w-[1160px]">
-          <div className={`${GRID} h-9 text-meta font-medium text-faint`} aria-hidden>
+          <div className={`${GRID} h-9 text-meta font-medium text-faint max-[600px]:hidden`} aria-hidden>
             <span>{t("Name")}</span><span>{t("Role")}</span><span>{t("Status")}</span><span>{t("Last active")}</span><span />
           </div>
           {people.map(personRow)}

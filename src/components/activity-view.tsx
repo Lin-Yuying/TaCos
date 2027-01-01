@@ -584,8 +584,15 @@ export function ActivityView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-team-view="activity">
-      <PageHead title={t("Team")} tabs={teamTabs(workspaceId, team, "activity", t)} tabsRight={filterMenus} />
-      <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-10 pt-2" data-testid="activity-feed">
+      <PageHead
+        title={t("Team")}
+        tabs={teamTabs(workspaceId, team, "activity", t)}
+        tabsRight={<div className="hidden min-[601px]:flex">{filterMenus}</div>}
+      />
+      <div className="hidden shrink-0 items-center gap-1 overflow-x-auto border-b border-border-soft px-4 py-2 max-[600px]:flex">
+        {filterMenus}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-10 pt-2 max-[600px]:px-4" data-testid="activity-feed">
         {error && (
           <div role="alert" className="mx-auto max-w-[760px] py-3 text-body text-danger">
             {t(error)}{" "}

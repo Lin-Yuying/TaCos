@@ -40,6 +40,7 @@ export function PhoneNav({ workspaceId, workspaceName, switcher, projects, accou
     { key: "docs", href: `${base}/docs`, label: t("Documents") },
     { key: "daily-papers", href: `${base}/daily-papers`, label: t("Daily Papers") },
     { key: "planning", href: `${base}/planning`, label: t("Planning") },
+    { key: "team", href: `${base}/team`, label: t("Team") },
     { key: "activity", href: `${base}/team?tab=activity`, label: t("Activity") },
     { key: "insights", href: `${base}/insights`, label: t("Insights") },
     { key: "settings", href: `${base}/settings`, label: t("Settings") },
@@ -71,7 +72,7 @@ export function PhoneNav({ workspaceId, workspaceName, switcher, projects, accou
                 </Link>
               ))}
             </div>
-            <div className="flex items-center border-t border-border px-4 py-2.5">{account}</div>
+            <div className="flex items-center border-t border-border px-4 py-2.5 pb-[calc(10px+env(safe-area-inset-bottom))]">{account}</div>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>

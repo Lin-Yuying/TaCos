@@ -100,10 +100,19 @@ export function ProjectBoard({
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isCompact, setIsCompact] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<{ kind: "@" | "#"; query: string; start: number } | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 720px)");
+    const update = () => setIsCompact(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   const refresh = useCallback(async () => {
     const res = await listBoardMessagesAction(workspaceId, projectId);
@@ -414,67 +423,66 @@ export function ProjectBoard({
               <ChevronRight size={12} aria-hidden />
             </button>
           )}
+          {/* Floating Slack/Discord hover action toolbar (inline on touch / narrow screens) */}
+          {!isEditing && (canComment || canManage || isAuthor) && (
+            <div className="absolute right-2 top-1.5 flex items-center gap-0.5 rounded-xl bg-overlay px-1 py-0.5 opacity-0 shadow-[var(--shadow-popover)] transition-opacity focus-within:opacity-100 group-hover:opacity-100 max-[600px]:static max-[600px]:mt-1.5 max-[600px]:w-fit max-[600px]:border max-[600px]:border-border-soft max-[600px]:opacity-100 max-[600px]:shadow-none [@media(hover:none)]:static [@media(hover:none)]:mt-1.5 [@media(hover:none)]:w-fit [@media(hover:none)]:border [@media(hover:none)]:border-border-soft [@media(hover:none)]:opacity-100 [@media(hover:none)]:shadow-none">
+              {canComment && (
+                <ReactionPickerTrigger
+                  compact={inThread}
+                  showQuickStrip={!inThread}
+                  triggerTestId={`board-reactions-${msg.id}`}
+                  onToggle={(emoji) => void mutate(() => toggleBoardReactionAction(workspaceId, projectId, msg.id, emoji))}
+                />
+              )}
+              {!inThread && !msg.parentId && canComment && (
+                <button
+                  type="button"
+                  title={t("Reply in thread")}
+                  aria-label={t("Reply in thread")}
+                  onClick={() => setActiveThreadId(msg.id)}
+                  className="rounded-md p-1 text-faint transition-colors hover:bg-elevated hover:text-text"
+                >
+                  <MessageSquare size={13} aria-hidden />
+                </button>
+              )}
+              {canManage && (
+                <button
+                  type="button"
+                  title={t(msg.pinnedAt ? "Unpin" : "Pin to board")}
+                  aria-label={t(msg.pinnedAt ? "Unpin" : "Pin to board")}
+                  onClick={() => void mutate(() => togglePinBoardMessageAction(workspaceId, projectId, msg.id))}
+                  className={`rounded-md p-1 transition-colors hover:bg-elevated hover:text-text ${
+                    msg.pinnedAt ? "text-control-accent" : "text-faint"
+                  }`}
+                >
+                  {msg.pinnedAt ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
+                </button>
+              )}
+              {isAuthor && canComment && (
+                <button
+                  type="button"
+                  title={t("Edit")}
+                  aria-label={t("Edit")}
+                  onClick={() => setEditing({ id: msg.id, body: msg.body })}
+                  className="rounded-md p-1 text-faint transition-colors hover:bg-elevated hover:text-text"
+                >
+                  <Pencil size={13} aria-hidden />
+                </button>
+              )}
+              {(isAuthor || canManage) && (
+                <button
+                  type="button"
+                  title={t("Delete")}
+                  aria-label={t("Delete")}
+                  onClick={() => void mutate(() => deleteBoardMessageAction(workspaceId, projectId, msg.id))}
+                  className="rounded-md p-1 text-faint transition-colors hover:bg-elevated hover:text-danger"
+                >
+                  <Trash2 size={13} aria-hidden />
+                </button>
+              )}
+            </div>
+          )}
         </div>
-
-        {/* Floating Slack/Discord hover action toolbar */}
-        {!isEditing && (canComment || canManage || isAuthor) && (
-          <div className="absolute right-2 top-1.5 flex items-center gap-0.5 rounded-xl bg-overlay px-1 py-0.5 opacity-0 shadow-[var(--shadow-popover)] transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-            {canComment && (
-              <ReactionPickerTrigger
-                compact={inThread}
-                showQuickStrip={!inThread}
-                triggerTestId={`board-reactions-${msg.id}`}
-                onToggle={(emoji) => void mutate(() => toggleBoardReactionAction(workspaceId, projectId, msg.id, emoji))}
-              />
-            )}
-            {!inThread && !msg.parentId && canComment && (
-              <button
-                type="button"
-                title={t("Reply in thread")}
-                aria-label={t("Reply in thread")}
-                onClick={() => setActiveThreadId(msg.id)}
-                className="rounded-md p-1 text-faint transition-colors hover:bg-elevated hover:text-text"
-              >
-                <MessageSquare size={13} aria-hidden />
-              </button>
-            )}
-            {canManage && (
-              <button
-                type="button"
-                title={t(msg.pinnedAt ? "Unpin" : "Pin to board")}
-                aria-label={t(msg.pinnedAt ? "Unpin" : "Pin to board")}
-                onClick={() => void mutate(() => togglePinBoardMessageAction(workspaceId, projectId, msg.id))}
-                className={`rounded-md p-1 transition-colors hover:bg-elevated hover:text-text ${
-                  msg.pinnedAt ? "text-control-accent" : "text-faint"
-                }`}
-              >
-                {msg.pinnedAt ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
-              </button>
-            )}
-            {isAuthor && canComment && (
-              <button
-                type="button"
-                title={t("Edit")}
-                aria-label={t("Edit")}
-                onClick={() => setEditing({ id: msg.id, body: msg.body })}
-                className="rounded-md p-1 text-faint transition-colors hover:bg-elevated hover:text-text"
-              >
-                <Pencil size={13} aria-hidden />
-              </button>
-            )}
-            {(isAuthor || canManage) && (
-              <button
-                type="button"
-                title={t("Delete")}
-                aria-label={t("Delete")}
-                onClick={() => void mutate(() => deleteBoardMessageAction(workspaceId, projectId, msg.id))}
-                className="rounded-md p-1 text-faint transition-colors hover:bg-elevated hover:text-danger"
-              >
-                <Trash2 size={13} aria-hidden />
-              </button>
-            )}
-          </div>
-        )}
       </article>
     );
   }
@@ -483,14 +491,14 @@ export function ProjectBoard({
     <div className="relative flex min-h-0 flex-1 overflow-hidden bg-bg" data-testid="project-board">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {paused && (
-          <div className="shrink-0 border-b border-border bg-surface px-6 py-2 text-small text-muted">
+          <div className="shrink-0 border-b border-border bg-surface px-4 py-2 text-small text-muted sm:px-6">
             {t("Project is paused — agents will not make changes until resumed.")}
           </div>
         )}
 
         {/* Collapsible Pinned Banner */}
         {view.pinned.length > 0 && (
-          <div className="shrink-0 border-b border-border bg-surface/65 px-6 py-2" data-testid="board-pinned-banner">
+          <div className="shrink-0 border-b border-border bg-surface/65 px-4 py-2 sm:px-6" data-testid="board-pinned-banner">
             <button
               type="button"
               onClick={() => setPinnedOpen((v) => !v)}
@@ -687,7 +695,7 @@ export function ProjectBoard({
 
       {/* On-Demand Right Thread Slide-Over */}
       {activeThreadRoot && (
-        <SidePanel name="project-board-thread" compact={false} defaultWidth={380}>
+        <SidePanel name="project-board-thread" compact={isCompact} defaultWidth={380}>
           <aside className="flex h-full min-h-0 flex-col border-l border-border bg-bg" data-testid="board-thread-panel">
             <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
               <div className="flex items-center gap-1.5">

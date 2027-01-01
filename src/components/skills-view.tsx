@@ -74,7 +74,7 @@ function MountedOn({ skill }: { skill: SkillSummary }) {
 
 // --- the library (clean Team › Skills: one-click mount to My agent + modal import from this computer) ---
 
-const GRID = "grid grid-cols-[20px_minmax(0,1fr)_180px_130px_124px] items-center gap-3 rounded-lg px-3";
+const GRID = "grid grid-cols-[20px_minmax(0,1fr)_180px_130px_124px] items-center gap-3 rounded-lg px-3 max-[600px]:grid-cols-[20px_minmax(0,1fr)_auto] max-[600px]:gap-2.5 max-[600px]:px-2";
 
 export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: string; viewerId: string; tabs: PageTab[]; data: SkillsList }) {
   const t = useT();
@@ -168,11 +168,11 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
               <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => { if (event.key === "Escape") { setQuery(""); setSearching(false); } }}
                 placeholder={t("Find a skill")} aria-label={t("Find a skill")}
-                className="mr-1 h-[30px] w-52 rounded-lg border border-border-strong bg-bg px-2.5 text-small text-text placeholder:text-faint focus:outline-none" />
+                className="mr-1 h-[30px] w-52 max-[600px]:w-32 rounded-lg border border-border-strong bg-bg px-2.5 text-small text-text placeholder:text-faint focus:outline-none" />
             )}
             <button type="button" aria-label={t("Search skills")} aria-pressed={searching} onClick={() => { setSearching(!searching); setQuery(""); }} className={ICON_BTN}><Search /></button>
             {data.machine.length > 0 && (
-              <button type="button" onClick={() => setImportOpen(true)} className={`${GHOST_BTN} ml-0.5`}>
+              <button type="button" onClick={() => setImportOpen(true)} className={`${GHOST_BTN} ml-0.5 max-[600px]:hidden`}>
                 <Laptop aria-hidden />{t("Import local")}
               </button>
             )}
@@ -197,7 +197,7 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
       ) : (
       <div className="min-h-0 flex-1 overflow-y-auto pb-6">
         <div className="max-w-[1160px] px-2 pt-2">
-          <div className={`${GRID} min-h-9 text-meta font-medium text-faint`} aria-hidden>
+          <div className={`${GRID} min-h-9 text-meta font-medium text-faint max-[600px]:hidden`} aria-hidden>
             <span /><span>{t("Skill")}</span><span>{t("Used by")}</span><span>{t("Author")}</span><span />
           </div>
           {skills.map((skill) => {
@@ -211,8 +211,8 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
                   <span className="block truncate text-text">{skill.name}</span>
                   <span className="mt-0.5 block truncate text-small text-faint">{skill.description}</span>
                 </span>
-                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted"><MountedOn skill={skill} /></span>
-                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted">
+                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[600px]:hidden"><MountedOn skill={skill} /></span>
+                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[600px]:hidden">
                   {skill.createdBy
                     ? <><AssigneeAvatar displayName={skill.createdBy.displayName} avatar={skill.createdBy.avatar} size={20} /><span className="truncate">{skill.createdBy.id === viewerId ? t("You") : skill.createdBy.displayName}</span></>
                     : "—"}

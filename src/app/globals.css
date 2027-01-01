@@ -896,6 +896,12 @@ body:has([data-workspace-shell]) {
   .tacos-phi-column {
     width: 100%;
   }
+  .tacos-phi-hero {
+    margin-top: clamp(20px, 16cqh, 132px);
+  }
+  .tacos-phi-composer {
+    margin-top: clamp(18px, 8cqh, 48px);
+  }
 }
 
 /* Smooth grid accordion for streaming thinking blocks & tool step groups */

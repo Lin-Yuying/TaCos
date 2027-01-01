@@ -84,7 +84,7 @@ export function ProjectHeader({
   // follow, copy link, the Overview's own tools (history) and "…"; tabs with counts below.
   return (
     <header data-testid="project-header" className="shrink-0 border-b border-border">
-      <div className="flex h-[52px] min-w-0 items-center gap-1 pl-5 pr-3">
+      <div className="flex h-[52px] min-w-0 items-center gap-1 pl-5 pr-3 max-[600px]:pl-3.5 max-[600px]:pr-2">
         <nav aria-label={t("Project navigation")} className="flex min-w-0 items-center gap-1.5 text-body text-faint">
           <Link href={`/${workspaceId}/projects`} className="shrink-0 whitespace-nowrap hover:text-text">{t("Projects")}</Link>
           <ChevronRight size={14} className="shrink-0 text-border-strong" aria-hidden />
@@ -148,8 +148,8 @@ export function ProjectHeader({
           </Menu>
         </div>
       </div>
-      <div className="flex h-10 items-center gap-2 pb-1.5 pl-4 pr-5">
-      <nav aria-label={t("Project views")} data-testid="project-tabs" className="flex shrink-0 items-center gap-0.5">
+      <div className="flex min-h-10 items-center gap-2 pb-1.5 pl-4 pr-5 max-[600px]:h-auto max-[600px]:flex-wrap max-[600px]:gap-y-1.5 max-[600px]:px-3">
+      <nav aria-label={t("Project views")} data-testid="project-tabs" className="flex shrink-0 items-center gap-0.5 max-[600px]:w-full max-[600px]:overflow-x-auto">
         {TABS.filter((item) => item.key !== "overview" || canViewOverview).map((item) => {
           const active = item.key === tab;
           return (
@@ -158,7 +158,7 @@ export function ProjectHeader({
               type="button"
               onClick={() => onTab(item.key)}
               aria-current={active ? "page" : undefined}
-              className={`inline-flex h-[26px] items-center gap-1.5 rounded-md px-2 text-small transition-colors ${active ? "bg-elevated font-medium text-text" : "text-muted hover:bg-active hover:text-text"}`}
+              className={`inline-flex h-[26px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md px-2 text-small transition-colors ${active ? "bg-elevated font-medium text-text" : "text-muted hover:bg-active hover:text-text"}`}
             >
               {t(item.label)}
             </button>
@@ -167,7 +167,7 @@ export function ProjectHeader({
       </nav>
       {/* design-final p07: each tab puts its own tools here (Filter, Display, New task; Weeks / Months /
           Quarters; sort and New document). */}
-      <div ref={toolsSlot} data-testid="project-tab-tools" className="ml-auto flex min-w-0 items-center justify-end gap-1" />
+      <div ref={toolsSlot} data-testid="project-tab-tools" className="ml-auto flex min-w-0 items-center justify-end gap-1 max-[600px]:w-full max-[600px]:flex-wrap max-[600px]:justify-start max-[600px]:empty:hidden" />
       </div>
     </header>
   );

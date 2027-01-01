@@ -1181,11 +1181,11 @@ function ChatHarnessChip({
     >
       {(close) => (
         <div data-testid="composer-harness-menu" className="flex min-h-0 flex-1 flex-col">
-          <div className="flex min-h-0 flex-1">
-            {/* Left rail: vertical engine list */}
-            <div className="flex w-[136px] shrink-0 flex-col border-r border-border-soft bg-[#fafafa] p-1.5 sm:w-[144px]">
+          <div className="flex min-h-0 flex-1 max-[600px]:flex-col">
+            {/* Left rail: vertical engine list (horizontal strip on phones) */}
+            <div className="flex w-[136px] shrink-0 flex-col border-r border-border-soft bg-[#fafafa] p-1.5 sm:w-[144px] max-[600px]:w-full max-[600px]:border-b max-[600px]:border-r-0">
               <SectionLabel>{t("Engine for this chat")}</SectionLabel>
-              <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain">
+              <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain max-[600px]:flex max-[600px]:gap-1 max-[600px]:space-y-0 max-[600px]:overflow-x-auto max-[600px]:overflow-y-hidden max-[600px]:pb-0.5">
                 {readyEngines.map((entry) => {
                   const selected = entry.id === value;
                   const isDefault = entry.id === agentEngine;
@@ -1197,7 +1197,7 @@ function ChatHarnessChip({
                       aria-pressed={selected}
                       title={fullLabel}
                       onClick={() => onEngine(entry.id)}
-                      className={`flex h-8 w-full items-center gap-2 rounded-[7px] px-2 text-left text-small transition-colors ${
+                      className={`flex h-8 w-full items-center gap-2 rounded-[7px] px-2 text-left text-small transition-colors max-[600px]:w-auto max-[600px]:shrink-0 ${
                         selected
                           ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(13,13,13,0.06)] ring-1 ring-black/[0.06]"
                           : "text-muted hover:bg-elevated/70 hover:text-text"
@@ -2628,7 +2628,7 @@ function StartComposer({
   };
   return (
     <div className="tacos-phi-stage relative flex min-h-0 flex-1 flex-col overflow-hidden bg-bg">
-      <div className="flex flex-1 flex-col items-center overflow-y-auto px-5 pb-6">
+      <div className="flex flex-1 flex-col items-center overflow-y-auto px-5 pb-6 max-[600px]:px-3.5">
         <div className="tacos-phi-column flex flex-col" data-testid="agent-start">
           {/* 38.2% (1/φ²) Dual-Anchor Hero */}
           <div className="tacos-phi-hero flex flex-col items-center">

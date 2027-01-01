@@ -12,7 +12,13 @@ export type DocCollab =
   | { status: "live" | "reconnecting"; doc: Y.Doc; provider: HocuspocusProvider; user: { name: string; color: string }; peers: CollabPeer[]; pending: number; storageError?: string; error?: string };
 function socketUrl() {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  return `${scheme}://${location.hostname}:${Number(location.port || (scheme === "wss" ? 443 : 80)) + 1}`;
+  const port = location.port;
+  // Behind a standard-port HTTPS/HTTP reverse proxy (443/80), route realtime collab
+  // through same-origin /collab instead of attempting :444/:81.
+  if (!port || (scheme === "wss" && port === "443") || (scheme === "ws" && port === "80")) {
+    return `${scheme}://${location.host}/collab`;
+  }
+  return `${scheme}://${location.hostname}:${Number(port) + 1}`;
 }
 export function useDocCollab(workspaceId: string, pageId: string): DocCollab {
   const { scope } = useUI();
