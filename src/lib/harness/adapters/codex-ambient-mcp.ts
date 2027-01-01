@@ -1,4 +1,7 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const WINDOW_MS = 60_000;
 const FAILED_WINDOW_MS = 10_000;
@@ -64,7 +67,39 @@ export async function isolateCodexMcpArgs(binary: string, cwd: string, env: Node
   }
   // The CLI validates each override before merging; a disabled entry still needs a
   // transport. Using the current executable is portable and it will never be started.
-  return names.flatMap((name) => [
-    "-c", `mcp_servers.${name}={enabled=false,command=${JSON.stringify(process.execPath)}}`,
-  ]);
+  return [
+    ...names.flatMap((name) => [
+      "-c", `mcp_servers.${name}={enabled=false,command=${JSON.stringify(process.execPath)}}`,
+    ]),
+    ...isolateCodexPluginArgs(env),
+  ];
+}
+
+/**
+ * Disables third-party Codex plugins enabled in ~/.codex/config.toml (e.g. claude-cowork /
+ * deep-research) so a teammate's personal plugins never hijack TaCos agent turns.
+ * OpenAI's own bundled/runtime plugins stay untouched.
+ */
+export function isolateCodexPluginArgs(env: NodeJS.ProcessEnv): string[] {
+  const codexHome = env.CODEX_HOME?.trim() || path.join(env.HOME?.trim() || os.homedir(), ".codex");
+  const configPath = path.join(codexHome, "config.toml");
+  let raw = "";
+  try {
+    if (!fs.existsSync(configPath)) return [];
+    raw = fs.readFileSync(configPath, "utf8");
+  } catch {
+    return [];
+  }
+  const seen = new Set<string>();
+  const args: string[] = [];
+  for (const match of raw.matchAll(/^\[plugins\.(?:"([^"]+)"|([A-Za-z0-9_.-]+))\]\s*$/gm)) {
+    const key = (match[1] ?? match[2] ?? "").trim();
+    if (!key || seen.has(key)) continue;
+    // Keep OpenAI's bundled/primary-runtime plugins; isolate third-party plugins.
+    if (/@openai-(?:bundled|primary-runtime)$/.test(key)) continue;
+    seen.add(key);
+    const tomlKey = /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
+    args.push("-c", `plugins.${tomlKey}.enabled=false`);
+  }
+  return args;
 }

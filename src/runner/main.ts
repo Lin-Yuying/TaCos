@@ -123,7 +123,7 @@ function eventSender(runId: string, abort: AbortController, clock: TurnTimer) {
     sending=(async()=>{while(pending.length){const batch=pending;pending=[];bytes=0;try{await send(batch);}catch(error){terminalFailure=error instanceof Error?error:new Error(String(error));if(pending.length){await saveEventBatch(runId,++sequence,JSON.stringify({server:SERVER,runId,sequence,events:pending}));pending=[];bytes=0;}throw terminalFailure;}}})().finally(()=>{sending=null;});
     return sending;
   };
-  return {async push(event:TurnEvent){if(terminalFailure)throw terminalFailure;pending.push(event);bytes+=Buffer.byteLength(JSON.stringify(event));const isFirstVisible=!flushedFirstVisible&&(event.type==="delta"||event.type==="step");if(isFirstVisible){flushedFirstVisible=true;await flush();return;}if(bytes>=256*1024||pending.length>=128||sending)await flush();else if(!timer)timer=setTimeout(()=>{void flush().catch(error=>{log(String(error));abort.abort();});},FLUSH_MS);},flush};
+  return {async push(event:TurnEvent){if(terminalFailure)throw terminalFailure;pending.push(event);bytes+=Buffer.byteLength(JSON.stringify(event));const isFirstVisible=!flushedFirstVisible&&(event.type==="delta"||event.type==="step");if(isFirstVisible){flushedFirstVisible=true;void flush().catch(error=>{log(String(error));abort.abort();});return;}if(bytes>=256*1024||pending.length>=128)await flush();else if(!sending&&!timer)timer=setTimeout(()=>{void flush().catch(error=>{log(String(error));abort.abort();});},FLUSH_MS);},flush};
 }
 
 /** Plan item 12: set by the adapter once the harness takes instructions into the running turn. */
@@ -161,7 +161,7 @@ function resolveMcpShimPath(): string {
   return candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
 }
 
-function mcpShim(toolToken: string, timingFile: string) {
+function mcpShim(toolToken: string, timingFile: string, toolsScope: string) {
   return {
     command: process.execPath,
     args: [resolveMcpShimPath()],
@@ -169,6 +169,7 @@ function mcpShim(toolToken: string, timingFile: string) {
       TACOS_AGENT_URL: SERVER,
       TACOS_AGENT_TOKEN: toolToken,
       TACOS_TIMING_FILE: timingFile,
+      TACOS_AGENT_TOOLS_SCOPE: toolsScope,
       ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
     },
   };
@@ -291,7 +292,13 @@ async function* turnEvents(
     timeoutMs: payload.watchdog ? NO_TOTAL_LIMIT_MS : payload.timeoutMs,
     nativeSessionId: payload.nativeSessionId ?? null,
     onSteer: (steer) => { steering.steer = steer; },
-    mcp: run.toolToken ? mcpShim(run.toolToken, timingFile) : null,
+    mcp: run.toolToken
+      ? mcpShim(
+          run.toolToken,
+          timingFile,
+          `v2:${payload.projectId ? 1 : 0}:${payload.readOnly ? 1 : 0}:${payload.sharedSandbox ? 0 : 1}`
+        )
+      : null,
   });
   } finally {
     fs.rmSync(fileDir, { recursive: true, force: true });

@@ -346,11 +346,18 @@ export async function* openAcpTurn(input: TurnInput, log?: TurnLog, launch: AcpL
         return;
       }
       if (kind === "tool_call" || kind === "tool_call_update") {
+        const raw = update as Record<string, unknown>;
+        const detailObj: Record<string, unknown> = {};
+        if (raw.rawInput !== undefined) detailObj.arguments = raw.rawInput;
+        if (raw.rawOutput !== undefined) detailObj.output = typeof raw.rawOutput === "string" ? raw.rawOutput.slice(0, 8_000) : raw.rawOutput;
+        else if (update.content?.text) detailObj.output = update.content.text.slice(0, 8_000);
+        const detail = Object.keys(detailObj).length > 0 ? JSON.stringify(detailObj).slice(0, 8_000) : undefined;
         push({
           type: "step",
           id: String(update.toolCallId ?? update.title ?? "tool"),
           kind: "tool",
           title: String(update.title ?? update.kind ?? "tool"),
+          ...(detail ? { detail } : {}),
           status:
             update.status === "failed"
               ? "error"

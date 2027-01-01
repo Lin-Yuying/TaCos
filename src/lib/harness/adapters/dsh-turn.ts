@@ -222,6 +222,7 @@ export async function* openDshTurn(input: TurnInput, log?: TurnLog): AsyncGenera
   let thoughtSeq = 0;
   let activeThoughtId = "";
   let lastThoughtPushAt = 0;
+  const activeTools = new Map<string, { name: string; args?: unknown }>();
   const totalUsage = usageTotal();
 
   const flushThought = () => {
@@ -360,22 +361,43 @@ export async function* openDshTurn(input: TurnInput, log?: TurnLog): AsyncGenera
 
     if (type === "tool_call" || type === "tool_start" || type === "tool_use") {
       flushThought();
+      const id = String(message.id ?? message.callId ?? message.toolCallId ?? message.name ?? "tool");
+      const name = String(message.name ?? message.tool ?? "tool");
+      const args = message.arguments ?? message.args ?? message.input;
+      activeTools.set(id, { name, args });
+      const detail = args !== undefined ? JSON.stringify({ arguments: args }).slice(0, 4_000) : undefined;
       push({
         type: "step",
-        id: String(message.id ?? message.callId ?? message.toolCallId ?? message.name ?? "tool"),
+        id,
         kind: "tool",
-        title: String(message.name ?? message.tool ?? "tool"),
+        title: name,
+        ...(detail ? { detail } : {}),
         status: "running",
       });
       return;
     }
 
     if (type === "tool_result" || type === "tool_end") {
+      const id = String(message.id ?? message.callId ?? message.toolCallId ?? message.name ?? "tool");
+      const remembered = activeTools.get(id);
+      activeTools.delete(id);
+      const rawOut = message.output ?? message.result ?? message.content ?? message.error;
+      const output =
+        typeof rawOut === "string"
+          ? rawOut.slice(0, 8_000)
+          : rawOut !== undefined
+            ? JSON.stringify(rawOut).slice(0, 8_000)
+            : undefined;
+      const detailObj: Record<string, unknown> = {};
+      if (remembered?.args !== undefined) detailObj.arguments = remembered.args;
+      if (output) detailObj.output = output;
+      const detail = Object.keys(detailObj).length > 0 ? JSON.stringify(detailObj).slice(0, 8_000) : undefined;
       push({
         type: "step",
-        id: String(message.id ?? message.callId ?? message.toolCallId ?? message.name ?? "tool"),
+        id,
         kind: "tool",
-        title: String(message.name ?? message.tool ?? "tool"),
+        title: remembered?.name ?? String(message.name ?? message.tool ?? "tool"),
+        ...(detail ? { detail } : {}),
         status: message.is_error || message.error ? "error" : "done",
       });
       return;

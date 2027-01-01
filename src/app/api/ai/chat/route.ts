@@ -270,8 +270,8 @@ export async function POST(request: Request) {
       });
 
       const threadMeta = getDb().$client
-        .prepare("SELECT agent_id AS agentId, thread_kind AS threadKind, peer_user_id AS peerUserId FROM agent_threads WHERE id = ?")
-        .get(threadId) as { agentId: string | null; threadKind: string | null; peerUserId: string | null } | undefined;
+        .prepare("SELECT agent_id AS agentId, thread_kind AS threadKind, peer_user_id AS peerUserId, temporary FROM agent_threads WHERE id = ?")
+        .get(threadId) as { agentId: string | null; threadKind: string | null; peerUserId: string | null; temporary?: number } | undefined;
       const isPeerThread = threadMeta?.threadKind === "peer_agent";
       const personalAgentRow = !threadMeta?.agentId && isAuthor && !isPeerThread
         ? (getDb().$client
@@ -712,6 +712,7 @@ export async function POST(request: Request) {
                   env: {
                     TACOS_AGENT_URL: origin,
                     TACOS_AGENT_TOKEN: grant.token,
+                    TACOS_AGENT_TOOLS_SCOPE: `v2:${thread.projectId ? 1 : 0}:0:${!isSharedAgent && !isPeerThread && !threadMeta?.temporary ? 1 : 0}`,
                     ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
                   },
                 },

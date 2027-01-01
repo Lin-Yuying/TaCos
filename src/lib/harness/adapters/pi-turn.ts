@@ -176,6 +176,8 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
   let thinkingText = "";
   let lastThinkingPushAt = 0;
   let streamedThinkingInMessage = false;
+  let sawAnyText = false;
+  let needParaBreak = false;
   const activeTools = new Map<string, { kind: "command" | "tool"; title: string; args?: unknown }>();
   const usage = usageTotal();
 
@@ -348,13 +350,19 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
       if (ev?.type === "text_delta") {
         if (thinkingText) flushThinking();
         const delta = ev.delta;
-        if (typeof delta === "string" && delta) push({ type: "delta", text: delta });
+        if (typeof delta === "string" && delta) {
+          const piece = needParaBreak && !delta.startsWith("\n") ? `\n\n${delta}` : delta;
+          needParaBreak = false;
+          if (delta.trim()) sawAnyText = true;
+          push({ type: "delta", text: piece });
+        }
         return;
       }
       return;
     }
     if (message.type === "tool_execution_start") {
       if (thinkingText) flushThinking();
+      if (sawAnyText) needParaBreak = true;
       const id = String(message.toolCallId ?? message.toolName ?? "tool");
       const toolName = String(message.toolName ?? "tool");
       const argsObj = message.args && typeof message.args === "object" && !Array.isArray(message.args)

@@ -1110,6 +1110,14 @@ export async function removeAgentMessage(messageId: string): Promise<void> {
   }
 }
 
+const MAX_STEP_DETAIL_CHARS = 8_192;
+
+function capStepDetail(detail: string | null | undefined): string | null | undefined {
+  if (detail === undefined || detail === null) return detail;
+  if (detail.length <= MAX_STEP_DETAIL_CHARS) return detail;
+  return `${detail.slice(0, MAX_STEP_DETAIL_CHARS)}…[truncated ${detail.length - MAX_STEP_DETAIL_CHARS} chars]`;
+}
+
 export async function appendAgentStep(input: {
   threadId: string;
   messageId: string;
@@ -1128,7 +1136,7 @@ export async function appendAgentStep(input: {
     messageId: input.messageId,
     kind: input.kind,
     title: input.title,
-    detail: input.detail ?? null,
+    detail: capStepDetail(input.detail) ?? null,
     status: input.status ?? "running",
     contentOffset: typeof input.contentOffset === "number" && input.contentOffset >= 0 ? Math.trunc(input.contentOffset) : null,
     createdAt: now,
@@ -1153,7 +1161,7 @@ export async function finishAgentStep(
     .update(agentSteps)
     .set({
       status,
-      ...(detail !== undefined ? { detail } : {}),
+      ...(detail !== undefined ? { detail: capStepDetail(detail) ?? null } : {}),
       ...(title && title.trim() ? { title } : {}),
     })
     .where(eq(agentSteps.id, stepId));

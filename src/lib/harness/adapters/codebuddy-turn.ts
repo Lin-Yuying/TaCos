@@ -257,6 +257,18 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
   let announcedSession = input.nativeSessionId ?? "";
   let sawAnyText = false;
   let needParaBreak = false;
+  const activeTools = new Map<string, { name: string; input?: unknown }>();
+  const extractBlockText = (content: unknown): string | undefined => {
+    if (typeof content === "string") return content.slice(0, 8_000);
+    if (Array.isArray(content)) {
+      const joined = content
+        .map((item) => (item && typeof item === "object" && typeof (item as { text?: unknown }).text === "string" ? (item as { text: string }).text : ""))
+        .filter(Boolean)
+        .join("\n");
+      if (joined) return joined.slice(0, 8_000);
+    }
+    return undefined;
+  };
   function handleLine(line: string) {
     let message: Record<string, unknown>;
     try {
@@ -336,7 +348,7 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
       if (Array.isArray(content)) {
         for (const part of content) {
           if (!part || typeof part !== "object") continue;
-          const block = part as { type?: string; text?: string; thinking?: string; name?: string; id?: string };
+          const block = part as { type?: string; text?: string; thinking?: string; name?: string; id?: string; input?: unknown };
           // Without partial messages the finished message is the only place thinking shows up.
           if (block.type === "thinking" && thinkingCount === 0 && typeof block.thinking === "string") {
             const step = thinkingStep(`thinking-${++thinkingCount}`, block.thinking);
@@ -351,11 +363,16 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
           }
           if (block.type === "tool_use") {
             if (sawAnyText) needParaBreak = true;
+            const id = String(block.id ?? block.name ?? "tool");
+            const name = String(block.name ?? "tool");
+            activeTools.set(id, { name, input: block.input });
+            const detail = block.input !== undefined ? JSON.stringify({ arguments: block.input }).slice(0, 4_000) : undefined;
             push({
               type: "step",
-              id: String(block.id ?? block.name ?? "tool"),
+              id,
               kind: "tool",
-              title: String(block.name ?? "tool"),
+              title: name,
+              ...(detail ? { detail } : {}),
               status: "running",
             });
           }
@@ -370,13 +387,22 @@ export async function* openCodebuddyTurn(input: TurnInput, log?: TurnLog): Async
       if (Array.isArray(content)) {
         for (const part of content) {
           if (!part || typeof part !== "object") continue;
-          const block = part as { type?: string; tool_use_id?: string; name?: string; is_error?: boolean };
+          const block = part as { type?: string; tool_use_id?: string; name?: string; is_error?: boolean; content?: unknown };
           if (block.type === "tool_result") {
+            const id = String(block.tool_use_id ?? block.name ?? "tool");
+            const remembered = activeTools.get(id);
+            activeTools.delete(id);
+            const output = extractBlockText(block.content);
+            const detailObj: Record<string, unknown> = {};
+            if (remembered?.input !== undefined) detailObj.arguments = remembered.input;
+            if (output) detailObj.output = output;
+            const detail = Object.keys(detailObj).length > 0 ? JSON.stringify(detailObj).slice(0, 8_000) : undefined;
             push({
               type: "step",
-              id: String(block.tool_use_id ?? block.name ?? "tool"),
+              id,
               kind: "tool",
-              title: String(block.name ?? "tool"),
+              title: remembered?.name ?? String(block.name ?? "tool"),
+              ...(detail ? { detail } : {}),
               status: block.is_error ? "error" : "done",
             });
           }

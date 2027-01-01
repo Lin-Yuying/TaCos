@@ -290,13 +290,19 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
     }
 
     if (type === "tool_use") {
-      const part = message.part;
+      const part = message.part as { callID?: string; tool?: string; state?: { status?: string; input?: unknown; output?: unknown; error?: unknown } } | undefined;
       const status = part?.state?.status;
+      const detailObj: Record<string, unknown> = {};
+      if (part?.state?.input !== undefined) detailObj.arguments = part.state.input;
+      if (part?.state?.output !== undefined) detailObj.output = typeof part.state.output === "string" ? part.state.output.slice(0, 8_000) : part.state.output;
+      if (part?.state?.error !== undefined) detailObj.error = part.state.error;
+      const detail = Object.keys(detailObj).length > 0 ? JSON.stringify(detailObj).slice(0, 8_000) : undefined;
       push({
         type: "step",
         id: String(part?.callID ?? part?.tool ?? "tool"),
         kind: "tool",
         title: String(part?.tool ?? "tool"),
+        ...(detail ? { detail } : {}),
         status: status === "error" ? "error" : status === "completed" ? "done" : "running",
       });
       return;
@@ -318,7 +324,7 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
     }
 
     if (type === "message.part.updated") {
-      const part = props.part as { id?: string; type?: string; text?: string; callID?: string; tool?: string; state?: { status?: string }; tokens?: StepTokens } | undefined;
+      const part = props.part as { id?: string; type?: string; text?: string; callID?: string; tool?: string; state?: { status?: string; input?: unknown; output?: unknown; error?: unknown }; tokens?: StepTokens } | undefined;
       if (!part) return;
       if (part.type === "step-finish") {
         addStep(String(part.id ?? `step-${countedSteps.size}`), part.tokens);
@@ -330,11 +336,17 @@ export async function* openOpencodeTurn(input: TurnInput, log?: TurnLog): AsyncG
       }
       if (part.type === "tool") {
         const status = part.state?.status;
+        const detailObj: Record<string, unknown> = {};
+        if (part.state?.input !== undefined) detailObj.arguments = part.state.input;
+        if (part.state?.output !== undefined) detailObj.output = typeof part.state.output === "string" ? part.state.output.slice(0, 8_000) : part.state.output;
+        if (part.state?.error !== undefined) detailObj.error = part.state.error;
+        const detail = Object.keys(detailObj).length > 0 ? JSON.stringify(detailObj).slice(0, 8_000) : undefined;
         push({
           type: "step",
           id: String(part.callID ?? part.tool ?? "tool"),
           kind: "tool",
           title: String(part.tool ?? "tool"),
+          ...(detail ? { detail } : {}),
           status: status === "error" ? "error" : status === "completed" ? "done" : "running",
         });
       }

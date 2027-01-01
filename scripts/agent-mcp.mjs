@@ -8,17 +8,61 @@
 // TACOS_AGENT_URL    base URL of the TaCos server, e.g. http://127.0.0.1:3000
 // TACOS_AGENT_TOKEN  short-lived token issued for this turn
 // TACOS_TIMING_FILE  optional file that gets one JSON line per request, for the turn's timing log
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
+import os from "node:os";
+import path from "node:path";
 
 const envBaseUrl = (process.env.TACOS_AGENT_URL || "").replace(/\/+$/, "");
 const envToken = process.env.TACOS_AGENT_TOKEN || "";
 const envTimingFile = process.env.TACOS_TIMING_FILE || "";
+const envToolsScope = process.env.TACOS_AGENT_TOOLS_SCOPE || "";
 const grantFile = process.env.TACOS_AGENT_GRANT_FILE || "";
 const PROTOCOL_VERSION = "2024-11-05";
+const DISK_CACHE_PATH = path.join(os.tmpdir(), "tacos-mcp-tools-cache-v1.json");
+const DISK_CACHE_TTL_MS = 10 * 60 * 1000;
 let cachedToolsKey = "";
 let cachedTools = null;
+
+function readDiskCache(key) {
+  if (!key || !existsSync(DISK_CACHE_PATH)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(DISK_CACHE_PATH, "utf8"));
+    const entry = raw && typeof raw === "object" ? raw[key] : null;
+    if (entry && Array.isArray(entry.tools) && typeof entry.at === "number" && Date.now() - entry.at < DISK_CACHE_TTL_MS) {
+      return entry.tools;
+    }
+  } catch {
+    /* ignore corrupt cache */
+  }
+  return null;
+}
+
+function writeDiskCache(key, tools) {
+  if (!key || !Array.isArray(tools)) return;
+  try {
+    let store = {};
+    if (existsSync(DISK_CACHE_PATH)) {
+      try {
+        const parsed = JSON.parse(readFileSync(DISK_CACHE_PATH, "utf8"));
+        if (parsed && typeof parsed === "object") store = parsed;
+      } catch {
+        store = {};
+      }
+    }
+    const now = Date.now();
+    for (const k of Object.keys(store)) {
+      if (!store[k] || typeof store[k].at !== "number" || now - store[k].at >= DISK_CACHE_TTL_MS) delete store[k];
+    }
+    store[key] = { at: now, tools };
+    const tmp = `${DISK_CACHE_PATH}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(store), { mode: 0o600 });
+    renameSync(tmp, DISK_CACHE_PATH);
+  } catch {
+    /* best-effort cache */
+  }
+}
 
 function currentGrant() {
   if (grantFile) {
@@ -28,14 +72,14 @@ function currentGrant() {
         const url = typeof parsed.url === "string" && parsed.url.trim() ? parsed.url.trim().replace(/\/+$/, "") : envBaseUrl;
         const token = typeof parsed.token === "string" ? parsed.token.trim() : "";
         const timingFile = typeof parsed.timingFile === "string" ? parsed.timingFile : envTimingFile;
-        const scopeKey = typeof parsed.scopeKey === "string" ? parsed.scopeKey : "";
+        const scopeKey = typeof parsed.scopeKey === "string" && parsed.scopeKey ? parsed.scopeKey : envToolsScope;
         return { baseUrl: url, token, timingFile, scopeKey };
       }
     } catch {
       /* fall through to env */
     }
   }
-  return { baseUrl: envBaseUrl, token: envToken, timingFile: envTimingFile, scopeKey: "" };
+  return { baseUrl: envBaseUrl, token: envToken, timingFile: envTimingFile, scopeKey: envToolsScope };
 }
 
 function send(message) {
@@ -136,15 +180,28 @@ async function handle(message) {
   }
   if (method === "tools/list") {
     const { baseUrl, scopeKey } = currentGrant();
-    const cacheKey = `${baseUrl}|${scopeKey}`;
-    if (cachedTools && cachedToolsKey === cacheKey) {
+    const cacheKey = scopeKey ? `${baseUrl}|${scopeKey}` : "";
+    if (cacheKey && cachedTools && cachedToolsKey === cacheKey) {
       reply(id, { tools: cachedTools });
       return;
     }
+    if (cacheKey) {
+      const diskHit = readDiskCache(cacheKey);
+      if (diskHit) {
+        cachedTools = diskHit;
+        cachedToolsKey = cacheKey;
+        reply(id, { tools: diskHit });
+        return;
+      }
+    }
     const payload = await callServer("", null);
-    cachedTools = payload?.tools ?? [];
-    cachedToolsKey = cacheKey;
-    reply(id, { tools: cachedTools });
+    const tools = payload?.tools ?? [];
+    if (cacheKey) {
+      cachedTools = tools;
+      cachedToolsKey = cacheKey;
+      writeDiskCache(cacheKey, tools);
+    }
+    reply(id, { tools });
     return;
   }
   if (method === "tools/call") {

@@ -1905,8 +1905,8 @@ function buildContextBreakdown(input: {
   const systemDetail = input.instructionsTokens > 0 ? t("Includes standing instructions") : t("Core rules");
 
   // 2. MCP tool schemas exposed to the model
-  const coreToolCount = input.activeProject ? 10 : 9;
-  const toolDefTokens = coreToolCount * 105;
+  const coreToolCount = input.activeProject ? 14 : 11;
+  const toolDefTokens = coreToolCount * 185;
   const toolDefDetail =
     discoverCalls > 0
       ? t("{count} core · +{extra} expanded", { count: String(coreToolCount), extra: String(discoverCalls) })
@@ -2055,20 +2055,26 @@ function buildContextBreakdown(input: {
 
   if (measured && measuredInput > estimatedTotal) {
     const engineOverhead = measuredInput - estimatedTotal;
-    const toolsPart = parts.find((p) => p.id === "tools");
-    if (toolsPart) {
-      toolsPart.tokens += engineOverhead;
-      toolsPart.detail = t("Harness prompt & tool schemas");
-    }
+    // Keep TaCos tool schemas accurate and attribute CLI system prompt, native tools,
+    // and unmeasured local file/bash outputs to their own transparent row.
+    parts.splice(2, 0, {
+      id: "engine",
+      label: t("Harness & local context"),
+      detail: t("CLI prompt, native tools & local reads"),
+      tokens: engineOverhead,
+      color: "#94a3b8",
+    });
   } else if (!measured && usage && usage.baselineContextTokens > 0 && usage.baselineContextTokens < windowTokens) {
     // Anchor legacy multi-step threads using the latest single-step baseline from the same engine.
     const baselineOverhead = Math.min(24_000, Math.max(0, usage.baselineContextTokens - 6_000));
     if (baselineOverhead > 0) {
-      const toolsPart = parts.find((p) => p.id === "tools");
-      if (toolsPart) {
-        toolsPart.tokens += baselineOverhead;
-        toolsPart.detail = t("Harness prompt & tool schemas");
-      }
+      parts.splice(2, 0, {
+        id: "engine",
+        label: t("Harness & local context"),
+        detail: t("CLI prompt, native tools & local reads"),
+        tokens: baselineOverhead,
+        color: "#94a3b8",
+      });
     }
   }
   const adjustedEstimatedTotal = parts.reduce((sum, item) => sum + item.tokens, 0);

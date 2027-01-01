@@ -17,6 +17,7 @@ export function estimateTextTokens(text: string): number {
 export function inferContextWindow(engine: string, model: string, knownWindow?: number): number {
   if (knownWindow && knownWindow > 0) return knownWindow;
   const slug = model.toLowerCase();
+  if (/1m\b|gemini-2\.5|gemini-3/.test(slug)) return 1_000_000;
   if (/gpt-6\.2-sol|gpt-6\.1-terra|gpt-6\.1-sol/.test(slug)) return 500_000;
   if (/gpt-6|gpt-5/.test(slug)) return 272_000;
   if (/claude/.test(slug) || engine === "claude") return 200_000;

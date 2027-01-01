@@ -166,6 +166,18 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
     let lastContextTokens = 0;
     let lastCachedTokens = 0;
     let sawToolUse = false;
+    const activeTools = new Map<string, { name: string; input?: unknown }>();
+    const extractBlockText = (content: unknown): string | undefined => {
+      if (typeof content === "string") return content.slice(0, 8_000);
+      if (Array.isArray(content)) {
+        const joined = content
+          .map((item) => (item && typeof item === "object" && typeof (item as { text?: unknown }).text === "string" ? (item as { text: string }).text : ""))
+          .filter(Boolean)
+          .join("\n");
+        if (joined) return joined.slice(0, 8_000);
+      }
+      return undefined;
+    };
     const images = input.images ?? [];
     const rawMsg = messageText(input, Boolean(resume));
     const parsedCmd = extractTurnSlashCommand(rawMsg);
@@ -267,7 +279,7 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
         const content = assistantMsg?.content;
         if (!Array.isArray(content)) return;
         for (const part of content) {
-          const block = (part ?? {}) as { type?: string; text?: string; name?: string; id?: string };
+          const block = (part ?? {}) as { type?: string; text?: string; name?: string; id?: string; input?: unknown };
           if (!streamedText && block.type === "text" && block.text) {
             sawOutput = true;
             push({ type: "delta", text: block.text });
@@ -276,7 +288,11 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
             sawOutput = true;
             sawToolUse = true;
             if (sawAnyText) needParaBreak = true;
-            push({ type: "step", id: String(block.id ?? block.name ?? "tool"), kind: "tool", title: String(block.name ?? "tool"), status: "running" });
+            const id = String(block.id ?? block.name ?? "tool");
+            const name = String(block.name ?? "tool");
+            activeTools.set(id, { name, input: block.input });
+            const detail = block.input !== undefined ? JSON.stringify({ arguments: block.input }).slice(0, 4_000) : undefined;
+            push({ type: "step", id, kind: "tool", title: name, ...(detail ? { detail } : {}), status: "running" });
           }
         }
         return;
@@ -285,9 +301,24 @@ export async function* openClaudeTurn(input: TurnInput, log?: TurnLog): AsyncGen
         const content = (message.message as { content?: unknown } | undefined)?.content;
         if (!Array.isArray(content)) return;
         for (const part of content) {
-          const block = (part ?? {}) as { type?: string; tool_use_id?: string; is_error?: boolean };
+          const block = (part ?? {}) as { type?: string; tool_use_id?: string; is_error?: boolean; content?: unknown };
           if (block.type === "tool_result") {
-            push({ type: "step", id: String(block.tool_use_id ?? "tool"), kind: "tool", title: "tool", status: block.is_error ? "error" : "done" });
+            const id = String(block.tool_use_id ?? "tool");
+            const remembered = activeTools.get(id);
+            activeTools.delete(id);
+            const output = extractBlockText(block.content);
+            const detailObj: Record<string, unknown> = {};
+            if (remembered?.input !== undefined) detailObj.arguments = remembered.input;
+            if (output) detailObj.output = output;
+            const detail = Object.keys(detailObj).length > 0 ? JSON.stringify(detailObj).slice(0, 8_000) : undefined;
+            push({
+              type: "step",
+              id,
+              kind: "tool",
+              title: remembered?.name ?? "tool",
+              ...(detail ? { detail } : {}),
+              status: block.is_error ? "error" : "done",
+            });
           }
         }
         return;
