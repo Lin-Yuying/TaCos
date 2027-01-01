@@ -139,8 +139,9 @@ assert.ok(sidebar.includes("my-agent-ongoing") && sidebar.includes("my-agent-rec
 
 const agentChat = read("src/components/agent-chat.tsx");
 assert.ok(agentChat.includes('data-testid="composer-subscription"'), "subscription usage stays available inside model picker when reported");
-assert.ok(agentChat.includes("<TurnStatus inline />"), "live turn must keep running indicator visible after prose arrives");
+assert.ok(agentChat.includes("<TurnStatus inline"), "live turn must keep running indicator visible after prose arrives");
 assert.ok(agentChat.includes("buildAssistantTimeline("), "assistant turns must interleave prose and tool steps chronologically");
+assert.ok(agentChat.includes("buildProcessEntries(") && agentChat.includes("ThinkingMergedRow"), "contiguous thinking and tool steps must unify into a single process trace");
 assert.ok(agentChat.includes("!hasRunningStep"), "live turn must not duplicate Thinking spinner while a tool step is actively running");
 assert.ok(!agentChat.includes("max-h-[208px]"), "expanded step group must not introduce a nested scrollbar");
 assert.ok(!agentChat.includes("max-h-[210px]"), "model picker must not introduce a nested scrollbar");

@@ -275,17 +275,42 @@ function isVisibleStep(step: AgentStepFrame): boolean {
 /**
  * Interleave assistant prose and tool/thinking steps in the exact chronological order they
  * streamed in, using each step's `contentOffset` (legacy rows without an offset default to 0).
+ * Thinking blocks flushed after the final text (e.g. historical Pi `message_end` rows whose
+ * `contentOffset === content.length`) are pulled back ahead of the answer they reasoned about.
  */
 function buildAssistantTimeline(content: string, steps: AgentStepFrame[]): AssistantBlock[] {
   const visible = steps.filter(isVisibleStep);
   if (visible.length === 0) {
     return content.trim() ? [{ type: "text", text: content }] : [];
   }
+  const offsets = visible.map((step) =>
+    typeof step.contentOffset === "number" && step.contentOffset >= 0
+      ? Math.min(content.length, step.contentOffset)
+      : 0
+  );
+  if (content.trim().length > 0) {
+    // Any trailing thinking-only steps recorded at the very end of the final reply belong
+    // ahead of that reply segment, never underneath it.
+    let tailStart = visible.length;
+    while (
+      tailStart > 0 &&
+      visible[tailStart - 1]!.kind === "thinking" &&
+      offsets[tailStart - 1]! >= content.length
+    ) {
+      tailStart -= 1;
+    }
+    if (tailStart < visible.length) {
+      const anchorOffset = tailStart > 0 ? offsets[tailStart - 1]! : 0;
+      for (let i = tailStart; i < visible.length; i += 1) {
+        offsets[i] = anchorOffset;
+      }
+    }
+  }
   const blocks: AssistantBlock[] = [];
   let cursor = 0;
-  for (const step of visible) {
-    const rawOffset = typeof step.contentOffset === "number" && step.contentOffset >= 0 ? step.contentOffset : 0;
-    const offset = Math.max(cursor, Math.min(content.length, rawOffset));
+  for (let i = 0; i < visible.length; i += 1) {
+    const step = visible[i]!;
+    const offset = Math.max(cursor, offsets[i]!);
     if (offset > cursor) {
       const slice = content.slice(cursor, offset).trim();
       if (slice) blocks.push({ type: "text", text: slice });
@@ -305,81 +330,233 @@ function buildAssistantTimeline(content: string, steps: AgentStepFrame[]): Assis
   return blocks;
 }
 
-// Thinking keeps its own rows. Runs of tools and commands fold into one bounded group, open while
-// the turn is on its last run and shut once something follows; a group the user opens stays open.
+type ProcessEntry =
+  | { kind: "thinking"; key: string; steps: AgentStepFrame[] }
+  | { kind: "tool"; key: string; group: GroupedStepItem };
+
+function buildProcessEntries(steps: AgentStepFrame[], t: ReturnType<typeof useT>): ProcessEntry[] {
+  const entries: ProcessEntry[] = [];
+  let toolBatch: AgentStepFrame[] = [];
+  const flushTools = () => {
+    if (toolBatch.length === 0) return;
+    for (const group of groupAgentSteps(toolBatch, t)) {
+      entries.push({ kind: "tool", key: group.key, group });
+    }
+    toolBatch = [];
+  };
+  for (const step of steps) {
+    if (step.kind === "thinking") {
+      flushTools();
+      const prev = entries[entries.length - 1];
+      if (prev && prev.kind === "thinking") {
+        prev.steps.push(step);
+      } else {
+        entries.push({ kind: "thinking", key: step.key, steps: [step] });
+      }
+    } else {
+      toolBatch.push(step);
+    }
+  }
+  flushTools();
+  return entries;
+}
+
+function ThinkingMergedRow({ steps }: { steps: AgentStepFrame[] }) {
+  const context = useContext(StepContext);
+  const t = useT();
+  const [loadedMap, setLoadedMap] = useState<Record<string, string | null>>({});
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+  const isStreaming = steps.some((step) => step.status === "running");
+  const open = userExpanded ?? isStreaming;
+
+  const loadAll = useCallback(() => {
+    if (!context) return;
+    for (const step of steps) {
+      if (step.detail || !step.detailAvailable || step.key in loadedMap) continue;
+      void loadAgentStepDetailAction(context.workspaceId, context.threadId, step.key)
+        .then((result) => {
+          if (result.ok) {
+            setLoadedMap((prev) => ({ ...prev, [step.key]: result.data }));
+            setLoadError(null);
+          } else {
+            setLoadError(result.error);
+          }
+        })
+        .catch(() => setLoadError("Could not load details."));
+    }
+  }, [context, steps, loadedMap]);
+
+  const toggle = () => {
+    const next = !open;
+    setUserExpanded(next);
+    if (next) loadAll();
+  };
+
+  const parts = steps
+    .map((step) => {
+      const detail = step.key in loadedMap ? loadedMap[step.key] : step.detail;
+      return (detail ?? step.title ?? "").trim();
+    })
+    .filter(Boolean);
+  const combinedBody = parts.join("\n\n---\n\n");
+  const showBody = open && Boolean(loadError || combinedBody);
+
+  return (
+    <div className="min-w-0" data-testid="thinking-step">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={toggle}
+        className="flex w-fit max-w-full cursor-pointer items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 -ml-1.5 text-small leading-[18px] text-faint transition-colors hover:bg-surface hover:text-text"
+      >
+        <ChevronRight
+          size={12}
+          className={`shrink-0 text-faint transition-transform duration-200 ${open ? "rotate-90" : ""}`}
+        />
+        {isStreaming ? (
+          <Loader2 size={11} className="shrink-0 animate-spin text-muted" />
+        ) : (
+          <Sparkles size={12} className="shrink-0 text-faint" />
+        )}
+        <span className="shrink-0 text-muted">{t(isStreaming ? "Thinking…" : "Thought")}</span>
+      </button>
+      <div className="tc-fold" data-open={showBody ? "true" : "false"}>
+        <div className="tc-fold-inner">
+          <div className="ml-[5px] mt-1 mb-1 border-l border-border-soft pl-3.5 text-small leading-[1.65] text-muted">
+            {loadError ? (
+              <p className="text-danger">{t(loadError)}</p>
+            ) : (
+              <Markdown
+                source={combinedBody}
+                preset="thinking"
+                pages={context?.pages}
+                issues={context?.issues}
+                artifacts={context?.artifacts}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Keep all thinking + tool calls in a contiguous work block inside ONE calm process trace
+// (open while live, folded cleanly into one quiet summary row once settled). Terminal failure
+// banners stay outside so errors are never hidden inside a collapsed group.
 function StepListContent({ steps, live }: { steps: AgentStepFrame[]; live: boolean }) {
   const t = useT();
-  const runs: AgentStepFrame[][] = [];
-  for (const step of steps.filter(isVisibleStep)) {
-    const last = runs[runs.length - 1];
-    if (step.kind !== "thinking" && last && last[0].kind !== "thinking") last.push(step);
-    else runs.push([step]);
+  const visible = steps.filter(isVisibleStep);
+  if (visible.length === 0) return null;
+
+  const normalSteps: AgentStepFrame[] = [];
+  const terminalErrors: AgentStepFrame[] = [];
+  for (const step of visible) {
+    if (step.status === "error" && step.title === "Agent turn failed") {
+      terminalErrors.push(step);
+    } else {
+      normalSteps.push(step);
+    }
   }
-  return (
-    <div className="space-y-1">
-      {runs.map((run, index) => {
-        if (run[0].kind === "thinking") return run.map((step) => <StepLine key={step.key} step={step} />);
-        const grouped = groupAgentSteps(run, t);
-        const isLastLive = live && index === runs.length - 1;
-        // Once settled, a single isolated step reads directly on one quiet line.
-        // While live, keep the unified group container from step 1 so adding step 2 never jumps layout.
-        if (!live && run.length === 1 && grouped.length === 1) {
-          return grouped.map((entry) => <StepLine key={entry.key} step={entry.step} group={entry} />);
-        }
-        const failed = run.filter((step) => step.status === "error" || step.status === "denied").length;
-        const running = run.some((step) => step.status === "running");
-        const activeStep = [...run].reverse().find((step) => step.status === "running");
-        const activeLabel = activeStep ? formatAgentStep(activeStep, t) : null;
-        const distinctActions: string[] = [];
-        for (const item of grouped) {
-          if (!distinctActions.includes(item.display.action)) distinctActions.push(item.display.action);
-          if (distinctActions.length >= 3) break;
-        }
-        const actionHint = distinctActions.join(" · ");
-        return (
-          <StepGroup
-            key={run[0].key}
-            grouped={grouped}
-            live={isLastLive}
-            summary={(open) => (
-              <>
-                <ChevronRight
-                  size={12}
-                  className={`shrink-0 text-faint transition-transform duration-200 ${open ? "rotate-90" : ""}`}
-                />
-                {running && <Loader2 size={11} className="shrink-0 animate-spin text-muted" />}
-                <span className="shrink-0">{t("{count} steps", { count: String(run.length) })}</span>
-                {running ? (
-                  activeLabel && (
-                    <span className="min-w-0 truncate text-meta text-faint">
-                      · {activeLabel.action}{activeLabel.target ? ` · ${activeLabel.target}` : ""}
-                    </span>
-                  )
-                ) : actionHint ? (
-                  <span className="min-w-0 truncate text-meta text-faint">· {actionHint}</span>
-                ) : null}
-                {failed > 0 && (
-                  <span className="shrink-0 text-caption text-danger">
-                    {t("{count} failed", { count: String(failed) })}
-                  </span>
-                )}
-              </>
+
+  const entries = buildProcessEntries(normalSteps, t);
+  const toolSteps = normalSteps.filter((step) => step.kind !== "thinking");
+  const hasThinking = normalSteps.some((step) => step.kind === "thinking");
+
+  const renderNormal = () => {
+    if (normalSteps.length === 0) return null;
+    // Pure thinking block (no tools): collapse into one quiet Thought toggle.
+    if (toolSteps.length === 0) {
+      return <ThinkingMergedRow key={normalSteps[0]!.key} steps={normalSteps} />;
+    }
+    // Single isolated settled tool step with no thinking: one quiet line.
+    if (!live && toolSteps.length === 1 && !hasThinking && entries.length === 1 && entries[0]!.kind === "tool") {
+      const entry = entries[0]!;
+      return <StepLine key={entry.key} step={entry.group.step} group={entry.group} />;
+    }
+
+    const failed = toolSteps.filter((step) => step.status === "error" || step.status === "denied").length;
+    const running = normalSteps.some((step) => step.status === "running");
+    const activeStep = [...normalSteps].reverse().find((step) => step.status === "running");
+    const activeIsThinking = activeStep?.kind === "thinking";
+    const activeLabel = activeStep && !activeIsThinking ? formatAgentStep(activeStep, t) : null;
+    const distinctActions: string[] = [];
+    for (const entry of entries) {
+      if (entry.kind !== "tool") continue;
+      if (!distinctActions.includes(entry.group.display.action)) {
+        distinctActions.push(entry.group.display.action);
+      }
+      if (distinctActions.length >= 3) break;
+    }
+    const actionHint = distinctActions.join(" · ");
+    const stepCountText =
+      toolSteps.length === 1
+        ? t("1 step")
+        : t("{count} steps", { count: String(toolSteps.length) });
+    const settledSummary = hasThinking
+      ? toolSteps.length === 1
+        ? t("Thought · 1 step")
+        : t("Thought · {count} steps", { count: String(toolSteps.length) })
+      : stepCountText;
+
+    return (
+      <StepGroup
+        key={normalSteps[0]!.key}
+        entries={entries}
+        live={live}
+        summary={(open) => (
+          <>
+            <ChevronRight
+              size={12}
+              className={`shrink-0 text-faint transition-transform duration-200 ${open ? "rotate-90" : ""}`}
+            />
+            {running && <Loader2 size={11} className="shrink-0 animate-spin text-muted" />}
+            <span className="shrink-0">
+              {running && activeIsThinking ? t("Thinking…") : running ? stepCountText : settledSummary}
+            </span>
+            {running ? (
+              activeIsThinking ? (
+                toolSteps.length > 0 && (
+                  <span className="min-w-0 truncate text-meta text-faint">· {stepCountText}</span>
+                )
+              ) : activeLabel ? (
+                <span className="min-w-0 truncate text-meta text-faint">
+                  · {activeLabel.action}{activeLabel.target ? ` · ${activeLabel.target}` : ""}
+                </span>
+              ) : null
+            ) : actionHint ? (
+              <span className="min-w-0 truncate text-meta text-faint">· {actionHint}</span>
+            ) : null}
+            {failed > 0 && (
+              <span className="shrink-0 text-caption text-danger">
+                {t("{count} failed", { count: String(failed) })}
+              </span>
             )}
-          />
-        );
-      })}
+          </>
+        )}
+      />
+    );
+  };
+
+  return (
+    <div className="space-y-1.5">
+      {renderNormal()}
+      {terminalErrors.map((step) => (
+        <StepLine key={step.key} step={step} />
+      ))}
     </div>
   );
 }
 
 const StepList = memo(StepListContent);
-const STEP_GROUP_PREVIEW_LIMIT = 8;
+const STEP_GROUP_PREVIEW_LIMIT = 10;
 function StepGroup({
-  grouped,
+  entries,
   live,
   summary,
 }: {
-  grouped: GroupedStepItem[];
+  entries: ProcessEntry[];
   live: boolean;
   summary: (open: boolean) => ReactNode;
 }) {
@@ -387,8 +564,8 @@ function StepGroup({
   const [opened, setOpened] = useState<boolean | null>(null);
   const [showAll, setShowAll] = useState(false);
   const open = opened ?? live;
-  const hiddenCount = !showAll && grouped.length > STEP_GROUP_PREVIEW_LIMIT ? grouped.length - STEP_GROUP_PREVIEW_LIMIT : 0;
-  const visible = hiddenCount > 0 ? grouped.slice(-STEP_GROUP_PREVIEW_LIMIT) : grouped;
+  const hiddenCount = !showAll && entries.length > STEP_GROUP_PREVIEW_LIMIT ? entries.length - STEP_GROUP_PREVIEW_LIMIT : 0;
+  const visible = hiddenCount > 0 ? entries.slice(-STEP_GROUP_PREVIEW_LIMIT) : entries;
   return (
     <div className="min-w-0" data-step-group>
       <button
@@ -414,10 +591,14 @@ function StepGroup({
                 {t("Show {count} more steps", { count: String(hiddenCount) })}
               </button>
             )}
-            {visible.map((entry) => (
-              <StepLine key={entry.key} step={entry.step} group={entry} />
-            ))}
-            {showAll && grouped.length > STEP_GROUP_PREVIEW_LIMIT && (
+            {visible.map((entry) =>
+              entry.kind === "thinking" ? (
+                <ThinkingMergedRow key={entry.key} steps={entry.steps} />
+              ) : (
+                <StepLine key={entry.key} step={entry.group.step} group={entry.group} />
+              )
+            )}
+            {showAll && entries.length > STEP_GROUP_PREVIEW_LIMIT && (
               <button
                 type="button"
                 onClick={() => setShowAll(false)}
@@ -560,10 +741,7 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
           ) : (
             <Sparkles size={12} className="shrink-0 text-faint" />
           )}
-          <span className="shrink-0 text-muted">{t(isStreaming ? "Thinking…" : "Thinking")}</span>
-          {!open && step.title && (
-            <span className="min-w-0 truncate text-meta text-faint">· {step.title}</span>
-          )}
+          <span className="shrink-0 text-muted">{t(isStreaming ? "Thinking…" : "Thought")}</span>
         </button>
         <div className="tc-fold" data-open={showBody ? "true" : "false"}>
           <div className="tc-fold-inner">

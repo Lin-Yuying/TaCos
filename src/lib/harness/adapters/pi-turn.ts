@@ -172,7 +172,51 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
   let stderr = "";
   let turnError: string | null = null;
   let thinkingCount = 0;
+  let activeThinkingId = "";
+  let thinkingText = "";
+  let lastThinkingPushAt = 0;
+  let streamedThinkingInMessage = false;
+  const activeTools = new Map<string, { kind: "command" | "tool"; title: string; args?: unknown }>();
   const usage = usageTotal();
+
+  const flushThinking = (explicitContent?: string) => {
+    const body = typeof explicitContent === "string" && explicitContent.trim() ? explicitContent : thinkingText;
+    if (!body.trim()) {
+      thinkingText = "";
+      activeThinkingId = "";
+      lastThinkingPushAt = 0;
+      return;
+    }
+    const id = activeThinkingId || `thinking-${++thinkingCount}`;
+    const step = thinkingStep(id, body, "done");
+    thinkingText = "";
+    activeThinkingId = "";
+    lastThinkingPushAt = 0;
+    if (step) {
+      streamedThinkingInMessage = true;
+      push(step);
+    }
+  };
+
+  const extractToolOutput = (result: unknown): string | undefined => {
+    if (typeof result === "string") return result.slice(0, 32_000);
+    if (!result || typeof result !== "object") return undefined;
+    const rec = result as { content?: unknown; text?: unknown; output?: unknown };
+    if (typeof rec.output === "string") return rec.output.slice(0, 32_000);
+    if (typeof rec.text === "string") return rec.text.slice(0, 32_000);
+    if (Array.isArray(rec.content)) {
+      const joined = rec.content
+        .map((part) => (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : ""))
+        .filter(Boolean)
+        .join("\n");
+      if (joined) return joined.slice(0, 32_000);
+    }
+    try {
+      return JSON.stringify(result).slice(0, 32_000);
+    } catch {
+      return undefined;
+    }
+  };
 
   const finish = (error?: string) => {
     if (finished) return;
@@ -244,9 +288,11 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
       sessionId?: string;
       session_id?: string;
       id?: string;
-      assistantMessageEvent?: { type?: string; delta?: unknown };
+      assistantMessageEvent?: { type?: string; delta?: unknown; content?: unknown };
       toolCallId?: string;
       toolName?: string;
+      args?: unknown;
+      result?: unknown;
       isError?: boolean;
       aborted?: boolean;
       message?: {
@@ -270,27 +316,83 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
       announcedSession = candidateSession;
       push({ type: "session", id: candidateSession });
     }
-    if (message.type === "message_update" && message.assistantMessageEvent?.type === "text_delta") {
-      const delta = message.assistantMessageEvent.delta;
-      if (typeof delta === "string" && delta) push({ type: "delta", text: delta });
+    if (message.type === "message_start" && message.message?.role === "assistant") {
+      streamedThinkingInMessage = false;
+      thinkingText = "";
+      activeThinkingId = "";
+      lastThinkingPushAt = 0;
+      return;
+    }
+    if (message.type === "message_update") {
+      const ev = message.assistantMessageEvent;
+      if (ev?.type === "thinking_delta" && typeof ev.delta === "string" && ev.delta) {
+        if (!activeThinkingId) activeThinkingId = `thinking-${++thinkingCount}`;
+        thinkingText += ev.delta;
+        streamedThinkingInMessage = true;
+        const now = Date.now();
+        if (thinkingText.trim() && (lastThinkingPushAt === 0 || now - lastThinkingPushAt >= 80 || ev.delta.includes("\n"))) {
+          lastThinkingPushAt = now;
+          const step = thinkingStep(activeThinkingId, thinkingText, "running");
+          if (step) push(step);
+        }
+        return;
+      }
+      if (ev?.type === "thinking_end") {
+        flushThinking(typeof ev.content === "string" ? ev.content : undefined);
+        return;
+      }
+      if (ev?.type === "text_start") {
+        if (thinkingText) flushThinking();
+        return;
+      }
+      if (ev?.type === "text_delta") {
+        if (thinkingText) flushThinking();
+        const delta = ev.delta;
+        if (typeof delta === "string" && delta) push({ type: "delta", text: delta });
+        return;
+      }
       return;
     }
     if (message.type === "tool_execution_start") {
+      if (thinkingText) flushThinking();
+      const id = String(message.toolCallId ?? message.toolName ?? "tool");
+      const toolName = String(message.toolName ?? "tool");
+      const argsObj = message.args && typeof message.args === "object" && !Array.isArray(message.args)
+        ? (message.args as Record<string, unknown>)
+        : null;
+      const command = toolName === "bash" && typeof argsObj?.command === "string" ? argsObj.command.trim() : "";
+      const kind: "command" | "tool" = command ? "command" : "tool";
+      const title = command || toolName;
+      activeTools.set(id, { kind, title, args: message.args });
       push({
         type: "step",
-        id: String(message.toolCallId ?? message.toolName ?? "tool"),
-        kind: "tool",
-        title: String(message.toolName ?? "tool"),
+        id,
+        kind,
+        title,
+        ...(argsObj ? { detail: JSON.stringify(command ? { command } : { arguments: argsObj }) } : {}),
         status: "running",
       });
       return;
     }
     if (message.type === "tool_execution_end") {
+      const id = String(message.toolCallId ?? message.toolName ?? "tool");
+      const remembered = activeTools.get(id);
+      activeTools.delete(id);
+      const kind = remembered?.kind ?? "tool";
+      const title = remembered?.title ?? String(message.toolName ?? "tool");
+      const output = extractToolOutput(message.result);
+      const detailObj: Record<string, unknown> = {};
+      if (remembered?.args && typeof remembered.args === "object" && !Array.isArray(remembered.args)) {
+        if (kind === "command") detailObj.command = title;
+        else detailObj.arguments = remembered.args;
+      }
+      if (output) detailObj.output = output;
       push({
         type: "step",
-        id: String(message.toolCallId ?? message.toolName ?? "tool"),
-        kind: "tool",
-        title: String(message.toolName ?? "tool"),
+        id,
+        kind,
+        title,
+        ...(Object.keys(detailObj).length > 0 ? { detail: JSON.stringify(detailObj) } : {}),
         status: message.isError ? "error" : "done",
       });
       return;
@@ -299,11 +401,14 @@ export async function* openPiTurn(input: TurnInput, log?: TurnLog): AsyncGenerat
       // pi-ai's Usage: input excludes cache reads and writes; one per model call.
       const used = (message.message as { usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; reasoning?: number } }).usage;
       if (used) push({ type: "usage", usage: usage.add(used) });
-      const blocks = Array.isArray(message.message.content) ? message.message.content : [];
-      for (const block of blocks as { type?: string; thinking?: unknown }[]) {
-        if (block.type !== "thinking" || typeof block.thinking !== "string") continue;
-        const step = thinkingStep(`thinking-${++thinkingCount}`, block.thinking);
-        if (step) push(step);
+      if (thinkingText) flushThinking();
+      if (!streamedThinkingInMessage) {
+        const blocks = Array.isArray(message.message.content) ? message.message.content : [];
+        for (const block of blocks as { type?: string; thinking?: unknown }[]) {
+          if (block.type !== "thinking" || typeof block.thinking !== "string") continue;
+          const step = thinkingStep(`thinking-${++thinkingCount}`, block.thinking);
+          if (step) push(step);
+        }
       }
       return;
     }
