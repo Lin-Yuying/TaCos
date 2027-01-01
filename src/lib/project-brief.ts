@@ -45,6 +45,10 @@ export async function buildProjectBrief(input: {
   viewerId?: string | null;
   /** When false (shared agents / peer-agent chats), exclude private (shared = 0) documents. */
   allowPrivateDocs?: boolean;
+  /** Optional dynamic caps used by slot-budgeted agentContext(). */
+  maxOverviewChars?: number;
+  maxUpdateChars?: number;
+  maxTasks?: number;
 }): Promise<ProjectBriefData | null> {
   const db = getDb();
   const project = input.viewerId
@@ -90,10 +94,22 @@ export async function buildProjectBrief(input: {
     ? (overviewDetails?.latest ?? (input.viewerId ? null : listProjectOverviewUpdatesUnfiltered(project.id, 1)[0] ?? null))
     : null;
   const updateCount = canViewOverview ? countProjectOverviewUpdates(project.id) : 0;
+  const overviewCommentsCount = canViewOverview
+    ? Number(
+        (
+          db.$client
+            .prepare("SELECT count(*) AS n FROM overview_comments WHERE project_id = ?")
+            .get(project.id) as { n?: number } | undefined
+        )?.n ?? 0
+      )
+    : 0;
+  const maxOverviewChars = Math.max(400, input.maxOverviewChars ?? MAX_OVERVIEW_CHARS);
+  const maxUpdateChars = Math.max(400, input.maxUpdateChars ?? MAX_LATEST_UPDATE_CHARS);
+  const maxBriefTasks = Math.max(5, input.maxTasks ?? MAX_BRIEF_TASKS);
 
   const includePrivate = input.allowPrivateDocs !== false;
   const projectPages = pages.filter(
-    (p) => p.projectId === project.id && (p.shared || (includePrivate && p.createdBy === input.viewerId))
+    (p) => p.agentReadable && p.projectId === project.id && (p.shared || (includePrivate && p.createdBy === input.viewerId))
   );
   const resourceLinks = canViewOverview
     ? db
@@ -164,7 +180,16 @@ export async function buildProjectBrief(input: {
     if (priorityVal && priorityVal in PROJECT_URGENCIES) metaParts.push(`Priority: ${PROJECT_URGENCIES[priorityVal]}`);
     if (targetDateVal) metaParts.push(`Target date: ${targetDateVal}`);
   }
+  const projectNotes = listProjectNotes(input.workspaceId, project.id, 12);
+  const doc = canViewOverview ? (projectRow?.doc ?? "").trim() : "";
+  const latestBody = latestUpdate ? latestUpdate.body.trim() : "";
+  const overviewTruncated = doc.length > maxOverviewChars;
+  const latestTruncated = latestBody.length > maxUpdateChars;
   if (metaParts.length > 0) lines.push(metaParts.join(" · "));
+  lines.push(
+    `Exact counts (fresh right now): updates=${updateCount}${latestUpdate ? (latestTruncated ? " (latest truncated)" : " (latest full)") : ""}, overview=${doc.length}ch${doc ? (overviewTruncated ? " (truncated)" : " (full)") : ""}, openTasks=${open.length}${open.length > maxBriefTasks ? ` (showing ${maxBriefTasks})` : " (all shown)"}, doneTasks=${done}, boardMessages=${board.messages.length}, pinnedDirectives=${board.pinned.length}, overviewComments=${overviewCommentsCount}, docs=${projectPages.length}, links=${resourceLinks.length}, artifacts=${projectArtifacts.length}, notes=${projectNotes.length}.`,
+    "Completeness: sections at 0 or marked (full)/(all shown) are complete as of this turn — do NOT re-query them via get_overview, list_project_updates, list_tasks, list_board_messages, list_artifacts, list_project_notes, or list_overview_comments."
+  );
 
   // 1. Latest Project Update ("最新进展")
   if (canViewOverview) {
@@ -176,26 +201,24 @@ export async function buildProjectBrief(input: {
       const authorLabel = latestUpdate.name ? `${latestUpdate.name}, ` : "";
       const moreNote = updateCount > 1 ? ` (${updateCount} total updates; call list_project_updates for earlier history)` : "";
       lines.push(`[${healthLabel}] ${authorLabel}${latestUpdate.createdAt.slice(0, 16)}${moreNote}`);
-      const body = latestUpdate.body.trim();
-      if (body.length > MAX_LATEST_UPDATE_CHARS) {
-        lines.push(body.slice(0, MAX_LATEST_UPDATE_CHARS).trimEnd());
-        lines.push(`…(truncated ${body.length - MAX_LATEST_UPDATE_CHARS} chars; call list_project_updates for full text)`);
+      if (latestTruncated) {
+        lines.push(latestBody.slice(0, maxUpdateChars).trimEnd());
+        lines.push(`…(truncated ${latestBody.length - maxUpdateChars} chars; call list_project_updates for full text)`);
       } else {
-        lines.push(body);
+        lines.push(latestBody);
       }
     }
   }
 
   // 2. Project Overview Summary
-  const doc = canViewOverview ? (projectRow?.doc ?? "").trim() : "";
   lines.push("", "## 2. Project Overview");
   if (!canViewOverview) {
     lines.push("(Overview access restricted)");
   } else if (!doc) {
     lines.push(project.description ? project.description : "(No overview text yet)");
-  } else if (doc.length > MAX_OVERVIEW_CHARS) {
-    lines.push(doc.slice(0, MAX_OVERVIEW_CHARS).trimEnd());
-    lines.push(`…(truncated ${doc.length - MAX_OVERVIEW_CHARS} chars; call get_overview to read the full document)`);
+  } else if (overviewTruncated) {
+    lines.push(doc.slice(0, maxOverviewChars).trimEnd());
+    lines.push(`…(truncated ${doc.length - maxOverviewChars} chars; call get_overview to read the full document)`);
   } else {
     lines.push(doc);
   }
@@ -265,7 +288,7 @@ export async function buildProjectBrief(input: {
   if (open.length === 0) {
     lines.push("- (no open tasks)");
   } else {
-    for (const issue of open.slice(0, MAX_BRIEF_TASKS)) {
+    for (const issue of open.slice(0, maxBriefTasks)) {
       const priority = PRIORITY_META[issue.priority]?.label ?? "No priority";
       const assignees = issue.assignees.map((a) => a.displayName).join(", ");
       const labelText = issue.labels.map((l) => `#${l.name}`).join(" ");
@@ -281,8 +304,8 @@ export async function buildProjectBrief(input: {
         .join(", ");
       lines.push(`- ${issue.identifier} ${issue.title} [${meta}]`);
     }
-    if (open.length > MAX_BRIEF_TASKS) {
-      lines.push(`- …and ${open.length - MAX_BRIEF_TASKS} more open tasks (call list_tasks / list_project_tasks)`);
+    if (open.length > maxBriefTasks) {
+      lines.push(`- …and ${open.length - maxBriefTasks} more open tasks (call list_tasks / list_project_tasks)`);
     }
   }
 
@@ -303,7 +326,6 @@ export async function buildProjectBrief(input: {
     }
   }
 
-  const projectNotes = listProjectNotes(input.workspaceId, project.id, 12);
   if (projectNotes.length > 0) {
     lines.push("", "## 7. Settled Decisions & Ruled-Out Approaches");
     for (const note of projectNotes) {

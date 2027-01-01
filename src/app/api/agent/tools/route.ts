@@ -9,6 +9,7 @@ import {
   writesElsewhere,
 } from "@/lib/agent-tools";
 import { decideToolApproval, deniedText } from "@/lib/agent-tool-policy";
+import { isOwnAgentThread } from "@/lib/org/memories";
 import { toolRulesForThread } from "@/lib/org/tool-rules";
 import {
   newApprovalRequestId,
@@ -44,9 +45,12 @@ const APPROVAL_MS_HEADER = "x-tacos-approval-ms";
 export async function GET(request: Request) {
   const grant = grantFor(request);
   if (!grant) return unauthorized();
+  const allowMemory =
+    !grant.readOnly && Boolean(grant.threadId) && (await isOwnAgentThread(grant.userId, grant.threadId));
   const tools = listProgressiveAgentTools({
     hasProject: Boolean(grant.projectId),
     readOnly: Boolean(grant.readOnly),
+    allowMemory,
   });
   return Response.json({ tools });
 }

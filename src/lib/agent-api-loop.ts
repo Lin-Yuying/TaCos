@@ -9,6 +9,7 @@ import {
   writesElsewhere,
 } from "@/lib/agent-tools";
 import { decideToolApproval, deniedText } from "@/lib/agent-tool-policy";
+import { isOwnAgentThread } from "@/lib/org/memories";
 import { toolRulesForThread } from "@/lib/org/tool-rules";
 import { newApprovalRequestId, publishToolApproval, waitForAgentApproval, type ToolGrant } from "@/lib/agent-sessions";
 import type { TurnEvent, TurnUsage } from "@/lib/harness/types";
@@ -39,18 +40,53 @@ function maxIterations(): number {
   return Number.isFinite(raw) && raw >= 1 ? Math.min(100, Math.floor(raw)) : DEFAULT_MAX_ITERATIONS;
 }
 
-function apiToolsForGrant(grant: ToolGrant): ApiTool[] {
-  return listProgressiveAgentTools({
-    hasProject: Boolean(grant.projectId),
-    readOnly: Boolean(grant.readOnly),
-  }).map((tool) => ({
+function toApiTool(tool: { name: string; description: string; inputSchema: Record<string, unknown> }): ApiTool {
+  return {
     type: "function",
     function: {
       name: tool.name,
       description: tool.description,
-      parameters: tool.inputSchema as unknown as Record<string, unknown>,
+      parameters: tool.inputSchema,
     },
-  }));
+  };
+}
+
+function apiToolsForGrant(grant: ToolGrant, allowMemory: boolean): ApiTool[] {
+  return listProgressiveAgentTools({
+    hasProject: Boolean(grant.projectId),
+    readOnly: Boolean(grant.readOnly),
+    allowMemory,
+  }).map((tool) => toApiTool(tool as unknown as { name: string; description: string; inputSchema: Record<string, unknown> }));
+}
+
+function promoteDiscoveredApiTools(
+  rawJson: string,
+  turnTools: ApiTool[],
+  activeToolNames: Set<string>,
+  opts: { readOnly: boolean; allowMemory: boolean }
+): void {
+  let parsed: { tools?: Array<{ name?: unknown }> };
+  try {
+    parsed = JSON.parse(rawJson) as { tools?: Array<{ name?: unknown }> };
+  } catch {
+    return;
+  }
+  if (!Array.isArray(parsed.tools) || parsed.tools.length === 0) return;
+  const byName = new Map(AGENT_TOOLS.map((t) => [t.name, t]));
+  // Cap promoted tools per turn so category="all" never bloats the function list.
+  const MAX_PROMOTED_TOTAL = 28;
+  for (const entry of parsed.tools) {
+    if (turnTools.length >= MAX_PROMOTED_TOTAL) break;
+    const name = typeof entry?.name === "string" ? entry.name : "";
+    if (!name || activeToolNames.has(name)) continue;
+    const spec = byName.get(name);
+    if (!spec) continue;
+    if (spec.suggest && !opts.readOnly) continue;
+    if (opts.readOnly && spec.write && !spec.memory) continue;
+    if (spec.memory && !opts.allowMemory) continue;
+    activeToolNames.add(spec.name);
+    turnTools.push(toApiTool(spec as unknown as { name: string; description: string; inputSchema: Record<string, unknown> }));
+  }
 }
 
 export type ApiTurnInput = {
@@ -156,7 +192,12 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
   for (const event of input.prelude ?? []) yield event;
 
   const messages: ApiChatMessage[] = [...input.messages];
-  const turnTools = apiToolsForGrant(input.grant);
+  const allowMemory =
+    !input.grant.readOnly &&
+    Boolean(input.grant.threadId) &&
+    (await isOwnAgentThread(input.grant.userId, input.grant.threadId));
+  const turnTools = apiToolsForGrant(input.grant, allowMemory);
+  const activeToolNames = new Set(turnTools.map((tool) => tool.function.name));
   let totalUsage: TurnUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0 };
   let reported = false;
   const guard = maxIterations();
@@ -255,6 +296,10 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
       let targetArgs: unknown = parsed.value;
       if (targetName === "discover_tools") {
         const content = toolResult(discoverAgentTools(targetArgs, { readOnly: Boolean(input.grant.readOnly) }));
+        promoteDiscoveredApiTools(content, turnTools, activeToolNames, {
+          readOnly: Boolean(input.grant.readOnly),
+          allowMemory,
+        });
         messages.push({ role: "tool", tool_call_id: call.id, content });
         yield {
           type: "step",
@@ -281,6 +326,10 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
         }
         if (targetName === "discover_tools") {
           const content = toolResult(discoverAgentTools(targetArgs, { readOnly: Boolean(input.grant.readOnly) }));
+          promoteDiscoveredApiTools(content, turnTools, activeToolNames, {
+            readOnly: Boolean(input.grant.readOnly),
+            allowMemory,
+          });
           messages.push({ role: "tool", tool_call_id: call.id, content });
           yield {
             type: "step",

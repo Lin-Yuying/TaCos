@@ -66,14 +66,16 @@ async function main() {
   );
   const unboundJson = (await unboundRes.json()) as { tools: Array<{ name: string }> };
   const unboundBytes = Buffer.byteLength(JSON.stringify(unboundJson.tools));
-  assert(unboundJson.tools.length === 9, `expected 9 unbound progressive tools, got ${unboundJson.tools.length}`);
+  assert(unboundJson.tools.length === 11, `expected 11 unbound progressive tools, got ${unboundJson.tools.length}`);
   assert(
-    unboundJson.tools.some((t) => t.name === "list_project_updates") &&
-      unboundJson.tools.some((t) => t.name === "get_project_brief") &&
-      unboundJson.tools.some((t) => t.name === "get_overview"),
-    "unbound progressive tools must expose core project read tools directly"
+    unboundJson.tools.some((t) => t.name === "list_docs") &&
+      unboundJson.tools.some((t) => t.name === "get_doc") &&
+      unboundJson.tools.some((t) => t.name === "list_inbox") &&
+      unboundJson.tools.some((t) => t.name === "list_activity") &&
+      unboundJson.tools.some((t) => t.name === "get_project_brief"),
+    "unbound progressive tools must expose high-frequency core read tools directly"
   );
-  assert(unboundBytes < 6_500, `unbound progressive tools too large: ${unboundBytes} bytes`);
+  assert(unboundBytes < 8_500, `unbound progressive tools too large: ${unboundBytes} bytes`);
 
   const boundRes = await GET(
     new Request("http://local/api/agent/tools", {
@@ -82,9 +84,15 @@ async function main() {
   );
   const boundJson = (await boundRes.json()) as { tools: Array<{ name: string }> };
   const boundBytes = Buffer.byteLength(JSON.stringify(boundJson.tools));
-  assert(boundJson.tools.length === 10, `expected 10 bound progressive tools, got ${boundJson.tools.length}`);
-  assert(boundBytes < 8_500, `bound progressive tools too large: ${boundBytes} bytes`);
-  assert(boundBytes < fullBytes * 0.35, `expected >65% schema reduction (${boundBytes} vs ${fullBytes})`);
+  assert(boundJson.tools.length === 14, `expected 14 bound progressive tools, got ${boundJson.tools.length}`);
+  assert(boundBytes < 11_500, `bound progressive tools too large: ${boundBytes} bytes`);
+  assert(boundBytes < fullBytes * 0.4, `expected >60% schema reduction (${boundBytes} vs ${fullBytes})`);
+  const roTools = listProgressiveAgentTools({ hasProject: true, readOnly: true });
+  const roDiscover = roTools.find((t) => t.name === "discover_tools");
+  assert(
+    roDiscover && !roDiscover.description.includes("delete_task") && !roDiscover.description.includes("create_tasks"),
+    "readOnly discover_tools description must not expose write/delete tool names"
+  );
 
   // 2. discover_tools returns targeted schemas
   const discoverRes = await POST(

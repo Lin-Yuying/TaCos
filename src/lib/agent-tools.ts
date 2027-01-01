@@ -4,12 +4,15 @@ import {
   addDependency,
   claimIssue,
   createIssue,
+  createLabel,
   createProject,
   deleteIssue,
+  findTrashedIssueRow,
   getIssueDetail,
   getOverviewAccess,
   getProject,
   listIssuesPage,
+  listLabels,
   listMembers,
   listNotifications,
   listOverviewComments,
@@ -20,6 +23,7 @@ import {
   removeDependency,
   reportBlocker,
   resolveAssigneeIds,
+  restoreIssue,
   TacosError,
   toggleCommentReaction,
   toggleOverviewCommentReaction,
@@ -29,21 +33,23 @@ import {
   type Status,
 } from "./issues";
 import { listUserWorkspaces, type UserWorkspace } from "./auth";
+import { listWorkspaceActivity, type ActivityActorKind, type ActivityObjectType, type ActivityScope } from "./activity";
 import { applyDocEdits } from "./doc-edits";
 import { searchWorkspace } from "./search";
 import { listFieldValues, listTaskFields, setTaskFieldValuesByName } from "./task-fields";
 import { createPage, getPage, listPages, recordPageRead, undoAgentEdit, updatePage } from "./pages";
 import { personalAgentLabel } from "./org/personal-agents";
-import { togglePageCommentReaction } from "./page-comments";
+import { addPageComment, listPageComments, togglePageCommentReaction } from "./page-comments";
 import { PRIORITY_NAMES, STATUS_META } from "./constants";
 import { buildProjectBrief } from "./project-brief";
 import { createMilestone, listProjectMilestones, updateMilestone } from "./planning/milestones";
 import { listProjectNotes, recordProjectNote } from "./org/project-notes";
 import { listPeerThreads, sendPeerAgentMessage } from "./org/peer-messaging";
-import { PROJECT_HEALTH, type ProjectHealth } from "./project-overview-details";
+import { PROJECT_HEALTH, PROJECT_PHASES, PROJECT_URGENCIES, type ProjectHealth } from "./project-overview-details";
 import {
   countProjectOverviewUpdates,
   listProjectOverviewUpdates,
+  patchProjectOverview,
   publishProjectOverviewUpdate,
   readProjectOverviewDetails,
 } from "./project-overview-store";
@@ -827,6 +833,145 @@ const TOOLS: AgentToolSpec[] = [
     },
   },
   {
+    name: "list_activity",
+    description:
+      'List recent project or workspace activity history (task updates, comments, doc edits, project updates, board posts). Defaults to the bound project; pass project="all" for whole-workspace history.',
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: READ_WORKSPACE,
+        project: {
+          type: "string",
+          description: 'Project key or name, or "all" for the entire workspace. Defaults to this project when bound.',
+        },
+        objectType: {
+          type: "string",
+          enum: ["task", "document", "project"],
+          description: "Optional object filter",
+        },
+        kind: {
+          type: "string",
+          enum: ["all", "people", "agents"],
+          description: "Filter by human or agent actors (default all)",
+        },
+        scope: {
+          type: "string",
+          enum: ["all", "mine", "following"],
+          description: "Activity scope (default all)",
+        },
+        limit: { type: "number", description: "Max events to return (default 25, max 50)" },
+        cursor: { type: "string", description: "nextCursor from the previous call" },
+      },
+    },
+  },
+  {
+    name: "list_labels",
+    description: "List task labels defined in a workspace.",
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: { workspace: READ_WORKSPACE },
+    },
+  },
+  {
+    name: "create_label",
+    description: "Create a new task label in a workspace.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Label name" },
+        color: { type: "string", description: "Optional hex color like #5e6ad2" },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "list_page_comments",
+    description: "Read comments posted on a document.",
+    write: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        pageId: { type: "string", description: "Document id" },
+        limit: { type: "number", description: "Max recent comments to return (default 30, max 100)" },
+        workspace: READ_WORKSPACE,
+      },
+      required: ["pageId"],
+    },
+  },
+  {
+    name: "add_page_comment",
+    description: "Post a comment (or reply) on a document.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        pageId: { type: "string", description: "Document id" },
+        body: { type: "string", description: "Comment text" },
+        parentId: { type: "string", description: "Optional parent comment id when replying" },
+      },
+      required: ["pageId", "body"],
+    },
+  },
+  {
+    name: "restore_task",
+    description: "Restore a trashed task back into its project.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Task id or identifier (e.g. PROJ-12)" },
+      },
+      required: ["id"],
+    },
+  },
+  {
+    name: "update_project",
+    description: "Update a project's name, description, status, priority, targetDate, color, or icon.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        description: { type: "string" },
+        status: {
+          type: "string",
+          enum: ["backlog", "planned", "in_progress", "completed", "canceled", "paused"],
+        },
+        priority: {
+          type: "string",
+          enum: ["none", "low", "medium", "high", "urgent"],
+        },
+        targetDate: { type: "string", description: "YYYY-MM-DD, or empty string to clear" },
+        color: { type: "string" },
+        icon: { type: "string", description: "Single emoji, or empty string to clear" },
+      },
+    },
+  },
+  {
+    name: "react",
+    description:
+      "Toggle an emoji reaction on a board message or a task/document/overview comment (e.g. ✅, 👀, 👍, 🚀).",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        targetType: {
+          type: "string",
+          enum: ["board", "issue", "doc", "overview"],
+          description: '"board" (board message), "issue" (task comment), "doc" (doc comment), or "overview" (overview comment)',
+        },
+        targetId: { type: "string", description: "Board message id or comment id" },
+        emoji: { type: "string", description: "Emoji character" },
+        taskId: { type: "string", description: "Required when targetType is issue" },
+        pageId: { type: "string", description: "Required when targetType is doc" },
+      },
+      required: ["targetType", "targetId", "emoji"],
+    },
+  },
+  {
     name: "forget_memory",
     description: "Delete a memory. The person is always asked first.",
     write: true,
@@ -841,8 +986,16 @@ const TOOLS: AgentToolSpec[] = [
 ];
 
 // Documents are found by id, so editing one needs no project.
-// A new project or peer message names only its workspace (project optional).
-const WORKSPACE_ONLY_WRITES = new Set(["edit_doc", "undo_doc_edit", "create_project", "send_peer_message"]);
+// A new project, label, doc comment, reaction or peer message names only its workspace (project optional).
+const WORKSPACE_ONLY_WRITES = new Set([
+  "edit_doc",
+  "undo_doc_edit",
+  "create_project",
+  "send_peer_message",
+  "create_label",
+  "add_page_comment",
+  "react",
+]);
 
 // A write always says where it goes, so nothing lands in a workspace by assumption, and the
 // approval card shows the target.
@@ -893,9 +1046,13 @@ const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">>
   add_dependency: "tasks",
   remove_dependency: "tasks",
   delete_task: "tasks",
+  restore_task: "tasks",
+  list_labels: "tasks",
+  create_label: "tasks",
   list_board_messages: "board",
   post_board_message: "board",
   pin_board_message: "board",
+  react: "board",
   react_board_message: "board",
   react_comment: "board",
   list_peer_threads: "board",
@@ -905,6 +1062,8 @@ const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">>
   create_doc: "docs",
   edit_doc: "docs",
   undo_doc_edit: "docs",
+  list_page_comments: "docs",
+  add_page_comment: "docs",
   get_overview: "docs",
   update_overview: "docs",
   list_overview_comments: "docs",
@@ -913,6 +1072,7 @@ const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">>
   publish_artifact: "artifacts",
   list_workspaces: "projects",
   list_projects: "projects",
+  list_activity: "projects",
   list_members: "projects",
   list_skills: "projects",
   list_inbox: "projects",
@@ -920,6 +1080,7 @@ const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">>
   list_project_updates: "projects",
   post_project_update: "projects",
   create_project: "projects",
+  update_project: "projects",
   upsert_milestone: "projects",
   record_project_note: "projects",
   list_project_notes: "projects",
@@ -931,7 +1092,7 @@ const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">>
 export const DISCOVER_TOOLS_SPEC: Pick<AgentToolSpec, "name" | "description" | "inputSchema"> = {
   name: "discover_tools",
   description:
-    "Load inputSchema details for additional TaCos tools before invoking them via call_tool. Categories — tasks: list_tasks, get_task, create_tasks, update_tasks, add_comment, claim_task, release_task, set_task_fields, report_blocker, add_dependency, remove_dependency, delete_task; board: list_board_messages, post_board_message, pin_board_message, react_board_message, react_comment, list_peer_threads, send_peer_message; docs: list_docs, get_doc, create_doc, edit_doc, undo_doc_edit, get_overview, update_overview, list_overview_comments; artifacts: list_artifacts, fetch_artifact, publish_artifact; projects: list_workspaces, list_projects, list_members, list_skills, list_inbox, get_project_brief, list_project_updates, post_project_update, create_project, upsert_milestone, record_project_note, list_project_notes; memory: list_memories, remember, forget_memory.",
+    "Load inputSchema details for additional TaCos tools before invoking them via call_tool. Categories — tasks: create_tasks, update_tasks, add_comment, claim_task, release_task, set_task_fields, report_blocker, add_dependency, remove_dependency, delete_task, restore_task, list_labels, create_label; board: list_board_messages, post_board_message, pin_board_message, react, list_peer_threads, send_peer_message; docs: create_doc, edit_doc, undo_doc_edit, list_page_comments, add_page_comment, get_overview, update_overview, list_overview_comments; artifacts: list_artifacts, fetch_artifact, publish_artifact; projects: list_workspaces, list_members, list_skills, list_project_updates, post_project_update, create_project, update_project, upsert_milestone, record_project_note, list_project_notes; memory: list_memories, remember, forget_memory.",
   inputSchema: {
     type: "object",
     properties: {
@@ -953,6 +1114,13 @@ export const DISCOVER_TOOLS_SPEC: Pick<AgentToolSpec, "name" | "description" | "
   },
 };
 
+export const DISCOVER_TOOLS_READONLY_SPEC: Pick<AgentToolSpec, "name" | "description" | "inputSchema"> = {
+  name: "discover_tools",
+  description:
+    "Load inputSchema details for additional read-only TaCos tools before invoking them via call_tool. Categories — tasks: list_labels; board: list_board_messages, list_peer_threads; docs: list_page_comments, get_overview, list_overview_comments; artifacts: list_artifacts, fetch_artifact; projects: list_workspaces, list_members, list_skills, list_project_updates, list_project_notes; memory: list_memories.",
+  inputSchema: DISCOVER_TOOLS_SPEC.inputSchema,
+};
+
 export const CALL_TOOL_SPEC: Pick<AgentToolSpec, "name" | "description" | "inputSchema"> = {
   name: "call_tool",
   description:
@@ -962,7 +1130,7 @@ export const CALL_TOOL_SPEC: Pick<AgentToolSpec, "name" | "description" | "input
     properties: {
       name: {
         type: "string",
-        description: "Exact TaCos tool name (e.g. post_board_message, create_tasks)",
+        description: "Exact TaCos tool name (e.g. post_board_message, edit_doc)",
       },
       arguments: {
         type: "object",
@@ -976,6 +1144,7 @@ export const CALL_TOOL_SPEC: Pick<AgentToolSpec, "name" | "description" | "input
 export function listProgressiveAgentTools(opts: {
   hasProject: boolean;
   readOnly?: boolean;
+  allowMemory?: boolean;
 }): Array<Pick<AgentToolSpec, "name" | "description" | "inputSchema">> {
   const byName = new Map(AGENT_TOOLS.map((tool) => [tool.name, tool]));
   const pick = (names: string[]) =>
@@ -987,19 +1156,27 @@ export function listProgressiveAgentTools(opts: {
         description: tool.description,
         inputSchema: tool.inputSchema,
       }));
-  // Core read tools stay directly callable whether or not the chat is bound to a project,
-  // so asking about any project's latest update, overview, or tasks never wastes discovery turns.
+  // High-frequency core read tools stay directly callable; get_overview & list_project_updates
+  // live under discover_tools because get_project_brief already carries both in full when short.
   const coreNames = [
     "list_projects",
     "get_project_brief",
-    "get_overview",
-    "list_project_updates",
     "search_workspace",
     "list_tasks",
     "get_task",
-    ...(opts.readOnly ? ["suggest"] : opts.hasProject ? ["update_tasks"] : []),
+    "list_docs",
+    "get_doc",
+    "list_inbox",
+    "list_activity",
+    ...(opts.readOnly
+      ? ["suggest"]
+      : [
+          ...(opts.hasProject ? ["create_tasks", "update_tasks", "add_comment"] : []),
+          ...(opts.allowMemory ? ["remember"] : []),
+        ]),
   ];
-  return [...pick(coreNames), DISCOVER_TOOLS_SPEC, CALL_TOOL_SPEC];
+  const discoverSpec = opts.readOnly ? DISCOVER_TOOLS_READONLY_SPEC : DISCOVER_TOOLS_SPEC;
+  return [...pick(coreNames), discoverSpec, CALL_TOOL_SPEC];
 }
 
 export function discoverAgentTools(
@@ -1043,17 +1220,13 @@ export function discoverAgentTools(
   }));
 
   return capToolResult(
-    JSON.stringify(
-      {
-        count: items.length,
-        hint: includeSchema
-          ? "Call any tool via call_tool({ name, arguments })."
-          : 'Compact catalog shown. Pass a specific category (e.g. "docs", "board", "tasks", "projects") or names: [...] to load full inputSchema, then call via call_tool({ name, arguments }).',
-        tools: items,
-      },
-      null,
-      2
-    )
+    JSON.stringify({
+      count: items.length,
+      hint: includeSchema
+        ? "Call any tool via call_tool({ name, arguments })."
+        : 'Compact catalog shown. Pass a specific category (e.g. "docs", "board", "tasks", "projects") or names: [...] to load full inputSchema, then call via call_tool({ name, arguments }).',
+      tools: items,
+    })
   );
 }
 
@@ -1580,10 +1753,7 @@ async function runAgentTool(
             key: workspace.key,
             name: workspace.name,
             current: workspace.id === ctx.workspaceId,
-          })),
-          null,
-          2
-        ),
+          }))),
       };
     }
     case "list_projects": {
@@ -1598,14 +1768,11 @@ async function runAgentTool(
             name: project.name,
             description: project.description,
             current: project.id === ctx.projectId,
-          })),
-          null,
-          2
-        ),
+          }))),
       };
     }
     case "search_workspace":
-      return { text: JSON.stringify(await searchTool(ctx, args), null, 2) };
+      return { text: JSON.stringify(await searchTool(ctx, args)) };
     case "list_tasks": {
       const status = str(args.status);
       const scope = await readScope(ctx, args);
@@ -1628,10 +1795,7 @@ async function runAgentTool(
             count: scopedItems.length,
             tasks: scopedItems.map((issue) => taskSummary(issue, LIST_DESCRIPTION_CHARS)),
             ...(page.nextCursor && ctx.allowedProjectIds == null ? { nextCursor: page.nextCursor, note: "More tasks match: pass nextCursor as cursor, or narrow with q, status or project." } : {}),
-          },
-          null,
-          2
-        ),
+          }),
       };
     }
     case "get_task": {
@@ -1663,10 +1827,7 @@ async function runAgentTool(
               body: comment.body,
               createdAt: comment.createdAt,
             })),
-          },
-          null,
-          2
-        ),
+          }),
       };
     }
     case "claim_task": {
@@ -1691,7 +1852,7 @@ async function runAgentTool(
       }
       if (Object.keys(clean).length === 0) throw new TacosError("Pass at least one field to set");
       const values = await setTaskFieldValuesByName(ctx.workspaceId, issue.id, clean, ctx.userId, chatActor(ctx));
-      return { text: JSON.stringify({ identifier: issue.identifier, fields: values }, null, 2) };
+      return { text: JSON.stringify({ identifier: issue.identifier, fields: values }) };
     }
     case "report_blocker": {
       const body = str(args.body);
@@ -1749,10 +1910,7 @@ async function runAgentTool(
               accepting: Boolean(a.enabled) && Boolean(a.managerId),
               managerName: a.managerName,
             })),
-          },
-          null,
-          2
-        ),
+          }),
       };
     }
     case "list_skills": {
@@ -1763,7 +1921,7 @@ async function runAgentTool(
            FROM skills WHERE workspace_id = ? ORDER BY name ASC LIMIT 100`
         )
         .all(scope.workspaceId);
-      return { text: JSON.stringify({ count: rows.length, skills: rows }, null, 2) };
+      return { text: JSON.stringify({ count: rows.length, skills: rows }) };
     }
     case "list_inbox": {
       await assertOwnAgentCall(ctx);
@@ -1783,10 +1941,7 @@ async function runAgentTool(
               body: n.body,
               createdAt: n.createdAt,
             })),
-          },
-          null,
-          2
-        ),
+          }),
       };
     }
     case "upsert_milestone": {
@@ -1813,7 +1968,7 @@ async function runAgentTool(
             },
             ctx.userId
           );
-      return { text: JSON.stringify({ milestone, updated: Boolean(target) }, null, 2) };
+      return { text: JSON.stringify({ milestone, updated: Boolean(target) }) };
     }
     case "record_project_note": {
       if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
@@ -1828,19 +1983,19 @@ async function runAgentTool(
         createdBy: ctx.userId,
         agentLabel: boardAgentLabel(ctx),
       });
-      return { text: JSON.stringify(note, null, 2) };
+      return { text: JSON.stringify(note) };
     }
     case "list_project_notes": {
       const scope = await readScope(ctx, args);
       if (!scope.projectId) throw new TacosError("Name the project too, with project.");
       const limit = Math.min(100, Math.max(1, Number(args.limit) || 25));
       const notes = listProjectNotes(scope.workspaceId, scope.projectId, limit);
-      return { text: JSON.stringify({ project: scope.projectKey, count: notes.length, notes }, null, 2) };
+      return { text: JSON.stringify({ project: scope.projectKey, count: notes.length, notes }) };
     }
     case "list_peer_threads": {
       await assertOwnAgentCall(ctx);
       const list = listPeerThreads(ctx.workspaceId, ctx.userId);
-      return { text: JSON.stringify({ count: list.length, threads: list }, null, 2) };
+      return { text: JSON.stringify({ count: list.length, threads: list }) };
     }
     case "send_peer_message": {
       await assertOwnAgentCall(ctx);
@@ -1852,7 +2007,7 @@ async function runAgentTool(
         projectId: ctx.projectId || "",
         fromHuman: false,
       });
-      return { text: JSON.stringify(sent, null, 2) };
+      return { text: JSON.stringify(sent) };
     }
     case "get_project_brief": {
       const scope = await readScope(ctx, args);
@@ -1878,10 +2033,7 @@ async function runAgentTool(
             pinned: board.pinned,
             messages: board.messages.slice(-limit),
             repliesByParent: board.repliesByParent,
-          },
-          null,
-          2
-        ),
+          }),
       };
     }
     case "post_board_message": {
@@ -1903,7 +2055,7 @@ async function runAgentTool(
         agentLabel: boardAgentLabel(ctx),
         activityActor: toolActivityActor(ctx),
       });
-      return { text: JSON.stringify(posted, null, 2) };
+      return { text: JSON.stringify(posted) };
     }
     case "pin_board_message": {
       if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
@@ -1977,7 +2129,7 @@ async function runAgentTool(
       const scope = await readScope(ctx, args);
       if (!scope.projectId) throw new TacosError("Name the project too, with project.");
       const list = listProjectArtifacts(scope.workspaceId, scope.projectId);
-      return { text: JSON.stringify({ project: scope.projectKey, count: list.length, artifacts: list }, null, 2) };
+      return { text: JSON.stringify({ project: scope.projectKey, count: list.length, artifacts: list }) };
     }
     case "fetch_artifact": {
       const scope = await readScope(ctx, args);
@@ -1990,7 +2142,7 @@ async function runAgentTool(
         includeText: args.includeText !== false,
       });
       assertProjectAllowed(ctx, artifact.projectId);
-      return { text: JSON.stringify(artifact, null, 2) };
+      return { text: JSON.stringify(artifact) };
     }
     case "publish_artifact": {
       if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
@@ -2021,7 +2173,7 @@ async function runAgentTool(
         agentLabel: boardAgentLabel(ctx),
         activityActor: toolActivityActor(ctx),
       });
-      return { text: JSON.stringify(created, null, 2) };
+      return { text: JSON.stringify(created) };
     }
     case "get_overview": {
       const scope = await readScope(ctx, args);
@@ -2063,10 +2215,7 @@ async function runAgentTool(
             characters: docText.length,
             ...overview.more,
             overview: overview.part,
-          },
-          null,
-          2
-        ),
+          }),
       };
     }
     case "list_project_updates": {
@@ -2089,10 +2238,7 @@ async function runAgentTool(
               createdAt: upd.createdAt,
               body: upd.body,
             })),
-          },
-          null,
-          2
-        ),
+          }),
       };
     }
     case "post_project_update": {
@@ -2119,10 +2265,7 @@ async function runAgentTool(
             health: created.health,
             healthLabel: PROJECT_HEALTH[created.health],
             createdAt: created.createdAt,
-          },
-          null,
-          2
-        ),
+          }),
       };
     }
     case "list_overview_comments": {
@@ -2146,10 +2289,7 @@ async function runAgentTool(
               quote: c.quote ?? null,
               createdAt: c.createdAt,
             })),
-          },
-          null,
-          2
-        ),
+          }),
       };
     }
     case "list_docs": {
@@ -2183,10 +2323,7 @@ async function runAgentTool(
               shared: page.shared,
               updatedAt: page.updatedAt,
             })),
-          },
-          null,
-          2
-        ),
+          }),
       };
     }
     case "get_doc": {
@@ -2205,11 +2342,24 @@ async function runAgentTool(
         }
         return true;
       });
-      const matches = id
-        ? all.filter((page) => page.id === id)
-        : all.filter((page) => page.title.trim().toLowerCase() === title.toLowerCase());
+      let matches: typeof all;
+      if (id) {
+        matches = all.filter((page) => page.id === id);
+      } else {
+        const lower = title.toLowerCase();
+        matches = all.filter((page) => page.title.trim().toLowerCase() === lower);
+        if (matches.length === 0) {
+          matches = all.filter((page) => page.title.toLowerCase().includes(lower));
+        }
+      }
       if (matches.length === 0) {
-        throw new TacosError(id ? `Document "${id}" not found` : `No document titled "${title}"`, 404);
+        const sample = all.slice(0, 8).map((p) => `"${p.title}" (${p.id})`).join(", ");
+        throw new TacosError(
+          id
+            ? `Document "${id}" not found`
+            : `No document matching "${title}".${sample ? ` Available: ${sample}` : ""}`,
+          404
+        );
       }
       if (matches.length > 1) {
         return {
@@ -2222,10 +2372,7 @@ async function runAgentTool(
                 characters: page.doc.length,
               })),
               note: "Several documents share that title — call get_doc again with one id.",
-            },
-            null,
-            2
-          ),
+            }),
         };
       }
       const page = matches[0];
@@ -2251,10 +2398,7 @@ async function runAgentTool(
             characters: page.doc.length,
             ...body.more,
             markdown: body.part,
-          },
-          null,
-          2
-        ),
+          }),
       };
     }
     case "create_tasks": {
@@ -2317,7 +2461,7 @@ async function runAgentTool(
         createdBy: ctx.userId || null,
         ...(key ? { key } : {}),
       });
-      return { text: JSON.stringify({ key: project.key, name: project.name, created: true }, null, 2) };
+      return { text: JSON.stringify({ key: project.key, name: project.name, created: true }) };
     }
     case "create_doc": {
       const title = str(args.title);
@@ -2405,7 +2549,7 @@ async function runAgentTool(
         ...(status ? { status: status as CommitmentStatus } : {}),
       });
       const shown = rows.slice(-MEMORY_LIST_LIMIT);
-      return { text: JSON.stringify(rows.length > shown.length ? { earlier: rows.length - shown.length, memories: shown } : shown, null, 2) };
+      return { text: JSON.stringify(rows.length > shown.length ? { earlier: rows.length - shown.length, memories: shown } : shown) };
     }
     case "remember": {
       if (str(args.id)) {
@@ -2448,6 +2592,248 @@ async function runAgentTool(
     case "forget_memory": {
       await deleteMemory(ctx.workspaceId, ctx.userId, str(args.id));
       return { text: `Forgot memory ${str(args.id)}` };
+    }
+    case "list_activity": {
+      const rawProject = str(args.project);
+      const wantsAllProjects = rawProject.toLowerCase() === "all";
+      const scope = await readScope(ctx, wantsAllProjects ? { ...args, project: "" } : args);
+      const limit = Math.min(50, Math.max(1, Number(args.limit) || 25));
+      const objectType = str(args.objectType) as ActivityObjectType | "";
+      const kind = str(args.kind) as ActivityActorKind | "";
+      const actScope = str(args.scope) as ActivityScope | "";
+      const page = await listWorkspaceActivity(scope.workspaceId, ctx.userId, {
+        projectId: wantsAllProjects ? undefined : scope.projectId || undefined,
+        objectType: objectType === "task" || objectType === "document" || objectType === "project" ? objectType : undefined,
+        kind: kind === "all" || kind === "people" || kind === "agents" ? kind : undefined,
+        scope: actScope === "all" || actScope === "mine" || actScope === "following" ? actScope : undefined,
+        limit,
+        cursor: str(args.cursor) || null,
+      });
+      const sqlite = getDb().$client;
+      const items = page.items.filter((item) => {
+        if (ctx.allowedProjectIds != null) {
+          if (item.projectId && !ctx.allowedProjectIds.includes(item.projectId)) return false;
+          if (!item.projectId && item.objectType === "document" && item.objectId) {
+            const row = sqlite
+              .prepare("SELECT shared, agent_readable AS agentReadable FROM pages WHERE id = ?")
+              .get(item.objectId) as { shared: number; agentReadable: number } | undefined;
+            if (!row || !row.shared || row.agentReadable === 0) return false;
+          } else if (!item.projectId) {
+            return false;
+          }
+        }
+        if (item.objectType === "document" && item.objectId) {
+          const row = sqlite
+            .prepare("SELECT shared, agent_readable AS agentReadable FROM pages WHERE id = ?")
+            .get(item.objectId) as { shared: number; agentReadable: number } | undefined;
+          if (row && (row.agentReadable === 0 || (ctx.allowPrivateDocs === false && !row.shared))) return false;
+        }
+        return true;
+      });
+      return {
+        text: JSON.stringify({
+          project: wantsAllProjects ? "all" : scope.projectKey || "all",
+          count: items.length,
+          items: items.map((item) => ({
+            id: item.id,
+            type: item.type,
+            objectType: item.objectType,
+            objectId: item.objectId,
+            identifier: item.identifier,
+            title: item.title,
+            projectName: item.projectName,
+            actor: item.actor?.displayName ?? item.agentActor ?? "System",
+            quote: item.quote,
+            createdAt: item.createdAt,
+          })),
+          ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+        }),
+      };
+    }
+    case "list_labels": {
+      const scope = await readScope(ctx, args);
+      const rows = await listLabels(scope.workspaceId);
+      return {
+        text: JSON.stringify({
+          count: rows.length,
+          labels: rows.map((l) => ({ id: l.id, name: l.name, color: l.color })),
+        }),
+      };
+    }
+    case "create_label": {
+      const nameVal = str(args.name);
+      if (!nameVal) throw new TacosError("Label name is required");
+      const created = await createLabel(ctx.workspaceId, {
+        name: nameVal,
+        color: str(args.color) || undefined,
+      });
+      return { text: JSON.stringify({ id: created.id, name: created.name, color: created.color }) };
+    }
+    case "list_page_comments": {
+      const scope = await readScope(ctx, args);
+      const pageId = str(args.pageId);
+      if (!pageId) throw new TacosError("pageId is required");
+      const page = await getPage(scope.workspaceId, pageId, ctx.userId);
+      if (!page || !page.agentReadable || (ctx.allowPrivateDocs === false && !page.shared)) {
+        throw new TacosError(`Document "${pageId}" not found`, 404);
+      }
+      if (ctx.allowedProjectIds != null) {
+        if (page.projectId) assertProjectAllowed(ctx, page.projectId);
+        else if (!page.shared) throw new TacosError(`Document "${pageId}" not found`, 404);
+      }
+      const comments = (await listPageComments(scope.workspaceId, page.id, ctx.userId)).filter((c) => !c.deletedAt);
+      const limit = Math.min(100, Math.max(1, Number(args.limit) || 30));
+      const shown = comments.slice(-limit);
+      return {
+        text: JSON.stringify({
+          pageId: page.id,
+          title: page.title,
+          total: comments.length,
+          count: shown.length,
+          comments: shown.map((c) => ({
+            id: c.id,
+            parentId: c.parentId,
+            author: c.author?.displayName ?? "Member",
+            body: c.body,
+            quote: c.quote,
+            resolvedAt: c.resolvedAt,
+            createdAt: c.createdAt,
+          })),
+        }),
+      };
+    }
+    case "add_page_comment": {
+      const pageId = str(args.pageId);
+      const body = str(args.body);
+      if (!pageId) throw new TacosError("pageId is required");
+      if (!body) throw new TacosError("Comment body is required");
+      const page = await getPage(ctx.workspaceId, pageId, ctx.userId);
+      if (!page || !page.agentReadable || (ctx.allowPrivateDocs === false && !page.shared)) {
+        throw new TacosError(`Document "${pageId}" not found`, 404);
+      }
+      if (ctx.allowedProjectIds != null) {
+        if (page.projectId) assertProjectAllowed(ctx, page.projectId);
+        else if (!page.shared) throw new TacosError(`Document "${pageId}" not found`, 404);
+      }
+      if (page.projectId) assertProjectNotPaused(ctx.workspaceId, page.projectId);
+      const [comment] = await addPageComment(
+        ctx.workspaceId,
+        page.id,
+        ctx.userId,
+        { body, parentId: str(args.parentId) || null },
+        { via: "mcp", incremental: true }
+      );
+      return { text: JSON.stringify({ pageId: page.id, commentId: comment?.id ?? null, added: true }) };
+    }
+    case "restore_task": {
+      const id = str(args.id);
+      if (!id) throw new TacosError("Task id is required");
+      const trashed = await findTrashedIssueRow(ctx.workspaceId, id);
+      if (!trashed) throw new TacosError(`Task "${id}" is not in the trash`, 404);
+      if (ctx.projectId && trashed.projectId !== ctx.projectId) {
+        throw new TacosError(
+          `Task ${trashed.identifier} belongs to another project; this conversation is bound to ${ctx.projectKey}.`,
+          403
+        );
+      }
+      assertProjectAllowed(ctx, trashed.projectId);
+      assertProjectNotPaused(ctx.workspaceId, trashed.projectId);
+      const restored = await restoreIssue(ctx.workspaceId, trashed.identifier, {
+        ...chatActor(ctx),
+        publishedBy: ctx.userId,
+      });
+      return { text: `Restored ${restored.identifier} — ${restored.title}` };
+    }
+    case "update_project": {
+      if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
+      const metaPatch: Parameters<typeof updateProject>[2] = {};
+      if (args.name !== undefined) metaPatch.name = str(args.name);
+      if (args.description !== undefined) metaPatch.description = String(args.description ?? "");
+      if (args.color !== undefined) metaPatch.color = str(args.color);
+      if (args.icon !== undefined) metaPatch.icon = str(args.icon) || null;
+      const propKeys: Array<"status" | "priority" | "targetDate"> = [];
+      if (args.status !== undefined) {
+        const s = str(args.status);
+        if (s && !Object.hasOwn(PROJECT_PHASES, s)) {
+          throw new TacosError(`Unknown project status "${s}"`);
+        }
+        propKeys.push("status");
+      }
+      if (args.priority !== undefined) {
+        const p = str(args.priority);
+        if (p && !Object.hasOwn(PROJECT_URGENCIES, p)) {
+          throw new TacosError(`Unknown project priority "${p}"`);
+        }
+        propKeys.push("priority");
+      }
+      if (args.targetDate !== undefined) propKeys.push("targetDate");
+      if (Object.keys(metaPatch).length === 0 && propKeys.length === 0) {
+        throw new TacosError("Pass at least one field to update");
+      }
+      let updatedName = ctx.projectKey;
+      if (Object.keys(metaPatch).length > 0) {
+        const proj = await updateProject(ctx.workspaceId, ctx.projectId, metaPatch, ctx.userId, {
+          activityActor: toolActivityActor(ctx),
+        });
+        updatedName = `${proj.name} (${proj.key})`;
+      }
+      for (const prop of propKeys) {
+        const val = str(args[prop]);
+        await patchProjectOverview(ctx.workspaceId, ctx.projectId, ctx.userId, prop, val || null);
+      }
+      return { text: JSON.stringify({ project: updatedName, updated: true }) };
+    }
+    case "react": {
+      const targetType = str(args.targetType);
+      const targetId = str(args.targetId);
+      const emoji = str(args.emoji);
+      if (!targetId || !emoji) throw new TacosError("targetId and emoji are required");
+      if (targetType === "board") {
+        if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
+        await toggleBoardMessageReaction({
+          workspaceId: ctx.workspaceId,
+          projectId: ctx.projectId,
+          messageId: targetId,
+          emoji,
+          userId: ctx.userId,
+          agentLabel: boardAgentLabel(ctx),
+        });
+        return { text: `Toggled ${emoji} on board message ${targetId}` };
+      }
+      if (targetType === "issue") {
+        const { issue } = await requireProjectTask(ctx, str(args.taskId));
+        await toggleCommentReaction(ctx.workspaceId, issue.id, targetId, emoji, ctx.userId, {
+          actorLabel: boardAgentLabel(ctx),
+        });
+        return { text: `Toggled ${emoji} on comment ${targetId} (${issue.identifier})` };
+      }
+      if (targetType === "doc") {
+        const pageId = str(args.pageId);
+        if (!pageId) throw new TacosError("pageId is required when targetType is doc");
+        const page = await getPage(ctx.workspaceId, pageId, ctx.userId);
+        if (!page || !page.agentReadable || (ctx.allowPrivateDocs === false && !page.shared)) {
+          throw new TacosError(`Document "${pageId}" not found`, 404);
+        }
+        if (ctx.allowedProjectIds != null) {
+          if (page.projectId) assertProjectAllowed(ctx, page.projectId);
+          else if (!page.shared) throw new TacosError(`Document "${pageId}" not found`, 404);
+        }
+        if (page.projectId) assertProjectNotPaused(ctx.workspaceId, page.projectId);
+        await togglePageCommentReaction(ctx.workspaceId, page.id, ctx.userId, targetId, emoji, {
+          isAgent: true,
+          actorName: "Agent",
+        });
+        return { text: `Toggled ${emoji} on doc comment ${targetId}` };
+      }
+      if (targetType === "overview") {
+        if (!ctx.projectId) throw new TacosError("Name the project too, with project.");
+        await toggleOverviewCommentReaction(ctx.workspaceId, ctx.projectId, ctx.userId, targetId, emoji, {
+          isAgent: true,
+          actorName: "Agent",
+        });
+        return { text: `Toggled ${emoji} on overview comment ${targetId}` };
+      }
+      throw new TacosError('targetType must be "board", "issue", "doc", or "overview"', 400);
     }
     case "delete_task": {
       const { issue } = await requireProjectTask(ctx, str(args.id));

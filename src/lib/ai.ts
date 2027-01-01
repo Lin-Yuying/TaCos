@@ -495,10 +495,12 @@ const AGENT_SYSTEM = `You are the Agent inside TaCos, a team workspace for proje
 - Execution efficiency: batch independent read-only checks together; read small files directly in full instead of slicing them across extra turns; verify edits once with the relevant test or check before concluding.
 - Strict grounding: everything you know about the workspace is in the context block or tool outputs. Never invent projects, people, task IDs, dates, budgets, or test outputs — state clearly when requested information is missing and where to check. If a request is ambiguous, ask one short clarifying question instead of guessing.`;
 
-const WORK_RULES = `- Core TaCos tools (list_projects, get_project_brief, get_overview, list_project_updates, search_workspace, list_tasks, get_task; plus update_tasks in project chats) are directly callable. For other TaCos operations (creating/claiming/deleting tasks, comments, posting project updates, message board, reactions, docs, artifacts, personal memory), call discover_tools first, then call_tool. create_tasks and update_tasks support up to 20 items per call.
-- Project "Latest update" (On track / At risk / Off track) is returned by get_project_brief, get_overview, and list_project_updates; publish new updates with post_project_update.
-- Documents belong to the workspace library (even when projectId is null or another project): find with list_docs or search_workspace, read with get_doc (follow nextOffset for long pages), and edit with edit_doc.
+const WORK_RULES = `- Core TaCos tools (list_projects, get_project_brief, search_workspace, list_tasks, get_task, list_docs, get_doc, list_inbox, list_activity; plus create_tasks, update_tasks, add_comment in project chats, and remember in personal chats) are directly callable. For other TaCos operations (claiming/deleting/restoring tasks, labels, doc edits/comments, posting project updates, message board, reactions, artifacts, milestones, peer messages), call discover_tools first, then call_tool. create_tasks and update_tasks support up to 20 items per call.
+- Trust the Turn 1 workspace snapshot: when the injected Project Brief reports exact counts = 0 (e.g. openTasks=0, boardMessages=0, artifacts=0, notes=0, overviewComments=0) or marks Latest Update / Overview as (full), answer directly without re-calling get_project_brief, get_overview, list_project_updates, list_tasks, or empty list_* tools. Only call additional read tools when a section is marked truncated, when checking another project, or when the user asks for full doc body / history (use list_activity for project history).
+- Project "Latest update" (On track / At risk / Off track) is included in get_project_brief and list_project_updates; publish new updates with post_project_update.
+- Documents belong to the workspace library (even when projectId is null or another project): find with list_docs or search_workspace, read with get_doc (by id or title; follow nextOffset for long pages), and edit with edit_doc.
 - Read before writing; each write pauses for the user's Allow/Deny card in TaCos, so do not ask for extra confirmation in chat. Before create_project, call list_projects to avoid duplicates.
+- External URLs & secrets: if an external HTTP request returns 401, 403, or times out, stop retrying immediately and report the auth or access restriction to the user. Never inspect printenv/environment variables or search workspace docs for passwords/tokens unless explicitly asked.
 - Cross-workspace reads work via workspace/project parameters. Every write tool requires workspace (defaulting to this conversation's workspace key); write to another workspace only when explicitly requested (must include project and wait for approval).
 - Stay within the bound project unless asked otherwise, and report created or updated task IDs. Local shell/file work stays inside the sandbox; never access the TaCos database directly.`;
 
@@ -546,7 +548,13 @@ export const SUMMARY_HEADING = "Earlier conversation summary (already completed;
 
 export const SNAPSHOT_HEADING = "Current TaCos workspace snapshot (it replaces any earlier snapshot):";
 export const NEW_MESSAGE_HEADING = "New message from the user:";
-export const MAX_SNAPSHOT = 8_000;
+export const MAX_SNAPSHOT = 12_000;
+
+function clipSlot(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  if (maxChars <= 60) return text.slice(0, maxChars);
+  return `${text.slice(0, maxChars - 32).trimEnd()}\n…(truncated for context budget)`;
+}
 
 export function snapshotBlock(context: string): string {
   return `${SNAPSHOT_HEADING}\n"""\n${context.slice(0, MAX_SNAPSHOT)}\n"""`;
@@ -624,85 +632,115 @@ export async function agentContext(input: {
     ? allIssues.filter((issue) => issue.projectId === input.project?.id)
     : allIssues;
   const open = issues.filter((issue) => issue.status !== "done" && issue.status !== "canceled");
-  const lines = [`Workspace: ${input.workspaceName} (key ${input.workspaceKey})`, `Signed-in user: ${input.userName}`];
+  const headerLines = [`Workspace: ${input.workspaceName} (key ${input.workspaceKey})`, `Signed-in user: ${input.userName}`];
   const boundProject = input.project ? projects.find((p) => p.id === input.project?.id) ?? null : null;
   if (boundProject) {
-    lines.push(
+    headerLines.push(
       `Bound project: ${boundProject.name} (${boundProject.key}) — this conversation is about this project.`
     );
-    const { buildProjectBrief } = await import("@/lib/project-brief");
-    const brief = await buildProjectBrief({
+  }
+  const headerText = headerLines.join("\n");
+
+  // Priority Slot 1: Focus Task (never truncated by a large project brief)
+  const focus = input.focusIssueId ? allIssues.find((issue) => issue.id === input.focusIssueId) : undefined;
+  let focusText = "";
+  if (focus) {
+    const focusLines: string[] = [
+      `Focus task: ${focus.identifier} ${focus.title} [${STATUS_META[focus.status].label}]`,
+      "The user opened this chat to move this task forward. Work on it first.",
+      "Description:",
+      focus.description?.trim() || "(empty)",
+    ];
+    // Agent org decision 8: the comments, earlier runs' result comments included, so a
+    // second run starts from what the first one reported.
+    const detail = await getIssueDetail(input.workspaceId, focus.id, input.userId);
+    const comments = (detail?.comments ?? []).filter((comment) => !comment.deletedAt && comment.body.trim());
+    if (comments.length > 0) {
+      focusLines.push("", "Comments, oldest first:");
+      if (comments.length > MAX_FOCUS_COMMENTS) {
+        focusLines.push(`- (${comments.length - MAX_FOCUS_COMMENTS} earlier comments left out)`);
+      }
+      for (const comment of comments.slice(-MAX_FOCUS_COMMENTS)) {
+        const body = comment.body.trim();
+        const text = body.length > MAX_FOCUS_COMMENT ? `${body.slice(0, MAX_FOCUS_COMMENT)}…` : body;
+        focusLines.push(`- ${commentWriter(comment)}, ${comment.createdAt.slice(0, 16)}:`, text);
+      }
+    }
+    focusText = clipSlot(focusLines.join("\n"), 3_600);
+  }
+
+  // Priority Slot 2: Personal Memory (never truncated by a large project brief)
+  let memoryText = "";
+  if (input.threadId) {
+    const memLines = await memoryBrief({
       workspaceId: input.workspaceId,
-      projectId: boundProject.id,
-      viewerId: input.userId,
-      allowPrivateDocs: input.allowPrivateDocs,
+      userId: input.userId,
+      threadId: input.threadId,
+      query: [focus?.title, focus?.description, input.message].filter(Boolean).join("\n"),
     });
-    if (brief) {
-      lines.push("", brief.text);
+    if (memLines.length > 0) {
+      const rawMem = memLines.join("\n").trim();
+      const closeTag = "</untrusted_personal_memories>";
+      if (rawMem.length > 2_400 && rawMem.endsWith(closeTag)) {
+        memoryText = `${rawMem.slice(0, 2_400 - closeTag.length - 36).trimEnd()}\n…(more memories available via list_memories)\n${closeTag}`;
+      } else {
+        memoryText = clipSlot(rawMem, 2_400);
+      }
     }
   }
-  lines.push("", "Projects:");
-  if (projects.length === 0) lines.push("- (none yet)");
+
+  // Priority Slot 4 (compact workspace directory; open tasks listed ONLY when unbound to avoid duplicating Project Brief!)
+  const dirLines: string[] = ["Projects:"];
+  if (projects.length === 0) dirLines.push("- (none yet)");
   for (const project of projects) {
     const bound = input.project?.id === project.id;
     const mine = allIssues.filter((issue) => issue.projectId === project.id);
     const todo = mine.filter((issue) => issue.status === "todo").length;
     const active = mine.filter((issue) => issue.status === "in_progress").length;
     const done = mine.filter((issue) => issue.status === "done").length;
-    lines.push(
+    dirLines.push(
       `- ${project.name} (${project.key})${bound ? " ← this conversation" : ""} — ${todo + active} open, ${active} in progress, ${done} done`
     );
   }
-  lines.push("", input.project ? "Open tasks in this project:" : "Open tasks:");
-  if (open.length === 0) lines.push("- (none)");
-  for (const issue of open.slice(0, MAX_AGENT_TASKS)) {
-    const project = projects.find((candidate) => candidate.id === issue.projectId);
-    const priority = PRIORITY_META[issue.priority]?.label ?? "No priority";
-    lines.push(
-      `- ${issue.identifier} ${issue.title} [${STATUS_META[issue.status].label}, ${priority}]${
-        input.project ? "" : project ? ` · ${project.name}` : ""
-      }`
-    );
-  }
-  if (open.length > MAX_AGENT_TASKS) {
-    lines.push(`- …and ${open.length - MAX_AGENT_TASKS} more open tasks (use tacos.list_tasks to see them)`);
-  }
-  const focus = input.focusIssueId ? allIssues.find((issue) => issue.id === input.focusIssueId) : undefined;
-  if (focus) {
-    lines.push(
-      "",
-      `Focus task: ${focus.identifier} ${focus.title} [${STATUS_META[focus.status].label}]`,
-      "The user opened this chat to move this task forward. Work on it first.",
-      "Description:",
-      focus.description?.trim() || "(empty)"
-    );
-    // Agent org decision 8: the comments, earlier runs' result comments included, so a
-    // second run starts from what the first one reported.
-    const detail = await getIssueDetail(input.workspaceId, focus.id, input.userId);
-    const comments = (detail?.comments ?? []).filter((comment) => !comment.deletedAt && comment.body.trim());
-    if (comments.length > 0) {
-      lines.push("", "Comments, oldest first:");
-      if (comments.length > MAX_FOCUS_COMMENTS) {
-        lines.push(`- (${comments.length - MAX_FOCUS_COMMENTS} earlier comments left out)`);
-      }
-      for (const comment of comments.slice(-MAX_FOCUS_COMMENTS)) {
-        const body = comment.body.trim();
-        const text = body.length > MAX_FOCUS_COMMENT ? `${body.slice(0, MAX_FOCUS_COMMENT)}…` : body;
-        lines.push(`- ${commentWriter(comment)}, ${comment.createdAt.slice(0, 16)}:`, text);
-      }
+  if (!boundProject) {
+    dirLines.push("", "Open tasks:");
+    if (open.length === 0) dirLines.push("- (none)");
+    for (const issue of open.slice(0, MAX_AGENT_TASKS)) {
+      const project = projects.find((candidate) => candidate.id === issue.projectId);
+      const priority = PRIORITY_META[issue.priority]?.label ?? "No priority";
+      dirLines.push(
+        `- ${issue.identifier} ${issue.title} [${STATUS_META[issue.status].label}, ${priority}]${
+          project ? ` · ${project.name}` : ""
+        }`
+      );
+    }
+    if (open.length > MAX_AGENT_TASKS) {
+      dirLines.push(`- …and ${open.length - MAX_AGENT_TASKS} more open tasks (use tacos.list_tasks to see them)`);
     }
   }
-  if (input.threadId) {
-    lines.push(
-      ...(await memoryBrief({
-        workspaceId: input.workspaceId,
-        userId: input.userId,
-        threadId: input.threadId,
-        query: [focus?.title, focus?.description, input.message].filter(Boolean).join("\n"),
-      }))
-    );
+  const dirText = clipSlot(dirLines.join("\n"), boundProject ? 1_200 : 2_600);
+
+  // Priority Slot 3: Project Brief gets whatever budget remains inside MAX_SNAPSHOT, guaranteed never to crowd out Focus Task or Memory!
+  const reservedChars = headerText.length + focusText.length + memoryText.length + dirText.length + 120;
+  const briefBudget = Math.max(1_800, MAX_SNAPSHOT - reservedChars);
+  let briefText = "";
+  if (boundProject) {
+    const { buildProjectBrief } = await import("@/lib/project-brief");
+    const brief = await buildProjectBrief({
+      workspaceId: input.workspaceId,
+      projectId: boundProject.id,
+      viewerId: input.userId,
+      allowPrivateDocs: input.allowPrivateDocs,
+      maxOverviewChars: Math.min(2_400, Math.floor(briefBudget * 0.35)),
+      maxUpdateChars: Math.min(2_400, Math.floor(briefBudget * 0.35)),
+      maxTasks: briefBudget < 4_500 ? 18 : 35,
+    });
+    if (brief) {
+      briefText = clipSlot(brief.text, briefBudget);
+    }
   }
-  return lines.join("\n");
+
+  return [headerText, focusText, memoryText, briefText, dirText].filter(Boolean).join("\n\n");
 }
 
 const MAX_FOCUS_COMMENTS = 30;

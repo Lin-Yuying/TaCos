@@ -1905,7 +1905,7 @@ function buildContextBreakdown(input: {
   const systemDetail = input.instructionsTokens > 0 ? t("Includes standing instructions") : t("Core rules");
 
   // 2. MCP tool schemas exposed to the model
-  const coreToolCount = input.activeProject ? 14 : 11;
+  const coreToolCount = input.activeProject ? 15 : 12;
   const toolDefTokens = coreToolCount * 185;
   const toolDefDetail =
     discoverCalls > 0

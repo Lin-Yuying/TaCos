@@ -42,6 +42,8 @@ import {
 import { listIssueFieldValues, setTaskFieldValuesByName } from "../src/lib/task-fields";
 import type { Recurrence } from "../src/lib/constants";
 import { addPageComment, listPageComments, togglePageCommentReaction } from "../src/lib/page-comments";
+import { applyDocEdits } from "../src/lib/doc-edits";
+import { listWorkspaceActivity, type ActivityActorKind, type ActivityObjectType, type ActivityScope } from "../src/lib/activity";
 import {
   createPage,
   getPage,
@@ -105,6 +107,7 @@ export const MCP_READ_TOOL_NAMES = [
   "get_project_brief",
   "get_overview",
   "list_project_updates",
+  "list_activity",
   "search_workspace",
   "list_project_tasks",
   "list_pages",
@@ -134,6 +137,7 @@ export const MCP_WRITE_TOOL_NAMES = [
   "restore_issue",
   "create_page",
   "update_page",
+  "edit_doc",
   "add_page_comment",
   "post_board_message",
   "pin_board_message",
@@ -148,7 +152,7 @@ const PRIORITY_HELP = "none (0), low (1), medium (2), high (3), urgent (4)";
 
 function ok(data: Record<string, unknown>) {
   return {
-    content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+    content: [{ type: "text" as const, text: JSON.stringify(data) }],
     structuredContent: data,
   };
 }
@@ -1330,6 +1334,153 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
             { via: "mcp" }
           );
           return ok(await pagePayload(updated));
+        })
+    );
+  }
+
+  if (enabled("edit_doc")) {
+    server.registerTool(
+      "edit_doc",
+      {
+        title: "Edit document passages",
+        description:
+          "Apply targeted find/replace edits to a document without rewriting the whole body. Read the page first with get_page. Each find must match exactly once; if any edit fails, nothing changes.",
+        inputSchema: {
+          id: z.string().describe("Page id from get_page"),
+          edits: z
+            .array(
+              z.object({
+                find: z.string().describe("Exact text to replace (must match exactly once)"),
+                replace: z.string().describe("Replacement text (empty string deletes the passage)"),
+              })
+            )
+            .optional()
+            .describe("Ordered list of exact find/replace patches"),
+          markdown: z
+            .string()
+            .optional()
+            .describe("Optional complete replacement markdown body when not using edits"),
+        },
+        annotations: updateAnnotations,
+      },
+      async ({ id, edits, markdown }) =>
+        guard(async () => {
+          const person = requirePerson("edit_doc");
+          const page = await readablePage(id);
+          if (page.projectId) {
+            assertProjectNotPaused(workspaceId, page.projectId);
+            touchPresence(page.projectId);
+          }
+          if ((!edits || edits.length === 0) && typeof markdown === "string") {
+            if (!markdown.trim()) throw new Error("The new document is empty.");
+            const replaced = await updatePage(
+              workspaceId,
+              page.id,
+              person,
+              { doc: markdown, baseRevision: page.revision },
+              { via: "mcp" }
+            );
+            return ok(await pagePayload(replaced));
+          }
+          if (!edits || edits.length === 0) {
+            throw new Error("Pass non-empty edits or markdown.");
+          }
+          const nextDoc = applyDocEdits(page.doc, edits);
+          const updated = await updatePage(
+            workspaceId,
+            page.id,
+            person,
+            { doc: nextDoc, baseRevision: page.revision },
+            { via: "mcp" }
+          );
+          return ok({ ...(await pagePayload(updated)), appliedEdits: edits.length });
+        })
+    );
+  }
+
+  if (enabled("list_activity")) {
+    server.registerTool(
+      "list_activity",
+      {
+        title: "List workspace or project activity",
+        description:
+          "List recent chronological activity history (task edits, comments, document changes, project updates, board messages).",
+        inputSchema: {
+          project: z.string().optional().describe("Optional project key or id to scope activity to one project"),
+          objectType: z.enum(["task", "document", "project"]).optional().describe("Optional object type filter"),
+          kind: z.enum(["all", "people", "agents"]).optional().describe("Filter by human or agent actors (default all)"),
+          scope: z.enum(["all", "mine", "following"]).optional().describe("Activity scope (default all)"),
+          limit: z.number().optional().describe("Max events to return (default 25, max 50)"),
+          cursor: z.string().optional().describe("Opaque cursor from nextCursor"),
+        },
+        outputSchema: z.looseObject({
+          count: z.number(),
+          items: z.array(itemSchema),
+          nextCursor: z.string().nullable(),
+        }),
+        annotations: readAnnotations,
+      },
+      async ({ project, objectType, kind, scope, limit, cursor }) =>
+        guard(async () => {
+          const resolved = project ? await resolveProject(project) : undefined;
+          if (resolved) touchPresence(resolved.id);
+          const max = Math.min(50, Math.max(1, Math.trunc(limit ?? 25)));
+          const { getDb } = await import("../src/db/client");
+          const sqlite = getDb().$client;
+          let effectiveViewer = viewerId;
+          if (!effectiveViewer) {
+            const owner = sqlite
+              .prepare("SELECT created_by AS createdBy FROM workspaces WHERE id = ?")
+              .get(workspaceId) as { createdBy: string | null } | undefined;
+            effectiveViewer = owner?.createdBy ?? null;
+          }
+          if (!effectiveViewer) {
+            return ok({ count: 0, items: [], nextCursor: null });
+          }
+          const page = await listWorkspaceActivity(workspaceId, effectiveViewer, {
+            projectId: resolved?.id,
+            objectType: objectType as ActivityObjectType | undefined,
+            kind: kind as ActivityActorKind | undefined,
+            scope: scope as ActivityScope | undefined,
+            limit: max,
+            cursor: cursor ?? null,
+          });
+          const filtered = page.items.filter((item) => {
+            if (allowedProjectIds !== null) {
+              if (item.projectId && !allowedProjectIds.includes(item.projectId)) return false;
+              if (!item.projectId && item.objectType === "document" && item.objectId) {
+                const row = sqlite
+                  .prepare("SELECT shared, agent_readable AS agentReadable FROM pages WHERE id = ?")
+                  .get(item.objectId) as { shared: number; agentReadable: number } | undefined;
+                if (!row || !row.shared || row.agentReadable === 0) return false;
+              } else if (!item.projectId) {
+                return false;
+              }
+            }
+            if (item.objectType === "document" && item.objectId) {
+              const row = sqlite
+                .prepare("SELECT agent_readable AS agentReadable FROM pages WHERE id = ?")
+                .get(item.objectId) as { agentReadable: number } | undefined;
+              if (row && row.agentReadable === 0) return false;
+            }
+            return true;
+          });
+          return ok({
+            count: filtered.length,
+            items: filtered.map((item) => ({
+              id: item.id,
+              type: item.type,
+              objectType: item.objectType,
+              objectId: item.objectId,
+              identifier: item.identifier,
+              title: item.title,
+              projectName: item.projectName,
+              actor: item.actor?.displayName ?? item.agentActor ?? "System",
+              quote: item.quote,
+              createdAt: item.createdAt,
+            })),
+            nextCursor: page.nextCursor,
+          });
         })
     );
   }
