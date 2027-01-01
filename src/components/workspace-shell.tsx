@@ -66,6 +66,7 @@ import type { PageRef, PageSummary } from "@/lib/pages";
 import { AllRow, DocRowIcon, PinnableRow, PlainRow, ProjectRowIcon, RailItem, RailSeparator, SectionHead, SectionMenu, SectionPlus, SidebarFooter, pluginRows, type SidebarData } from "@/components/sidebar-sections";
 import { ProjectIcon, StatusIcon, WorkspaceMark } from "@/components/icons";
 import { AssigneeAvatar } from "@/components/issue-table";
+import { useRunningTurnCount } from "@/lib/ui/agent-turn-store";
 import { DIALOG_BTN, DIALOG_LABEL, DIALOG_ROW, DIALOG_TEXT_BTN, DialogFrame, Switch } from "@/components/ui/dialog-frame";
 import { NewPageMenu, useCreateDocument } from "@/components/new-page-menu";
 import { ICON_BTN, KBD } from "@/lib/page-chrome";
@@ -1622,6 +1623,11 @@ export function WorkspaceShell({
   const t = useT();
   const router = useRouter();
   const pathname = usePathname();
+  const localRunningChats = useRunningTurnCount(workspace.id);
+  const effectiveAgentState =
+    localRunningChats > 0
+      ? { ...agentState, running: agentState.running + localRunningChats }
+      : agentState;
   // G then I opens the Inbox from anywhere, like Linear.
   useEffect(() => {
     let waiting = false;
@@ -1804,7 +1810,7 @@ export function WorkspaceShell({
               sidebar={{ ...sidebar, online: online ?? sidebar.online }}
               unread={unread}
               reviewTasks={activeReviewTasks}
-              agentState={agentState}
+              agentState={effectiveAgentState}
               hidden={hiddenSections}
               agentAllowed={agentAllowed}
               onCustomize={() => setCustomizeOpen(true)}
@@ -1817,7 +1823,7 @@ export function WorkspaceShell({
                   sidebar={{ ...sidebar, online: online ?? sidebar.online }}
                   unread={unread}
                   reviewTasks={reviewTasks}
-                  agentState={agentState}
+                  agentState={effectiveAgentState}
                   hidden={hiddenSections}
                   agentAllowed={agentAllowed}
                   sectionOrder={sectionOrder}

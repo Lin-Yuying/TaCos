@@ -8,7 +8,7 @@ import { clearLocalDraft,exportLocalDrafts,localDraftEntries } from "@/lib/use-s
 import { clearSyncedCollabCache,exportCollabCache,listCollabCaches,type CacheInfo } from "@/lib/ui/collab-cache-management";
 type Usage=Extract<Awaited<ReturnType<typeof storageUsageAction>>,{ok:true}>["data"];
 const size=(bytes:number)=>bytes<1024?`${bytes} B`:bytes<1024*1024?`${(bytes/1024).toFixed(1)} KB`:`${(bytes/1024/1024).toFixed(2)} MB`;
-const INTERNAL_DRAFT_RE = /^(agent-failed-accepted\.|agent-failed-attachments\.|create-task\.fields$|agent-new\.new$|create-new-(issue|project)-dialog\.tsx\.(assigneeIds|projectId|status|priority)$)/;
+const INTERNAL_DRAFT_RE = /^(agent-failed-(accepted|attachments|turn)\.|create-task\.fields$|agent-new\.new$|create-new-(issue|project)-dialog\.tsx\.(assigneeIds|projectId|status|priority)$)/;
 function isEmptyDraftValue(rawValue: string): boolean {
   const trimmed = rawValue.trim();
   return !trimmed || trimmed === '""' || trimmed === "{}" || trimmed === "[]" || trimmed === "null";

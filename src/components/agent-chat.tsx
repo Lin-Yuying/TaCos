@@ -14,7 +14,20 @@ import type { LatestThreadUsage } from "@/lib/agent-usage";
 import { useStoredJson } from "@/lib/use-stored-json";
 import { persistDraft, useDraft } from "@/lib/ui/draft-store";
 import { readJson } from "@/lib/ui/request";
-import { mergeDiscoveredHarnessCommands, useAgentModelChoices } from "@/lib/ui/agent-model-choices";
+import { useAgentModelChoices } from "@/lib/ui/agent-model-choices";
+import {
+  appendSettledAssistantOnce,
+  consumeCompletedThreadTurn,
+  dismissThreadApproval,
+  getActiveThreadTurn,
+  purgeLegacyFailedDrafts,
+  reconcileMessagesForRunningTurn,
+  startThreadTurn,
+  stopThreadTurn,
+  subscribeThreadTurn,
+  useRunningThreadIds,
+  type LiveTurnUiMessage,
+} from "@/lib/ui/agent-turn-store";
 import { LIVE_EVENT } from "@/components/live-refresh";
 
 import { createContext,useContext,useCallback,memo, Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -93,7 +106,7 @@ import {
   inferContextWindow,
 } from "@/lib/agent-context.shared";
 import { uploadPageFile } from "@/lib/upload-client";
-import { rememberHarness, streamAiEdit, type AgentApprovalCard, type AgentStepFrame } from "@/lib/ai-client";
+import { rememberHarness, type AgentApprovalCard, type AgentStepFrame } from "@/lib/ai-client";
 import {
   deleteAgentThreadAction,
   forkAgentThreadFromMessageAction,
@@ -132,19 +145,7 @@ import { MyAgentSettingsDialog, useMyAgentSettingsHref } from "@/components/my-a
 
 type ProjectOption = { id: string; name: string; key: string; color: string; icon?: string | null };
 
-type UiMessage = {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  createdAt?: string;
-  steps: AgentStepFrame[];
-  // H-COLLAB-09: set when another member wrote this message in a shared chat.
-  author?: string | null;
-  /** The harness that wrote an assistant reply (H11). */
-  engine?: string | null;
-  /** On a user message: the turn it started ran on another harness than the reply before. */
-  harnessNote?: HarnessNote | null;
-};
+type UiMessage = LiveTurnUiMessage;
 
 // H11: a turn on another harness than the last reply starts with a divider that says who
 // answers, which account it spends and how much of the conversation it was given.
@@ -436,13 +437,20 @@ const StepContext = createContext<{
   issues?: IssueContext;
   artifacts?: ArtifactContext;
 } | null>(null);
-function TurnStatus({ inline = false }: { inline?: boolean }) {
+function TurnStatus({ inline = false, startedAt }: { inline?: boolean; startedAt?: number }) {
   const t = useT();
-  const [seconds, setSeconds] = useState(0);
+  const [seconds, setSeconds] = useState(() =>
+    startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0
+  );
   useEffect(() => {
-    const timer = setInterval(() => setSeconds((value) => value + 1), 1000);
+    const tick = () => {
+      if (startedAt) setSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+      else setSeconds((value) => value + 1);
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [startedAt]);
   return (
     <span
       className={`inline-flex items-center gap-2 tabular-nums text-faint ${inline ? "mt-2 text-meta" : "text-small"}`}
@@ -466,13 +474,25 @@ function translateTurnError(error: string, t: (key: string) => string): string {
 }
 
 // Harness errors end with their log path. Splitting it off lets the sentence itself be translated.
-function TurnError({ error }: { error: string }) {
+function TurnError({ error, onDismiss }: { error: string; onDismiss?: () => void }) {
   const t = useT();
   const [message, log] = error.split(" Log: ");
   return (
-    <div className="mb-2 px-1 text-small" data-testid="turn-error">
-      <p className="text-danger">{translateTurnError(message, t)}</p>
-      {log && <p className="mt-0.5 break-all text-caption text-faint">{t("Log: {path}", { path: log })}</p>}
+    <div className="mb-2 flex items-start gap-2 px-1 text-small" data-testid="turn-error">
+      <div className="min-w-0 flex-1">
+        <p className="text-danger">{translateTurnError(message, t)}</p>
+        {log && <p className="mt-0.5 break-all text-caption text-faint">{t("Log: {path}", { path: log })}</p>}
+      </div>
+      {onDismiss && (
+        <button
+          type="button"
+          aria-label={t("Dismiss")}
+          onClick={onDismiss}
+          className="grid size-6 shrink-0 place-items-center rounded-md text-faint transition-colors hover:bg-active hover:text-text"
+        >
+          <X size={13} aria-hidden />
+        </button>
+      )}
     </div>
   );
 }
@@ -567,6 +587,13 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
   if (isTerminalError) {
     const reason = (loadError ?? stepDetail(step)).trim();
     const [message, log] = reason ? reason.split(" Log: ") : ["", undefined];
+    if (message === "The turn was cancelled.") {
+      return (
+        <p className="text-caption text-faint" data-testid="step-turn-stopped">
+          {t("Stopped")}
+        </p>
+      );
+    }
     return (
       <div className="rounded-[10px] border border-danger/20 bg-danger/[0.04] px-3 py-2 text-small" data-testid="step-turn-failed">
         <div className="flex items-center gap-1.5 font-medium text-danger">
@@ -2813,7 +2840,10 @@ export function AgentWorkspace({
   // This component stays mounted across threads, so New chat would come back still busy.
   if (starting && active) setStarting(false);
   const [drawer, setDrawer] = useState(false);
-  const [runningThreadId, setRunningThreadId] = useState<string | null>(null);
+  const runningThreadIds = useRunningThreadIds();
+  useEffect(() => {
+    purgeLegacyFailedDrafts();
+  }, []);
   const {scope}=useUI();
   const settingsHref = useMyAgentSettingsHref();
   const [sidebarClosed,setSidebarClosed]=useStoredJson(`tacos.agent.sidebar.closed.${scope}`,false);
@@ -3100,7 +3130,7 @@ export function AgentWorkspace({
         engines={[...engines, ...notSetUp]}
         activeEngine={displayedActive?.engine ?? draftEngine}
         activeId={displayedActive?.id}
-        runningThreadId={runningThreadId}
+        runningThreadIds={runningThreadIds}
         myAgent={myAgent}
         rowStates={rowStates}
         onNavigate={() => {
@@ -3129,7 +3159,7 @@ export function AgentWorkspace({
               engines={[...engines, ...notSetUp]}
               activeEngine={displayedActive?.engine ?? draftEngine}
               activeId={displayedActive?.id}
-              runningThreadId={runningThreadId}
+              runningThreadIds={runningThreadIds}
               myAgent={myAgent}
               rowStates={rowStates}
               variant="drawer"
@@ -3178,7 +3208,6 @@ export function AgentWorkspace({
             onCloseInspector={() => setInspectorPref(false)}
             onShowSidebar={() => setSidebarClosed(false)}
             onOpenSidebar={() => setDrawer(true)}
-            onBusyChange={(isBusy) => setRunningThreadId((current) => isBusy ? displayedActive.id : current === displayedActive.id ? null : current)}
             onNew={() => {
               clearOptimistic();
               router.push(`/${workspaceId}/agent`);
@@ -3224,7 +3253,7 @@ export function AgentWorkspace({
                     />
                   </div>
                   <div className="min-w-0 text-body leading-[1.7]">
-                    <TurnStatus />
+                    <TurnStatus startedAt={optimisticLaunch.startedAt} />
                   </div>
                 </div>
               </div>
@@ -3379,7 +3408,6 @@ function Conversation({
   onCloseInspector,
   onShowSidebar,
   onOpenSidebar,
-  onBusyChange,
   onNew,
   view,
   engines,
@@ -3417,7 +3445,6 @@ function Conversation({
   onCloseInspector?: () => void;
   onShowSidebar?: () => void;
   onOpenSidebar: () => void;
-  onBusyChange?: (busy: boolean) => void;
   onNew: () => void;
 }) {
   const t = useT();
@@ -3425,12 +3452,29 @@ function Conversation({
   const [sharedSnapshot, setSharedSnapshot] = useState<AgentThreadDetail | null>(null);
   const [sharedUnavailable, setSharedUnavailable] = useState(false);
   const active = sharedSnapshot && sharedSnapshot.updatedAt >= initialActive.updatedAt
-    ? { ...initialActive, messages: sharedSnapshot.messages, historyCursor: sharedSnapshot.historyCursor,
-      turnUserId: sharedSnapshot.turnUserId, turnUserName: sharedSnapshot.turnUserName, contextChars: sharedSnapshot.contextChars }
+    ? {
+        ...initialActive,
+        title: sharedSnapshot.title || initialActive.title,
+        messageCount: sharedSnapshot.messageCount,
+        messages: sharedSnapshot.messages,
+        historyCursor: sharedSnapshot.historyCursor,
+        turnUserId: sharedSnapshot.turnUserId,
+        turnUserName: sharedSnapshot.turnUserName,
+        contextChars: sharedSnapshot.contextChars,
+        contextSummaryTokens: sharedSnapshot.contextSummaryTokens,
+      }
     : initialActive;
-  const preSeeded = Boolean(initialPending && active.messages.length === 0);
+  const initialRunningTurn = useMemo(() => getActiveThreadTurn(initialActive.id), [initialActive.id]);
+  const preSeeded = Boolean(!initialRunningTurn && initialPending && active.messages.length === 0);
   const [{messages,historyCursor,restore:historyRestore},setHistory] = useState(()=>{
     const base = toUi(active);
+    if (initialRunningTurn) {
+      return {
+        messages: reconcileMessagesForRunningTurn(base, initialRunningTurn),
+        historyCursor: active.historyCursor ?? null,
+        restore: null as { beforeHeight: number } | null,
+      };
+    }
     if (initialPending && base.length === 0) {
       return {
         messages: [
@@ -3450,8 +3494,20 @@ function Conversation({
   });
   const setMessages=useCallback((update:UiMessage[]|((previous:UiMessage[])=>UiMessage[]))=>setHistory(previous=>({...previous,messages:typeof update==="function"?update(previous.messages):update})),[]);
   const initialLiveMessage = useMemo<UiMessage | null>(
-    () => (preSeeded && initialPending ? { id: `streaming-${initialPending.startedAt}`, role: "assistant", content: "", engine: initialPending.engine, steps: [] } : null),
-    // Seeded once on mount from the optimistic first turn
+    () =>
+      initialRunningTurn
+        ? initialRunningTurn.liveMessage
+        : preSeeded && initialPending
+          ? {
+              id: `streaming-${initialPending.startedAt}`,
+              role: "assistant",
+              content: "",
+              startedAt: initialPending.startedAt,
+              engine: initialPending.engine,
+              steps: [],
+            }
+          : null,
+    // Seeded once on mount from either an in-flight store turn or the optimistic first turn
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
@@ -3461,11 +3517,8 @@ function Conversation({
   const loadHistory=async()=>{if(!historyCursor||loadingHistory)return;setLoadingHistory(true);const beforeHeight=chatScroll.current?.scrollHeight??0,firstId=messages[0]?.id;setFollow(false);try{const result=await loadAgentHistoryAction(workspaceId,active.id,historyCursor);if(!result.ok){setError(result.error);return;}setHistory(previous=>{if(previous.historyCursor!==historyCursor||previous.messages[0]?.id!==firstId)return previous;const ids=new Set(previous.messages.map(row=>row.id));return {messages:[...toUi(result.data).filter(row=>!ids.has(row.id)),...previous.messages],historyCursor:result.data.historyCursor??null,restore:{beforeHeight}};});}catch(error){setError(error instanceof Error?error.message:"Could not load messages. Retry.");}finally{setLoadingHistory(false);}};
   const { confirm, toast, scope } = useUI();
   const settingsHref = useMyAgentSettingsHref();
-  const [failedAccepted,setFailedAccepted]=useDraft("agent-failed-accepted",active.id,false);
-  const [failedText,setFailedText]=useDraft<string|null>("agent-failed-turn",active.id,null);
-  const [failedAttachments,setFailedAttachments]=useDraft<AgentAttachment[]>("agent-failed-attachments",active.id,[]);
   const [follow,setFollow]=useState(true);
-  const running=useRef(false),chatScroll=useRef<HTMLDivElement>(null);
+  const chatScroll=useRef<HTMLDivElement>(null);
   const smoothScrollingRef = useRef(false);
   const smoothTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (smoothTimerRef.current) clearTimeout(smoothTimerRef.current); }, []);
@@ -3482,14 +3535,13 @@ function Conversation({
   }, []);
   useEffect(()=>{if(!historyRestore)return;const frame=requestAnimationFrame(()=>{if(chatScroll.current)chatScroll.current.scrollTop+=chatScroll.current.scrollHeight-historyRestore.beforeHeight;});return()=>cancelAnimationFrame(frame);},[historyRestore]);
   const [input, setInput] = useDraft("agent", active.id, "");
-  const [busy, setBusy] = useState(preSeeded);
-  useEffect(() => {
-    onBusyChange?.(busy);
-    return () => { onBusyChange?.(false); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busy, active.id]);
+  const [busy, setBusy] = useState(Boolean(initialRunningTurn) || preSeeded);
+  const busyRef = useRef(Boolean(initialRunningTurn) || preSeeded);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   // Messages sent while a turn runs wait here and go out one by one once it ends, as in Codex.
   const [queued, setQueued] = useState<{ key: number; text: string; attachments: AgentAttachment[] }[]>([]);
+  const [queuePaused, setQueuePaused] = useState(false);
   // H-COLLAB-13: a live refresh brings new server messages (another member's turn).
   // Take them when no turn of ours is running; a running turn owns the list, and a
   // snapshot from during that turn is stale for good, so it counts as seen. A reply is
@@ -3569,26 +3621,18 @@ function Conversation({
     }
   }
 
-  const [approvals, setApprovals] = useState<AgentApprovalCard[]>([]);
+  const [approvals, setApprovals] = useState<AgentApprovalCard[]>(() => initialRunningTurn?.approvals ?? []);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const approvalInFlight = useRef(new Set<string>());
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      abort.current?.abort();
-    };
-  }, []);
   const approval = approvals[0] ?? null;
   const [error, setError] = useState<string | null>(null);
   const [forkBusy, setForkBusy] = useState<string | null>(null);
   const turnTaken =
     active.visibility === "shared" && Boolean(active.turnUserId) && active.turnUserId !== viewerId;
-  const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement | null>(null);
   const box = useRef<HTMLTextAreaElement | null>(null);
   const pendingSent = useRef(false);
+  const syncNowRef = useRef<((force?: boolean) => Promise<void>) | null>(null);
 
   useEffect(() => {
     const shared = initialActive.visibility === "shared";
@@ -3596,14 +3640,22 @@ function Conversation({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let request: AbortController | null = null;
     let stopped = false;
-    const poll = async () => {
-      if (stopped || request || document.hidden) return;
-      if (running.current) { if (shared) timer = setTimeout(poll, SHARED_TURN_POLL_MS); return; }
+    const poll = async (force = false) => {
+      if (stopped || (request && !force) || (!force && document.hidden)) return;
+      if (busyRef.current || getActiveThreadTurn(initialActive.id)) {
+        if (shared) timer = setTimeout(() => void poll(false), SHARED_TURN_POLL_MS);
+        return;
+      }
+      if (force && request) {
+        request.abort();
+        request = null;
+      }
       const current = new AbortController();
       request = current;
       const timeout = setTimeout(() => current.abort(), 10_000);
       try {
-        const response = await fetch(`/api/internal/${workspaceId}/agent/threads/${initialActive.id}/sync?since=${encodeURIComponent(revision)}`,
+        const query = force ? "" : `?since=${encodeURIComponent(revision)}`;
+        const response = await fetch(`/api/internal/${workspaceId}/agent/threads/${initialActive.id}/sync${query}`,
           { signal: current.signal, cache: "no-store" });
         if (current.signal.aborted || stopped) return;
         if (response.status === 404 || response.status === 403) {
@@ -3615,32 +3667,36 @@ function Conversation({
         const data = await response.json() as { revision?: string; detail?: AgentThreadDetail };
         if (!current.signal.aborted && !stopped && typeof data.revision === "string") {
           revision = data.revision;
-          if (data.detail?.id === initialActive.id && !running.current) setSharedSnapshot(data.detail);
+          if (data.detail?.id === initialActive.id && !busyRef.current && !getActiveThreadTurn(initialActive.id)) {
+            setSharedSnapshot(data.detail);
+          }
         }
       } catch { /* Retry in the foreground; keep the last confirmed messages and lock. */ }
       finally {
         clearTimeout(timeout);
-        request = null;
-        if (shared && !stopped && !document.hidden) timer = setTimeout(poll, SHARED_TURN_POLL_MS);
+        if (request === current) request = null;
+        if (shared && !stopped && !document.hidden) timer = setTimeout(() => void poll(false), SHARED_TURN_POLL_MS);
       }
     };
+    syncNowRef.current = poll;
     const onVisibility = () => {
       clearTimeout(timer);
       if (document.hidden) request?.abort();
-      else if (!request) void poll();
+      else if (!request) void poll(false);
     };
-    if (shared) timer = setTimeout(poll, SHARED_TURN_POLL_MS);
+    if (shared) timer = setTimeout(() => void poll(false), SHARED_TURN_POLL_MS);
     const onLive = (event: Event) => {
       const domains = (event as CustomEvent<{ domains?: string[] | null }>).detail?.domains;
       if (domains && !domains.includes("threads") && !domains.includes("permissions")) return;
       if (request || document.hidden) return;
       clearTimeout(timer);
-      void poll();
+      void poll(false);
     };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener(LIVE_EVENT, onLive);
     return () => {
       stopped = true;
+      if (syncNowRef.current === poll) syncNowRef.current = null;
       clearTimeout(timer);
       request?.abort();
       document.removeEventListener("visibilitychange", onVisibility);
@@ -3665,10 +3721,8 @@ function Conversation({
   }, [messages, liveMessage, approval]);
 
   // Adaptive 60fps smooth streamer: smooths out runner RTT bursts (40-150ms chunks) into a steady
-  // glide while snapping immediately on step transitions and turn completion so offsets stay exact.
-  const stepIndexes=useRef(new WeakMap<AgentStepFrame[],Map<string,number>>());
-  const patchQueue=useRef<((message:UiMessage)=>UiMessage)[]>([]),patchFrame=useRef(0);
-  const displayedLenRef = useRef(0);
+  // glide while snapping immediately on step transitions, tab re-entry, and turn completion.
+  const displayedLenRef = useRef(initialLiveMessage?.content.length ?? 0);
   const smoothFrameRef = useRef(0);
   const smoothLastTsRef = useRef(0);
 
@@ -3718,40 +3772,6 @@ function Conversation({
     }
   };
 
-  const applyPendingPatches = (snapToEnd: boolean) => {
-    cancelAnimationFrame(patchFrame.current);
-    patchFrame.current = 0;
-    const patches = patchQueue.current;
-    patchQueue.current = [];
-    const last = liveMessageRef.current;
-    if (!last) return;
-    const next = patches.length ? patches.reduce((message, patch) => patch(message), last) : last;
-    liveMessageRef.current = next;
-    const stepsChanged = next.steps !== last.steps;
-    if (snapToEnd || stepsChanged || next.content.length <= displayedLenRef.current) {
-      cancelAnimationFrame(smoothFrameRef.current);
-      smoothFrameRef.current = 0;
-      smoothLastTsRef.current = 0;
-      publishLiveSlice(next, next.content.length);
-      return;
-    }
-    // Text-only delta arrived: kick the 60fps smooth streamer so bursty runner chunks glide smoothly.
-    if (!smoothFrameRef.current) {
-      smoothLastTsRef.current = performance.now();
-      smoothFrameRef.current = requestAnimationFrame(pumpSmoothStream);
-    }
-  };
-
-  const flushPatches = () => applyPendingPatches(true);
-  useEffect(() => () => {
-    cancelAnimationFrame(patchFrame.current);
-    cancelAnimationFrame(smoothFrameRef.current);
-  }, []);
-  function patchLastAssistant(patch:(message:UiMessage)=>UiMessage){
-    patchQueue.current.push(patch);
-    if(!patchFrame.current)patchFrame.current=requestAnimationFrame(() => applyPendingPatches(false));
-  }
-
   const forkAt=useCallback(async(messageId: string) => {
     if (forkBusy) return;
     setForkBusy(messageId);
@@ -3770,150 +3790,70 @@ function Conversation({
   },[forkBusy,workspaceId,active.id,router]);
   const editMessage=useCallback((text:string)=>{setInput(text);box.current?.focus();},[setInput]);
 
-  async function send(text: string, attachments: AgentAttachment[] = [], seeded?: { startedAt: number }) {
+  function send(text: string, attachments: AgentAttachment[] = [], seeded?: { startedAt: number }) {
     const message = text.trim();
-    if ((!message && attachments.length === 0) || running.current || turnTaken || sharedUnavailable) return;
-    running.current=true;setFollow(true);
-    // The message is in the conversation now, so the box empties right away. A failed turn
-    // offers "Edit failed message" to bring it back.
-    setInput(current=>current.trim()===message?"":current);
+    if ((!message && attachments.length === 0) || getActiveThreadTurn(active.id) || turnTaken || sharedUnavailable) return;
+    setFollow(true);
+    setInput((current) => (current.trim() === message ? "" : current));
     setError(null);
+    setQueuePaused(false);
     setApprovals([]);
+    busyRef.current = true;
     setBusy(true);
     const startedAt = seeded?.startedAt ?? Date.now();
-    if (!seeded) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `local-${startedAt}`,
-          role: "user",
-          content: messageWithAttachments(message, attachments),
-          createdAt: new Date(startedAt).toISOString(),
-          steps: [],
-        },
-      ]);
-      const initial: UiMessage = { id: `streaming-${startedAt}`, role: "assistant", content: "", engine, steps: [] };
-      displayedLenRef.current = 0;
-      liveMessageRef.current = initial;
-      setLiveMessage(initial);
-    } else if (!liveMessageRef.current) {
-      const initial: UiMessage = { id: `streaming-${startedAt}`, role: "assistant", content: "", engine, steps: [] };
-      displayedLenRef.current = 0;
-      liveMessageRef.current = initial;
-      setLiveMessage(initial);
-    }
-    const controller = new AbortController();
-    abort.current = controller;
-    let accepted = false;
-    let turnFailed = false;
-    try {
-      await streamAiEdit(
-        {
-          workspaceId,
-          action: "agent",
-          threadId: active.id,
-          engine,
-          model,
-          effort,
-          text: message,
-          attachments: attachments.length ? attachments.map((file) => file.id) : undefined,
-        },
-        (delta) => { if (!accepted) {accepted=true;setInput(current=>current.trim()===message?"":current);} patchLastAssistant((last) => ({ ...last, content: last.content + delta })); },
-        controller.signal,
-        (frame) => {
-          if (!accepted) {accepted=true;setInput(current=>current.trim()===message?"":current);}
-          if (frame.type === "step") {
-            patchLastAssistant((last) => {
-              const key = frame.step.key || `${frame.step.kind}|${frame.step.title}`;
-              let indexes=stepIndexes.current.get(last.steps);if(!indexes){indexes=new Map(last.steps.map((step,index)=>[step.key,index]));stepIndexes.current.set(last.steps,indexes);}
-              const existing = indexes.get(key)??-1;
-              if (existing < 0) {
-                const stepWithOffset: AgentStepFrame = { ...frame.step, contentOffset: last.content.length };
-                const steps = [...last.steps, stepWithOffset];
-                const extended = new Map(indexes);
-                extended.set(key, steps.length - 1);
-                stepIndexes.current.set(steps, extended);
-                return { ...last, steps };
-              }
-              const steps = [...last.steps];
-              steps[existing] = {
-                ...steps[existing],
-                ...frame.step,
-                contentOffset: steps[existing].contentOffset,
-              };
-              stepIndexes.current.set(steps, indexes);
-              return { ...last, steps };
-            });
-          } else if (frame.type === "approval") {
-            if (mountedRef.current) {
-              setApprovals((queue) =>
-                queue.some((item) => item.requestId === frame.request.requestId)
-                  ? queue
-                  : [...queue, frame.request]
-              );
-            }
-          } else if (frame.type === "approval_done") {
-            if (mountedRef.current) {
-              setApprovals((queue) => queue.filter((item) => item.requestId !== frame.requestId));
-            }
-          } else if (frame.type === "commands" && frame.commands.length > 0) {
-            mergeDiscoveredHarnessCommands(workspaceId, scope, engine, frame.commands);
-          }
-        }
-      );
-      setInput(current=>current.trim()===message?"":current);setFailedText(null);setFailedAttachments([]);setFailedAccepted(false);
-    } catch (err) {
-      turnFailed = true;
-      flushPatches();
-      setFailedText(message);setFailedAttachments(attachments);setFailedAccepted(accepted);
-      const aborted = err instanceof Error && err.name === "AbortError";
-      if (aborted) setError(t("The turn was cancelled."));
-      else if (err instanceof Error) setError(err.message);
-      else setError(t("The agent could not answer"));
-    } finally {
-      flushPatches();
-      const final=liveMessageRef.current;
-      if(final){
-        const settled={...final,steps:final.steps.map(step=>step.status==="running"?{...step,status:turnFailed?"error" as const:"done" as const}:step)};
-        if(settled.content.trim()||settled.steps.length)setMessages(previous=>[...previous,settled]);
-      }
-      liveMessageRef.current=null;
-      abort.current = null;
-      running.current=false;
-      if (mountedRef.current) {
-        setLiveMessage(null);
-        setBusy(false);
-        setApprovals([]);
-        router.refresh();
-        box.current?.focus();
-      }
-    }
+    // Record the last persisted DB message ID before this turn starts so re-entry across
+    // tabs or threads can reconcile in-flight server rows cleanly regardless of clock skew.
+    const baselineLastMessageId =
+      [...messagesRef.current]
+        .reverse()
+        .find((item) => !item.id.startsWith("local-") && !item.id.startsWith("streaming-"))?.id ?? null;
+
+    const started = startThreadTurn({
+      workspaceId,
+      scope,
+      threadId: active.id,
+      engine,
+      model,
+      effort,
+      text: message,
+      attachments,
+      startedAt,
+      baselineLastMessageId,
+    });
+    if (!started) return;
+    displayedLenRef.current = 0;
+    liveMessageRef.current = started.liveMessage;
+    setLiveMessage(started.liveMessage);
+    setMessages((prev) => reconcileMessagesForRunningTurn(prev, started));
   }
 
   function submit(text: string, attachments: AgentAttachment[]) {
-    if (!running.current) return void send(text, attachments);
+    if (!busyRef.current && !getActiveThreadTurn(active.id)) return void send(text, attachments);
     setQueued((list) => [...list, { key: Date.now() + Math.random(), text: text.trim(), attachments }]);
     setInput("");
     return true;
   }
-  // The next queued message goes out when a turn ends well. A stopped or failed turn keeps
+  // The next queued message goes out when a turn ends well. A stopped or failed turn pauses
   // the queue so nothing runs on top of a result nobody has looked at.
   useEffect(() => {
-    if (busy || running.current || turnTaken || failedText !== null || queued.length === 0) return;
+    if (busy || busyRef.current || getActiveThreadTurn(active.id) || turnTaken || queuePaused || queued.length === 0) return;
     const [next, ...rest] = queued;
     setQueued(rest);
-    void send(next.text, next.attachments);
+    send(next.text, next.attachments);
     // send is recreated each render; the queue and busy flags decide when to run.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busy, queued, turnTaken, failedText]);
+  }, [busy, queued, turnTaken, queuePaused, active.id]);
 
   // A conversation created from the empty-state composer hands its first message directly
   // via `initialPending` (zero-stutter handoff), with sessionStorage kept as a fallback.
+  // Declared BEFORE the store-subscription effect so the turn is already registered when
+  // the subscription effect reconciles on mount.
   useEffect(() => {
     if (pendingSent.current) return;
     pendingSent.current = true;
+    if (getActiveThreadTurn(active.id)) return;
     if (initialPending && (initialPending.text.trim() || initialPending.attachments.length)) {
-      void send(initialPending.text, initialPending.attachments, { startedAt: initialPending.startedAt });
+      send(initialPending.text, initialPending.attachments, { startedAt: initialPending.startedAt });
       return;
     }
     const key = `tacos:agent:pending:${active.id}`;
@@ -3938,9 +3878,120 @@ function Conversation({
     } catch {
       /* no storage — nothing to pre-send */
     }
-    if (pendingText.trim() || pendingAttachments.length) void send(pendingText, pendingAttachments);
+    if (pendingText.trim() || pendingAttachments.length) send(pendingText, pendingAttachments);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Subscribe to the module-level turn store so switching tabs (React <Activity> hide/reveal)
+  // or switching conversations in the sidebar NEVER aborts an in-flight turn and always
+  // reconciles live or completed state cleanly upon return.
+  useEffect(() => {
+    let alive = true;
+    const threadId = active.id;
+    const syncFromStore = (immediateSnap: boolean) => {
+      if (!alive) return;
+      const current = getActiveThreadTurn(threadId);
+      if (current) {
+        busyRef.current = true;
+        setBusy(true);
+        setApprovals(current.approvals);
+        setHistory((previous) => ({
+          ...previous,
+          messages: reconcileMessagesForRunningTurn(previous.messages, current),
+        }));
+        const prevLive = liveMessageRef.current;
+        const stepsChanged = !prevLive || prevLive.steps !== current.liveMessage.steps;
+        liveMessageRef.current = current.liveMessage;
+        if (
+          immediateSnap ||
+          stepsChanged ||
+          current.liveMessage.content.length <= displayedLenRef.current
+        ) {
+          cancelAnimationFrame(smoothFrameRef.current);
+          smoothFrameRef.current = 0;
+          smoothLastTsRef.current = 0;
+          publishLiveSlice(current.liveMessage, current.liveMessage.content.length);
+        } else if (!smoothFrameRef.current) {
+          smoothLastTsRef.current = performance.now();
+          smoothFrameRef.current = requestAnimationFrame(pumpSmoothStream);
+        }
+        return;
+      }
+
+      const completed = consumeCompletedThreadTurn(threadId);
+      if (completed) {
+        cancelAnimationFrame(smoothFrameRef.current);
+        smoothFrameRef.current = 0;
+        smoothLastTsRef.current = 0;
+        liveMessageRef.current = null;
+        displayedLenRef.current = 0;
+        busyRef.current = false;
+        setLiveMessage(null);
+        setBusy(false);
+        setApprovals([]);
+        if (completed.assistantMessage) {
+          const settled = completed.assistantMessage;
+          setHistory((previous) => {
+            const withUser = reconcileMessagesForRunningTurn(previous.messages, {
+              startedAt: completed.startedAt,
+              baselineLastMessageId: completed.baselineLastMessageId,
+              userMessage: completed.userMessage,
+              liveMessage: settled,
+            });
+            return {
+              ...previous,
+              messages: appendSettledAssistantOnce(
+                withUser,
+                settled,
+                completed.baselineLastMessageId,
+                completed.userMessage.content
+              ),
+            };
+          });
+        }
+        if (completed.status === "error" && completed.error) {
+          setError(completed.error);
+          setQueuePaused(true);
+        } else if (completed.status === "cancelled") {
+          setError(null);
+          setQueuePaused(true);
+        } else {
+          setError(null);
+          setQueuePaused(false);
+        }
+        void syncNowRef.current?.(true);
+        router.refresh();
+        if (completed.status === "done") box.current?.focus();
+        return;
+      }
+
+      // Defensive recovery when returning via React <Activity> after a long background
+      // completion whose handoff TTL already expired: never leave stale liveMessage/busy behind.
+      if (liveMessageRef.current !== null || busyRef.current) {
+        cancelAnimationFrame(smoothFrameRef.current);
+        smoothFrameRef.current = 0;
+        smoothLastTsRef.current = 0;
+        liveMessageRef.current = null;
+        displayedLenRef.current = 0;
+        busyRef.current = false;
+        setLiveMessage(null);
+        setBusy(false);
+        setApprovals([]);
+        void syncNowRef.current?.(true);
+        router.refresh();
+      }
+    };
+
+    syncFromStore(true);
+    const unsubscribe = subscribeThreadTurn(threadId, () => syncFromStore(false));
+    return () => {
+      alive = false;
+      unsubscribe();
+      cancelAnimationFrame(smoothFrameRef.current);
+      smoothFrameRef.current = 0;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active.id]);
 
   async function answer(requestId: string, decision: "accept" | "decline" | "accept-turn") {
     if (approvalInFlight.current.has(requestId)) return;
@@ -3954,23 +4005,21 @@ function Conversation({
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-        if (mountedRef.current) {
-          if (response.status === 404) {
-            setApprovals((queue) => queue.filter((item) => item.requestId !== requestId));
-          } else {
-            setError(payload?.error ?? "Could not send the answer");
-          }
+        if (response.status === 404) {
+          dismissThreadApproval(active.id, requestId);
+          setApprovals((queue) => queue.filter((item) => item.requestId !== requestId));
+        } else {
+          setError(payload?.error ?? "Could not send the answer");
         }
         return;
       }
-      if (mountedRef.current) {
-        setApprovals((queue) => queue.filter((item) => item.requestId !== requestId));
-      }
+      dismissThreadApproval(active.id, requestId);
+      setApprovals((queue) => queue.filter((item) => item.requestId !== requestId));
     } catch {
-      if (mountedRef.current) setError("Could not send the answer");
+      setError("Could not send the answer");
     } finally {
       approvalInFlight.current.delete(requestId);
-      if (mountedRef.current) setApprovalBusy(approvalInFlight.current.size > 0);
+      setApprovalBusy(approvalInFlight.current.size > 0);
     }
   }
 
@@ -4422,67 +4471,21 @@ function Conversation({
           )}
           {sharedUnavailable && <TurnError error={t("Conversation not found")} />}
           {error && !messages.at(-1)?.steps.some((step) => step.status === "error" && step.title === "Agent turn failed") && (
-            <TurnError error={error} />
-          )}
-          {failedText !== null && (
-            <div className="mb-2 flex flex-wrap items-center gap-1.5 text-small" data-testid="failed-turn-actions">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => { setInput(failedText); setFailedText(null); setFailedAttachments([]); setFailedAccepted(false); box.current?.focus(); }}
-                className="inline-flex h-7 items-center rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text disabled:opacity-50"
-              >
-                {t("Edit failed message")}
-              </button>
-              {failedAttachments.length > 0 && (
-                <span className="text-caption text-faint">{failedAttachments.map((file) => file.name).join(", ")}</span>
-              )}
-              {!failedAccepted ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void (async () => {
-                    if (await confirm(t("Send this request again?"), { body: t("Check the conversation first; the previous request may already have run."), action: t("Send again"), tone: "primary" })) {
-                      await send(failedText, failedAttachments);
-                    }
-                  })()}
-                  className="inline-flex h-7 items-center rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text disabled:opacity-50"
-                >
-                  {t("Retry")}
-                </button>
-              ) : (
-                <span className="text-caption text-faint">{t("The request started. Review its results before sending another request.")}</span>
-              )}
-              <button
-                type="button"
-                onClick={() => void navigator.clipboard.writeText(failedText).then(() => toast(t("Copied"))).catch(() => toast(t("Could not copy")))}
-                className="inline-flex h-7 items-center rounded-lg border border-border bg-bg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text"
-              >
-                {t("Copy")}
-              </button>
-              <button
-                type="button"
-                aria-label={t("Dismiss")}
-                onClick={() => { setFailedText(null); setFailedAttachments([]); setFailedAccepted(false); setError(null); }}
-                className="ml-auto grid size-7 place-items-center rounded-lg text-faint transition-colors hover:bg-active hover:text-text"
-              >
-                <X size={13} aria-hidden />
-              </button>
-            </div>
+            <TurnError error={error} onDismiss={() => setError(null)} />
           )}
           {queued.length > 0 && (
             <div className="mb-2 flex flex-col gap-1" data-testid="queued-messages">
               {queued.map((item) => (
                 <div key={item.key} className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-1.5 text-small">
-                  <span className="shrink-0 text-faint">{t(failedText !== null ? "Waiting" : "Queued")}</span>
+                  <span className="shrink-0 text-faint">{t(queuePaused ? "Paused" : "Queued")}</span>
                   <span className="min-w-0 flex-1 truncate text-text">{messageWithAttachments(item.text, item.attachments)}</span>
-                  {failedText !== null && !busy && (
+                  {queuePaused && !busy && (
                     <button
                       className="shrink-0 text-muted hover:text-text"
                       onClick={() => {
                         setQueued((list) => list.filter((entry) => entry.key !== item.key));
-                        setFailedText(null);
-                        void send(item.text, item.attachments);
+                        setQueuePaused(false);
+                        send(item.text, item.attachments);
                       }}
                     >
                       {t("Send now")}
@@ -4518,7 +4521,7 @@ function Conversation({
             queueWhileBusy={!turnTaken}
             busy={steerable ? steeringBusy : busy}
             submitDisabled={turnTaken || sharedUnavailable}
-            onStop={() => abort.current?.abort()}
+            onStop={() => { stopThreadTurn(active.id); }}
             placeholder={steerable ? t("Add an instruction to this run, e.g. “Also test revoked keys”") : t("Message My agent")}
             inputRef={box}
             onNew={onNew}
@@ -4829,9 +4832,9 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                     )}
                   </div>
                 ) : isStreamingTail ? (
-                  <TurnStatus />
+                  <TurnStatus startedAt={message.startedAt} />
                 ) : null}
-                {isStreamingTail && blocks.length > 0 && !hasRunningStep && <TurnStatus inline />}
+                {isStreamingTail && blocks.length > 0 && !hasRunningStep && <TurnStatus inline startedAt={message.startedAt} />}
                 {!live && (publishedArtifacts.length > 0 || touchedDocs.length > 0) && (
                   <div className="mt-3 flex flex-col gap-1.5">
                     {publishedArtifacts.slice(0, 2).map((art) => (

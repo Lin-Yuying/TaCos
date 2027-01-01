@@ -61,6 +61,7 @@ export function ThreadSidebar({
   projects,
   activeId,
   runningThreadId = null,
+  runningThreadIds,
   variant = "docked",
   onNavigate,
   onCollapse,
@@ -77,6 +78,7 @@ export function ThreadSidebar({
   activeEngine?: string;
   activeId?: string;
   runningThreadId?: string | null;
+  runningThreadIds?: ReadonlySet<string>;
   variant?: "docked" | "drawer";
   onNavigate?: () => void;
   onCollapse?: () => void;
@@ -220,7 +222,8 @@ export function ThreadSidebar({
   }, []);
 
   const stateOf = (thread: AgentThread): MyAgentRowState => states[thread.id] ?? { kind: "chat" };
-  const isLiveChat = (thread: AgentThread) => runningThreadId === thread.id;
+  const isLiveChat = (thread: AgentThread) =>
+    Boolean(runningThreadIds?.has(thread.id)) || runningThreadId === thread.id;
   const isWorking = (thread: AgentThread) => {
     const state = stateOf(thread);
     return (
