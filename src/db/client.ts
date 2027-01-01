@@ -489,6 +489,20 @@ CREATE TABLE IF NOT EXISTS page_access (
   PRIMARY KEY (page_id, user_id)
 );
 
+CREATE TABLE IF NOT EXISTS page_reads (
+  page_id TEXT NOT NULL,
+  viewer_id TEXT NOT NULL,
+  viewer_kind TEXT NOT NULL DEFAULT 'person',
+  viewer_name TEXT NOT NULL DEFAULT '',
+  viewer_avatar TEXT,
+  owner_name TEXT,
+  first_read_at TEXT NOT NULL,
+  last_read_at TEXT NOT NULL,
+  read_count INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (page_id, viewer_id, viewer_kind)
+);
+CREATE INDEX IF NOT EXISTS page_reads_page_last_idx ON page_reads (page_id, last_read_at);
+
 CREATE TABLE IF NOT EXISTS page_comments (
   id TEXT PRIMARY KEY,
   page_id TEXT NOT NULL,
@@ -2211,6 +2225,8 @@ function bootstrap(sqlite: Database.Database) {
   addColumnIfMissing(sqlite, "agent_threads", "temporary", "INTEGER NOT NULL DEFAULT 0");
   // Chronological interleaving: char offset into assistant content where a step started.
   addColumnIfMissing(sqlite, "agent_steps", "content_offset", "INTEGER");
+  // Document agent visibility toggle (1 = agents may read following normal permissions; 0 = human-only).
+  addColumnIfMissing(sqlite, "pages", "agent_readable", "INTEGER NOT NULL DEFAULT 1");
   // True single-request context window occupancy (separate from cumulative multi-step billed input_tokens).
   addColumnIfMissing(sqlite, "agent_usage", "context_tokens", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(sqlite, "agent_usage", "last_cached_tokens", "INTEGER NOT NULL DEFAULT 0");

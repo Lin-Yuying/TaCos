@@ -44,6 +44,7 @@ async function View({
   if (!user) redirect("/login");
   const ctx = await requireWorkspace(workspaceId);
   const raw = typeof query.tab === "string" ? query.tab : "";
+  if (raw === "squads") redirect(`/${workspaceId}/team?tab=agents`);
   const tab: TeamTab = TABS.includes(raw as TeamTab) ? (raw as TeamTab) : "members";
   if (tab === "activity") return <TeamActivity workspaceId={workspaceId} viewerId={user.id} query={query} team={teamOverview(workspaceId, undefined, user.id)} />;
   const admin = isWorkspaceAdmin(workspaceRole(user.id, ctx.role, ctx.workspace.createdBy));

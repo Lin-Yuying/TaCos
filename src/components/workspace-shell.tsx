@@ -767,7 +767,7 @@ function SidebarRail({
         active={pathname.endsWith("/agent")} dot={agentState.needsYou ? "needs" : agentState.running ? "running" : undefined} />
       {!hidden.includes("team") && <RailItem href={`/${workspaceId}/team`} icon={<Users size={16} />} label={t("Team")} active={pathname.startsWith(`/${workspaceId}/team`)} />}
       <RailSeparator />
-      <div className="flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto">
+      <div className="flex min-h-0 w-full flex-col items-center gap-0.5 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {sidebar.projects.rows.map((project) => (
           <RailItem key={project.id} href={`/${workspaceId}/projects/${project.id}`} label={project.name}
             icon={<ProjectIcon color={project.color} icon={project.icon} size={16} />}

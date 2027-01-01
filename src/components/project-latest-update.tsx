@@ -21,9 +21,8 @@ export const HEALTH_DOT = { on_track: "#4cb782", at_risk: "#f2c94c", off_track: 
 const HEALTH_TEXT = { on_track: "text-[#17694a]", at_risk: "text-[#8a6d0b]", off_track: "text-[#a9541a]" } as const;
 const GHOST_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text";
 const TEXT_BTN = "inline-flex h-7 items-center gap-1.5 rounded-[7px] px-1.5 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5";
-// Annotation p03-2 (2026-12-05): as in 3.0.0, the update starts folded to a faded preview
-// of about two lines and opens in place; the composer opens under it and can post a comment.
-const FOLDED_HEIGHT = 52;
+// Show ~4 comfortable lines before folding; short updates render in full without fading.
+const FOLDED_HEIGHT = 116;
 
 export type ProjectUpdateControls = { start: () => void };
 
@@ -63,6 +62,7 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
   const id = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   const [folded, setFolded] = useState(true);
+  const [overflows, setOverflows] = useState(false);
   const [writing, setWriting] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [body, setBody] = useState("");
@@ -185,34 +185,51 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
   return (
     <section data-testid="project-latest-update" data-folded={folded ? "" : undefined} aria-label={t("Latest update")} className="flex min-w-0 flex-col gap-3">
       <div>
-      <div className={heading}>
-        <h2 className="m-0 shrink-0 text-small font-semibold text-muted">
-          <button type="button" data-testid="project-update-toggle" aria-expanded={!folded} aria-controls={id} onClick={() => setFolded(!folded)}
-            className="group/fold inline-flex items-center gap-1.5 rounded">
-            {t("Latest update")}{folded ? <ChevronRight size={12} aria-hidden className="text-faint" /> : <ChevronDown size={12} aria-hidden className="text-faint" />}
-          </button>
-        </h2>
+      <div className={`${heading} flex-wrap`}>
+        <h2 className="m-0 shrink-0 text-small font-semibold text-muted">{t("Latest update")}</h2>
         <HealthLabel health={current.health} />
         <Byline update={current} />
         <span className="flex-1" />
-        {canEdit && <Menu ariaLabel={t("Update actions")} width={190} align="right"
-          trigger={<MoreHorizontal size={15} aria-hidden />} triggerClassName="grid size-6 place-items-center rounded-md font-normal text-faint opacity-0 transition-opacity hover:bg-active hover:text-text focus-visible:opacity-100 [section:hover_&]:opacity-100 aria-expanded:opacity-100">
+        {canEdit && !writing && (
+          <button
+            type="button"
+            data-testid="project-update-new"
+            onClick={() => start()}
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-small font-normal text-muted transition-colors hover:bg-active hover:text-text"
+          >
+            <Plus size={13} aria-hidden />{t("New update")}
+          </button>
+        )}
+        <button type="button" data-testid="project-updates-all" onClick={() => void openAll()}
+          className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-small font-normal text-muted transition-colors hover:bg-active hover:text-text">
+          {t("History")}<ChevronRight size={13} aria-hidden />
+        </button>
+        {(author || canDelete) && <Menu ariaLabel={t("Update actions")} width={190} align="right"
+          trigger={<MoreHorizontal size={15} aria-hidden />} triggerClassName="grid size-6 place-items-center rounded-md font-normal text-faint transition-colors hover:bg-active hover:text-text aria-expanded:bg-elevated aria-expanded:text-text">
           {(close) => <>
-            <MenuItem disabled={busy} onSelect={() => { close(); start(); }}>{t("Write a project update")}</MenuItem>
+            {canEdit && <MenuItem disabled={busy} onSelect={() => { close(); start(); }}>{t("Write a project update")}</MenuItem>}
             {author && <MenuItem disabled={busy} onSelect={() => { close(); start(current); }}>{t("Edit update")}</MenuItem>}
             {canDelete && <MenuItem danger disabled={busy} onSelect={() => { close(); void remove(current); }}>{t("Delete update")}</MenuItem>}
           </>}
         </Menu>}
-        <button type="button" data-testid="project-updates-all" onClick={() => void openAll()}
-          className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1 text-small font-normal text-muted transition-colors hover:text-text">
-          {t("All updates")}<ChevronRight size={13} aria-hidden />
+      </div>
+      {/* Folded long updates reveal ~4 lines with a clear expand/collapse cue below. */}
+      <div id={id} className={`text-prose ${folded && overflows ? "cursor-pointer" : ""}`}
+        onClick={folded && overflows ? () => setFolded(false) : undefined}>
+        <FadedPreview folded={folded} height={FOLDED_HEIGHT} onOverflowChange={setOverflows}><Markdown source={current.body} prose /></FadedPreview>
+      </div>
+      {overflows && (
+        <button
+          type="button"
+          data-testid="project-update-toggle"
+          aria-expanded={!folded}
+          aria-controls={id}
+          onClick={() => setFolded(!folded)}
+          className="mt-1 inline-flex items-center gap-1 rounded-md py-0.5 text-small font-normal text-muted transition-colors hover:text-text"
+        >
+          {folded ? <>{t("Expand")}<ChevronDown size={13} aria-hidden /></> : <>{t("Collapse")}<ChevronRight size={13} className="-rotate-90" aria-hidden /></>}
         </button>
-      </div>
-      {/* Folded, a click on the preview opens it; the preview itself is inert until then. */}
-      <div id={id} className={`text-prose ${folded ? "cursor-pointer" : ""}`}
-        onClick={folded ? () => setFolded(false) : undefined}>
-        <FadedPreview folded={folded} height={FOLDED_HEIGHT}><Markdown source={current.body} prose /></FadedPreview>
-      </div>
+      )}
       </div>
       {composer}
       {error && <p role="alert" className="mt-1 text-small text-danger">{t(error)}</p>}

@@ -73,6 +73,7 @@ export type DocPage = {
   doc: string;
   createdBy: string;
   shared: boolean;
+  agentReadable: boolean;
   revision: number;
   cover: string | null;
   position: number;
@@ -142,7 +143,7 @@ export type PageAuthor = { id: string; displayName: string; avatar: string | nul
 type PageRow = typeof pages.$inferSelect;
 
 function toPage({ deletedAt: _deletedAt, trashRoot: _trashRoot, ...row }: PageRow): DocPage {
-  return { ...row, shared: row.shared === 1 };
+  return { ...row, shared: row.shared === 1, agentReadable: row.agentReadable !== 0 };
 }
 
 // A page is readable by its author or, once shared, by the whole workspace. Every
@@ -291,7 +292,7 @@ export async function listPageMetadata(workspaceId: string, viewerId: string, fi
         canEdit = (override ?? row.shareLevel) === "edit";
       }
     }
-    return {...row,shared,canEdit};
+    return {...row,shared,agentReadable:row.agentReadable!==0,canEdit};
   });
 }
 
@@ -365,6 +366,7 @@ export async function listAllPageSummaries(
   const items = rows.map(({ deletedAt: _deleted, trashRoot: _trash, ...row }) => ({
     ...row,
     shared: row.shared === 1,
+    agentReadable: row.agentReadable !== 0,
   }));
   return newestPageFirst(filterPageQuery(items, filter.q)).map(pageSummary);
 }
@@ -501,6 +503,7 @@ export async function createPage(
     // Subpages inherit their parent's sharing; top-level project docs default to shared
     // with the project so teammates & project activity see them right away; personal docs stay private.
     shared: input.shared !== undefined ? (input.shared ? 1 : 0) : inherit ? (inherit.shared ? 1 : 0) : projectId ? 1 : 0,
+    agentReadable: inherit ? (inherit.agentReadable ? 1 : 0) : 1,
     revision: 0,
     shareLevel: inherit?.shareLevel ?? "edit",
     templateId: input.template?.id ?? null,
@@ -1443,7 +1446,7 @@ export async function descendantsOf(workspaceId: string, pageId: string): Promis
   const byParent=new Map<string,typeof all>();
   for(const row of all){if(!row.parentId)continue;const bucket=byParent.get(row.parentId)??[];bucket.push(row);byParent.set(row.parentId,bucket);}
   const queue=[pageId];
-  for(let i=0;i<queue.length;i++)for(const row of byParent.get(queue[i])??[]){if(seen.has(row.id))continue;seen.add(row.id);out.push({...row,shared:row.shared===1});queue.push(row.id);}
+  for(let i=0;i<queue.length;i++)for(const row of byParent.get(queue[i])??[]){if(seen.has(row.id))continue;seen.add(row.id);out.push({...row,shared:row.shared===1,agentReadable:row.agentReadable!==0});queue.push(row.id);}
   return out;
 }
 
@@ -1507,6 +1510,139 @@ export async function setPageShared(
     visibility: nextVisibility,
   });
   return updated;
+}
+
+export type PageReadReceipt = {
+  viewerId: string;
+  viewerKind: "person" | "agent";
+  viewerName: string;
+  viewerAvatar: string | null;
+  ownerName: string | null;
+  firstReadAt: string;
+  lastReadAt: string;
+  readCount: number;
+};
+
+/** Toggle whether agents (personal, shared, or MCP) are allowed to read or edit this document. */
+export async function setPageAgentReadable(
+  workspaceId: string,
+  pageId: string,
+  viewerId: string,
+  agentReadable: boolean
+): Promise<DocPage> {
+  const page = await getPage(workspaceId, pageId, viewerId);
+  if (!page) throw new TacosError("Page not found", 404);
+  if (!(await canManageSharedPage(workspaceId, page, viewerId))) {
+    throw new TacosError("Only the page owner or a manager can change agent access", 403);
+  }
+  const descendants = await descendantsOf(workspaceId, pageId);
+  const ownedIds = [
+    pageId,
+    ...descendants
+      .filter((child) => child.createdBy === viewerId || isWorkspaceAdminOrOwner(workspaceId, viewerId))
+      .map((child) => child.id),
+  ];
+  await getDb()
+    .update(pages)
+    .set({ agentReadable: agentReadable ? 1 : 0 })
+    .where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, ownedIds)));
+  const updated = await findPage(workspaceId, pageId);
+  if (!updated) throw new TacosError("Page not found", 404);
+  return updated;
+}
+
+/** Record that a human member or agent opened/read this document. Safe best-effort write. */
+export async function recordPageRead(input: {
+  workspaceId: string;
+  pageId: string;
+  viewerId: string;
+  viewerKind?: "person" | "agent";
+  viewerName?: string;
+  viewerAvatar?: string | null;
+  ownerName?: string | null;
+}): Promise<void> {
+  const kind: "person" | "agent" = input.viewerKind === "agent" ? "agent" : "person";
+  const sqlite = getDb().$client;
+  let viewerName = (input.viewerName ?? "").trim();
+  let viewerAvatar: string | null = input.viewerAvatar ?? null;
+  let ownerName: string | null = input.ownerName?.trim() || null;
+
+  if (kind === "person") {
+    const visible = await getPage(input.workspaceId, input.pageId, input.viewerId);
+    if (!visible) return;
+    if (!viewerName) {
+      const user = sqlite
+        .prepare("SELECT display_name AS displayName, avatar FROM users WHERE id = ?")
+        .get(input.viewerId) as { displayName: string; avatar: string | null } | undefined;
+      if (!user) return;
+      viewerName = user.displayName;
+      viewerAvatar = user.avatar ?? null;
+    }
+  } else {
+    if (!viewerName) viewerName = "Agent";
+  }
+
+  const now = new Date().toISOString();
+  sqlite
+    .prepare(
+      `INSERT INTO page_reads (page_id, viewer_id, viewer_kind, viewer_name, viewer_avatar, owner_name, first_read_at, last_read_at, read_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+       ON CONFLICT(page_id, viewer_id, viewer_kind) DO UPDATE SET
+         viewer_name = excluded.viewer_name,
+         viewer_avatar = COALESCE(excluded.viewer_avatar, page_reads.viewer_avatar),
+         owner_name = COALESCE(excluded.owner_name, page_reads.owner_name),
+         last_read_at = excluded.last_read_at,
+         read_count = page_reads.read_count + 1`
+    )
+    .run(input.pageId, input.viewerId, kind, viewerName, viewerAvatar, ownerName, now, now);
+}
+
+/** List everyone (people and agents) who read this document, most recent first. Visible to any reader. */
+export async function listPageReads(
+  workspaceId: string,
+  pageId: string,
+  viewerId: string
+): Promise<PageReadReceipt[]> {
+  const page = await getPage(workspaceId, pageId, viewerId);
+  if (!page) throw new TacosError("Page not found", 404);
+  const sqlite = getDb().$client;
+  const rows = sqlite
+    .prepare(
+      `SELECT
+         r.viewer_id AS viewerId,
+         r.viewer_kind AS viewerKind,
+         COALESCE(u.display_name, r.viewer_name) AS viewerName,
+         COALESCE(u.avatar, r.viewer_avatar) AS viewerAvatar,
+         r.owner_name AS ownerName,
+         r.first_read_at AS firstReadAt,
+         r.last_read_at AS lastReadAt,
+         r.read_count AS readCount
+       FROM page_reads r
+       LEFT JOIN users u ON r.viewer_kind = 'person' AND u.id = r.viewer_id
+       WHERE r.page_id = ?
+       ORDER BY r.last_read_at DESC
+       LIMIT 100`
+    )
+    .all(pageId) as Array<{
+      viewerId: string;
+      viewerKind: string;
+      viewerName: string;
+      viewerAvatar: string | null;
+      ownerName: string | null;
+      firstReadAt: string;
+      lastReadAt: string;
+      readCount: number;
+    }>;
+  return rows.map((row) => ({
+    viewerId: row.viewerId,
+    viewerKind: row.viewerKind === "agent" ? "agent" : "person",
+    viewerName: row.viewerName || (row.viewerKind === "agent" ? "Agent" : "Member"),
+    viewerAvatar: row.viewerAvatar ?? null,
+    ownerName: row.ownerName ?? null,
+    firstReadAt: row.firstReadAt,
+    lastReadAt: row.lastReadAt,
+    readCount: Number(row.readCount) || 1,
+  }));
 }
 
 /** Deleting moves the page and what is inside it to the Trash. */
@@ -1603,7 +1739,7 @@ export async function restorePage(
   viewerId: string
 ): Promise<void> {
   const row = await findTrashed(workspaceId, pageId, viewerId);
-  await requirePageLevel({ ...row, shared: row.shared === 1 }, viewerId, "edit");
+  await requirePageLevel({ ...row, shared: row.shared === 1, agentReadable: row.agentReadable !== 0 }, viewerId, "edit");
   const db = getDb();
   // A parent that is gone, still in the Trash, or not editable by this user cannot hold it: it comes back at the top.
   const parent = row.parentId ? await getPage(workspaceId, row.parentId, viewerId) : null;

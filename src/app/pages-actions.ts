@@ -13,10 +13,14 @@ import {
   importMarkdownPage,
   keepUnsavedText,
   listPageAccess,
+  listPageReads,
   listPageTree,
   movePage,
   previewPageMove,
+  recordPageRead,
   type PageMoveTarget,
+  type PageReadReceipt,
+  setPageAgentReadable,
   setPageCover,
   togglePageFavorite,
   listPageVersions,
@@ -223,6 +227,46 @@ export async function setPageSharedAction(
     const page = await setPageShared(workspaceId, pageId, user.id, shared);
     refresh(workspaceId);
     return page;
+  });
+}
+
+export async function setPageAgentReadableAction(
+  workspaceId: string,
+  pageId: string,
+  agentReadable: boolean
+): Promise<ActionResult<DocPage>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const page = await setPageAgentReadable(workspaceId, pageId, user.id, agentReadable);
+    refresh(workspaceId);
+    return page;
+  });
+}
+
+export async function recordPageReadAction(
+  workspaceId: string,
+  pageId: string
+): Promise<ActionResult<void>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    await recordPageRead({
+      workspaceId,
+      pageId,
+      viewerId: user.id,
+      viewerKind: "person",
+      viewerName: user.displayName,
+      viewerAvatar: user.avatar,
+    });
+  });
+}
+
+export async function listPageReadsAction(
+  workspaceId: string,
+  pageId: string
+): Promise<ActionResult<PageReadReceipt[]>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    return listPageReads(workspaceId, pageId, user.id);
   });
 }
 

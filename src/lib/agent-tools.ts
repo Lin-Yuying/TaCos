@@ -32,7 +32,7 @@ import { listUserWorkspaces, type UserWorkspace } from "./auth";
 import { applyDocEdits } from "./doc-edits";
 import { searchWorkspace } from "./search";
 import { listFieldValues, listTaskFields, setTaskFieldValuesByName } from "./task-fields";
-import { createPage, getPage, listPages, undoAgentEdit, updatePage } from "./pages";
+import { createPage, getPage, listPages, recordPageRead, undoAgentEdit, updatePage } from "./pages";
 import { personalAgentLabel } from "./org/personal-agents";
 import { togglePageCommentReaction } from "./page-comments";
 import { PRIORITY_NAMES, STATUS_META } from "./constants";
@@ -1488,14 +1488,12 @@ async function searchTool(ctx: AgentToolContext, args: ToolArgs) {
     }
     for (const hit of await searchWorkspace(target.id, ctx.userId, query)) {
       if (hit.kind === "doc" || hit.kind === "doc_comment") {
-        if (ctx.allowPrivateDocs === false || ctx.allowedProjectIds != null) {
-          const page = await getPage(target.id, hit.openId, ctx.userId);
-          if (!page) continue;
-          if (ctx.allowPrivateDocs === false && !page.shared) continue;
-          if (ctx.allowedProjectIds != null) {
-            if (page.projectId && !ctx.allowedProjectIds.includes(page.projectId)) continue;
-            if (!page.projectId && !page.shared) continue;
-          }
+        const page = await getPage(target.id, hit.openId, ctx.userId);
+        if (!page || !page.agentReadable) continue;
+        if (ctx.allowPrivateDocs === false && !page.shared) continue;
+        if (ctx.allowedProjectIds != null) {
+          if (page.projectId && !ctx.allowedProjectIds.includes(page.projectId)) continue;
+          if (!page.projectId && !page.shared) continue;
         }
       }
       if (ctx.allowedProjectIds != null && (hit.kind === "task" || hit.kind === "task_comment")) {
@@ -1529,7 +1527,7 @@ async function searchTool(ctx: AgentToolContext, args: ToolArgs) {
           if (ctx.allowedProjectIds != null && !ctx.allowedProjectIds.includes(pid)) continue;
         } else {
           const page = await getPage(target.id, att.pageId, ctx.userId);
-          if (!page) continue;
+          if (!page || !page.agentReadable) continue;
           if (ctx.allowPrivateDocs === false && !page.shared) continue;
           if (ctx.allowedProjectIds != null && ((page.projectId && !ctx.allowedProjectIds.includes(page.projectId)) || (!page.projectId && !page.shared))) continue;
         }
@@ -1959,7 +1957,7 @@ async function runAgentTool(
         const pageId = str(args.pageId);
         if (!pageId) throw new TacosError("pageId is required when targetType is doc");
         const page = await getPage(ctx.workspaceId, pageId, ctx.userId);
-        if (!page || (ctx.allowPrivateDocs === false && !page.shared)) {
+        if (!page || !page.agentReadable || (ctx.allowPrivateDocs === false && !page.shared)) {
           throw new TacosError(`Document "${pageId}" not found`, 404);
         }
         if (ctx.allowedProjectIds != null) {
@@ -2167,6 +2165,7 @@ async function runAgentTool(
       const query = str(args.q).toLowerCase();
       const limit = Math.min(100, Math.max(1, Number(args.limit) || 40));
       let docs = (await listPages(scope.workspaceId, ctx.userId)).filter((page) => {
+        if (!page.agentReadable) return false;
         if (ctx.allowPrivateDocs === false && !page.shared) return false;
         if (ctx.allowedProjectIds != null) {
           if (page.projectId && !ctx.allowedProjectIds.includes(page.projectId)) return false;
@@ -2206,6 +2205,7 @@ async function runAgentTool(
       // project does not fence them; the person's own visibility rule does.
       const scope = await readScope(ctx, args);
       const all = (await listPages(scope.workspaceId, ctx.userId)).filter((page) => {
+        if (!page.agentReadable) return false;
         if (ctx.allowPrivateDocs === false && !page.shared) return false;
         if (ctx.allowedProjectIds != null) {
           if (page.projectId && !ctx.allowedProjectIds.includes(page.projectId)) return false;
@@ -2237,6 +2237,18 @@ async function runAgentTool(
         };
       }
       const page = matches[0];
+      const ownerRow = getDb().$client
+        .prepare("SELECT display_name AS displayName FROM users WHERE id = ?")
+        .get(ctx.userId) as { displayName: string } | undefined;
+      const sharedAgentName = lookupSharedAgentName(ctx.agentId);
+      void recordPageRead({
+        workspaceId: scope.workspaceId,
+        pageId: page.id,
+        viewerId: sharedAgentName && ctx.agentId ? `agent:${ctx.agentId}` : `personal:${ctx.userId}`,
+        viewerKind: "agent",
+        viewerName: sharedAgentName ?? "My agent",
+        ownerName: ownerRow?.displayName ?? null,
+      }).catch(() => {});
       const body = textPage(page.doc, args.offset);
       return {
         text: JSON.stringify(
@@ -2338,7 +2350,7 @@ async function runAgentTool(
       const id = str(args.id);
       if (!id) throw new TacosError("Document id is required — call get_doc first");
       const page = await getPage(ctx.workspaceId, id, ctx.userId);
-      if (!page) throw new TacosError(`Document "${id}" not found`, 404);
+      if (!page || !page.agentReadable) throw new TacosError(`Document "${id}" not found`, 404);
       if (ctx.allowPrivateDocs === false && !page.shared) {
         throw new TacosError(`Document "${id}" not found`, 404);
       }
@@ -2382,7 +2394,7 @@ async function runAgentTool(
       const id = str(args.id);
       if (!id) throw new TacosError("Document id is required");
       const existing = await getPage(ctx.workspaceId, id, ctx.userId);
-      if (!existing || (ctx.allowPrivateDocs === false && !existing.shared)) {
+      if (!existing || !existing.agentReadable || (ctx.allowPrivateDocs === false && !existing.shared)) {
         throw new TacosError(`Document "${id}" not found`, 404);
       }
       if (ctx.allowedProjectIds != null) {

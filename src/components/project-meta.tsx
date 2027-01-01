@@ -551,13 +551,17 @@ export function ProjectMeta({
             </div>}
           </Menu>
         </span>
-        <span className={key}>{t("Progress")}</span>
-        <span className={cell} data-testid="project-progress" title={t("Progress")}>
-          <span className="relative inline-block h-1 w-24 rounded-sm bg-elevated">
-            <i className="absolute inset-y-0 left-0 rounded-sm bg-[#4cb782]" style={{ width: `${progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%` }} />
-          </span>
-          <span className="text-faint tabular-nums">{t("{done} of {total}", { done: String(progress.done), total: String(progress.total) })}</span>
-        </span>
+        {progress.total > 0 && (
+          <>
+            <span className={key}>{t("Progress")}</span>
+            <span className={cell} data-testid="project-progress" title={t("Progress")}>
+              <span className="relative inline-block h-1 w-24 rounded-sm bg-elevated">
+                <i className="absolute inset-y-0 left-0 rounded-sm bg-[#4cb782]" style={{ width: `${Math.round((progress.done / progress.total) * 100)}%` }} />
+              </span>
+              <span className="text-faint tabular-nums">{t("{done} of {total}", { done: String(progress.done), total: String(progress.total) })}</span>
+            </span>
+          </>
+        )}
         {propertyError && <span role="alert" className="basis-full text-small text-danger">{t(propertyError)}</span>}
       </div>
     );

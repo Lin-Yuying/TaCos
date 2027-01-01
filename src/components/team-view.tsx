@@ -26,18 +26,14 @@ import type { SquadCandidate } from "@/lib/org/squad-page";
 export type TeamTab = "members" | "agents" | "squads" | "skills" | "activity";
 
 /** The Team page tabs, shared by the lists and Activity. No noisy static counts. */
-export function teamTabs(workspaceId: string, team: TeamOverview, tab: TeamTab, t: ReturnType<typeof useT>): PageTab[] {
+export function teamTabs(workspaceId: string, _team: TeamOverview, tab: TeamTab, t: ReturnType<typeof useT>): PageTab[] {
   const base = `/${workspaceId}/team`;
-  const tabs: PageTab[] = [
+  return [
     { label: t("Members"), href: base, on: tab === "members" },
     { label: t("Shared agents"), href: `${base}?tab=agents`, on: tab === "agents" },
     { label: t("Skills"), href: `${base}?tab=skills`, on: tab === "skills" },
+    { label: t("Activity"), href: `${base}?tab=activity`, on: tab === "activity" },
   ];
-  if (team.squads.length > 0 || tab === "squads") {
-    tabs.push({ label: t("Squads"), href: `${base}?tab=squads`, on: tab === "squads" });
-  }
-  tabs.push({ label: t("Activity"), href: `${base}?tab=activity`, on: tab === "activity" });
-  return tabs;
 }
 
 const GRID = "grid grid-cols-[minmax(0,1fr)_160px_130px_100px_30px] items-center gap-4 rounded-lg px-3 max-[600px]:grid-cols-[minmax(0,1fr)_auto_30px] max-[600px]:gap-2 max-[600px]:px-2";

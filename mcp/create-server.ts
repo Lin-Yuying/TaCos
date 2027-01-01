@@ -47,6 +47,7 @@ import {
   createPage,
   getPage,
   getPageUnfiltered,
+  recordPageRead,
   listAllPageSummaries,
   listPageSummaries,
   pageAuthor,
@@ -324,15 +325,27 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
     const page = viewerId
       ? await getPage(workspaceId, id, viewerId)
       : await getPageUnfiltered(workspaceId, id);
-    if (!page) throw new Error(`Page "${id}" not found`);
+    if (!page || !page.agentReadable) throw new Error(`Page "${id}" not found`);
     await assertPageAllowed(page);
+    const { getDb } = await import("../src/db/client");
+    const ownerRow = viewerId
+      ? (getDb().$client.prepare("SELECT display_name AS displayName FROM users WHERE id = ?").get(viewerId) as { displayName: string } | undefined)
+      : undefined;
+    void recordPageRead({
+      workspaceId,
+      pageId: page.id,
+      viewerId: viewerId ? `mcp:${viewerId}` : "mcp:local",
+      viewerKind: "agent",
+      viewerName: "MCP Agent",
+      ownerName: ownerRow?.displayName ?? null,
+    }).catch(() => {});
     return page;
   }
 
   async function visiblePageSummaries(filter: { parentId?: string; projectId?: string; q?: string }) {
-    const pages = viewerId
+    const pages = (viewerId
       ? await listPageSummaries(workspaceId, viewerId, filter)
-      : await listAllPageSummaries(workspaceId, filter);
+      : await listAllPageSummaries(workspaceId, filter)).filter((page) => page.agentReadable);
     return allowedProjectIds === null
       ? pages
       : pages.filter(
@@ -1552,13 +1565,15 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
               const row = await findIssueRow(workspaceId, hit.openId);
               if (!row || !allowedProjectIds.includes(row.projectId)) continue;
             }
-            if (allowedProjectIds !== null && (hit.kind === "doc" || hit.kind === "doc_comment")) {
+            if (hit.kind === "doc" || hit.kind === "doc_comment") {
               const page = viewerId
                 ? await getPage(workspaceId, hit.openId, viewerId)
                 : await getPageUnfiltered(workspaceId, hit.openId);
-              if (!page) continue;
-              if (page.projectId && !allowedProjectIds.includes(page.projectId)) continue;
-              if (!page.projectId && !page.shared) continue;
+              if (!page || !page.agentReadable) continue;
+              if (allowedProjectIds !== null) {
+                if (page.projectId && !allowedProjectIds.includes(page.projectId)) continue;
+                if (!page.projectId && !page.shared) continue;
+              }
             }
             if (
               allowedProjectIds !== null &&

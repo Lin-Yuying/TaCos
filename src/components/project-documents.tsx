@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownUp,
+  BotOff,
   Download,
   ExternalLink,
   File,
@@ -637,7 +638,17 @@ export function ProjectDocuments({
                             {page.icon ?? <FileText size={16} className="text-muted" />}
                           </span>
                           <span className="ml-2 min-w-0 flex-1 truncate">{page.title}</span>
-                          {!page.shared && <Lock size={12} className="shrink-0 text-faint" aria-label={t("Private")} />}
+                          {!page.shared && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-surface px-1.5 py-0.5 text-caption text-faint">
+                              <Lock size={11} aria-hidden />
+                              {t("Private")}
+                            </span>
+                          )}
+                          {!page.agentReadable && (
+                            <span title={t("Agents blocked")} className="inline-flex shrink-0 items-center text-faint">
+                              <BotOff size={12} aria-label={t("Agents blocked")} />
+                            </span>
+                          )}
                           <span className="flex w-[200px] shrink-0 items-center gap-2 truncate text-small text-muted">
                             {editor && (
                               <>

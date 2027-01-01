@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useScrollMemory } from "@/lib/ui/scroll-memory";
 import { useMemo, useRef, useState } from "react";
-import { ArrowDownUp, Check, ChevronDown, ChevronRight, FileText, FolderOpen, Link2, Lock, Search, Upload, X } from "lucide-react";
+import { ArrowDownUp, BotOff, Check, ChevronDown, ChevronRight, FileText, FolderOpen, Globe, Link2, Lock, Search, Upload, X } from "lucide-react";
 import { importMarkdownAction } from "@/app/pages-actions";
 import { Menu, MenuItem } from "@/components/menu";
 import { NewPageMenu } from "@/components/new-page-menu";
@@ -167,16 +167,16 @@ export function DocsIndex({
     </>;
   }
 
-  // The "Project" column: the project a document belongs to; a private one says so; else a dash.
+  // Visibility column: Private, Project-shared (with project icon), or Workspace-shared.
   function where(page: PageMetadata) {
+    if (!page.shared) return <><Lock size={12} aria-hidden className="shrink-0" /><span>{t("Private")}</span></>;
     // A subpage sits in its parent's project.
     let owner: PageMetadata | undefined = page;
     for (let hops = 0; owner && !owner.projectId && owner.parentId && hops < 20; hops++) owner = byId.get(owner.parentId);
     const projectId = owner?.projectId ?? page.projectId;
     const project = projectId ? projectById.get(projectId) : undefined;
     if (project) return <><span className="shrink-0"><ProjectIcon color={project.color} icon={project.icon} size={13} /></span><span className="truncate">{project.name}</span></>;
-    if (!page.shared) return <><Lock size={13} aria-hidden className="shrink-0" />{t("Private")}</>;
-    return <span className="text-faint">–</span>;
+    return <><Globe size={12} aria-hidden className="shrink-0" /><span>{t("Workspace shared")}</span></>;
   }
 
   const icon = (page: PageMetadata) => page.icon ? <span className="text-body leading-none">{page.icon}</span> : <FileText size={16} aria-hidden className="text-muted" />;
@@ -197,6 +197,8 @@ export function DocsIndex({
           <span className="flex min-w-0 items-center gap-2" style={depth > 0 ? { paddingLeft: 22 * depth } : undefined}>
             {depth > 0 && <span className="grid w-4 shrink-0 place-items-center">{icon(page)}</span>}
             <span className="truncate">{!page.title || page.title === "Untitled" ? t("Untitled") : /^Untitled (\d+)$/.test(page.title) ? `${t("Untitled")} ${page.title.slice(9)}` : page.title}</span>
+            {!page.shared && <Lock size={11} className="hidden shrink-0 text-faint @max-[760px]:inline" aria-label={t("Private")} />}
+            {!page.agentReadable && <BotOff size={12} className="shrink-0 text-faint" aria-label={t("Agents blocked")} />}
           </span>
           <span data-doc-where className={`flex min-w-0 items-center gap-1.5 text-small text-faint ${WIDE}`}>{where(page)}</span>
           <span data-doc-editor className={`flex min-w-0 items-center gap-1.5 text-small text-faint ${WIDE}`}>{editor(page, 18, owners)}</span>

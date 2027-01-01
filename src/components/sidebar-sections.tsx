@@ -129,7 +129,7 @@ export function PinnableRow({ workspaceId, kind, id, href, active, icon, pinned,
   }
   return (
     <div className="group/row relative" data-sidebar-row={kind}>
-      <Link href={href} data-nav-new-tab="" className={`${ROW} ${rowState(active)} group-has-[[aria-expanded=true]]/row:bg-elevated`}>
+      <Link href={href} data-nav-new-tab="" className={`${ROW} ${rowState(active)} group-hover/row:pr-7 group-has-[[aria-expanded=true]]/row:bg-elevated group-has-[[aria-expanded=true]]/row:pr-7`}>
         <span className="flex w-3.5 shrink-0 items-center justify-center text-muted">{icon}</span>
         <span data-sidebar-label className="min-w-0 truncate">{children}</span>
         {pinned && <Pin size={12} aria-label={t("Pinned")} className="ml-auto shrink-0 text-faint transition-opacity duration-120 group-hover/row:opacity-0 group-has-[[aria-expanded=true]]/row:opacity-0" />}

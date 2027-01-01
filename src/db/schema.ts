@@ -251,6 +251,8 @@ export const pages = sqliteTable(
     doc: text("doc").notNull().default(""),
     createdBy: text("created_by").notNull(),
     shared: integer("shared").notNull().default(0),
+    // Whether agents (personal, shared, or MCP) are allowed to read or edit this document.
+    agentReadable: integer("agent_readable").notNull().default(1),
     // Goes up with every change to the body; a save names the one it started from.
     revision: integer("revision").notNull().default(0),
     // A finished attachment shown across the top of the page.
@@ -377,6 +379,26 @@ export const pageAccess = sqliteTable(
     level: text("level").notNull(),
   },
   (t) => [primaryKey({ columns: [t.pageId, t.userId] })]
+);
+
+// Who opened or read a page (both human members and agents), with latest read time.
+export const pageReads = sqliteTable(
+  "page_reads",
+  {
+    pageId: text("page_id").notNull(),
+    viewerId: text("viewer_id").notNull(),
+    viewerKind: text("viewer_kind").notNull().default("person"),
+    viewerName: text("viewer_name").notNull().default(""),
+    viewerAvatar: text("viewer_avatar"),
+    ownerName: text("owner_name"),
+    firstReadAt: text("first_read_at").notNull(),
+    lastReadAt: text("last_read_at").notNull(),
+    readCount: integer("read_count").notNull().default(1),
+  },
+  (t) => [
+    primaryKey({ columns: [t.pageId, t.viewerId, t.viewerKind] }),
+    index("page_reads_page_last_idx").on(t.pageId, t.lastReadAt),
+  ]
 );
 
 export const pageComments = sqliteTable(

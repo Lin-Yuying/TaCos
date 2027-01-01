@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { Bot, Inbox, List, Menu as MenuIcon, Search } from "lucide-react";
+import { Bot, FolderKanban, Inbox, List, Menu as MenuIcon, Search } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
@@ -21,8 +21,8 @@ function PhoneTab({ href, active, icon, badge, children }: {
   );
 }
 
-// design-final p21/03–08: Inbox, Tasks, My agent and Search at the bottom. Everything else in the
-// sidebar (Team, projects, docs, plugins, Settings) sits behind "More", which the boards do not draw.
+// Primary mobile bottom bar prioritizes Projects alongside Inbox, My agent, and Tasks.
+// Search and secondary workspace routes sit cleanly in the "More" drawer.
 export function PhoneNav({ workspaceId, workspaceName, switcher, projects, account, unread, agentAllowed, hidden }: {
   workspaceId: string; workspaceName: string; switcher: ReactNode; projects: { id: string; name: string }[]; account: ReactNode; unread: number; agentAllowed: boolean; hidden: string[];
 }) {
@@ -31,17 +31,17 @@ export function PhoneNav({ workspaceId, workspaceName, switcher, projects, accou
   const [drawer, setDrawer] = useState(false);
   const base = `/${workspaceId}`;
   const onTasks = pathname === base;
+  const onProjects = pathname.startsWith(`${base}/projects`);
   const entries = [
-    { key: "tasks", href: `${base}?view=all`, label: t("All Tasks") },
-    { key: "open", href: `${base}?view=open`, label: t("Open Tasks") },
-    { key: "review", href: `${base}/notifications?tab=review`, label: t("Review") },
+    { key: "search", href: `${base}/search`, label: t("Search"), icon: <Search size={15} className="shrink-0 text-muted" aria-hidden /> },
     { key: "all-projects", href: `${base}/projects`, label: t("All projects") },
     ...projects.map((project) => ({ key: project.id, href: `${base}/projects/${project.id}`, label: project.name })),
     { key: "docs", href: `${base}/docs`, label: t("Documents") },
-    { key: "daily-papers", href: `${base}/daily-papers`, label: t("Daily Papers") },
-    { key: "planning", href: `${base}/planning`, label: t("Planning") },
     { key: "team", href: `${base}/team`, label: t("Team") },
     { key: "activity", href: `${base}/team?tab=activity`, label: t("Activity") },
+    { key: "review", href: `${base}/notifications?tab=review`, label: t("Review") },
+    { key: "daily-papers", href: `${base}/daily-papers`, label: t("Daily Papers") },
+    { key: "planning", href: `${base}/planning`, label: t("Planning") },
     { key: "insights", href: `${base}/insights`, label: t("Insights") },
     { key: "settings", href: `${base}/settings`, label: t("Settings") },
     { key: "help", href: `${base}/help`, label: t("Help") },
@@ -51,9 +51,9 @@ export function PhoneNav({ workspaceId, workspaceName, switcher, projects, accou
     <>
       <nav aria-label={t("Main navigation")} data-phone-nav hidden={/\/docs\/[^/]+$/.test(pathname)} className="flex shrink-0 border-t border-border bg-bg pb-[env(safe-area-inset-bottom)] min-[601px]:hidden">
         <PhoneTab href={`${base}/notifications`} active={pathname.endsWith("/notifications")} badge={unread} icon={<Inbox size={18} />}>{t("Inbox")}</PhoneTab>
-        <PhoneTab href={`${base}?tab=assigned`} active={onTasks} icon={<List size={18} />}>{t("Tasks")}</PhoneTab>
+        <PhoneTab href={`${base}/projects`} active={onProjects} icon={<FolderKanban size={18} />}>{t("Projects")}</PhoneTab>
         {agentAllowed && <PhoneTab href={`${base}/agent`} active={pathname.endsWith("/agent")} icon={<Bot size={18} />}>{t("My agent")}</PhoneTab>}
-        <PhoneTab href={`${base}/search`} active={pathname.endsWith("/search")} icon={<Search size={18} />}>{t("Search")}</PhoneTab>
+        <PhoneTab href={`${base}?tab=assigned`} active={onTasks} icon={<List size={18} />}>{t("Tasks")}</PhoneTab>
         <button type="button" onClick={() => setDrawer(true)} className={`${TAB} text-faint`}>
           <MenuIcon size={18} />
           {t("More")}
@@ -67,8 +67,9 @@ export function PhoneNav({ workspaceId, workspaceName, switcher, projects, accou
             <div className="border-b border-border px-3 py-2.5">{switcher}</div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               {entries.map((entry) => (
-                <Link key={entry.key} href={entry.href} onClick={() => setDrawer(false)} className="flex min-h-11 items-center truncate px-4 py-2.5 text-body text-text">
-                  {entry.label}
+                <Link key={entry.key} href={entry.href} onClick={() => setDrawer(false)} className="flex min-h-11 items-center gap-2.5 truncate px-4 py-2.5 text-body text-text">
+                  {"icon" in entry && entry.icon}
+                  <span className="truncate">{entry.label}</span>
                 </Link>
               ))}
             </div>

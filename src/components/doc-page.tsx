@@ -50,7 +50,7 @@ import type { PageByline } from "@/lib/page-links";
 import { AgentFace } from "@/components/team-view";
 import { editedWords } from "@/components/docs-index";
 import { ProjectIcon } from "@/components/icons";
-import { DocShareMenu } from "@/components/doc-share";
+import { DocReadersMenu, DocShareMenu } from "@/components/doc-share";
 import { WatchControl } from "@/components/watch-control";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { AiEditPanel, AiTaskDialog } from "@/components/ai-assist";
@@ -65,9 +65,11 @@ import {
   deletePageAction,
   listPageCommentsAction,
   listPageVersionsAction,
+  recordPageReadAction,
   removePageCommentAction,
   restorePageAction,
   savePageDocAction,
+  setPageAgentReadableAction,
   setPageCommentResolvedAction,
   setPageCoverAction,
   setPageSharedAction,
@@ -178,7 +180,16 @@ export function DocPageView({
   const [title, setTitle] = useState(page.title);
   const [icon, setIcon] = useState(page.icon);
   const [shared, setShared] = useState(page.shared);
+  const [agentReadable, setAgentReadable] = useState(page.agentReadable);
   const [doc, setDoc] = useState(page.doc);
+
+  useEffect(() => {
+    setAgentReadable(page.agentReadable);
+  }, [page.agentReadable]);
+
+  useEffect(() => {
+    void recordPageReadAction(workspaceId, page.id).catch(() => {});
+  }, [workspaceId, page.id]);
   const contentRef = useRef(doc); contentRef.current = doc;
   const subpageEditorRef = useRef<DocumentEditorHandle>(null);
   const [editorReady, setEditorReady] = useState(false);
@@ -467,6 +478,21 @@ export function DocPageView({
     }
   }
 
+  async function toggleAgentReadable(next: boolean) {
+    try {
+      const result = await setPageAgentReadableAction(workspaceId, page.id, next);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setError(null);
+      setAgentReadable(result.data.agentReadable);
+      router.refresh();
+    } catch {
+      setError(t("Could not save. Retry."));
+    }
+  }
+
   async function copyLink() {
     try {
       const url = new URL(entityHref(workspaceId, { kind: "document", id: page.id }), location.origin).href;
@@ -614,7 +640,6 @@ export function DocPageView({
           ))}
           <ChevronRight size={14} aria-hidden className="shrink-0 text-border-strong" />
           <b data-doc-current-title className="min-w-0 truncate font-semibold text-text">{!title || title === "Untitled" ? t("Untitled") : /^Untitled (\d+)$/.test(title) ? `${t("Untitled")} ${title.slice(9)}` : title}</b>
-          {!shared && <Lock size={13} aria-label={t("Private")} className="shrink-0 text-faint" />}
         </nav>
         <div data-testid="doc-header-actions" className="ml-auto flex shrink-0 items-center gap-1">
           {sharing && collab.storageError && <p role="alert" className="text-small text-danger">{t(collab.storageError)}</p>}
@@ -642,22 +667,22 @@ export function DocPageView({
               {t((sharing ? collab.pending : saving) ? "Saving…" : "Saved")}
             </span>
           )}
-          {isOwner ? (
-            <DocShareMenu
-              workspaceId={workspaceId}
-              pageId={page.id}
-              ownerId={page.createdBy}
-              shared={shared}
-              members={members}
-              onToggleShared={toggleShared}
-            />
-          ) : (
-            !canEdit && (
-              <span data-doc-level className="shrink-0 text-small text-faint max-[600px]:hidden">
-                {t(canComment ? "Can comment" : "Can view")}
-              </span>
-            )
-          )}
+          <DocShareMenu
+            workspaceId={workspaceId}
+            pageId={page.id}
+            ownerId={page.createdBy}
+            isOwner={isOwner}
+            canManageAccess={isOwner}
+            projectName={byline?.project?.name ?? null}
+            shared={shared}
+            agentReadable={agentReadable}
+            canEdit={canEdit}
+            canComment={canComment}
+            members={members}
+            onToggleShared={toggleShared}
+            onToggleAgentReadable={toggleAgentReadable}
+          />
+          <DocReadersMenu workspaceId={workspaceId} pageId={page.id} currentUserId={viewerId} />
           <button type="button" onClick={() => { setInlineComment(null); setSide((open) => open === "comments" ? null : "comments"); }}
             title={t("Comments")} aria-label={openComments ? t("Comments, {count} open", { count: openComments }) : t("Comments")} aria-pressed={side === "comments"}
             data-doc-comments-toggle
@@ -696,7 +721,13 @@ export function DocPageView({
                 <div className="hidden max-[600px]:block">
                   <div className="my-1 h-px bg-border" />
                   <p className="px-2 py-1 text-caption text-faint">
-                    {[shared ? t("Shared with the workspace") : t("Private"), author ? (isOwner ? t("by you") : t("by {name}", { name: author.displayName })) : null, !isOwner && !canEdit ? t(canComment ? "Can comment" : "Can view") : null, sharing && (collab.pending || collab.status === "reconnecting") ? t("Offline changes are kept on this device") : null].filter(Boolean).join(" · ")}
+                    {[
+                      !shared ? t("Private") : byline?.project?.name ? t("Project shared") : t("Workspace shared"),
+                      !agentReadable ? t("Agents blocked") : null,
+                      author ? (isOwner ? t("by you") : t("by {name}", { name: author.displayName })) : null,
+                      !isOwner && !canEdit ? t(canComment ? "Can comment" : "Can view") : null,
+                      sharing && (collab.pending || collab.status === "reconnecting") ? t("Offline changes are kept on this device") : null,
+                    ].filter(Boolean).join(" · ")}
                   </p>
                   <MenuItem onSelect={() => { close(); setSide("updates"); }}>{t("Updates")}{unreadHistory && side !== "updates" ? ` · ${t("{count} unread updates", { count: unreadHistory })}` : ""}</MenuItem>
                   <MenuItem active={phoneSharing} onSelect={() => { close(); setPhoneSharing((open) => !open); }}>{t("Watch")}</MenuItem>
