@@ -128,7 +128,7 @@ export function DocCommentsPanel({
             <span suppressHydrationWarning className="shrink-0 tabular-nums">{commentTime(comment.createdAt, locale)}</span>
             {comment.editedAt && !comment.deletedAt && <span className="shrink-0">· {t("Edited")}</span>}
             <span className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100">
-              {!comment.deletedAt && (
+              {canComment && !comment.deletedAt && (
                 <ReactionPickerTrigger
                   compact
                   showQuickStrip={false}
@@ -154,7 +154,7 @@ export function DocCommentsPanel({
           {!comment.deletedAt && comment.reactions?.length > 0 && (
             <ReactionBar
               reactions={comment.reactions}
-              disabled={pending}
+              disabled={pending || !canComment}
               compact
               onToggle={(emoji) => void change(() => togglePageCommentReactionAction(workspaceId, pageId, comment.id, emoji))}
             />
@@ -209,7 +209,7 @@ export function DocCommentsPanel({
           <InlineCommentLine key={comment.id} author={comment.author?.displayName}
             createdAt={comment.createdAt} body={comment.body}
             reactions={comment.deletedAt ? [] : comment.reactions}
-            onToggleReaction={!comment.deletedAt ? (emoji) => void change(() => togglePageCommentReactionAction(workspaceId, pageId, comment.id, emoji)) : undefined}
+            onToggleReaction={canComment && !comment.deletedAt ? (emoji) => void change(() => togglePageCommentReactionAction(workspaceId, pageId, comment.id, emoji)) : undefined}
             onDelete={!comment.deletedAt && (isOwner || comment.author?.id === userId)
               ? () => change(() => removePageCommentAction(workspaceId, pageId, comment.id)) : undefined}
             onEdit={canComment && comment.author?.id === userId && !comment.deletedAt && comment.bodyLoaded

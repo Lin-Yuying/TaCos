@@ -1233,23 +1233,24 @@ export function SettingsView({
                   ) : (
                     <>
                       <span className="min-w-0 flex-1 truncate text-body">{project.name}</span>
-                      <button
-                        type="button"
-                        onClick={() => setRenaming({ id: project.id, name: project.name })}
-                        className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 border border-border transition-colors bg-bg text-text hover:bg-active"
-                      >
-                        {t("Rename")}
-                      </button>
-                      {/* The project creator, or the workspace owner, may delete it. */}
-                      {(project.createdBy === currentUser.id || isOwner) && (
-                        <button
-                          type="button"
-                          onClick={() => void removeProject(project)}
-                          className="shrink-0 rounded-md px-2 py-1 text-small text-muted transition-colors hover:bg-elevated hover:text-danger"
-                          aria-label={t("Move {name} to trash", { name: project.name })}
-                        >
-                          {t("Move to Trash")}
-                        </button>
+                      {(project.createdBy === currentUser.id || isOwner || isAdmin) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setRenaming({ id: project.id, name: project.name })}
+                            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 border border-border transition-colors bg-bg text-text hover:bg-active"
+                          >
+                            {t("Rename")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void removeProject(project)}
+                            className="shrink-0 rounded-md px-2 py-1 text-small text-muted transition-colors hover:bg-elevated hover:text-danger"
+                            aria-label={t("Move {name} to trash", { name: project.name })}
+                          >
+                            {t("Move to Trash")}
+                          </button>
+                        </>
                       )}
                     </>
                   )}

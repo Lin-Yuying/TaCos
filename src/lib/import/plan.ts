@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { users, workspaceMembers } from "@/db/schema";
 import { normalizePriority, normalizeStatus } from "@/lib/issues";
+import { isPageLevel, type PageLevel } from "@/lib/page-level";
 import { splitImportedMarkdown } from "@/lib/pages";
 import { completedImportForFingerprint } from "@/lib/transfer/jobs";
 import {
@@ -447,16 +448,17 @@ async function planCanonical(context: BuildContext, raw: ExportWorkspaceJson, in
       doc: null,
       icon: stringValue(page.icon) || null,
       shared: boolValue(page.shared, true),
-      shareLevel: stringValue(page.shareLevel) || "edit",
+      shareLevel: isPageLevel(stringValue(page.shareLevel)) ? stringValue(page.shareLevel) : "edit",
       access: [
         ...new Map(
           (arrayValue(page?.access) as ExportPageAccess[])
             .map((entry) => {
               const username = personFor(stringValue(entry?.username), context.people)?.username;
-              const level = entry?.level === "edit" ? ("edit" as const) : ("view" as const);
+              const rawLevel = stringValue(entry?.level);
+              const level: PageLevel = isPageLevel(rawLevel) ? rawLevel : "view";
               return username ? [username, level] as const : null;
             })
-            .filter((entry): entry is readonly [string, "view" | "edit"] => Boolean(entry))
+            .filter((entry): entry is readonly [string, PageLevel] => Boolean(entry))
         ).entries(),
       ].map(([username, level]) => ({ username, level })),
       position: numberValue(page.position),

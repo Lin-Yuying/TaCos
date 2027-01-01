@@ -166,14 +166,22 @@ export async function setOverviewSpacing(workspaceId: string, projectId: string,
 }
 
 export async function patchProjectOverview(workspaceId: string, projectId: string, userId: string, property: keyof ProjectProperties, value: string | null) {
-  await requireEditor(workspaceId, projectId, userId);
+  const access = await getOverviewAccess(workspaceId, projectId, userId);
+  if (!access.canEdit) throw new TacosError("You cannot edit this project overview", 403);
   const column = { status: "status", priority: "priority", targetDate: "target_date", mcpAutoApproveIssues: "mcp_auto_approve_issues" }[property];
   if (!column || !["status", "priority", "target_date", "mcp_auto_approve_issues"].includes(column)) throw new TacosError("Invalid project property");
   if (property === "mcpAutoApproveIssues") {
+    if (!access.manage) throw new TacosError("Only the project lead or a workspace admin can change agent auto-approve", 403);
     const flag = value === "1" || value === "true" ? 1 : 0;
     client().prepare(`INSERT INTO project_overview_properties (project_id, mcp_auto_approve_issues) VALUES (?,?)
       ON CONFLICT(project_id) DO UPDATE SET mcp_auto_approve_issues=excluded.mcp_auto_approve_issues`).run(projectId, flag);
     return flag ? "1" : "0";
+  }
+  if (property === "status") {
+    const current = client().prepare("SELECT status FROM project_overview_properties WHERE project_id=?").get(projectId) as { status?: string | null } | undefined;
+    if ((value === "paused" || current?.status === "paused") && !access.manage) {
+      throw new TacosError("Only the project lead or a workspace admin can pause or resume project agents", 403);
+    }
   }
   if (value !== null) {
     if (typeof value !== "string") throw new TacosError("Invalid project property");

@@ -2,6 +2,7 @@ import { assertKeyProject, errorResponse, readJsonBody, requireApiKey } from "@/
 import { filterPagesForKey, pageApiPayload, visiblePageForKey } from "@/lib/api-pages";
 import { paginateListDesc, pageLimit } from "@/lib/pagination";
 import { createPage, listPageSummaries } from "@/lib/pages";
+import { assertProjectNotPaused } from "@/lib/project-pause-guard";
 
 // Pages are listed without their bodies; GET /api/v1/pages/{id} returns the markdown.
 export async function GET(req: Request) {
@@ -55,7 +56,9 @@ export async function POST(req: Request) {
       typeof body.parentId === "string" && body.parentId.trim() ? body.parentId.trim() : null;
     // The business layer checks the parent's edit permission; reading it here also puts
     // an inherited project through the key's allowlist before anything is written.
-    if (parentId) await visiblePageForKey(key, parentId);
+    const parentPage = parentId ? await visiblePageForKey(key, parentId) : null;
+    const targetProjectId = project?.id ?? parentPage?.projectId ?? null;
+    if (targetProjectId) assertProjectNotPaused(key.workspaceId, targetProjectId);
     const page = await createPage(
       key.workspaceId,
       key.createdBy,

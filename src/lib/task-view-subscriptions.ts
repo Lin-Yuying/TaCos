@@ -52,6 +52,7 @@ function sharedView(workspaceId: string, userId: string, viewId: string) {
   // subscribe to a view they could not open.
   const view = getTaskView(workspaceId, userId, viewId);
   if (!view.shared) throw new TacosError("View not found", 404);
+  if (view.definition.insight) throw new TacosError("Subscriptions are only available for task views", 400);
   return view;
 }
 

@@ -27,11 +27,12 @@ const GHOST_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap r
  * members and target date as chips; the footer says which task prefix the project's tasks get
  * ("MICRO, like MICRO-1") and Customize lets the person type another, 2 to 10 characters.
  */
-export function NewProjectDialog({ workspaceId, members, currentUserId }: {
+export function NewProjectDialog({ workspaceId, members, currentUserId, membersSeeAllTasks = true }: {
   workspaceId: string;
   /** The workspace's people, for Lead and Members. */
   members: Member[];
   currentUserId: string;
+  membersSeeAllTasks?: boolean;
 }) {
   const t = useT();
   const { projectComposerOpen, setProjectComposerOpen, projectComposerOnCreated } = useUI();
@@ -161,7 +162,13 @@ export function NewProjectDialog({ workspaceId, members, currentUserId }: {
             onSave={async (date) => { setTargetDate(date); return true; }} />
           {/* Who can see a project follows the workspace's setting; a project has no visibility of its own yet. */}
           {/* Plain text, not a chip: there is nothing to choose yet, so it must not look clickable. */}
-          <span className="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap px-1 text-small text-faint [&>svg]:size-3.5" title={t("Everyone in the workspace can see this project")}><Users aria-hidden />{t("Visible to the whole workspace")}</span>
+          <span
+            className="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap px-1 text-small text-faint [&>svg]:size-3.5"
+            title={membersSeeAllTasks ? t("Everyone in the workspace can see this project") : t("Only project members and workspace admins can see this project")}
+          >
+            <Users aria-hidden />
+            {membersSeeAllTasks ? t("Visible to the whole workspace") : t("Visible to project members")}
+          </span>
         </div>
         {error && <p role="alert" className="mx-5 pb-3 text-small text-danger">{t(error)}</p>}
       </div>

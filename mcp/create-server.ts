@@ -303,10 +303,16 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
     return { ...project, members, memberCount: members.length, taskCounts };
   }
 
-  // A page in a project follows the server's allowlist; a workspace page (no project)
-  // belongs to no restricted project.
-  async function assertPageAllowed(page: Pick<DocPage, "projectId">): Promise<void> {
-    if (allowedProjectIds === null || !page.projectId) return;
+  // A page in a project follows the server's allowlist; a shared workspace page (no project)
+  // stays readable, while standalone private notes never leak to project-scoped keys.
+  async function assertPageAllowed(page: Pick<DocPage, "projectId" | "shared">): Promise<void> {
+    if (allowedProjectIds === null) return;
+    if (!page.projectId) {
+      if (!page.shared) {
+        throw new Error("Personal private documents outside a project are outside this MCP server's project allowlist.");
+      }
+      return;
+    }
     if (allowedProjectIds.includes(page.projectId)) return;
     const project = await getProject(workspaceId, page.projectId, viewerId ?? undefined);
     throw projectAllowedError(project?.key ?? page.projectId);
@@ -330,7 +336,9 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
     return allowedProjectIds === null
       ? pages
       : pages.filter(
-          (page) => page.projectId === null || allowedProjectIds.includes(page.projectId)
+          (page) =>
+            (page.projectId === null && page.shared) ||
+            (page.projectId !== null && allowedProjectIds.includes(page.projectId))
         );
   }
 
@@ -1263,6 +1271,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
               doc,
               projectId: resolved?.id ?? null,
               parentId: parentPage?.id ?? null,
+              shared: parentPage ? undefined : false,
             },
             { via: "mcp" }
           );
@@ -1536,16 +1545,20 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
           const hits = await searchWorkspace(workspaceId, viewerId ?? "", query);
           const max = Math.min(100, Math.max(1, Math.trunc(limit ?? 40)));
           const filtered = [];
+          const { getDb } = await import("../src/db/client");
+          const sqlite = getDb().$client;
           for (const hit of hits) {
-            if (allowedProjectIds !== null && hit.kind === "task") {
+            if (allowedProjectIds !== null && (hit.kind === "task" || hit.kind === "task_comment")) {
               const row = await findIssueRow(workspaceId, hit.openId);
               if (!row || !allowedProjectIds.includes(row.projectId)) continue;
             }
-            if (allowedProjectIds !== null && hit.kind === "doc") {
+            if (allowedProjectIds !== null && (hit.kind === "doc" || hit.kind === "doc_comment")) {
               const page = viewerId
                 ? await getPage(workspaceId, hit.openId, viewerId)
                 : await getPageUnfiltered(workspaceId, hit.openId);
-              if (page?.projectId && !allowedProjectIds.includes(page.projectId)) continue;
+              if (!page) continue;
+              if (page.projectId && !allowedProjectIds.includes(page.projectId)) continue;
+              if (!page.projectId && !page.shared) continue;
             }
             if (
               allowedProjectIds !== null &&
@@ -1553,6 +1566,34 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
             ) {
               if (!allowedProjectIds.includes(hit.openId)) continue;
             }
+            if (allowedProjectIds !== null && hit.kind === "agent_thread") {
+              const tr = sqlite
+                .prepare("SELECT visibility, project_id AS projectId FROM agent_threads WHERE id = ? AND workspace_id = ?")
+                .get(hit.openId, workspaceId) as { visibility: string; projectId: string } | undefined;
+              if (!tr || tr.visibility !== "shared" || !tr.projectId || !allowedProjectIds.includes(tr.projectId)) continue;
+            }
+            if (allowedProjectIds !== null && hit.kind === "attachment") {
+              const att = sqlite
+                .prepare("SELECT page_id AS pageId FROM attachments WHERE id = ? AND workspace_id = ?")
+                .get(hit.openId, workspaceId) as { pageId: string } | undefined;
+              if (!att) continue;
+              if (att.pageId.startsWith("thread:")) {
+                const tr = sqlite
+                  .prepare("SELECT visibility, project_id AS projectId FROM agent_threads WHERE id = ? AND workspace_id = ?")
+                  .get(att.pageId.slice("thread:".length), workspaceId) as { visibility: string; projectId: string } | undefined;
+                if (!tr || tr.visibility !== "shared" || !tr.projectId || !allowedProjectIds.includes(tr.projectId)) continue;
+              } else if (att.pageId.startsWith("board:")) {
+                if (!allowedProjectIds.includes(att.pageId.slice("board:".length))) continue;
+              } else {
+                const page = viewerId
+                  ? await getPage(workspaceId, att.pageId, viewerId)
+                  : await getPageUnfiltered(workspaceId, att.pageId);
+                if (!page) continue;
+                if (page.projectId && !allowedProjectIds.includes(page.projectId)) continue;
+                if (!page.projectId && !page.shared) continue;
+              }
+            }
+            if (allowedProjectIds !== null && hit.kind === "automation") continue;
             filtered.push(hit);
             if (filtered.length >= max) break;
           }
@@ -1853,6 +1894,13 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
             await assertIssueAllowed(issueId);
             const row = await findIssueRow(workspaceId, issueId);
             resolvedIssueId = row?.id ?? null;
+          }
+          if (boardMessageId) {
+            const { getDb } = await import("../src/db/client");
+            const boardRow = getDb().$client
+              .prepare("SELECT 1 FROM project_board_messages WHERE id = ? AND workspace_id = ? AND project_id = ?")
+              .get(boardMessageId, workspaceId, resolved.id);
+            if (!boardRow) throw new Error("Board message not found in this project");
           }
           const created = await publishArtifact({
             workspaceId,

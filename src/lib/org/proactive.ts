@@ -341,6 +341,30 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
       });
     }
 
+    // Peer-agent replies are strictly public-to-public: restrict context and tool grants to
+    // the intersection of projects visible to BOTH participants, with zero private docs and
+    // zero cross-workspace access so a restricted member can never use an admin's agent to
+    // exfiltrate hidden projects, private notes, or personal inbox items.
+    let peerAllowedProjectIds: string[] | null = null;
+    if (queued.peerReply) {
+      const threadRow = db
+        .prepare("SELECT created_by AS createdBy, peer_user_id AS peerUserId FROM agent_threads WHERE id = ?")
+        .get(thread.id) as { createdBy: string; peerUserId: string | null } | undefined;
+      const otherUserId =
+        threadRow?.createdBy === row.userId ? threadRow?.peerUserId : threadRow?.createdBy;
+      const { listProjects } = await import("@/lib/issues");
+      const [mine, theirs] = await Promise.all([
+        listProjects(row.workspaceId, row.userId),
+        otherUserId ? listProjects(row.workspaceId, otherUserId) : Promise.resolve([]),
+      ]);
+      const otherSet = new Set(theirs.map((p) => p.id));
+      peerAllowedProjectIds = mine.filter((p) => otherSet.has(p.id)).map((p) => p.id);
+    }
+    const effectiveProjectId =
+      queued.peerReply && peerAllowedProjectIds && !peerAllowedProjectIds.includes(projectId)
+        ? ""
+        : projectId;
+
     const assistantId = await appendAgentMessage({
       threadId: thread.id,
       role: "assistant",
@@ -360,12 +384,15 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
         workspaceName: workspace.name,
         workspaceKey: workspace.key,
         userName: user.display_name,
-        ...(projectId
-          ? { project: { id: projectId, name: thread.projectName, key: thread.projectKey } }
+        ...(effectiveProjectId
+          ? { project: { id: effectiveProjectId, name: thread.projectName, key: thread.projectKey } }
           : {}),
         focusIssueId: null,
         threadId: thread.id,
         message: effectiveMessage,
+        ...(queued.peerReply
+          ? { allowedProjectIds: peerAllowedProjectIds ?? [], allowPrivateDocs: false }
+          : {}),
       }),
     });
     const { system, body } = flattenMessages(messages);
@@ -375,7 +402,7 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
       kind: "turn",
       harness: queued.harness,
       threadId: thread.id,
-      projectId,
+      projectId: effectiveProjectId,
       prompt: { system: `${system}\n\n${extraBrief}`, body },
       ...(mountedSkills.length ? { mountedSkills } : {}),
       message: effectiveMessage,
@@ -388,6 +415,14 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
       watchdog: true,
       readOnly: !isAutonomousTrack,
       proactive: 1,
+      ...(queued.peerReply
+        ? {
+            peerReply: true,
+            allowedProjectIds: peerAllowedProjectIds ?? [],
+            allowPrivateDocs: false,
+            allowCrossWorkspace: false,
+          }
+        : {}),
       ...(queued.automation ? { automation: queued.automation } : {}),
       // Anti-rot: every proactive / project-track round starts a brand-new clean session!
       nativeSessionId: null,

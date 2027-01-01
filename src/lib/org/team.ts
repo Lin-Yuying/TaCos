@@ -127,7 +127,7 @@ export function teamOverview(workspaceId: string, now = new Date(), viewerId?: s
     };
   });
   const skills = (db.prepare("SELECT count(*) AS n FROM skills WHERE workspace_id = ?").get(workspaceId) as { n: number }).n;
-  return { people, agents, skills, squads: squadSummaries(workspaceId) };
+  return { people, agents, skills, squads: squadSummaries(workspaceId, viewerId) };
 }
 
 export function sharedAgentNames(workspaceId: string): { id: string; name: string }[] {
@@ -163,11 +163,15 @@ export function personProfile(workspaceId: string, personId: string, now = new D
   }
   const cycleTasks = cycle
     ? (restrictProjects
-        ? (db.prepare(`SELECT count(*) AS n FROM issues i WHERE i.cycle_id = ? AND i.deleted_at IS NULL AND i.status <> 'canceled'
-            AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.user_id = ?)
-            AND EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = i.project_id AND pm.user_id = ?)`).get(cycle.id, personId, viewerId) as { n: number }).n
-        : (db.prepare(`SELECT count(*) AS n FROM issues i WHERE i.cycle_id = ? AND i.deleted_at IS NULL AND i.status <> 'canceled'
-            AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.user_id = ?)`).get(cycle.id, personId) as { n: number }).n)
+        ? (db.prepare(`SELECT count(*) AS n FROM issues i JOIN projects p ON p.id = i.project_id
+            WHERE i.cycle_id = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL
+              AND i.status <> 'canceled' AND i.review_status <> 'rejected'
+              AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.user_id = ?)
+              AND (p.created_by = ? OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = i.project_id AND pm.user_id = ?))`).get(cycle.id, personId, viewerId, viewerId) as { n: number }).n
+        : (db.prepare(`SELECT count(*) AS n FROM issues i JOIN projects p ON p.id = i.project_id
+            WHERE i.cycle_id = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL
+              AND i.status <> 'canceled' AND i.review_status <> 'rejected'
+              AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.user_id = ?)`).get(cycle.id, personId) as { n: number }).n)
     : null;
   return {
     joinedAt: member?.created_at ?? null,

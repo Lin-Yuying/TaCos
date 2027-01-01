@@ -23,25 +23,31 @@ export async function pageApiPayload(page: DocPage, viewerId: string): Promise<P
 }
 
 /**
- * A page attached to a project follows the key's project allowlist. A workspace page
- * (no project) belongs to no restricted project, so it stays readable.
+ * A page attached to a project follows the key's project allowlist. A shared workspace page
+ * (no project) stays readable; a personal private note never leaks to a project-scoped key.
  */
 export function pageProjectAllowed(
   key: Pick<ApiKeyRecord, "projectIds">,
-  projectId: string | null
+  projectId: string | null,
+  shared = true
 ): boolean {
-  return key.projectIds === null || projectId === null || key.projectIds.includes(projectId);
+  if (key.projectIds === null) return true;
+  if (projectId === null) return shared;
+  return key.projectIds.includes(projectId);
 }
 
 export function filterPagesForKey(
   key: Pick<ApiKeyRecord, "projectIds">,
   pages: PageSummary[]
 ): PageSummary[] {
-  return pages.filter((page) => pageProjectAllowed(key, page.projectId));
+  return pages.filter((page) => pageProjectAllowed(key, page.projectId, page.shared));
 }
 
 export async function assertKeyPageProject(key: ApiKeyRecord, page: DocPage): Promise<void> {
-  if (pageProjectAllowed(key, page.projectId) || !page.projectId) return;
+  if (pageProjectAllowed(key, page.projectId, page.shared)) return;
+  if (!page.projectId) {
+    throw new TacosError("This API key is limited to specific projects and cannot access personal private documents.", 403);
+  }
   const project = await getProject(key.workspaceId, page.projectId, key.createdBy);
   assertKeyProjectId(key, page.projectId, project?.key ?? page.projectId);
 }

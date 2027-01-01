@@ -15,7 +15,7 @@ export async function DELETE(req: Request, ctx: Ctx) {
     const key = await requireApiKey(req);
     const { id, depId } = await ctx.params;
     await assertSeesIssue(key.workspaceId, id, key.createdBy);
-    await assertKeyIssueProject(key, id);
+    await assertKeyIssueProject(key, id, { write: "edit" });
     await assertSeesIssue(key.workspaceId, depId, key.createdBy);
     await assertKeyIssueProject(key, depId);
     const detail = await removeDependency(

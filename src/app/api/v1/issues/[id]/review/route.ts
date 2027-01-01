@@ -33,7 +33,7 @@ export async function POST(req: Request, ctx: Ctx) {
       );
     }
     await assertSeesIssue(key.workspaceId, id, key.createdBy);
-    await assertKeyIssueProject(key, id);
+    await assertKeyIssueProject(key, id, { write: "edit" });
     const review = await reviewIssue(
       key.workspaceId,
       id,

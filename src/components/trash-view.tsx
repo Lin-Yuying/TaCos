@@ -32,6 +32,7 @@ export function TrashView({
   workspaceId,
   userId,
   isOwner,
+  isAdmin = false,
   projects,
   issues,
   docs,
@@ -39,8 +40,9 @@ export function TrashView({
 }: {
   workspaceId: string;
   userId: string;
-  // The workspace owner may clear anything in the bin, not only the projects they created.
+  // The workspace owner/admin may clear shared items in the bin, not only the ones they created.
   isOwner: boolean;
+  isAdmin?: boolean;
   projects: TrashedProject[];
   issues: TrashedIssue[];
   docs: TrashedPage[];
@@ -95,7 +97,7 @@ export function TrashView({
   const shown = (kind: Tab) => tab === "all" || tab === kind;
   const listed = { all: total, tasks: issues.length, docs: docs.length, projects: projects.length }[tab];
 
-  const row = (key: string, icon: ReactNode, title: ReactNode, meta: ReactNode, deletedAt: string, restore: () => void, purge: (() => void) | null, label: string) => {
+  const row = (key: string, icon: ReactNode, title: ReactNode, meta: ReactNode, deletedAt: string, restore: (() => void) | null, purge: (() => void) | null, label: string) => {
     const days = trashDaysLeft(deletedAt);
     return (
       <div key={key} className="mx-2 flex min-h-14 items-center gap-3 rounded-[9px] px-3 py-1.5 transition-colors hover:bg-surface" data-trash-row>
@@ -107,7 +109,9 @@ export function TrashView({
         <span className={`shrink-0 pr-2 text-meta tabular-nums ${days === 0 ? "text-[#f2994a]" : "text-faint"}`}>
           {days === 0 ? t("Expires today") : days === 1 ? t("1 day left") : t("{n} days left", { n: days })}
         </span>
-        <button type="button" disabled={busy.includes(key)} onClick={restore} aria-label={t("Restore {name}", { name: label })} className={ROW_BTN}><Undo2 />{t("Restore")}</button>
+        {restore ? (
+          <button type="button" disabled={busy.includes(key)} onClick={restore} aria-label={t("Restore {name}", { name: label })} className={ROW_BTN}><Undo2 />{t("Restore")}</button>
+        ) : <span className="w-[84px] shrink-0" aria-hidden />}
         {purge ? (
           <button type="button" disabled={busy.includes(key)} onClick={purge} aria-label={t("Delete {name} forever", { name: label })} className={ROW_BTN}><Trash2 />{t("Delete forever")}</button>
         ) : <span className="w-[118px] shrink-0" aria-hidden />}
@@ -150,20 +154,23 @@ export function TrashView({
           <span className="truncate" data-trashed-doc>{doc.title}</span>,
           <span className="truncate">{doc.subpageCount > 0 && <>{doc.subpageCount === 1 ? t("1 subpage") : t("{count} subpages", { count: doc.subpageCount })} · </>}{deleted(doc.deletedAt)}</span>,
           doc.deletedAt,
-          () => void perform(doc.id, () => restorePageAction(workspaceId, doc.id), { name: doc.title, href: entityHref(workspaceId, { kind: "document", id: doc.id }) }),
-          doc.createdBy === userId || isOwner ? () => void purgeDoc(doc) : null,
+          doc.canRestore !== false ? () => void perform(doc.id, () => restorePageAction(workspaceId, doc.id), { name: doc.title, href: entityHref(workspaceId, { kind: "document", id: doc.id }) }) : null,
+          doc.createdBy === userId || isOwner || isAdmin ? () => void purgeDoc(doc) : null,
           doc.title,
         )))}
-        {projects.length > 0 && shown("projects") && section(t("Projects"), byExpiry(projects).map((project) => row(
-          project.id,
-          <ProjectIcon color={project.color} icon={project.icon} size={15} />,
-          <span className="truncate">{project.name}</span>,
-          <span className="truncate">{project.issueCount === 1 ? t("1 task") : t("{count} tasks", { count: project.issueCount })} · {deleted(project.deletedAt)}</span>,
-          project.deletedAt,
-          () => void perform(project.id, () => restoreProjectAction(workspaceId, project.id), { name: project.name, href: `/${workspaceId}/projects/${project.id}` }),
-          project.createdBy === userId || isOwner ? () => void purgeProject(project) : null,
-          project.name,
-        )))}
+        {projects.length > 0 && shown("projects") && section(t("Projects"), byExpiry(projects).map((project) => {
+          const canManageProject = project.createdBy === userId || isOwner || isAdmin;
+          return row(
+            project.id,
+            <ProjectIcon color={project.color} icon={project.icon} size={15} />,
+            <span className="truncate">{project.name}</span>,
+            <span className="truncate">{project.issueCount === 1 ? t("1 task") : t("{count} tasks", { count: project.issueCount })} · {deleted(project.deletedAt)}</span>,
+            project.deletedAt,
+            canManageProject ? () => void perform(project.id, () => restoreProjectAction(workspaceId, project.id), { name: project.name, href: `/${workspaceId}/projects/${project.id}` }) : null,
+            canManageProject ? () => void purgeProject(project) : null,
+            project.name,
+          );
+        }))}
         {tab === "all" && deletedWorkspaces.length > 0 && (
           <div className="px-5 pt-6">
             <WorkspaceTrashList items={deletedWorkspaces} />

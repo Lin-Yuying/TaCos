@@ -216,7 +216,7 @@ function summarise(
     isDefault: Boolean(row.isDefault),
     favorite: Boolean(pref?.favorite),
     canManage: canManage(row, userId, manager),
-    canSetDefault: Boolean(row.shared) && canManage(row, userId, manager),
+    canSetDefault: Boolean(row.shared) && manager,
     hasPersonalOverride: Boolean(pref?.displayOverride),
   };
 }

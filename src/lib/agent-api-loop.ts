@@ -5,6 +5,7 @@ import {
   listProgressiveAgentTools,
   namesWriteTarget,
   NO_WRITE_TARGET,
+  reachesOtherPeople,
   writesElsewhere,
 } from "@/lib/agent-tools";
 import { decideToolApproval, deniedText } from "@/lib/agent-tool-policy";
@@ -345,7 +346,14 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
         agentId: input.grant.agentId,
       };
       // Plan items 10–11: a proactive run only reads; a personal agent's Deny rule refuses.
-      const verdict = decideToolApproval(spec, input.grant, toolRulesForThread(input.grant.threadId, input.grant.userId));
+      const threadRules = toolRulesForThread(input.grant.threadId, input.grant.userId);
+      let verdict = decideToolApproval(spec, input.grant, threadRules);
+      // Match /api/agent/tools: assigning tasks to teammates falls under the outreach rule.
+      if (verdict !== "deny" && (await reachesOtherPeople(ctx, targetName, targetArgs))) {
+        const outreachRule = threadRules.add_comment;
+        if (outreachRule === "deny") verdict = "deny";
+        else if (outreachRule === "ask" || (!outreachRule && input.grant.approval === "ask")) verdict = "confirm";
+      }
       if (verdict === "deny") {
         const text = deniedText(targetName, input.grant);
         messages.push({ role: "tool", tool_call_id: call.id, content: text });

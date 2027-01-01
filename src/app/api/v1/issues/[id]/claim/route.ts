@@ -14,7 +14,7 @@ export async function POST(req: Request, ctx: Ctx) {
     const key = await requireApiKey(req);
     const { id } = await ctx.params;
     await assertSeesIssue(key.workspaceId, id, key.createdBy);
-    await assertKeyIssueProject(key, id);
+    await assertKeyIssueProject(key, id, { write: "edit" });
     const claim = await claimIssue(key.workspaceId, id, key.createdBy, apiActor(key));
     return Response.json(claim);
   } catch (err) {
@@ -27,7 +27,7 @@ export async function DELETE(req: Request, ctx: Ctx) {
     const key = await requireApiKey(req);
     const { id } = await ctx.params;
     await assertSeesIssue(key.workspaceId, id, key.createdBy);
-    await assertKeyIssueProject(key, id);
+    await assertKeyIssueProject(key, id, { write: "edit" });
     const claim = await releaseIssue(key.workspaceId, id, key.createdBy, apiActor(key));
     return Response.json(claim);
   } catch (err) {

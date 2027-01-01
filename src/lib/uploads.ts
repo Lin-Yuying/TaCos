@@ -13,6 +13,7 @@ import {
   removeStaleUploads,
   workspaceQuotaBytes,
 } from "./attachments";
+import { assertProjectAccess } from "./issues";
 import { getPage, requirePageLevel } from "./pages";
 import { TacosError } from "./tacos-error";
 
@@ -47,7 +48,16 @@ async function checkCreate(metadata: Record<string, string | null | undefined>, 
     )
     .limit(1);
   if (!member) throw refuse(403, "Forbidden");
-  if (pageId !== AGENT_DRAFT_PAGE) {
+  if (pageId.startsWith("board:")) {
+    const projectId = pageId.slice("board:".length);
+    if (!projectId) throw refuse(400, "Invalid project board");
+    try {
+      await assertProjectAccess(workspaceId, projectId, userId, "comment");
+    } catch (err) {
+      if (err instanceof TacosError) throw refuse(err.status, err.message);
+      throw err;
+    }
+  } else if (pageId !== AGENT_DRAFT_PAGE) {
     const page = await getPage(workspaceId, pageId, userId);
     if (!page) throw refuse(404, "Page not found");
     try {
@@ -90,7 +100,15 @@ function createServer() {
         )
         .limit(1);
       if (!member) throw refuse(403, "Forbidden");
-      if (row.pageId !== AGENT_DRAFT_PAGE) {
+      if (row.pageId.startsWith("board:")) {
+        const projectId = row.pageId.slice("board:".length);
+        try {
+          await assertProjectAccess(row.workspaceId, projectId, userId, "comment");
+        } catch (err) {
+          if (err instanceof TacosError) throw refuse(err.status, err.message);
+          throw err;
+        }
+      } else if (row.pageId !== AGENT_DRAFT_PAGE) {
         const page = await getPage(row.workspaceId, row.pageId, userId);
         if (!page) throw refuse(404, "Page not found");
         try {

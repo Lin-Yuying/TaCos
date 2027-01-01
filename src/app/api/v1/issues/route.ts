@@ -1,4 +1,4 @@
-import { apiActor, assertKeyProject, errorResponse, readJsonBody, requireApiKey } from "@/lib/api-auth";
+import { apiActor, assertKeyProject, assertKeyProjectWritable, errorResponse, readJsonBody, requireApiKey } from "@/lib/api-auth";
 import { parseLabelNames, parsePriority, parseStatus } from "@/lib/api-input";
 import { issueListResponse } from "@/lib/api-issues";
 import {
@@ -46,6 +46,7 @@ export async function POST(req: Request) {
       );
     }
     const project = await assertKeyProject(key, projectParam);
+    await assertKeyProjectWritable(key, project.id);
 
     // "assignees" takes several names; the old singular field still works.
     const assigneeValues = Array.isArray(body.assignees)

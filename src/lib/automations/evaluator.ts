@@ -178,13 +178,14 @@ function syntheticEvent(
 export async function dryRunAutomationRule(
   workspaceId: string,
   ruleId: string,
-  target: { issueId?: string; runId?: string }
+  target: { issueId?: string; runId?: string },
+  viewerId?: string
 ): Promise<AutomationDryRun> {
   const rule = await getAutomationRule(workspaceId, ruleId);
   if (!rule) throw new TacosError("Rule not found", 404);
   let event: AutomationEvent;
   if (target.issueId) {
-    const detail = await getIssueDetail(workspaceId, target.issueId);
+    const detail = await getIssueDetail(workspaceId, target.issueId, viewerId);
     if (!detail) throw new TacosError("Task not found", 404);
     event = syntheticEvent(workspaceId, rule, detail.issue);
   } else if (target.runId) {
@@ -195,8 +196,9 @@ export async function dryRunAutomationRule(
     throw new TacosError("Choose a task or the last matching event", 400);
   }
   const rawContext = await loadContext(event);
+  const effectiveViewer = viewerId ?? rule.createdBy;
   const context: AutomationContext =
-    rawContext.page && !rawContext.page.shared && rule.createdBy !== rawContext.page.createdBy
+    rawContext.page && !rawContext.page.shared && effectiveViewer !== rawContext.page.createdBy
       ? { ...rawContext, page: null }
       : rawContext;
   const names = await automationNameMaps(workspaceId);

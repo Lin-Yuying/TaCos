@@ -134,12 +134,26 @@ export function replacePageLinks(
     .run();
 }
 
-type VisiblePageRow = { id: string; title: string; icon: string | null; parentId: string | null };
+type VisiblePageRow = {
+  id: string;
+  title: string;
+  icon: string | null;
+  parentId: string | null;
+  projectId: string | null;
+  createdBy: string;
+};
 
 function visiblePageSql(workspaceId: string, viewerId: string) {
-  return sql`SELECT id, title, icon, parent_id AS parentId FROM pages
+  return sql`SELECT id, title, icon, parent_id AS parentId, project_id AS projectId, created_by AS createdBy FROM pages
     WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL
       AND (shared = 1 OR created_by = ${viewerId})`;
+}
+
+async function visiblePagesFor(workspaceId: string, viewerId: string): Promise<VisiblePageRow[]> {
+  const { pageAllowedByProject, restrictedVisibleProjectIds } = await import("./pages");
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
+  const rows = await getDb().all<VisiblePageRow>(visiblePageSql(workspaceId, viewerId));
+  return rows.filter((row) => pageAllowedByProject(allowedProjects, row, viewerId));
 }
 
 /** Paths for the visible pages, built the same way the page picker names them. */
@@ -171,9 +185,11 @@ export async function listPageBacklinks(
   pageId: string,
   viewerId: string
 ): Promise<PageBacklink[]> {
+  const { pageAllowedByProject, restrictedVisibleProjectIds } = await import("./pages");
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
   const db = getDb();
   const [target] = await db
-    .select({ id: pages.id })
+    .select({ id: pages.id, projectId: pages.projectId, createdBy: pages.createdBy })
     .from(pages)
     .where(
       and(
@@ -184,13 +200,15 @@ export async function listPageBacklinks(
       )
     )
     .limit(1);
-  if (!target) return [];
+  if (!target || !pageAllowedByProject(allowedProjects, target, viewerId)) return [];
   const sources = await db
     .select({
       id: pages.id,
       title: pages.title,
       icon: pages.icon,
       parentId: pages.parentId,
+      projectId: pages.projectId,
+      createdBy: pages.createdBy,
       updatedAt: pages.updatedAt,
     })
     .from(pageLinks)
@@ -205,11 +223,12 @@ export async function listPageBacklinks(
       )
     )
     .orderBy(desc(pages.updatedAt));
-  const rows = await db.all<VisiblePageRow>(visiblePageSql(workspaceId, viewerId));
+  const rows = await visiblePagesFor(workspaceId, viewerId);
   const paths = pathsFor(rows);
   const seen = new Set<string>();
   const out: PageBacklink[] = [];
   for (const source of sources) {
+    if (!pageAllowedByProject(allowedProjects, source, viewerId)) continue;
     if (seen.has(source.id)) continue;
     seen.add(source.id);
     out.push({
@@ -231,20 +250,54 @@ export async function listUnresolvedPageLinks(
   workspaceId: string,
   viewerId: string
 ): Promise<UnresolvedPageLink[]> {
-  return getDb().all<UnresolvedPageLink>(sql`
+  const { pageAllowedByProject, restrictedVisibleProjectIds } = await import("./pages");
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
+  const rows = await getDb().all<
+    UnresolvedPageLink & {
+      sourceProjectId: string | null;
+      sourceCreatedBy: string;
+      targetDeletedAt: string | null;
+      targetShared: number | null;
+      targetProjectId: string | null;
+      targetCreatedBy: string | null;
+    }
+  >(sql`
     SELECT l.source_id AS sourceId, s.title AS sourceTitle,
-           l.target_page_id AS targetPageId, l.target_title AS targetTitle
+           s.project_id AS sourceProjectId, s.created_by AS sourceCreatedBy,
+           l.target_page_id AS targetPageId, l.target_title AS targetTitle,
+           t.deleted_at AS targetDeletedAt, t.shared AS targetShared,
+           t.project_id AS targetProjectId, t.created_by AS targetCreatedBy
     FROM page_links l
     JOIN pages s ON s.id = l.source_id
     LEFT JOIN pages t ON t.id = l.target_page_id
-      AND t.deleted_at IS NULL AND (t.shared = 1 OR t.created_by = ${viewerId})
-    LEFT JOIN pages t_priv ON t_priv.id = l.target_page_id
-      AND t_priv.deleted_at IS NULL AND t_priv.shared = 0 AND t_priv.created_by <> ${viewerId}
     WHERE l.workspace_id = ${workspaceId} AND l.source_kind = 'page'
       AND s.deleted_at IS NULL AND (s.shared = 1 OR s.created_by = ${viewerId})
-      AND t.id IS NULL
-      AND t_priv.id IS NULL
     ORDER BY s.updated_at DESC, s.title, l.target_title`);
+  const out: UnresolvedPageLink[] = [];
+  for (const row of rows) {
+    if (!pageAllowedByProject(allowedProjects, { projectId: row.sourceProjectId, createdBy: row.sourceCreatedBy }, viewerId)) {
+      continue;
+    }
+    // Live private or restricted-project targets belong to another user/project and must not surface as broken links.
+    if (row.targetCreatedBy !== null && row.targetDeletedAt === null) {
+      const visibleByShare = row.targetShared === 1 || row.targetCreatedBy === viewerId;
+      const visibleByProject = pageAllowedByProject(
+        allowedProjects,
+        { projectId: row.targetProjectId, createdBy: row.targetCreatedBy },
+        viewerId
+      );
+      if (visibleByShare && visibleByProject) continue;
+      // Live but hidden from this viewer -> do not leak its existence as an "unresolved" link.
+      continue;
+    }
+    out.push({
+      sourceId: row.sourceId,
+      sourceTitle: row.sourceTitle,
+      targetPageId: row.targetPageId,
+      targetTitle: row.targetTitle,
+    });
+  }
+  return out;
 }
 
 /** How many visible pages link to each target, for the document index. */
@@ -252,16 +305,36 @@ export async function pageLinkCounts(
   workspaceId: string,
   viewerId: string
 ): Promise<Record<string, number>> {
-  const rows = await getDb().all<{ target: string; count: number }>(sql`
-    SELECT l.target_page_id AS target, COUNT(DISTINCT l.source_id) AS count
+  const { pageAllowedByProject, restrictedVisibleProjectIds } = await import("./pages");
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
+  const rows = await getDb().all<{
+    target: string;
+    sourceId: string;
+    sourceProjectId: string | null;
+    sourceCreatedBy: string;
+    targetProjectId: string | null;
+    targetCreatedBy: string;
+  }>(sql`
+    SELECT l.target_page_id AS target, l.source_id AS sourceId,
+           s.project_id AS sourceProjectId, s.created_by AS sourceCreatedBy,
+           t.project_id AS targetProjectId, t.created_by AS targetCreatedBy
     FROM page_links l
     JOIN pages s ON s.id = l.source_id
     JOIN pages t ON t.id = l.target_page_id
     WHERE l.workspace_id = ${workspaceId} AND l.source_kind = 'page'
       AND s.deleted_at IS NULL AND (s.shared = 1 OR s.created_by = ${viewerId})
-      AND t.deleted_at IS NULL AND (t.shared = 1 OR t.created_by = ${viewerId})
-    GROUP BY l.target_page_id`);
-  return Object.fromEntries(rows.map((row) => [row.target, Number(row.count)]));
+      AND t.deleted_at IS NULL AND (t.shared = 1 OR t.created_by = ${viewerId})`);
+  const sourcesByTarget = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (!pageAllowedByProject(allowedProjects, { projectId: row.sourceProjectId, createdBy: row.sourceCreatedBy }, viewerId)) continue;
+    if (!pageAllowedByProject(allowedProjects, { projectId: row.targetProjectId, createdBy: row.targetCreatedBy }, viewerId)) continue;
+    const set = sourcesByTarget.get(row.target) ?? new Set<string>();
+    set.add(row.sourceId);
+    sourcesByTarget.set(row.target, set);
+  }
+  const out: Record<string, number> = {};
+  for (const [target, set] of sourcesByTarget.entries()) out[target] = set.size;
+  return out;
 }
 
 /**

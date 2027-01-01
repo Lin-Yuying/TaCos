@@ -7,6 +7,7 @@ import { AGENT_DRAFT_PAGE } from "@/lib/agent-attachments.shared";
 import { canSeeThread } from "@/lib/agent-threads";
 import { requireWorkspace, getSessionUser } from "@/lib/auth";
 import { UPLOAD_DIR, attachmentImageType, getAttachment } from "@/lib/attachments";
+import { getProject } from "@/lib/issues";
 import { getPage } from "@/lib/pages";
 import { canReadRetainedAttachment } from "@/lib/attachment-references";
 
@@ -24,6 +25,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   const threadId = threadOfPage(row.pageId);
   const allowed = row.pageId.startsWith("retained:")
     ? await canReadRetainedAttachment(row.workspaceId,user.id,row.id)
+    : row.pageId.startsWith("board:")
+      ? Boolean(await getProject(row.workspaceId, row.pageId.slice("board:".length), user.id))
     : threadId
     ? await canSeeThread(row.workspaceId, user.id, threadId)
     : row.pageId === AGENT_DRAFT_PAGE

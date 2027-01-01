@@ -93,7 +93,7 @@ export type ExportComment = {
   createdAt: string;
 };
 
-export type ExportPageAccess = { username: string; level: "view" | "edit" };
+export type ExportPageAccess = { username: string; level: "view" | "comment" | "edit" };
 
 export type ExportPage = {
   id: string;

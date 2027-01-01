@@ -316,6 +316,8 @@ export function ProjectWorkspace({
           agents={sharedAgents}
           issues={issues}
           currentUserId={currentUserId}
+          canComment={access.canComment}
+          canManage={access.manage}
           paused={overviewDetails.properties.status === "paused"}
           onOpenTask={(issueId) => {
             changeTab("issues");

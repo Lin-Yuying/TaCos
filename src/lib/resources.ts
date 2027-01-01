@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "../db/client";
 import { projectResources, projects, users } from "../db/schema";
 import { recordActivity } from "./activity";
-import { TacosError, getOverviewAccess, nowIso } from "./issues";
+import { TacosError, getOverviewAccess, getProject, nowIso } from "./issues";
 import { listProjectArtifacts } from "./artifacts";
 import { createPage, getPage, listPages, MAX_DOC_CHARS, type DocPage } from "./pages";
 
@@ -29,10 +29,13 @@ const MAX_RESOURCES = 30;
 
 // Attaching and detaching follow the same rule as editing the Overview: the project
 // owner, a workspace admin, or somebody granted "edit" on this overview.
-async function requireEditor(workspaceId: string, projectId: string, viewerId: string) {
-  const access = await getOverviewAccess(workspaceId, projectId, viewerId);
+async function requireEditor(workspaceId: string, projectId: string, viewerId: string): Promise<string> {
+  const project = await getProject(workspaceId, projectId, viewerId);
+  if (!project) throw new TacosError("Project not found", 404);
+  const access = await getOverviewAccess(workspaceId, project.id, viewerId);
   if (!access.canView) throw new TacosError("Project not found", 404);
   if (!access.canEdit) throw new TacosError("You cannot change this project's resources", 403);
+  return project.id;
 }
 
 export async function listProjectResources(
@@ -40,10 +43,13 @@ export async function listProjectResources(
   projectId: string,
   viewerId: string
 ): Promise<ProjectResource[]> {
+  const project = await getProject(workspaceId, projectId, viewerId);
+  if (!project) return [];
+  const canonicalId = project.id;
   const rows = await getDb()
     .select()
     .from(projectResources)
-    .where(eq(projectResources.projectId, projectId))
+    .where(eq(projectResources.projectId, canonicalId))
     .orderBy(projectResources.createdAt);
   const out: ProjectResource[] = [];
   if (rows.length > 0) {
@@ -79,7 +85,7 @@ export async function listProjectResources(
     }
   }
   // Surface published project artifacts directly inside Overview › Resources (no extra tab).
-  for (const art of listProjectArtifacts(workspaceId, projectId)) {
+  for (const art of listProjectArtifacts(workspaceId, canonicalId)) {
     out.push({
       id: `artifact:${art.id}`,
       kind: "artifact",
@@ -142,13 +148,13 @@ export async function addProjectLink(
   viewerId: string,
   input: { url: string; title?: string }
 ): Promise<ProjectResource> {
-  await requireEditor(workspaceId, projectId, viewerId);
+  const canonicalId = await requireEditor(workspaceId, projectId, viewerId);
   const link = normalizeLink(input.url);
   const db = getDb();
   const existing = await db
     .select()
     .from(projectResources)
-    .where(eq(projectResources.projectId, projectId));
+    .where(eq(projectResources.projectId, canonicalId));
   if (existing.length >= MAX_RESOURCES) {
     throw new TacosError(`A project can hold at most ${MAX_RESOURCES} resources`);
   }
@@ -160,7 +166,7 @@ export async function addProjectLink(
   const title = (input.title ?? "").trim().slice(0, 80) || link.title;
   const record = {
     id,
-    projectId,
+    projectId: canonicalId,
     kind: "link",
     title,
     url: link.url,
@@ -170,16 +176,16 @@ export async function addProjectLink(
   };
   await db.insert(projectResources).values(record);
   try {
-    const proj = db.select({ name: projects.name, createdBy: projects.createdBy }).from(projects).where(eq(projects.id, projectId)).get();
+    const proj = db.select({ name: projects.name, createdBy: projects.createdBy }).from(projects).where(eq(projects.id, canonicalId)).get();
     const u = db.select({ displayName: users.displayName }).from(users).where(eq(users.id, viewerId)).get();
     await recordActivity({
       workspaceId,
       objectType: "project",
-      objectId: projectId,
+      objectId: canonicalId,
       type: "resource_added",
       data: { title, url: link.url, projectName: proj?.name ?? "" },
       actor: { kind: "user", userId: viewerId, displayName: u?.displayName ?? "A member" },
-      projectId,
+      projectId: canonicalId,
       ownerId: proj?.createdBy ?? null,
       visibility: "project",
     });
@@ -195,14 +201,14 @@ export async function addProjectDoc(
   viewerId: string,
   pageId: string
 ): Promise<ProjectResource> {
-  await requireEditor(workspaceId, projectId, viewerId);
+  const canonicalId = await requireEditor(workspaceId, projectId, viewerId);
   const page = await getPage(workspaceId, pageId, viewerId);
   if (!page) throw new TacosError("Document not found", 404);
   const db = getDb();
   const existing = await db
     .select()
     .from(projectResources)
-    .where(eq(projectResources.projectId, projectId));
+    .where(eq(projectResources.projectId, canonicalId));
   if (existing.length >= MAX_RESOURCES) {
     throw new TacosError(`A project can hold at most ${MAX_RESOURCES} resources`);
   }
@@ -213,7 +219,7 @@ export async function addProjectDoc(
   const at = nowIso();
   const record = {
     id,
-    projectId,
+    projectId: canonicalId,
     kind: "doc",
     title: page.title,
     url: null,
@@ -229,15 +235,15 @@ export async function importProjectMarkdown(
   workspaceId: string, projectId: string, viewerId: string, input: { title: string; doc: string }
 ): Promise<{page: DocPage; resource: ProjectResource | null}> {
   // Check access and capacity before creating any private document.
-  await requireEditor(workspaceId, projectId, viewerId);
+  const canonicalId = await requireEditor(workspaceId, projectId, viewerId);
   if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 120 ||
       typeof input.doc !== "string" || input.doc.length > MAX_DOC_CHARS) throw new TacosError("Invalid imported document");
   const existing = await getDb().select({ id: projectResources.id }).from(projectResources)
-    .where(eq(projectResources.projectId, projectId)).limit(MAX_RESOURCES);
+    .where(eq(projectResources.projectId, canonicalId)).limit(MAX_RESOURCES);
   if (existing.length >= MAX_RESOURCES) throw new TacosError(`A project can hold at most ${MAX_RESOURCES} resources`);
-  const page = await createPage(workspaceId, viewerId, { projectId, title: input.title, doc: input.doc });
+  const page = await createPage(workspaceId, viewerId, { projectId: canonicalId, title: input.title, doc: input.doc });
   try {
-    return { page, resource: await addProjectDoc(workspaceId, projectId, viewerId, page.id) };
+    return { page, resource: await addProjectDoc(workspaceId, canonicalId, viewerId, page.id) };
   } catch {
     // If access or available slots changed concurrently, the private import is
     // still available in Documents. Tell the caller instead of creating it twice.
@@ -251,12 +257,12 @@ export async function removeProjectResource(
   resourceId: string,
   viewerId: string
 ): Promise<void> {
-  await requireEditor(workspaceId, projectId, viewerId);
+  const canonicalId = await requireEditor(workspaceId, projectId, viewerId);
   const db = getDb();
   const [row] = await db
     .select({ id: projectResources.id })
     .from(projectResources)
-    .where(and(eq(projectResources.id, resourceId), eq(projectResources.projectId, projectId)))
+    .where(and(eq(projectResources.id, resourceId), eq(projectResources.projectId, canonicalId)))
     .limit(1);
   if (!row) throw new TacosError("Resource not found", 404);
   await db.delete(projectResources).where(eq(projectResources.id, resourceId));

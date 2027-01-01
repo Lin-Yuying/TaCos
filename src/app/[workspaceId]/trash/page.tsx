@@ -40,6 +40,7 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
         workspaceId={workspaceId}
         userId={user.id}
         isOwner={ctx.workspace.createdBy === user.id}
+        isAdmin={ctx.role === "admin"}
         projects={projects}
         issues={issues}
         docs={docs}

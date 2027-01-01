@@ -52,7 +52,7 @@ import { harnessKeysFor, harnessesWithKeys, modelAccessFor } from "@/lib/model-k
 import { orderAgentApiEndpoints, resolveAgentApiEndpoints } from "@/lib/agent-api-config";
 import { readyWithKeys } from "@/lib/harness/gate";
 import type { ApprovalDecision as HarnessApprovalDecision, TurnEvent as HarnessTurnEvent } from "@/lib/harness";
-import { TacosError } from "@/lib/issues";
+import { listProjects, TacosError } from "@/lib/issues";
 import { bindTurnAttachments, copyTurnFiles, parseAttachmentIds } from "@/lib/agent-attachments";
 import { messageWithAttachments } from "@/lib/agent-attachments.shared";
 import { attachTurnFiles } from "@/lib/harness/turn-files";
@@ -269,6 +269,59 @@ export async function POST(request: Request) {
         summary: !session?.plan.nativeSessionId && Boolean(earlier?.summary),
       });
 
+      const threadMeta = getDb().$client
+        .prepare("SELECT agent_id AS agentId, thread_kind AS threadKind, peer_user_id AS peerUserId FROM agent_threads WHERE id = ?")
+        .get(threadId) as { agentId: string | null; threadKind: string | null; peerUserId: string | null } | undefined;
+      const isPeerThread = threadMeta?.threadKind === "peer_agent";
+      const personalAgentRow = !threadMeta?.agentId && isAuthor && !isPeerThread
+        ? (getDb().$client
+            .prepare("SELECT id FROM workspace_agents WHERE workspace_id = ? AND personal = 1 AND created_by = ? LIMIT 1")
+            .get(workspaceId, actorId) as { id: string } | undefined)
+        : undefined;
+      const threadAgentRow = threadMeta?.agentId
+        ? (getDb().$client
+            .prepare("SELECT id, personal, instructions, project_ids AS projectIds FROM workspace_agents WHERE id = ? AND workspace_id = ?")
+            .get(threadMeta.agentId, workspaceId) as { id: string; personal: number; instructions: string | null; projectIds: string | null } | undefined)
+        : undefined;
+      const isSharedAgent = Boolean(threadAgentRow && threadAgentRow.personal === 0);
+      // Collaborators in another user's personal thread do NOT inherit the thread creator's personal agent identity/skills.
+      const effectiveAgentId = isSharedAgent
+        ? threadAgentRow!.id
+        : isAuthor && !isPeerThread
+          ? (threadMeta?.agentId ?? personalAgentRow?.id ?? null)
+          : null;
+
+      let scopedAllowedProjectIds: string[] | null = null;
+      let allowPrivateDocs = true;
+      let allowCrossWorkspace = true;
+      if (isPeerThread) {
+        allowPrivateDocs = false;
+        allowCrossWorkspace = false;
+        const otherId = thread.createdBy === actorId ? threadMeta?.peerUserId : thread.createdBy;
+        const mineProjects = (await listProjects(workspaceId, actorId)).map((p) => p.id);
+        const otherProjects = otherId
+          ? new Set((await listProjects(workspaceId, otherId)).map((p) => p.id))
+          : new Set<string>();
+        scopedAllowedProjectIds = mineProjects.filter((id) => otherProjects.has(id));
+      } else if (isSharedAgent) {
+        allowPrivateDocs = false;
+        allowCrossWorkspace = false;
+        const agentProjects = (() => {
+          try {
+            const parsed = JSON.parse(threadAgentRow?.projectIds ?? "[]");
+            return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string" && id.length > 0) : [];
+          } catch {
+            return [];
+          }
+        })();
+        if (agentProjects.length > 0) {
+          const viewerProjects = new Set((await listProjects(workspaceId, actorId)).map((p) => p.id));
+          scopedAllowedProjectIds = agentProjects.filter((id) => viewerProjects.has(id));
+        }
+      }
+      const effectiveApproval =
+        (isSharedAgent || isPeerThread) && thread.approval === "full" ? "auto" : thread.approval;
+
       const workspaceContext = await agentContext({
           workspaceId,
           userId: access.user.id,
@@ -278,9 +331,11 @@ export async function POST(request: Request) {
           focusIssueId: thread.focusIssueId,
           threadId: threadId,
           message: storedMessage,
+          ...(scopedAllowedProjectIds !== null ? { allowedProjectIds: scopedAllowedProjectIds } : {}),
+          allowPrivateDocs,
           // A conversation started with "Don't work in a project" gets the whole
           // workspace instead of one project's slice.
-          ...(thread.projectId
+          ...(thread.projectId && (scopedAllowedProjectIds === null || scopedAllowedProjectIds.includes(thread.projectId))
             ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
             : {}),
       });
@@ -307,15 +362,12 @@ export async function POST(request: Request) {
         omitted: earlier?.omitted,
         context: workspaceContext,
       });
-      // Inject My Agent's standing instructions so they apply to direct chats too, not just delegations.
-      const standingRow = getDb().$client
-        .prepare(
-          `SELECT COALESCE(
-            (SELECT a.instructions FROM agent_threads t JOIN workspace_agents a ON a.id = t.agent_id WHERE t.id = ?),
-            (SELECT instructions FROM workspace_agents WHERE workspace_id = ? AND personal = 1 AND created_by = ? LIMIT 1)
-          ) AS instructions`
-        )
-        .get(threadId, workspaceId, actorId) as { instructions?: string | null } | undefined;
+      // Inject standing instructions only for shared agents or the owner's own personal chats (never collaborator/peer turns).
+      const standingRow = effectiveAgentId
+        ? (getDb().$client
+            .prepare("SELECT instructions FROM workspace_agents WHERE id = ? AND workspace_id = ?")
+            .get(effectiveAgentId, workspaceId) as { instructions?: string | null } | undefined)
+        : undefined;
       const standing = standingRow?.instructions?.trim();
       if (standing && messages[0]?.role === "system") {
         messages[0] = {
@@ -361,18 +413,10 @@ export async function POST(request: Request) {
           threadId,
           messageId: assistantId,
           issueId: thread.focusIssueId,
+          agentId: effectiveAgentId,
           durationMs: Date.now() - startedAt,
         });
-      const threadMeta = getDb().$client
-        .prepare("SELECT agent_id AS agentId, thread_kind AS threadKind FROM agent_threads WHERE id = ?")
-        .get(threadId) as { agentId: string | null; threadKind: string | null } | undefined;
-      const personalAgentRow = !threadMeta?.agentId
-        ? (getDb().$client
-            .prepare("SELECT id FROM workspace_agents WHERE workspace_id = ? AND personal = 1 AND created_by = ? LIMIT 1")
-            .get(workspaceId, actorId) as { id: string } | undefined)
-        : undefined;
-      const effectiveAgentId = threadMeta?.agentId ?? personalAgentRow?.id ?? null;
-      if (threadMeta?.threadKind === "peer_agent") {
+      if (isPeerThread) {
         void recordPeerHumanIntervention(workspaceId, threadId, actorId, message).catch(() => {});
       }
       const mountedSkills = effectiveAgentId ? skillsForRun(effectiveAgentId) : [];
@@ -481,7 +525,10 @@ export async function POST(request: Request) {
           projectKey: thread.projectKey,
           userId: actorId,
           agentId: effectiveAgentId,
-          approval: thread.approval,
+          approval: effectiveApproval,
+          allowCrossWorkspace,
+          allowedProjectIds: scopedAllowedProjectIds,
+          allowPrivateDocs,
           autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
           neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
         });
@@ -543,6 +590,7 @@ export async function POST(request: Request) {
           userId: access.user.id,
           workspaceId,
           threadId,
+          agentId: effectiveAgentId,
           payload: {
             kind: "turn",
             harness: engine,
@@ -553,7 +601,7 @@ export async function POST(request: Request) {
             message: storedMessage,
             model: thread.model,
             effort: thread.effort,
-            approval: thread.approval,
+            approval: effectiveApproval,
             autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
             neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
             proxy: runtime.proxy,
@@ -582,7 +630,10 @@ export async function POST(request: Request) {
         projectKey: thread.projectKey,
         userId: actorId,
         agentId: effectiveAgentId,
-        approval: thread.approval,
+        approval: effectiveApproval,
+        allowCrossWorkspace,
+        allowedProjectIds: scopedAllowedProjectIds,
+        allowPrivateDocs,
         autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
         neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
       });

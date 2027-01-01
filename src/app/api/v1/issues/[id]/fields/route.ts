@@ -35,7 +35,7 @@ export async function PUT(req: Request, ctx: Ctx) {
       values[field] = raw;
     }
     await assertSeesIssue(key.workspaceId, id, key.createdBy);
-    await assertKeyIssueProject(key, id);
+    await assertKeyIssueProject(key, id, { write: "edit" });
     const row = await findIssueRow(key.workspaceId, id);
     if (!row) throw new TacosError(`Issue "${id}" not found`, 404);
     const fields = await setTaskFieldValuesByName(

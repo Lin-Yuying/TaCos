@@ -31,7 +31,7 @@ import { recordAgentUsage, usageForRun, type UsageTotals } from "@/lib/agent-usa
 import { formatTokens } from "@/lib/agent-usage.shared";
 import { turnEventsToSse } from "@/lib/harness";
 import type { HarnessId, SubscriptionInfo, TurnEvent } from "@/lib/harness/types";
-import { addComment, getIssueDetail, notify, recordEvent, TacosError, updateIssue } from "@/lib/issues";
+import { addComment, assertProjectAccess, getIssueDetail, getProjectAccess, notify, recordEvent, TacosError, updateIssue } from "@/lib/issues";
 import { automationContext, emitAutomationEvent, runWithAutomationContext } from "@/lib/automations/dispatch";
 import { orderAgentApiEndpoints, resolveAgentApiEndpoints } from "@/lib/agent-api-config";
 import {
@@ -353,6 +353,7 @@ export async function delegateTask(input: {
 }): Promise<DelegationPanel> {
   const detail = await loadIssue(input.workspaceId, input.issueId, input.userId);
   const issue = detail.issue;
+  await assertProjectAccess(input.workspaceId, issue.projectId, input.userId, "edit");
   if (issue.reviewStatus !== "approved") throw new TacosError("This task is waiting for review", 409);
   if (issue.status === "done" || issue.status === "canceled") {
     throw new TacosError("This task is already closed", 409);
@@ -545,6 +546,7 @@ export async function reviewDelegation(input: {
 }): Promise<DelegationPanel> {
   const detail = await loadIssue(input.workspaceId, input.issueId, input.userId);
   const issue = detail.issue;
+  await assertProjectAccess(input.workspaceId, issue.projectId, input.userId, "edit");
   const row = (await runRow(issue.delegationRunId)) ?? (await latestRun(input.workspaceId, issue.id));
   const agentMeta = row?.agentId
     ? (getDb().$client.prepare("SELECT personal, manager_id AS m FROM workspace_agents WHERE id = ?").get(row.agentId) as { personal: number; m: string | null } | undefined)
@@ -679,10 +681,21 @@ export async function answerDelegation(input: {
       : pendingApprovalsForThread(asked.threadId ?? "").find((item) => item.requestId === input.requestId);
   if (!card) throw new TacosError("That request is no longer waiting for an answer", 404);
   if (!isOwner && input.allow) {
+    const detail = await loadIssue(input.workspaceId, input.issueId, input.userId);
+    const projAccess = await getProjectAccess(input.workspaceId, detail.issue.projectId, input.userId);
+    if (!projAccess.canEditWork) {
+      throw new TacosError("You do not have edit access on this project to approve tool actions", 403);
+    }
     const toolName = card.tool.replace(/^tacos\./, "");
     const params = card.params && typeof card.params === "object" ? (card.params as Record<string, unknown>) : {};
-    if (toolName.startsWith("delete_") || toolName === "forget_memory") {
-      throw new TacosError("Only the person who started this run can approve destructive actions", 403);
+    if (
+      toolName.startsWith("delete_") ||
+      toolName === "forget_memory" ||
+      toolName === "remember" ||
+      toolName === "send_peer_message" ||
+      toolName === "create_project"
+    ) {
+      throw new TacosError("Only the person who started this run can approve this action", 403);
     }
     if (typeof params.workspace === "string" && params.workspace.trim()) {
       const ws = getDb().$client.prepare("SELECT id, key, name FROM workspaces WHERE id = ?").get(input.workspaceId) as { id: string; key: string; name: string } | undefined;
@@ -828,6 +841,12 @@ export async function beginDelegation(row: RunRow): Promise<TurnPayload | null> 
       focusIssueId: thread.focusIssueId,
       threadId: thread.id,
       message: queued.message,
+      ...(isSharedAgentRun
+        ? {
+            allowedProjectIds: [thread.projectId || detail.issue.projectId],
+            allowPrivateDocs: false,
+          }
+        : {}),
       ...(thread.projectId
         ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
         : {}),
@@ -1004,6 +1023,7 @@ async function runApiDelegation(runId: string): Promise<void> {
       threadId: thread.id,
       message: payload.message,
       ...(allowedProjectIds ? { allowedProjectIds } : {}),
+      ...(isSharedAgent ? { allowPrivateDocs: false } : {}),
       ...(thread.projectId
         ? { project: { id: thread.projectId, name: thread.projectName, key: thread.projectKey } }
         : {}),
@@ -1040,7 +1060,7 @@ async function runApiDelegation(runId: string): Promise<void> {
       projectId: thread.projectId,
       projectKey: thread.projectKey,
       userId: row.userId,
-      approval: thread.approval,
+      approval: isSharedAgent && thread.approval === "full" ? "auto" : thread.approval,
       autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
       neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
       approvalWaitMs: APPROVAL_WAIT_MS,

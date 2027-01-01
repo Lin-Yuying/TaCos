@@ -129,12 +129,13 @@ export type MyAgentThreadView = {
 export function myAgentThreadView(workspaceId: string, userId: string, threadId: string): MyAgentThreadView {
   const sqlite = getDb().$client;
   const thread = sqlite.prepare(
-    `SELECT id, created_by, visibility, thread_kind AS threadKind, peer_user_id AS peerUserId, peer_auto_rounds AS peerAutoRounds
+    `SELECT id, created_by, visibility, project_id AS projectId, thread_kind AS threadKind, peer_user_id AS peerUserId, peer_auto_rounds AS peerAutoRounds
      FROM agent_threads WHERE id = ? AND workspace_id = ?`
   ).get(threadId, workspaceId) as {
     id: string;
     created_by: string;
     visibility: string;
+    projectId: string | null;
     threadKind: string | null;
     peerUserId: string | null;
     peerAutoRounds: number | null;
@@ -142,6 +143,18 @@ export function myAgentThreadView(workspaceId: string, userId: string, threadId:
   const isPeerParticipant = Boolean(thread && thread.threadKind === "peer_agent" && (thread.created_by === userId || thread.peerUserId === userId));
   if (!thread || (thread.visibility !== "shared" && thread.created_by !== userId && !isPeerParticipant)) {
     return { kind: "chat", identifier: null, taskTitle: null, taskStatus: null, run: null, suggestions: [] };
+  }
+  if (thread.created_by !== userId && thread.projectId) {
+    const canSeeProj = sqlite.prepare(`SELECT 1 FROM projects p
+      JOIN workspaces w ON w.id = p.workspace_id
+      JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = ?
+      WHERE p.id = ? AND p.workspace_id = ? AND p.deleted_at IS NULL AND w.deleted_at IS NULL
+        AND (w.members_see_all_tasks = 1 OR w.created_by = ? OR m.role = 'admin' OR p.created_by = ?
+          OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?))`)
+      .get(userId, thread.projectId, workspaceId, userId, userId, userId);
+    if (!canSeeProj) {
+      return { kind: "chat", identifier: null, taskTitle: null, taskStatus: null, run: null, suggestions: [] };
+    }
   }
   const task = sqlite.prepare(`SELECT i.identifier, i.title, i.status FROM agent_threads t JOIN issues i ON i.id = t.focus_issue_id AND i.deleted_at IS NULL
     WHERE t.id = ? AND t.workspace_id = ?`).get(threadId, workspaceId) as { identifier: string; title: string; status: string } | undefined;

@@ -26,6 +26,7 @@ import {
   workspaces,
 } from "@/db/schema";
 import { TacosError } from "@/lib/tacos-error";
+import { isPageLevel, type PageLevel } from "@/lib/page-level";
 import { UPLOAD_DIR } from "@/lib/attachments";
 import { DATA_DIR } from "@/lib/data-dir";
 import {
@@ -539,19 +540,8 @@ export async function writeWorkspaceExport(
     .from(pages)
     .where(and(eq(pages.workspaceId, workspaceId), isNull(pages.deletedAt)))
     .orderBy(asc(pages.position), asc(pages.createdAt));
-  // Effective sharing: a page is exported if it is shared itself or inherits sharing from an ancestor.
-  const pageById = new Map(allPageRows.map((row) => [row.id, row]));
-  const isEffectivelyShared = (row: PageRow): boolean => {
-    const seen = new Set<string>();
-    let current: PageRow | undefined = row;
-    while (current && !seen.has(current.id)) {
-      seen.add(current.id);
-      if (current.shared === 1) return true;
-      current = current.parentId ? pageById.get(current.parentId) : undefined;
-    }
-    return false;
-  };
-  const pageRows = allPageRows.filter(isEffectivelyShared);
+  // Never export private documents (shared = 0), even if nested under a shared parent.
+  const pageRows = allPageRows.filter((row) => row.shared === 1);
   const docPaths = buildDocPaths(pageRows);
   const pageIds = new Set(pageRows.map((page) => page.id));
   const pageAccessRows =
@@ -562,10 +552,10 @@ export async function writeWorkspaceExport(
           .innerJoin(users, eq(users.id, pageAccess.userId))
           .where(inArray(pageAccess.pageId, [...pageIds]))
       : [];
-  const pageAccessByName = new Map<string, { username: string; level: "view" | "edit" }[]>();
+  const pageAccessByName = new Map<string, { username: string; level: PageLevel }[]>();
   for (const row of pageAccessRows) {
     const list = pageAccessByName.get(row.pageId) ?? [];
-    list.push({ username: row.username, level: row.level === "edit" ? "edit" : "view" });
+    list.push({ username: row.username, level: isPageLevel(row.level) ? row.level : "view" });
     pageAccessByName.set(row.pageId, list);
   }
   const pageExport: ExportPage[] = pageRows.map((row) => ({

@@ -25,7 +25,7 @@ export async function POST(req: Request, ctx: Ctx) {
       return Response.json({ error: "body is required" }, { status: 400 });
     }
     await assertSeesIssue(key.workspaceId, id, key.createdBy);
-    await assertKeyIssueProject(key, id);
+    await assertKeyIssueProject(key, id, { write: "comment" });
     const detail = await addComment(key.workspaceId, id, body.body, {
       kind: "key",
       label: `api:${key.name}`,

@@ -26,7 +26,7 @@ export async function canReadRetainedAttachment(workspaceId:string,viewerId:stri
   }else if(kind==="page_versions"||kind==="page_comments"){
    const row=kind==="page_versions"
     ?db.prepare("SELECT page_id AS pageId,doc AS body,doc_compressed AS compressed FROM page_versions WHERE workspace_id=? AND id=?").get(workspaceId,id) as {pageId:string;body:string;compressed:string|null}|undefined
-    :db.prepare("SELECT page_id AS pageId,body,NULL AS compressed FROM page_comments WHERE workspace_id=? AND id=?").get(workspaceId,id) as {pageId:string;body:string;compressed:null}|undefined;
+    :db.prepare("SELECT page_id AS pageId,body,NULL AS compressed FROM page_comments WHERE workspace_id=? AND id=? AND deleted_at IS NULL").get(workspaceId,id) as {pageId:string;body:string;compressed:null}|undefined;
    if(row&&await getPage(workspaceId,row.pageId,viewerId)&&(await unpackText(row.body,row.compressed)).includes(attachmentId))return true;
   }else if(kind==="projects"||kind==="overview_doc_edits"){
    const row=kind==="projects"
@@ -34,7 +34,7 @@ export async function canReadRetainedAttachment(workspaceId:string,viewerId:stri
     :db.prepare("SELECT p.id AS projectId,e.doc_before||e.doc_after AS body FROM overview_doc_edits e JOIN projects p ON p.id=e.project_id WHERE p.workspace_id=? AND e.id=? AND p.deleted_at IS NULL").get(workspaceId,id) as {projectId:string;body:string}|undefined;
    if(row&&row.body.includes(attachmentId)&&await getProject(workspaceId,row.projectId,viewerId)&&(await getOverviewAccess(workspaceId,row.projectId,viewerId)).canView)return true;
   }else if(kind==="comments"){
-   const row=db.prepare("SELECT c.issue_id AS issueId,c.body FROM comments c JOIN issues i ON i.id=c.issue_id WHERE i.workspace_id=? AND c.id=?").get(workspaceId,id) as {issueId:string;body:string}|undefined;
+   const row=db.prepare("SELECT c.issue_id AS issueId,c.body FROM comments c JOIN issues i ON i.id=c.issue_id WHERE i.workspace_id=? AND c.id=? AND c.deleted_at IS NULL AND i.deleted_at IS NULL").get(workspaceId,id) as {issueId:string;body:string}|undefined;
    if(row&&row.body.includes(attachmentId)&&await findVisibleIssueRow(workspaceId,row.issueId,viewerId))return true;
   }else if(kind==="agent_messages"||kind==="agent_runs"){
    const row=kind==="agent_messages"

@@ -7,7 +7,7 @@ import { events, pageAccess, pageCollab, pageComments, pageFavorites, pageVersio
 import { attachmentImageType, getAttachment, removePageAttachments } from "./attachments";
 import { collabDocWritten, withStoredCollabPage, collabAccessChanged } from "./collab/live";
 import { isPageLevel, levelAllows, type PageLevel } from "./page-level";
-import { TacosError, getProject, listMembers, notify, nowIso } from "./issues";
+import { TacosError, assertProjectAccess, getProject, getProjectAccess, listMembers, notify, nowIso } from "./issues";
 import { assertProjectNotPaused } from "./project-pause-guard";
 import { DOC_UPDATE_MERGE_MS } from "./doc-update-groups";
 import { parseDocMentions } from "./mentions";
@@ -160,7 +160,35 @@ async function findPage(workspaceId: string, pageId: string): Promise<DocPage | 
   return row ? toPage(row) : null;
 }
 
-function restrictedVisibleProjectIds(workspaceId: string, viewerId: string): Set<string> | null {
+export function isWorkspaceAdminOrOwner(workspaceId: string, viewerId: string): boolean {
+  const sqlite = getDb().$client;
+  const ws = sqlite
+    .prepare("SELECT created_by FROM workspaces WHERE id = ? AND deleted_at IS NULL")
+    .get(workspaceId) as { created_by: string | null } | undefined;
+  if (!ws) return false;
+  if (ws.created_by === viewerId) return true;
+  const member = sqlite
+    .prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?")
+    .get(workspaceId, viewerId) as { role: string } | undefined;
+  return member?.role === "admin";
+}
+
+export async function canManageSharedPage(
+  workspaceId: string,
+  page: Pick<DocPage, "createdBy" | "shared" | "projectId">,
+  viewerId: string
+): Promise<boolean> {
+  if (page.createdBy === viewerId) return true;
+  if (!page.shared) return false;
+  if (isWorkspaceAdminOrOwner(workspaceId, viewerId)) return true;
+  if (page.projectId) {
+    const access = await getProjectAccess(workspaceId, page.projectId, viewerId);
+    return access.manage;
+  }
+  return false;
+}
+
+export function restrictedVisibleProjectIds(workspaceId: string, viewerId: string): Set<string> | null {
   const sqlite = getDb().$client;
   const ws = sqlite
     .prepare("SELECT created_by, members_see_all_tasks FROM workspaces WHERE id = ? AND deleted_at IS NULL")
@@ -173,16 +201,18 @@ function restrictedVisibleProjectIds(workspaceId: string, viewerId: string): Set
   if (member?.role === "admin") return null;
   const rows = sqlite
     .prepare(
-      "SELECT pm.project_id AS id FROM project_members pm JOIN projects p ON p.id = pm.project_id WHERE p.workspace_id = ? AND p.deleted_at IS NULL AND pm.user_id = ?"
+      `SELECT p.id FROM projects p
+       WHERE p.workspace_id = ? AND p.deleted_at IS NULL
+         AND (p.created_by = ? OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?))`
     )
-    .all(workspaceId, viewerId) as { id: string }[];
+    .all(workspaceId, viewerId, viewerId) as { id: string }[];
   return new Set(rows.map((r) => r.id));
 }
 
-function pageAllowedByProject(
+export function pageAllowedByProject(
   allowedProjects: Set<string> | null,
-  page: { projectId: string | null; createdBy: string }
-  , viewerId: string
+  page: { projectId: string | null; createdBy: string },
+  viewerId: string
 ): boolean {
   return allowedProjects === null || page.projectId === null || page.createdBy === viewerId || allowedProjects.has(page.projectId);
 }
@@ -228,6 +258,8 @@ export async function countVisibleDocumentsByProject(workspaceId: string, viewer
 const { doc: _bodyColumn, ...metadataColumns } = getTableColumns(pages);
 export async function listPageMetadata(workspaceId: string, viewerId: string, filter: {parentId?: string;projectId?: string;id?: string} = {}): Promise<PageMetadata[]> {
   const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
+  const adminOrOwner = isWorkspaceAdminOrOwner(workspaceId, viewerId);
+  const hasWs = Boolean(getDb().$client.prepare("SELECT 1 FROM workspaces WHERE id = ?").get(workspaceId));
   const conditions=[eq(pages.workspaceId,workspaceId),isNull(pages.deletedAt),or(eq(pages.shared,1),eq(pages.createdBy,viewerId))];
   if (filter.parentId) conditions.push(eq(pages.parentId,filter.parentId));
   if (filter.projectId) conditions.push(eq(pages.projectId,filter.projectId));
@@ -235,9 +267,32 @@ export async function listPageMetadata(workspaceId: string, viewerId: string, fi
   const rows=await getDb().select({...metadataColumns,override:pageAccess.level}).from(pages)
     .leftJoin(pageAccess,and(eq(pageAccess.pageId,pages.id),eq(pageAccess.userId,viewerId)))
     .where(and(...conditions)).orderBy(pages.position,pages.createdAt);
-  return rows
-    .filter((row) => pageAllowedByProject(allowedProjects, row, viewerId))
-    .map(({deletedAt:_deleted,trashRoot:_trash,override,...row})=>({...row,shared:row.shared===1,canEdit:row.createdBy===viewerId||(override??row.shareLevel)==="edit"}));
+  const visibleRows = rows.filter((row) => pageAllowedByProject(allowedProjects, row, viewerId));
+  const projectAccessMap = new Map<string, Awaited<ReturnType<typeof getProjectAccess>>>();
+  if (hasWs && !adminOrOwner) {
+    const distinctProjects = [...new Set(visibleRows.map((row) => row.projectId).filter((id): id is string => Boolean(id)))];
+    for (const pid of distinctProjects) {
+      projectAccessMap.set(pid, await getProjectAccess(workspaceId, pid, viewerId));
+    }
+  }
+  return visibleRows.map(({deletedAt:_deleted,trashRoot:_trash,override,...row})=>{
+    const shared = row.shared === 1;
+    let canEdit = false;
+    if (row.createdBy === viewerId) {
+      canEdit = true;
+    } else if (shared) {
+      if (adminOrOwner) {
+        canEdit = true;
+      } else if (row.projectId && hasWs) {
+        const pa = projectAccessMap.get(row.projectId);
+        if (pa?.manage) canEdit = true;
+        else canEdit = Boolean(pa?.canEditWork) && (override ?? row.shareLevel) === "edit";
+      } else {
+        canEdit = (override ?? row.shareLevel) === "edit";
+      }
+    }
+    return {...row,shared,canEdit};
+  });
 }
 
 // Iterative traversal preserves true hierarchy without quadratic parent searches or stack overflow.
@@ -398,8 +453,11 @@ export async function createPage(
       throw new TacosError("You cannot edit this page", 403);
     }
     inherit = parent;
-    // Subpages live wherever their parent lives; a project doc's children are project docs.
-    if (projectId === null) projectId = parent.projectId;
+    // Subpages live wherever their parent lives; never split a subtree across projects.
+    if (projectId !== null && projectId !== parent.projectId) {
+      throw new TacosError("A subpage stays in its parent's project", 400);
+    }
+    projectId = parent.projectId;
   }
   if (projectId) {
     const hasWs = Boolean(db.$client.prepare("SELECT 1 FROM workspaces WHERE id = ?").get(workspaceId));
@@ -407,6 +465,9 @@ export async function createPage(
       ? await getProject(workspaceId, projectId, viewerId)
       : await getProject(workspaceId, projectId);
     if (!project) throw new TacosError("Project not found", 404);
+    if (hasWs) {
+      await assertProjectAccess(workspaceId, project.id, viewerId, "edit");
+    }
     projectId = project.id;
   }
   let title = (input.title ?? "").trim().slice(0, 120) || "Untitled";
@@ -490,15 +551,18 @@ export async function duplicatePage(workspaceId: string, pageId: string, viewerI
   const source = await getPage(workspaceId, pageId, viewerId);
   if (!source) throw new TacosError("Document not found", 404);
   await requirePageLevel(source, viewerId, "edit");
-  const projectId = source.projectId && await getProject(workspaceId, source.projectId, viewerId)
-    ? source.projectId : null;
+  let projectId: string | null = null;
+  if (source.projectId && (await getProject(workspaceId, source.projectId, viewerId))) {
+    const access = await getProjectAccess(workspaceId, source.projectId, viewerId);
+    if (access.canEditWork) projectId = source.projectId;
+  }
   const names = new Set((await listPageMetadata(workspaceId, viewerId)).map((page) => page.title.toLocaleLowerCase()));
   const titleWithSuffix = (suffix: string) => `${source.title.slice(0, 120 - suffix.length).trimEnd()}${suffix}`;
   let title = titleWithSuffix(" (copy)");
   for (let n = 2; names.has(title.toLocaleLowerCase()); n++) title = titleWithSuffix(` (copy ${n})`);
-  // A top-level copy is private by default, even if the source is a shared subpage.
-  // It copies the saved body, not shares, comments, or the source's subpage tree.
-  return createPage(workspaceId, viewerId, { projectId, title, doc: source.doc, icon: source.icon });
+  // Preserve source sharing on copies so duplicating a private project doc never silently publishes it,
+  // while duplicating a shared project doc keeps project-shared visibility.
+  return createPage(workspaceId, viewerId, { projectId, title, doc: source.doc, icon: source.icon, shared: source.shared });
 }
 
 const MARKDOWN_FILE = /\.(md|markdown|mdx|txt)$/i;
@@ -534,6 +598,7 @@ async function siblingPage(
   title: string,
   projectId?: string | null
 ): Promise<DocPage | null> {
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
   const scopeFilter =
     parentId === null && projectId
       ? eq(pages.projectId, projectId)
@@ -541,7 +606,7 @@ async function siblingPage(
   const rows=await getDb().select().from(pages).where(and(eq(pages.workspaceId,workspaceId),
     isNull(pages.deletedAt),siblingsOf(parentId),or(eq(pages.shared,1),eq(pages.createdBy,viewerId)),
     scopeFilter)).orderBy(pages.position,pages.createdAt);
-  const row=rows.find(row=>row.title.toLowerCase()===title.toLowerCase());
+  const row=rows.find(row=>pageAllowedByProject(allowedProjects, row, viewerId) && row.title.toLowerCase()===title.toLowerCase());
   return row?toPage(row):null;
 }
 
@@ -567,11 +632,12 @@ export async function importMarkdownPage(
   viewerId: string,
   input: { path: string; content?: string; parsed?:{title:string;doc:string}; projectId?: string | null }
 ): Promise<ImportedPage> {
-  const projectId = input.projectId?.trim() || null;
+  let projectId = input.projectId?.trim() || null;
   if (projectId) {
     const project = await getProject(workspaceId, projectId, viewerId);
     if (!project) throw new TacosError("Project not found", 404);
-    assertProjectNotPaused(workspaceId, projectId);
+    await assertProjectAccess(workspaceId, project.id, viewerId, "edit");
+    projectId = project.id;
   }
   const segments = importSegments(input.path);
   const stem = segments.pop() ?? "Untitled";
@@ -648,17 +714,33 @@ async function preparePageMove(workspaceId:string,pageId:string,viewerId:string,
       ? await getProject(workspaceId, rawProjectId, viewerId)
       : await getProject(workspaceId, rawProjectId);
     if (!project) throw new TacosError("Project not found", 404);
+    if (hasWs) {
+      await assertProjectAccess(workspaceId, project.id, viewerId, "edit");
+    }
     projectId = project.id;
   }
+  const projectChanged = projectId !== page.projectId;
   const shared=parent?parent.shared:target.shared ?? page.shared;
   const people=parent?db.select().from(pageAccess).where(eq(pageAccess.pageId,parent.id)).all():[];
   const oldPeople=db.select().from(pageAccess).where(eq(pageAccess.pageId,pageId)).all();
   const key=(members:typeof people)=>JSON.stringify(members.map((p)=>[p.userId,p.level]).sort());
   const sharingChanged=shared!==page.shared||!!parent&&(parent.shareLevel!==page.shareLevel||key(people)!==key(oldPeople));
-  if (sharingChanged && (page.createdBy !== viewerId || descendants.some((child) => child.createdBy !== viewerId))) {
-    throw new TacosError("Only the page owner can change sharing", 403);
+  if (sharingChanged || projectChanged) {
+    const canManageRoot = await canManageSharedPage(workspaceId, page, viewerId);
+    let canManageAll = canManageRoot;
+    if (canManageAll) {
+      for (const child of descendants) {
+        if (!(await canManageSharedPage(workspaceId, child, viewerId))) {
+          canManageAll = false;
+          break;
+        }
+      }
+    }
+    if (!canManageAll) {
+      throw new TacosError("Only the page owner can change sharing", 403);
+    }
   }
-  const impact={token:moveVersion(workspaceId),requiresConfirmation:sharingChanged||projectId!==page.projectId,descendantCount:descendants.length,shared,level:parent?.shareLevel??page.shareLevel,projectId,sharingChanged};
+  const impact={token:moveVersion(workspaceId),requiresConfirmation:sharingChanged||projectChanged,descendantCount:descendants.length,shared,level:parent?.shareLevel??page.shareLevel,projectId,sharingChanged,projectChanged};
   return {page,parent,ids,people,impact};
 }
 export async function previewPageMove(workspaceId:string,pageId:string,viewerId:string,target:PageMoveTarget) {
@@ -671,7 +753,7 @@ export async function movePage(workspaceId:string,pageId:string,viewerId:string,
     if(moveVersion(workspaceId)!==impact.token)throw new TacosError("The document tree changed. Review the move again.",409);
     applyPageMove(tx,workspaceId,pageId,target,{page,parent,ids,people,impact});
   });
-  if(impact.sharingChanged)collabAccessChanged(ids);
+  if(impact.sharingChanged||impact.projectChanged)collabAccessChanged(ids);
 }
 
 function applyPageMove(tx:Pick<ReturnType<typeof getDb>,"select"|"insert"|"update"|"delete">,workspaceId:string,pageId:string,target:PageMoveTarget,prepared:Awaited<ReturnType<typeof preparePageMove>>) {
@@ -687,8 +769,8 @@ function applyPageMove(tx:Pick<ReturnType<typeof getDb>,"select"|"insert"|"updat
       tx.delete(pageAccess).where(inArray(pageAccess.pageId,ids)).run();
       if(people.length)tx.insert(pageAccess).values(ids.flatMap((id)=>people.map((person)=>({...person,pageId:id})))).run();
     }
-    if(impact.sharingChanged){
-      tx.update(events).set({visibility:impact.shared?(impact.projectId?"project":"workspace"):"private"}).where(and(eq(events.workspaceId,workspaceId),eq(events.objectType,"document"),inArray(events.objectId,ids))).run();
+    if(impact.sharingChanged||impact.projectChanged){
+      tx.update(events).set({projectId:impact.projectId,visibility:impact.shared?(impact.projectId?"project":"workspace"):"private"}).where(and(eq(events.workspaceId,workspaceId),eq(events.objectType,"document"),inArray(events.objectId,ids))).run();
     }
 }
 /** A batch is reviewed against one tree snapshot and committed in one transaction. */
@@ -701,7 +783,7 @@ export async function movePages(workspaceId:string,viewerId:string,pageIds:strin
  const snapshot=moveVersion(workspaceId);
  for(const item of prepared)if(!tokens[item.id]||tokens[item.id]!==item.plan.impact.token||tokens[item.id]!==snapshot)throw new TacosError("The document tree changed. Review the move again.",409);
  getDb().transaction(tx=>{if(moveVersion(workspaceId)!==snapshot)throw new TacosError("The document tree changed. Review the move again.",409);for(const item of roots)applyPageMove(tx,workspaceId,item.id,target,item.plan);});
- for(const item of roots)if(item.plan.impact.sharingChanged)collabAccessChanged(item.plan.ids);
+ for(const item of roots)if(item.plan.impact.sharingChanged||item.plan.impact.projectChanged)collabAccessChanged(item.plan.ids);
 }
 
 /** The page's parents, top first, as far up as this person may read. */
@@ -720,8 +802,9 @@ export async function pageAncestors(workspaceId: string, page: DocPage, viewerId
 }
 
 export async function listFavoritePages(workspaceId: string, viewerId: string): Promise<PageRef[]> {
-  return getDb()
-    .select({ id: pages.id, title: pages.title, icon: pages.icon })
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
+  const rows = await getDb()
+    .select({ id: pages.id, title: pages.title, icon: pages.icon, projectId: pages.projectId, createdBy: pages.createdBy })
     .from(pageFavorites)
     .innerJoin(pages, eq(pages.id, pageFavorites.pageId))
     .where(
@@ -733,6 +816,9 @@ export async function listFavoritePages(workspaceId: string, viewerId: string): 
       )
     )
     .orderBy(pageFavorites.position,pageFavorites.createdAt);
+  return rows
+    .filter((row) => pageAllowedByProject(allowedProjects, row, viewerId))
+    .map(({ id, title, icon }) => ({ id, title, icon }));
 }
 
 export async function isPageFavorite(pageId: string, viewerId: string): Promise<boolean> {
@@ -756,17 +842,31 @@ export async function togglePageFavorite(workspaceId: string, pageId: string, vi
   return true;
 }
 
-/** What this person may do: the author everything, others by the page's sharing. */
+/** What this person may do: author everything; shared pages intersect project role & doc level, with admin/lead manage. */
 export async function pageLevel(page: DocPage, viewerId: string): Promise<PageLevel | null> {
   if (page.createdBy === viewerId) return "edit";
   if (!page.shared) return null;
+  const allowedProjects = restrictedVisibleProjectIds(page.workspaceId, viewerId);
+  if (!pageAllowedByProject(allowedProjects, page, viewerId)) return null;
+  if (isWorkspaceAdminOrOwner(page.workspaceId, viewerId)) return "edit";
   const [row] = await getDb()
     .select({ level: pageAccess.level })
     .from(pageAccess)
     .where(and(eq(pageAccess.pageId, page.id), eq(pageAccess.userId, viewerId)))
     .limit(1);
-  const level = row?.level ?? page.shareLevel;
-  return isPageLevel(level) ? level : "view";
+  const rawLevel = row?.level ?? page.shareLevel;
+  let docLevel: PageLevel = isPageLevel(rawLevel) ? rawLevel : "view";
+  if (page.projectId) {
+    const hasWs = Boolean(getDb().$client.prepare("SELECT 1 FROM workspaces WHERE id = ?").get(page.workspaceId));
+    if (hasWs) {
+      const projAccess = await getProjectAccess(page.workspaceId, page.projectId, viewerId);
+      if (!projAccess.canView) return null;
+      if (projAccess.manage) return "edit";
+      if (!projAccess.canComment) return "view";
+      if (!projAccess.canEditWork && docLevel === "edit") docLevel = "comment";
+    }
+  }
+  return docLevel;
 }
 
 export async function requirePageLevel(page: DocPage, viewerId: string, needed: PageLevel): Promise<void> {
@@ -774,12 +874,21 @@ export async function requirePageLevel(page: DocPage, viewerId: string, needed: 
   throw new TacosError(needed === "edit" ? "You cannot edit this page" : "You cannot comment on this page", 403);
 }
 
-async function ownedSubtree(workspaceId: string, pageId: string, viewerId: string): Promise<string[]> {
+async function ownedSubtree(workspaceId: string, pageId: string, viewerId: string, requireAuthorOnly = false): Promise<string[]> {
   const page = await getPage(workspaceId, pageId, viewerId);
   if (!page) throw new TacosError("Page not found", 404);
-  if (page.createdBy !== viewerId) throw new TacosError("Only the page owner can change sharing", 403);
-  const owned = (await descendantsOf(workspaceId, pageId)).filter((p) => p.createdBy === viewerId);
-  return [pageId, ...owned.map((p) => p.id)];
+  const allowed = requireAuthorOnly
+    ? page.createdBy === viewerId
+    : await canManageSharedPage(workspaceId, page, viewerId);
+  if (!allowed) throw new TacosError("Only the page owner can change sharing", 403);
+  const descendants = await descendantsOf(workspaceId, pageId);
+  const manageable: string[] = [];
+  for (const child of descendants) {
+    if (requireAuthorOnly ? child.createdBy === viewerId : await canManageSharedPage(workspaceId, child, viewerId)) {
+      manageable.push(child.id);
+    }
+  }
+  return [pageId, ...manageable];
 }
 
 export async function listPageAccess(
@@ -949,6 +1058,7 @@ async function notifyDocMentions(page: DocPage, doc: string, authorId: string): 
     // U-11: an action never notifies its actor, including a self @.
     if (member.id === authorId) continue;
     if (!pageVisible(page, member.id)) continue;
+    if (!pageAllowedByProject(restrictedVisibleProjectIds(page.workspaceId, member.id), page, member.id)) continue;
     await notify({
       workspaceId: page.workspaceId,
       userId: member.id,
@@ -962,6 +1072,7 @@ async function notifyDocMentions(page: DocPage, doc: string, authorId: string): 
   const notified = new Set(members.filter((m) => added.includes(m.username.toLowerCase())).map((m) => m.id));
   for (const agent of await mentionedPersonalAgents(page.workspaceId, added)) {
     if (agent.ownerId === authorId || notified.has(agent.ownerId) || !pageVisible(page, agent.ownerId)) continue;
+    if (!pageAllowedByProject(restrictedVisibleProjectIds(page.workspaceId, agent.ownerId), page, agent.ownerId)) continue;
     notified.add(agent.ownerId);
     await notify({
       workspaceId: page.workspaceId,
@@ -1346,12 +1457,27 @@ export async function setPageShared(
   const page = await getPage(workspaceId, pageId, viewerId);
   if (!page) throw new TacosError("Page not found", 404);
   if (page.createdBy !== viewerId) throw new TacosError("Only the page owner can change sharing", 403);
-  const ids = await ownedSubtree(workspaceId,pageId,viewerId);
+  const descendants = await descendantsOf(workspaceId, pageId);
+  const owned = descendants.filter((p) => p.createdBy === viewerId);
+  const ownedSet = new Set([pageId, ...owned.map((p) => p.id)]);
+  const ids = [...ownedSet];
+  // Making a parent private detaches non-owned shared children to top-level instead of leaving split trees.
+  const detach = !shared
+    ? descendants.filter((p) => p.createdBy !== viewerId && p.parentId && ownedSet.has(p.parentId)).map((p) => p.id)
+    : [];
   await withStoredCollabPage(pageId, async () => {
-    await getDb()
-      .update(pages)
-      .set({ shared: shared ? 1 : 0 })
-      .where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, ids)));
+    getDb().transaction((tx) => {
+      if (detach.length) {
+        tx.update(pages).set({ parentId: null }).where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, detach))).run();
+      }
+      tx.update(pages)
+        .set({ shared: shared ? 1 : 0 })
+        .where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, ids)))
+        .run();
+      if (!shared) {
+        tx.delete(pageAccess).where(inArray(pageAccess.pageId, ids)).run();
+      }
+    });
   });
   collabAccessChanged(ids);
   const updated = await findPage(workspaceId, pageId);
@@ -1391,12 +1517,14 @@ export async function deletePage(
 ): Promise<string[]> {
   const page = await getPage(workspaceId, pageId, viewerId);
   if (!page) throw new TacosError("Page not found", 404);
-  if (page.createdBy !== viewerId) throw new TacosError("Only the page owner can delete it", 403);
+  if (!(await canManageSharedPage(workspaceId, page, viewerId))) {
+    throw new TacosError("Only the page owner can delete it", 403);
+  }
   const descendants = await descendantsOf(workspaceId, pageId);
   const owned = descendants.filter((p) => p.createdBy === viewerId);
   const ownedSet = new Set([pageId, ...owned.map((p) => p.id)]);
   const ids = [...ownedSet];
-  // Non-owned private subpages stay live at top-level instead of being trashed by another user.
+  // Non-owned subpages stay live at top-level instead of being trashed by another user (H-07).
   const detach = descendants.filter((p) => p.createdBy !== viewerId && p.parentId && ownedSet.has(p.parentId)).map((p) => p.id);
   getDb().transaction((tx) => {
     if (detach.length) {
@@ -1420,25 +1548,37 @@ export type TrashedPage = {
   deletedAt: string;
   // Pages deleted along with this one.
   subpageCount: number;
+  canRestore?: boolean;
 };
 
 /** One row per deletion. A private page stays visible only to its author here too. */
 export async function listTrashedPages(workspaceId: string, viewerId: string): Promise<TrashedPage[]> {
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
   const rows = await getDb()
     .select()
     .from(pages)
     .where(and(eq(pages.workspaceId, workspaceId), isNotNull(pages.deletedAt)))
     .orderBy(desc(pages.deletedAt));
-  return rows
-    .filter((row) => row.id === row.trashRoot && (row.shared === 1 || row.createdBy === viewerId))
-    .map((row) => ({
+  const roots = rows.filter(
+    (row) =>
+      row.id === row.trashRoot &&
+      (row.shared === 1 || row.createdBy === viewerId) &&
+      pageAllowedByProject(allowedProjects, row, viewerId)
+  );
+  const out: TrashedPage[] = [];
+  for (const row of roots) {
+    const canRestore = levelAllows(await pageLevel(toPage(row), viewerId), "edit");
+    out.push({
       id: row.id,
       title: row.title,
       icon: row.icon,
       createdBy: row.createdBy,
       deletedAt: row.deletedAt ?? "",
       subpageCount: rows.filter((other) => other.trashRoot === row.id).length - 1,
-    }));
+      canRestore,
+    });
+  }
+  return out;
 }
 
 async function findTrashed(workspaceId: string, pageId: string, viewerId: string): Promise<PageRow> {
@@ -1448,6 +1588,10 @@ async function findTrashed(workspaceId: string, pageId: string, viewerId: string
     .where(and(eq(pages.workspaceId, workspaceId), eq(pages.trashRoot, pageId), eq(pages.id, pageId)))
     .limit(1);
   if (!row || !(row.shared === 1 || row.createdBy === viewerId)) {
+    throw new TacosError("Page not found", 404);
+  }
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
+  if (!pageAllowedByProject(allowedProjects, row, viewerId)) {
     throw new TacosError("Page not found", 404);
   }
   return row;
@@ -1480,7 +1624,8 @@ export async function purgePage(
   isWorkspaceOwner: boolean
 ): Promise<void> {
   const row = await findTrashed(workspaceId, pageId, viewerId);
-  if (row.createdBy !== viewerId && !isWorkspaceOwner) {
+  const canManage = isWorkspaceOwner || (row.shared === 1 && isWorkspaceAdminOrOwner(workspaceId, viewerId));
+  if (row.createdBy !== viewerId && !canManage) {
     throw new TacosError("Only the page owner or the workspace owner can delete it forever", 403);
   }
   const {purgePageRecords}=await import("./permanent-cleanup");
@@ -1489,8 +1634,9 @@ export async function purgePage(
 
 /** Backlinks and [[Title]] need a cheap title → page lookup for the viewer. */
 export async function listPageRefs(workspaceId: string, viewerId: string): Promise<PageRef[]> {
-  const rows = await getDb()
-    .select({ id: pages.id, title: pages.title, icon: pages.icon,parentId:pages.parentId })
+  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
+  const allRows = await getDb()
+    .select({ id: pages.id, title: pages.title, icon: pages.icon, parentId: pages.parentId, projectId: pages.projectId, createdBy: pages.createdBy })
     .from(pages)
     .where(
       and(
@@ -1500,6 +1646,7 @@ export async function listPageRefs(workspaceId: string, viewerId: string): Promi
       )
     )
     .orderBy(pages.createdAt);
+  const rows = allRows.filter((row) => pageAllowedByProject(allowedProjects, row, viewerId));
   const byId=new Map(rows.map(row=>[row.id,row]));
   return rows.map(row=>{const path=[row.title],seen=new Set([row.id]);let parent=row.parentId;while(parent&&!seen.has(parent)){seen.add(parent);const ancestor=byId.get(parent);if(!ancestor)break;path.unshift(ancestor.title);parent=ancestor.parentId;}return{id:row.id,title:row.title,icon:row.icon,path:path.join(" / ")};});
 }
@@ -1520,7 +1667,12 @@ export function pageLookup(refs: PageRef[]): Record<string, PageRef> {
 
 /** Rebuilds a page's outgoing links from what it stores. The page is the source of truth. */
 async function refreshPageLinks(workspaceId: string, viewerId: string, page: DocPage): Promise<void> {
-  const refs = await listPageRefs(workspaceId, viewerId);
+  const allRefs = await listPageRefs(workspaceId, viewerId);
+  const refs = page.shared
+    ? allRefs.filter((ref) =>
+        Boolean(getDb().select({ id: pages.id }).from(pages).where(and(eq(pages.id, ref.id), eq(pages.shared, 1))).get())
+      )
+    : allRefs;
   replacePageLinks(workspaceId, page.id, pageLinkTargets(page.doc, refs));
 }
 

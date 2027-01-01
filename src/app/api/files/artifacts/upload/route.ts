@@ -1,8 +1,8 @@
 import path from "node:path";
 import { getSessionUser, requireWorkspace } from "@/lib/auth";
-import { getProject } from "@/lib/issues";
-import { assertProjectNotPaused } from "@/lib/project-pause-guard";
+import { getOverviewAccess, getProject } from "@/lib/issues";
 import { publishArtifact } from "@/lib/artifacts";
+import { usedBytes, workspaceQuotaBytes } from "@/lib/attachments";
 import { TacosError } from "@/lib/tacos-error";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
@@ -78,14 +78,20 @@ export async function POST(req: Request) {
     if (!project) {
       return Response.json({ error: "Project not found" }, { status: 404 });
     }
-    assertProjectNotPaused(workspaceId, projectId);
+    const access = await getOverviewAccess(workspaceId, project.id, user.id);
+    if (!access.canEdit) {
+      throw new TacosError("You need edit access on this project to upload files", 403);
+    }
+    if ((await usedBytes(workspaceId)) + file.size > workspaceQuotaBytes()) {
+      throw new TacosError("Workspace storage limit reached", 413);
+    }
 
     const name = sanitizeRelativeName(relativePath || file.name) || "file";
     const buffer = Buffer.from(await file.arrayBuffer());
     const mime = inferMime(name, file.type || "");
     const artifact = await publishArtifact({
       workspaceId,
-      projectId,
+      projectId: project.id,
       name,
       mime,
       contentBuffer: buffer,

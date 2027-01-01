@@ -317,6 +317,7 @@ function docRows(ctx: Ctx): Row[] {
     ctx.match,
     sql`p.deleted_at IS NULL`,
     sql`(p.shared = 1 OR p.created_by = ${ctx.viewerId})`,
+    sql`(p.project_id IS NULL OR p.created_by = ${ctx.viewerId} OR ${projectVisible("p", ctx)})`,
     ...dateConditions("p.created_at", "p.updated_at", ctx.filters),
   ];
   if (ctx.projectId) conds.push(sql`p.project_id = ${ctx.projectId}`);
@@ -344,6 +345,7 @@ function docCount(ctx: Ctx): number {
     ctx.match,
     sql`p.deleted_at IS NULL`,
     sql`(p.shared = 1 OR p.created_by = ${ctx.viewerId})`,
+    sql`(p.project_id IS NULL OR p.created_by = ${ctx.viewerId} OR ${projectVisible("p", ctx)})`,
     ...dateConditions("p.created_at", "p.updated_at", ctx.filters),
   ];
   if (ctx.projectId) conds.push(sql`p.project_id = ${ctx.projectId}`);
@@ -453,12 +455,16 @@ function docCommentRows(ctx: Ctx): Row[] {
     sql`c.deleted_at IS NULL`,
     sql`p.deleted_at IS NULL`,
     sql`(p.shared = 1 OR p.created_by = ${ctx.viewerId})`,
+    sql`(p.project_id IS NULL OR p.created_by = ${ctx.viewerId} OR ${projectVisible("p", ctx)})`,
     ...dateConditions("c.created_at", "c.created_at", ctx.filters),
   ];
   if (ctx.projectId) conds.push(sql`p.project_id = ${ctx.projectId}`);
+  const contextCol = ctx.seesAll
+    ? sql`pr.name`
+    : sql`CASE WHEN pr.id IS NOT NULL AND (pr.created_by = ${ctx.viewerId} OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = pr.id AND pm.user_id = ${ctx.viewerId})) THEN pr.name ELSE NULL END`;
   return getDb().all<Row>(sql`
     SELECT c.id, p.id AS open_id, p.title, NULL AS ref, c.body,
-           u.display_name AS byline, pr.name AS context,
+           u.display_name AS byline, ${contextCol} AS context,
            c.created_at, c.created_at AS updated_at
     FROM search_fts
     JOIN page_comments c ON c.id = search_fts.ref_id
@@ -479,6 +485,7 @@ function docCommentCount(ctx: Ctx): number {
     sql`c.deleted_at IS NULL`,
     sql`p.deleted_at IS NULL`,
     sql`(p.shared = 1 OR p.created_by = ${ctx.viewerId})`,
+    sql`(p.project_id IS NULL OR p.created_by = ${ctx.viewerId} OR ${projectVisible("p", ctx)})`,
     ...dateConditions("c.created_at", "c.created_at", ctx.filters),
   ];
   if (ctx.projectId) conds.push(sql`p.project_id = ${ctx.projectId}`);
@@ -681,7 +688,8 @@ function threadRows(ctx: Ctx): Row[] {
     sql`search_fts.kind = 'agent_thread'`,
     ctx.match,
     sql`t.temporary = 0`,
-    sql`(t.visibility = 'shared' OR t.created_by = ${ctx.viewerId})`,
+    sql`(t.visibility = 'shared' OR t.created_by = ${ctx.viewerId} OR (t.thread_kind = 'peer_agent' AND t.peer_user_id = ${ctx.viewerId}))`,
+    sql`(t.project_id IS NULL OR t.created_by = ${ctx.viewerId} OR ${projectVisible("t", ctx)})`,
     ...dateConditions("t.created_at", "t.updated_at", ctx.filters),
   ];
   if (ctx.projectId) conds.push(sql`t.project_id = ${ctx.projectId}`);
@@ -712,7 +720,8 @@ function threadCount(ctx: Ctx): number {
     sql`search_fts.kind = 'agent_thread'`,
     ctx.match,
     sql`t.temporary = 0`,
-    sql`(t.visibility = 'shared' OR t.created_by = ${ctx.viewerId})`,
+    sql`(t.visibility = 'shared' OR t.created_by = ${ctx.viewerId} OR (t.thread_kind = 'peer_agent' AND t.peer_user_id = ${ctx.viewerId}))`,
+    sql`(t.project_id IS NULL OR t.created_by = ${ctx.viewerId} OR ${projectVisible("t", ctx)})`,
     ...dateConditions("t.created_at", "t.updated_at", ctx.filters),
   ];
   if (ctx.projectId) conds.push(sql`t.project_id = ${ctx.projectId}`);
@@ -720,8 +729,8 @@ function threadCount(ctx: Ctx): number {
 }
 
 function attachmentRows(ctx: Ctx): Row[] {
-  const pageVisible = sql`(p.id IS NOT NULL AND p.deleted_at IS NULL AND (p.shared = 1 OR p.created_by = ${ctx.viewerId}))`;
-  const threadVisible = sql`(t.id IS NOT NULL AND t.temporary = 0 AND (t.visibility = 'shared' OR t.created_by = ${ctx.viewerId}))`;
+  const pageVisible = sql`(p.id IS NOT NULL AND p.deleted_at IS NULL AND (p.shared = 1 OR p.created_by = ${ctx.viewerId}) AND (p.project_id IS NULL OR p.created_by = ${ctx.viewerId} OR ${projectVisible("p", ctx)}))`;
+  const threadVisible = sql`(t.id IS NOT NULL AND t.temporary = 0 AND (t.visibility = 'shared' OR t.created_by = ${ctx.viewerId} OR (t.thread_kind = 'peer_agent' AND t.peer_user_id = ${ctx.viewerId})) AND (t.project_id IS NULL OR t.created_by = ${ctx.viewerId} OR ${projectVisible("t", ctx)}))`;
   const pageScope = ctx.projectId ? sql`p.project_id = ${ctx.projectId}` : sql`1`;
   const threadScope = ctx.projectId ? sql`t.project_id = ${ctx.projectId}` : sql`1`;
   const conds = [
@@ -767,8 +776,8 @@ function attachmentRows(ctx: Ctx): Row[] {
 }
 
 function attachmentCount(ctx: Ctx): number {
-  const pageVisible = sql`(p.id IS NOT NULL AND p.deleted_at IS NULL AND (p.shared = 1 OR p.created_by = ${ctx.viewerId}))`;
-  const threadVisible = sql`(t.id IS NOT NULL AND t.temporary = 0 AND (t.visibility = 'shared' OR t.created_by = ${ctx.viewerId}))`;
+  const pageVisible = sql`(p.id IS NOT NULL AND p.deleted_at IS NULL AND (p.shared = 1 OR p.created_by = ${ctx.viewerId}) AND (p.project_id IS NULL OR p.created_by = ${ctx.viewerId} OR ${projectVisible("p", ctx)}))`;
+  const threadVisible = sql`(t.id IS NOT NULL AND t.temporary = 0 AND (t.visibility = 'shared' OR t.created_by = ${ctx.viewerId} OR (t.thread_kind = 'peer_agent' AND t.peer_user_id = ${ctx.viewerId})) AND (t.project_id IS NULL OR t.created_by = ${ctx.viewerId} OR ${projectVisible("t", ctx)}))`;
   const pageScope = ctx.projectId ? sql`p.project_id = ${ctx.projectId}` : sql`1`;
   const threadScope = ctx.projectId ? sql`t.project_id = ${ctx.projectId}` : sql`1`;
   const conds = [

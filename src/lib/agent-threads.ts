@@ -450,7 +450,7 @@ async function requireThreadRow(
       turnUserId: agentThreads.turnUserId,
     })
     .from(agentThreads)
-    .leftJoin(projects, eq(projects.id, agentThreads.projectId))
+    .leftJoin(projects, and(eq(projects.id, agentThreads.projectId), eq(projects.workspaceId, workspaceId)))
     .innerJoin(users, eq(users.id, agentThreads.createdBy))
     .leftJoin(
       agentThreadFlags,
@@ -465,9 +465,13 @@ async function requireThreadRow(
     )
     .limit(1);
   if (!row) throw new TacosError("Conversation not found", 404);
-  if (row.thread.createdBy !== userId && row.thread.projectId) {
+  let projectVisible = true;
+  if (row.thread.projectId) {
     const project = await getProject(workspaceId, row.thread.projectId, userId);
-    if (!project) throw new TacosError("Conversation not found", 404);
+    if (!project) {
+      if (row.thread.createdBy !== userId) throw new TacosError("Conversation not found", 404);
+      projectVisible = false;
+    }
   }
   let turnUserName: string | null = null;
   if (row.turnUserId) {
@@ -543,12 +547,12 @@ async function requireThreadRow(
   }
   return {
     thread: threadRow(
-      row.thread,
+      projectVisible ? row.thread : { ...row.thread, projectId: "" },
       {
-        projectName: row.projectName,
-        projectKey: row.projectKey,
-        projectColor: row.projectColor,
-        projectIcon: row.projectIcon,
+        projectName: projectVisible ? row.projectName : null,
+        projectKey: projectVisible ? row.projectKey : null,
+        projectColor: projectVisible ? row.projectColor : null,
+        projectIcon: projectVisible ? row.projectIcon : null,
         authorName: row.authorName,
         pinnedAt: row.pinnedAt,
         unread: row.unread,
@@ -638,6 +642,9 @@ export async function setAgentThreadVisibility(
 ): Promise<AgentThread> {
   const { thread } = await requireThreadRow(workspaceId, userId, threadId);
   if (!thread.mine) throw new TacosError("Only the author can share this conversation", 403);
+  if (thread.threadKind === "peer_agent") {
+    throw new TacosError("Peer-agent conversations stay private between the two participants", 400);
+  }
   await getDb()
     .update(agentThreads)
     .set({ visibility: asVisibility(visibility), updatedAt: new Date().toISOString() })
@@ -910,7 +917,8 @@ export async function forkAgentThreadFromMessage(
   messageId: string
 ): Promise<AgentThread> {
   const { thread, messages } = await requireThreadRow(workspaceId, userId, threadId, "all");
-  if (thread.visibility !== "shared" && thread.createdBy !== userId) {
+  const isPeerParticipant = thread.threadKind === "peer_agent" && thread.peerUserId === userId;
+  if (thread.visibility !== "shared" && thread.createdBy !== userId && !isPeerParticipant) {
     throw new TacosError("Only a shared chat can be forked here", 400);
   }
   const end = messages.findIndex((message) => message.id === messageId);
@@ -1206,11 +1214,21 @@ export async function getSourceThread(
   viewerId: string
 ): Promise<SourceThread | null> {
   const [row] = await getDb()
-    .select({ id: agentThreads.id, title: agentThreads.title })
+    .select({
+      id: agentThreads.id,
+      title: agentThreads.title,
+      createdBy: agentThreads.createdBy,
+      projectId: agentThreads.projectId,
+    })
     .from(agentThreads)
     .where(and(eq(agentThreads.workspaceId, workspaceId), eq(agentThreads.id, threadId), visibleTo(viewerId)))
     .limit(1);
-  return row ?? null;
+  if (!row) return null;
+  if (row.createdBy !== viewerId && row.projectId) {
+    const project = await getProject(workspaceId, row.projectId, viewerId);
+    if (!project) return null;
+  }
+  return { id: row.id, title: row.title };
 }
 
 export type ThreadTask = { id: string; ref: string; title: string; status: Status };
@@ -1221,10 +1239,20 @@ export async function listThreadTasks(
   threadId: string,
   viewerId: string
 ): Promise<ThreadTask[]> {
-  const thread = await getDb().select({ focus: agentThreads.focusIssueId }).from(agentThreads)
+  const thread = await getDb()
+    .select({
+      focus: agentThreads.focusIssueId,
+      createdBy: agentThreads.createdBy,
+      projectId: agentThreads.projectId,
+    })
+    .from(agentThreads)
     .where(and(eq(agentThreads.id, threadId), eq(agentThreads.workspaceId, workspaceId), visibleTo(viewerId)))
     .get();
   if (!thread) throw new TacosError("Conversation not found", 404);
+  if (thread.createdBy !== viewerId && thread.projectId) {
+    const project = await getProject(workspaceId, thread.projectId, viewerId);
+    if (!project) throw new TacosError("Conversation not found", 404);
+  }
   const rows = await listIssues(workspaceId, { sourceThreadId: threadId, viewerId, status: "all", summary: true });
   const toTask = (row: (typeof rows)[number]) => ({ id: row.id, ref: row.identifier, title: row.title, status: row.status });
   const out = rows.map(toTask);

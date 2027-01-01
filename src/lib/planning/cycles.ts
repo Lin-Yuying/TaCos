@@ -747,10 +747,10 @@ export async function getCycleDetail(
     cycleCapacity(workspaceId, cycleId, viewerId),
   ]);
   const burndown = await cycleBurndown(cycle, tasks, today);
-  return { cycle, tasks, burndown, capacity, members: memberLoad(workspaceId, tasks) };
+  return { cycle, tasks, burndown, capacity, members: await memberLoad(workspaceId, tasks, viewerId) };
 }
 
-function memberLoad(workspaceId: string, tasks: IssueWithLabels[]): MemberLoad[] {
+async function memberLoad(workspaceId: string, tasks: IssueWithLabels[], viewerId?: string): Promise<MemberLoad[]> {
   const people = new Map<string, MemberLoad>();
   for (const task of tasks) {
     if (task.status === "canceled") continue;
@@ -766,11 +766,25 @@ function memberLoad(workspaceId: string, tasks: IssueWithLabels[]): MemberLoad[]
     "SELECT id FROM cycles WHERE workspace_id = ? AND status = 'completed' ORDER BY ends_at DESC LIMIT 3"
   ).all(workspaceId) as { id: string }[];
   if (recent.length) {
+    const allowedProjectIds = viewerId
+      ? (await listProjects(workspaceId, viewerId)).map((p) => p.id)
+      : null;
+    if (allowedProjectIds && allowedProjectIds.length === 0) {
+      return [...people.values()].sort((a, b) => b.count - a.count || a.displayName.localeCompare(b.displayName));
+    }
     const marks = recent.map(() => "?").join(",");
+    const projClause = allowedProjectIds
+      ? ` AND i.project_id IN (${allowedProjectIds.map(() => "?").join(",")})`
+      : "";
     const done = getDb().$client.prepare(
-      `SELECT a.user_id AS id, count(*) AS n FROM issue_assignees a JOIN issues i ON i.id = a.issue_id
-       WHERE i.cycle_id IN (${marks}) AND i.status = 'done' AND i.deleted_at IS NULL GROUP BY a.user_id`
-    ).all(...recent.map((row) => row.id)) as { id: string; n: number }[];
+      `SELECT a.user_id AS id, count(*) AS n
+       FROM issue_assignees a
+       JOIN issues i ON i.id = a.issue_id
+       JOIN projects p ON p.id = i.project_id
+       WHERE i.cycle_id IN (${marks}) AND i.status = 'done' AND i.deleted_at IS NULL
+         AND p.deleted_at IS NULL AND i.review_status <> 'rejected'${projClause}
+       GROUP BY a.user_id`
+    ).all(...recent.map((row) => row.id), ...(allowedProjectIds ?? [])) as { id: string; n: number }[];
     const byId = new Map(done.map((row) => [row.id, row.n]));
     // Someone who finished nothing in those cycles has no usual load yet: show the count alone.
     for (const row of people.values()) { const n = byId.get(row.id); row.usual = n ? Math.round(n / recent.length) : null; }

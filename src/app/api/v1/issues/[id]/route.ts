@@ -27,7 +27,7 @@ export async function GET(req: Request, ctx: Ctx) {
     const detail = await getIssueDetail(key.workspaceId, id, key.createdBy);
     if (!detail) throw new TacosError(`Issue "${id}" not found`, 404);
     assertKeyProjectId(key, detail.issue.projectId, detail.issue.projectKey);
-    return Response.json(await issueDetailPayload(key.workspaceId, detail));
+    return Response.json(await issueDetailPayload(key.workspaceId, detail, key.projectIds, key.createdBy));
   } catch (err) {
     return errorResponse(err);
   }
@@ -53,7 +53,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
           : [];
     }
     await assertSeesIssue(key.workspaceId, id, key.createdBy);
-    await assertKeyIssueProject(key, id);
+    await assertKeyIssueProject(key, id, { write: "edit" });
     const detail = await updateIssue(
       key.workspaceId,
       id,
@@ -97,7 +97,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
       },
       apiActor(key)
     );
-    return Response.json(await issueDetailPayload(key.workspaceId, detail));
+    return Response.json(await issueDetailPayload(key.workspaceId, detail, key.projectIds, key.createdBy));
   } catch (err) {
     return errorResponse(err);
   }
@@ -108,7 +108,7 @@ export async function DELETE(req: Request, ctx: Ctx) {
     const key = await requireApiKey(req);
     const { id } = await ctx.params;
     await assertSeesIssue(key.workspaceId, id, key.createdBy);
-    await assertKeyIssueProject(key, id);
+    await assertKeyIssueProject(key, id, { write: "edit" });
     const deleted = await deleteIssue(key.workspaceId, id, apiActor(key));
     return Response.json({
       deleted: { id: deleted.id, identifier: deleted.identifier, title: deleted.title },

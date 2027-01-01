@@ -51,6 +51,14 @@ export type TurnPayload = {
   watchdog?: boolean;
   /** Plan item 11: a proactive run; TaCos refuses every write except the person's memory and suggestions. */
   readOnly?: boolean;
+  /** True when answering inside a 2-party peer_agent thread (strictly work-only, no private docs/inbox/cross-workspace). */
+  peerReply?: boolean;
+  /** Optional explicit project allowlist enforced on the issued per-turn tool grant. */
+  allowedProjectIds?: string[] | null;
+  /** When false, private docs (shared = 0) are hidden from this run's tools. */
+  allowPrivateDocs?: boolean;
+  /** When false, tools cannot cross into other workspaces. */
+  allowCrossWorkspace?: boolean;
   /** Dedicated host OS sandbox for shared-agent runs (personal = 0). */
   sharedSandbox?: import("@/lib/harness/sandbox").SharedAgentSandbox | null;
 };

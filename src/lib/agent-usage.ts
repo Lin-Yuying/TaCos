@@ -203,17 +203,37 @@ export async function agentUsageSummary(workspaceId: string, days = 30, viewerId
     .orderBy(desc(agentUsage.createdAt));
   let rows = rawRows;
   if (viewerId) {
-    const { seesAllTasks } = await import("./issues");
-    if (!(await seesAllTasks(workspaceId, viewerId))) {
-      const db = getDb().$client;
-      const visibleIssueRows = db.prepare(
-        `SELECT i.id FROM issues i JOIN projects p ON p.id = i.project_id
-         WHERE i.workspace_id = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND (
-           p.created_by = ? OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?)
-         )`
-      ).all(workspaceId, viewerId, viewerId) as { id: string }[];
-      const visibleIssues = new Set(visibleIssueRows.map((r) => r.id));
-      rows = rawRows.filter((row) => row.userId === viewerId || (row.issueId !== null && visibleIssues.has(row.issueId)));
+    const db = getDb().$client;
+    const ws = db.prepare("SELECT created_by, members_see_all_tasks FROM workspaces WHERE id = ?").get(workspaceId) as { created_by: string | null; members_see_all_tasks: number } | undefined;
+    const member = db.prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?").get(workspaceId, viewerId) as { role: string } | undefined;
+    const isAdmin = ws?.created_by === viewerId || member?.role === "admin";
+    if (!isAdmin) {
+      const sharedAgentRows = db
+        .prepare("SELECT id FROM workspace_agents WHERE workspace_id = ? AND personal = 0")
+        .all(workspaceId) as { id: string }[];
+      const sharedAgents = new Set(sharedAgentRows.map((r) => r.id));
+      const { seesAllTasks } = await import("./issues");
+      const canSeeAll = await seesAllTasks(workspaceId, viewerId);
+      const visibleIssues = canSeeAll
+        ? null
+        : new Set(
+            (db
+              .prepare(
+                `SELECT i.id FROM issues i JOIN projects p ON p.id = i.project_id
+                 WHERE i.workspace_id = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND (
+                   p.created_by = ? OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?)
+                 )`
+              )
+              .all(workspaceId, viewerId, viewerId) as { id: string }[]
+            ).map((r) => r.id)
+          );
+      rows = rawRows.filter((row) => {
+        if (row.userId === viewerId) return true;
+        // Plain members only see other users' usage for shared agents (never other users' personal agent/direct chats).
+        if (!row.agentId || !sharedAgents.has(row.agentId)) return false;
+        if (visibleIssues === null) return true;
+        return row.issueId !== null && visibleIssues.has(row.issueId);
+      });
     }
   }
   const agentIds = [...new Set(rows.map((row) => row.agentId).filter((id): id is string => Boolean(id)))];

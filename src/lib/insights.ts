@@ -1099,13 +1099,18 @@ export async function aggregateInsights(
     ).map((row) => [row.id, row])
   );
   // Review latency per agent: from the run finishing to the reviewer approving it.
-  const approvalRows = tableIds.length
+  const projMarks = visibleProjectIds.map(() => "?").join(",");
+  const approvalRows = tableIds.length && visibleProjectIds.length
     ? (getDb().$client.prepare(`SELECT e.issue_id AS issueId, json_extract(e.data, '$.agent') AS agentId,
           (julianday(e.created_at) - julianday((SELECT max(r.finished_at) FROM agent_runs r
             WHERE r.issue_id = e.issue_id AND r.agent_id = json_extract(e.data, '$.agent') AND r.finished_at <= e.created_at))) * 24 AS hours
-        FROM events e JOIN issues i ON i.id = e.issue_id
-        WHERE i.workspace_id = ? AND e.type = 'agent_approved' AND e.created_at >= ? AND e.created_at < ?`)
-        .all(workspaceId, bounds.startIso, bounds.endIso) as { issueId: string; agentId: string | null; hours: number | null }[])
+        FROM events e
+        JOIN issues i ON i.id = e.issue_id
+        JOIN projects p ON p.id = i.project_id
+        WHERE i.workspace_id = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL
+          AND i.review_status <> 'rejected' AND i.project_id IN (${projMarks})
+          AND e.type = 'agent_approved' AND e.created_at >= ? AND e.created_at < ?`)
+        .all(workspaceId, ...visibleProjectIds, bounds.startIso, bounds.endIso) as { issueId: string; agentId: string | null; hours: number | null }[])
         // A task filter scopes reviews to the same tasks as the runs.
         .filter((row) => !taskFiltersActive || filteredIds.has(row.issueId))
     : [];

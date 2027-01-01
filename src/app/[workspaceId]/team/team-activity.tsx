@@ -34,7 +34,7 @@ export async function TeamActivity({
       personId: personId || undefined,
     }),
     listProjects(workspaceId, viewerId),
-    listMembers(workspaceId),
+    listMembers(workspaceId, viewerId),
   ]);
   return (
     <ActivityView

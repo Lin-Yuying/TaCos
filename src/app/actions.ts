@@ -1,6 +1,6 @@
 "use server";
 
-import { changeIssueCollection, listMembers } from "@/lib/issues";
+import { changeIssueCollection, listMembers, listProjects } from "@/lib/issues";
 import { getDb } from "@/db/client";
 import { patchProjectOverview } from "@/lib/project-overview-store";
 import type { ProjectProperties } from "@/lib/project-overview-details";
@@ -260,7 +260,7 @@ export async function purgeIssueAction(workspaceId: string, issueId: string) {
   return run<void>(async () => {
     const { user } = await requireWorkspace(workspaceId);
     await assertSeesIssue(workspaceId, issueId, user.id);
-    await purgeIssue(workspaceId, issueId);
+    await purgeIssue(workspaceId, issueId, user.id);
     refresh(workspaceId);
   });
 }
@@ -473,8 +473,8 @@ export async function createProjectAction(
 /** The prefixes already used, so New project can suggest a free one as the name is typed. */
 export async function projectKeysAction(workspaceId: string) {
   return run<string[]>(async () => {
-    await requireWorkspace(workspaceId);
-    return (getDb().$client.prepare("SELECT key FROM projects WHERE workspace_id = ?").all(workspaceId) as { key: string }[]).map((row) => row.key);
+    const { user } = await requireWorkspace(workspaceId);
+    return (await listProjects(workspaceId, user.id)).map((project) => project.key);
   });
 }
 
@@ -733,7 +733,8 @@ export async function createLabelAction(workspaceId: string, input: { name: stri
 
 export async function deleteLabelAction(workspaceId: string, id: string) {
   return run<void>(async () => {
-    await requireWorkspace(workspaceId);
+    const ctx = await requireWorkspace(workspaceId);
+    if (ctx.role !== "admin") throw new TacosError("Only workspace admins can delete labels", 403);
     await deleteLabel(workspaceId, id);
     refresh(workspaceId,"layout");
   });

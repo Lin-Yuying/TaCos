@@ -57,19 +57,21 @@ export function pauseAgentsManagedBy(db: Database.Database, userId: string, work
     .run(...[userId, name, now, now, userId, ...(workspaceId ? [workspaceId] : [])]);
 }
 
-/** Owner or Co-admin (or the current manager handing over) picks a person in the workspace. */
+/** Owner or Co-admin picks a person in the workspace to host a shared agent.
+ *  Non-admins cannot reassign a shared agent onto another member's computer, and
+ *  changing the host always clears sandboxReadonlyPaths so host paths never transfer. */
 export function setAgentManager(workspaceId: string, actorId: string, agentId: string, managerId: string) {
   const agent = agentRow(workspaceId, agentId);
   if (!agent) throw new TacosError("Agent not found", 404);
   if (agent.personal) throw new TacosError("A personal agent always belongs to its member", 400);
   const actor = roleIn(workspaceId, actorId);
   if (!actor) throw new TacosError("Agent not found", 404);
-  if (!isWorkspaceAdmin(actor) && agent.manager_id !== actorId) {
+  if (!isWorkspaceAdmin(actor)) {
     throw new TacosError("Only the workspace owner or a co-admin can pick a new manager", 403);
   }
   if (!roleIn(workspaceId, managerId)) throw new TacosError("Only people in this workspace can manage an agent", 400);
   if (agent.manager_id === managerId) return;
   sqlite().prepare(`UPDATE workspace_agents SET manager_id = ?, former_manager_id = NULL, former_manager_name = NULL,
-    manager_left_at = NULL, updated_at = ? WHERE id = ?`).run(managerId, new Date().toISOString(), agentId);
+    manager_left_at = NULL, sandbox_readonly_paths = '[]', updated_at = ? WHERE id = ?`).run(managerId, new Date().toISOString(), agentId);
   recordAgentHistory(agentId, actorId, "manager", { to: managerId });
 }

@@ -2421,6 +2421,8 @@ const zh: Record<string, string> = {
   "Completed": "已完成",
   "Lead": "负责人",
   "Visible to the whole workspace": "整个工作区可见",
+  "Visible to project members": "仅项目成员可见",
+  "Only project members and workspace admins can see this project": "仅项目成员和工作区管理员可见此项目",
   "No cycles overlap this range. Planning creates them when the workspace enables cycles.": "没有周期与此区间重叠。工作区启用周期后，规划页会创建周期。",
   "{points} pts · {count} without effort": "{points} 点 · {count} 个未填工作量",
   "No project milestones match these filters.": "没有项目里程碑符合这些筛选条件。",

@@ -1445,16 +1445,19 @@ export function ProjectOverview({
                   <ReactionBar
                     reactions={comment.reactions}
                     compact
+                    disabled={!access.canComment}
                     onToggle={(emoji) => void toggleOverviewReaction(comment.id, emoji, false)}
                   />
                 )}
                 <div className="-ml-1.5 mt-0.5 flex items-center gap-1">
-                  <ReactionPickerTrigger
-                    compact
-                    showQuickStrip={false}
-                    align="left"
-                    onToggle={(emoji) => void toggleOverviewReaction(comment.id, emoji, false)}
-                  />
+                  {access.canComment && (
+                    <ReactionPickerTrigger
+                      compact
+                      showQuickStrip={false}
+                      align="left"
+                      onToggle={(emoji) => void toggleOverviewReaction(comment.id, emoji, false)}
+                    />
+                  )}
                   {index === group.comments.length - 1 && access.canComment && replyKey !== key && (
                     <button
                       type="button"

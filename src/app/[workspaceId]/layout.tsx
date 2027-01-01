@@ -1,3 +1,4 @@
+import { getDb } from "@/db/client";
 import { publicEntityOrigin } from "@/lib/public-entity-origin";
 import { Suspense } from "react";
 import { connection } from "next/server";
@@ -106,6 +107,10 @@ export default async function WorkspaceLayout({
   markSeen(workspaceId, user.id);
   const sidebar = { ...sidebarRows, plugins: pluginState(workspaceId, user.id), online: onlineMembers(workspaceId), agents: sharedAgentNames(workspaceId), skills: skillNames(workspaceId), squads: squadNames(workspaceId) };
 
+  const wsRow = getDb().$client
+    .prepare("SELECT members_see_all_tasks AS seeAll FROM workspaces WHERE id = ?")
+    .get(active.id) as { seeAll: number } | undefined;
+  const membersSeeAllTasks = (wsRow?.seeAll ?? 1) === 1;
   return (
     <I18nProvider locale={locale}>
       <UIProvider key={`${user.id}.${active.id}`} userId={user.id} workspaceId={active.id} entityShareOrigin={publicEntityOrigin()} aiReady={aiEnabled} initialTaskFavorites={taskFavorites}>
@@ -135,7 +140,7 @@ export default async function WorkspaceLayout({
           {children}
         </WorkspaceShell>
         <NewIssueDialog workspaceId={active.id} />
-        <NewProjectDialog workspaceId={active.id} members={members} currentUserId={user.id} />
+        <NewProjectDialog workspaceId={active.id} members={members} currentUserId={user.id} membersSeeAllTasks={membersSeeAllTasks} />
         <CommandPalette workspaceId={active.id} />
         {isServerMode() && <RunnerBridge userId={user.id} />}
       </UIProvider>

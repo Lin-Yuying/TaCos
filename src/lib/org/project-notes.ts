@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { projectExcludedNotes } from "@/db/schema";
-import { getProject } from "@/lib/issues";
+import { assertProjectAccess } from "@/lib/issues";
 import { TacosError } from "@/lib/tacos-error";
 
 export type ProjectNoteKind = "excluded" | "decision";
@@ -36,8 +36,7 @@ export async function recordProjectNote(input: {
   agentLabel?: string | null;
 }): Promise<ProjectNote> {
   if (input.viewerId) {
-    const proj = await getProject(input.workspaceId, input.projectId, input.viewerId);
-    if (!proj) throw new TacosError("Project not found", 404);
+    await assertProjectAccess(input.workspaceId, input.projectId, input.viewerId, "edit");
   }
   const title = input.title.trim().slice(0, 240);
   if (!title) throw new TacosError("Note title is required", 400);

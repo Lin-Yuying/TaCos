@@ -1,9 +1,11 @@
+import { getDb } from "@/db/client";
 import { assertKeyProject } from "./api-auth";
 import { parsePriority, parseStatus } from "./api-input";
 import {
   listIssuesPage,
   PRIORITY_NAMES,
   resolveAssigneeId,
+  visibleProjectIds,
   type ApiKeyRecord,
   type IssueDetail,
   type Project,
@@ -65,16 +67,53 @@ export async function issueListResponse(
   );
 }
 
+async function filterDependenciesForKey(
+  workspaceId: string,
+  dependencies: IssueDetail["dependencies"],
+  allowedProjectIds?: string[] | null,
+  viewerId?: string
+): Promise<IssueDetail["dependencies"]> {
+  if ((!allowedProjectIds && !viewerId) || dependencies.length === 0) return dependencies;
+  const ids = [...new Set(dependencies.map((item) => item.id))];
+  const viewerProjects = viewerId ? await visibleProjectIds(workspaceId, viewerId) : null;
+  const allowedSet = allowedProjectIds ? new Set(allowedProjectIds) : null;
+  const marks = ids.map(() => "?").join(",");
+  const rows = getDb().$client
+    .prepare(`SELECT id, project_id AS projectId FROM issues WHERE workspace_id = ? AND deleted_at IS NULL AND id IN (${marks})`)
+    .all(workspaceId, ...ids) as { id: string; projectId: string }[];
+  const visible = new Set(
+    rows
+      .filter(
+        (row) =>
+          (!allowedSet || allowedSet.has(row.projectId)) &&
+          (!viewerProjects || viewerProjects.has(row.projectId))
+      )
+      .map((row) => row.id)
+  );
+  return dependencies.filter((item) => visible.has(item.id));
+}
+
 // The flat issue shape every REST task route returns, plus the custom field values
 // keyed by field name.
-export async function issueDetailPayload(workspaceId: string, detail: IssueDetail) {
+export async function issueDetailPayload(
+  workspaceId: string,
+  detail: IssueDetail,
+  allowedProjectIds?: string[] | null,
+  viewerId?: string
+) {
+  const dependencies = await filterDependenciesForKey(
+    workspaceId,
+    detail.dependencies,
+    allowedProjectIds,
+    viewerId
+  );
   return {
     ...detail.issue,
     priorityLabel: PRIORITY_NAMES[detail.issue.priority],
     comments: detail.comments,
     events: detail.events,
     children: detail.children,
-    dependencies: detail.dependencies,
+    dependencies,
     blocked: detail.blocked,
     fields: await listIssueFieldValues(workspaceId, detail.issue.id),
   };

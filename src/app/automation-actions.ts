@@ -107,6 +107,6 @@ export async function dryRunAutomationRuleAction(
     await assertAutomationManager(workspaceId, user.id);
     const rule = await getAutomationRule(workspaceId, ruleId);
     if (!rule) throw new Error("Rule not found");
-    return dryRunAutomationRule(workspaceId, ruleId, target);
+    return dryRunAutomationRule(workspaceId, ruleId, target, user.id);
   });
 }

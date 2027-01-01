@@ -22,5 +22,5 @@ export async function GET(req: Request, ctx: { params: Promise<{ workspaceId: st
     return Response.json(assigneeCandidates(workspaceId, user.id));
   }
   if (purpose === "mention") return Response.json(mentionCandidates(workspaceId, user.id));
-  return Response.json(await listMembers(workspaceId));
+  return Response.json(await listMembers(workspaceId, user.id));
 }

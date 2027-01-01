@@ -3,7 +3,7 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { artifacts } from "@/db/schema";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, requireWorkspace } from "@/lib/auth";
 import { getProject } from "@/lib/issues";
 import {
   artifactsDiskDir,
@@ -31,6 +31,12 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
   const { id } = await context.params;
   const row = getDb().select().from(artifacts).where(eq(artifacts.id, id)).get();
   if (!row) return Response.json({ error: "Artifact not found" }, { status: 404 });
+
+  try {
+    await requireWorkspace(row.workspaceId);
+  } catch {
+    return Response.json({ error: "Artifact not found" }, { status: 404 });
+  }
 
   const project = await getProject(row.workspaceId, row.projectId, user.id);
   if (!project) return Response.json({ error: "Artifact not found" }, { status: 404 });
@@ -78,6 +84,7 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
     const row = getDb().select().from(artifacts).where(eq(artifacts.id, id)).get();
     if (!row) return Response.json({ error: "Artifact not found" }, { status: 404 });
 
+    await requireWorkspace(row.workspaceId);
     const deleted = await deleteProjectArtifact(row.workspaceId, row.projectId, id, user.id);
     if (!deleted) return Response.json({ error: "Artifact not found" }, { status: 404 });
     return Response.json({ ok: true });

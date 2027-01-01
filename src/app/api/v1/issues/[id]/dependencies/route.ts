@@ -22,7 +22,7 @@ export async function POST(req: Request, ctx: Ctx) {
       );
     }
     await assertSeesIssue(key.workspaceId, id, key.createdBy);
-    await assertKeyIssueProject(key, id);
+    await assertKeyIssueProject(key, id, { write: "edit" });
     await assertSeesIssue(key.workspaceId, body.blockedBy, key.createdBy);
     await assertKeyIssueProject(key, body.blockedBy);
     const detail = await addDependency(

@@ -1,16 +1,16 @@
 import {
+  apiActor,
   assertKeyProjectId,
+  assertKeyProjectWritable,
   errorResponse,
   requireApiKey,
 } from "@/lib/api-auth";
 import {
-  assertSeesIssue,
   findTrashedIssueRow,
   getProject,
   restoreIssue,
   TacosError,
 } from "@/lib/issues";
-import { apiActor } from "@/lib/api-auth";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -21,10 +21,11 @@ export async function POST(req: Request, ctx: Ctx) {
     const key = await requireApiKey(req);
     const { id } = await ctx.params;
     const row = await findTrashedIssueRow(key.workspaceId, id);
-    if (!row) throw new TacosError(`Issue "${id}" is not in the trash`, 404);
-    await assertSeesIssue(key.workspaceId, row.id, key.createdBy);
+    if (!row) throw new TacosError(`Issue "${id}" not found`, 404);
     const project = await getProject(key.workspaceId, row.projectId, key.createdBy);
-    assertKeyProjectId(key, row.projectId, project?.key ?? row.projectId);
+    if (!project) throw new TacosError(`Issue "${id}" not found`, 404);
+    assertKeyProjectId(key, row.projectId, project.key);
+    await assertKeyProjectWritable(key, row.projectId, "edit");
     const restored = await restoreIssue(key.workspaceId, row.id, apiActor(key));
     return Response.json({ restored });
   } catch (err) {

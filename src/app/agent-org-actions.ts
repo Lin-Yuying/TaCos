@@ -76,14 +76,23 @@ export async function saveAgentAction(workspaceId: string, agentId: string | nul
       if (!admin && (draft.source === "api" || assigningOther)) {
         throw new TacosError("Only the workspace owner or a co-admin can add a server API agent or assign another manager", 403);
       }
+      if (assigningOther && draft.sandboxReadonlyPaths && draft.sandboxReadonlyPaths.length > 0) {
+        throw new TacosError("Only the computer hosting this agent can grant read-only directories", 403);
+      }
       id = (await createAgent({ workspaceId, userId: user.id, ...fields })).id;
     } else {
+      if (!admin && draft.source === "api") {
+        throw new TacosError("Only the workspace owner or a co-admin can switch an agent to a server API", 403);
+      }
       await updateAgent({ workspaceId, userId: user.id, agentId: id, patch: fields });
     }
     for (const skillId of draft.unmount) unmountSkill(workspaceId, user.id, id, skillId);
     for (const skillId of draft.mount) mountSkill(workspaceId, user.id, id, skillId);
     const before = (await agentSetup(workspaceId, user.id, id))?.agent.managerId ?? null;
     if (draft.managerId && draft.managerId !== before) {
+      if (!admin) {
+        throw new TacosError("Only the workspace owner or a co-admin can assign another manager", 403);
+      }
       setAgentManager(workspaceId, user.id, id, draft.managerId);
       // A paused agent that gets a manager here starts the runs that waited for one.
       if (!before) await resumeWaitingRuns(id);

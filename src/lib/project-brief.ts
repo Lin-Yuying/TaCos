@@ -43,6 +43,8 @@ export async function buildProjectBrief(input: {
   workspaceId: string;
   projectId: string;
   viewerId?: string | null;
+  /** When false (shared agents / peer-agent chats), exclude private (shared = 0) documents. */
+  allowPrivateDocs?: boolean;
 }): Promise<ProjectBriefData | null> {
   const db = getDb();
   const project = input.viewerId
@@ -89,7 +91,10 @@ export async function buildProjectBrief(input: {
     : null;
   const updateCount = canViewOverview ? countProjectOverviewUpdates(project.id) : 0;
 
-  const projectPages = pages.filter((p) => p.projectId === project.id && (p.shared || p.createdBy === input.viewerId));
+  const includePrivate = input.allowPrivateDocs !== false;
+  const projectPages = pages.filter(
+    (p) => p.projectId === project.id && (p.shared || (includePrivate && p.createdBy === input.viewerId))
+  );
   const resourceLinks = canViewOverview
     ? db
         .select({
@@ -100,17 +105,19 @@ export async function buildProjectBrief(input: {
         .where(and(eq(projectResources.projectId, project.id), eq(projectResources.kind, "link")))
         .all()
     : [];
-  const projectArtifacts = db
-    .select({
-      id: artifacts.id,
-      name: artifacts.name,
-      sizeBytes: artifacts.sizeBytes,
-      agentLabel: artifacts.agentLabel,
-      createdAt: artifacts.createdAt,
-    })
-    .from(artifacts)
-    .where(and(eq(artifacts.workspaceId, input.workspaceId), eq(artifacts.projectId, project.id)))
-    .all();
+  const projectArtifacts = canViewOverview
+    ? db
+        .select({
+          id: artifacts.id,
+          name: artifacts.name,
+          sizeBytes: artifacts.sizeBytes,
+          agentLabel: artifacts.agentLabel,
+          createdAt: artifacts.createdAt,
+        })
+        .from(artifacts)
+        .where(and(eq(artifacts.workspaceId, input.workspaceId), eq(artifacts.projectId, project.id)))
+        .all()
+    : [];
 
   const runningRows = db.$client
     .prepare(

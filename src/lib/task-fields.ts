@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, count } from "drizzle-orm";
 import { getDb } from "../db/client";
 import { taskFieldValues, taskFields, workspaceMembers } from "../db/schema";
-import { getIssueDetail, recordEvent, type MutationActor } from "./issues";
+import { assertProjectAccess, getIssueDetail, recordEvent, type MutationActor } from "./issues";
 import { TacosError } from "./tacos-error";
 import {
   FIELD_TYPES,
@@ -123,6 +123,7 @@ export async function setTaskFieldValue(
   if (field.disabledAt) throw new TacosError("This field is disabled. Restore it before editing.", 409);
   const detail = await getIssueDetail(workspaceId, issueId, viewerId);
   if (!detail) throw new TacosError("Issue not found", 404);
+  if (viewerId) await assertProjectAccess(workspaceId, detail.issue.projectId, viewerId, "edit");
   const id = detail.issue.id;
   const value = normalizeFieldValue(field, raw);
   const db = getDb();

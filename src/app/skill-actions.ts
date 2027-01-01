@@ -3,7 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { revalidatePath } from "next/cache";
-import { requireWorkspace } from "@/lib/auth";
+import { requireAdmin, requireWorkspace } from "@/lib/auth";
+import { isServerMode } from "@/lib/server-mode";
 import { listCodexSkills } from "@/lib/cli-agents";
 import { createSkill, deleteSkill, setSkillOnAgent, updateSkill, type SkillFile } from "@/lib/org/skills";
 import { ensurePersonalAgent } from "@/lib/workspace-agents";
@@ -70,7 +71,10 @@ export async function setSkillOnAgentAction(workspaceId: string, skillId: string
 /** Share a read-only local machine skill folder into the workspace Team › Skills library. */
 export async function shareMachineSkillAction(workspaceId: string, skillName: string): Promise<ActionResult<{ id: string }>> {
   return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
+    if (isServerMode()) {
+      throw new TacosError("Sharing local machine skills is only available in local desktop mode", 403);
+    }
+    const { user } = await requireAdmin(workspaceId);
     const localSkills = await listCodexSkills();
     const match = localSkills.find((s) => s.managed && s.name === skillName);
     if (!match || !match.path || !fs.existsSync(match.path)) {

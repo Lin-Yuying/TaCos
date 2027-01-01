@@ -21,14 +21,35 @@ export type SquadSummary = {
   lastActivityAt: string | null;
 };
 
-export function squadSummaries(workspaceId: string): SquadSummary[] {
+export function squadSummaries(workspaceId: string, viewerId?: string): SquadSummary[] {
+  const db = sqlite();
+  let restrict = false;
+  if (viewerId) {
+    const ws = db.prepare("SELECT created_by, members_see_all_tasks FROM workspaces WHERE id = ?").get(workspaceId) as { created_by: string | null; members_see_all_tasks: number } | undefined;
+    const member = db.prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?").get(workspaceId, viewerId) as { role: string } | undefined;
+    if (ws && ws.members_see_all_tasks === 0 && ws.created_by !== viewerId && member?.role !== "admin") {
+      restrict = true;
+    }
+  }
   return listSquads(workspaceId).map((squad) => {
-    const counts = sqlite().prepare(`SELECT
-        sum(CASE WHEN status NOT IN ('done', 'canceled') THEN 1 ELSE 0 END) AS open,
-        sum(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) AS progress
-      FROM issues WHERE squad_id = ? AND deleted_at IS NULL`).get(squad.id) as { open: number | null; progress: number | null };
-    const last = sqlite().prepare("SELECT max(e.created_at) AS at FROM events e JOIN issues i ON i.id = e.issue_id WHERE i.squad_id = ? AND e.type LIKE 'squad_%'")
-      .get(squad.id) as { at: string | null };
+    const counts = (restrict
+      ? db.prepare(`SELECT
+          sum(CASE WHEN i.status NOT IN ('done', 'canceled') THEN 1 ELSE 0 END) AS open,
+          sum(CASE WHEN i.status = 'in_progress' THEN 1 ELSE 0 END) AS progress
+        FROM issues i JOIN projects p ON p.id = i.project_id
+        WHERE i.squad_id = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL
+          AND (p.created_by = ? OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?))`).get(squad.id, viewerId, viewerId)
+      : db.prepare(`SELECT
+          sum(CASE WHEN i.status NOT IN ('done', 'canceled') THEN 1 ELSE 0 END) AS open,
+          sum(CASE WHEN i.status = 'in_progress' THEN 1 ELSE 0 END) AS progress
+        FROM issues i JOIN projects p ON p.id = i.project_id
+        WHERE i.squad_id = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL`).get(squad.id)) as { open: number | null; progress: number | null };
+    const last = (restrict
+      ? db.prepare(`SELECT max(e.created_at) AS at FROM events e JOIN issues i ON i.id = e.issue_id JOIN projects p ON p.id = i.project_id
+          WHERE i.squad_id = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND e.type LIKE 'squad_%'
+            AND (p.created_by = ? OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?))`).get(squad.id, viewerId, viewerId)
+      : db.prepare(`SELECT max(e.created_at) AS at FROM events e JOIN issues i ON i.id = e.issue_id JOIN projects p ON p.id = i.project_id
+          WHERE i.squad_id = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND e.type LIKE 'squad_%'`).get(squad.id)) as { at: string | null };
     return {
       id: squad.id,
       name: squad.name,

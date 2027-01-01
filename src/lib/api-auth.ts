@@ -2,6 +2,7 @@ import net from "node:net";
 import {
   TacosError,
   apiKeyHasScope,
+  assertProjectAccess,
   findVisibleIssueRow,
   getProject,
   verifyApiKey,
@@ -10,6 +11,7 @@ import {
   type MutationActor,
   type Project,
 } from "./issues";
+import { assertProjectNotPaused } from "./project-pause-guard";
 import { ApiKeyRateLimitError, takeApiKeyToken } from "./api-key-rate-limit";
 import { pendingApiKeyUsage, recordApiKeyUsage } from "./api-key-usage";
 
@@ -111,14 +113,32 @@ export function apiActor(key: ApiKeyRecord): MutationActor {
   return { kind: "key", label: `api:${key.name}`, via: "api" };
 }
 
+export async function assertKeyProjectWritable(
+  key: ApiKeyRecord,
+  projectId: string,
+  level: "edit" | "comment" = "edit"
+): Promise<void> {
+  assertProjectNotPaused(key.workspaceId, projectId);
+  await assertProjectAccess(key.workspaceId, projectId, key.createdBy, level);
+}
+
 // The task routes name a task, not a project, so resolve the task's project first.
 // A missing or invisible task is left to the business call, which owns that 404 message.
-export async function assertKeyIssueProject(key: ApiKeyRecord, idOrIdentifier: string): Promise<void> {
-  if (key.projectIds === null) return;
+export async function assertKeyIssueProject(
+  key: ApiKeyRecord,
+  idOrIdentifier: string,
+  options: { write?: "edit" | "comment" } = {}
+): Promise<void> {
+  if (key.projectIds === null && !options.write) return;
   const row = await findVisibleIssueRow(key.workspaceId, idOrIdentifier, key.createdBy);
   if (!row) return;
-  const project = await getProject(key.workspaceId, row.projectId, key.createdBy);
-  assertKeyProjectId(key, row.projectId, project?.key ?? row.projectId);
+  if (key.projectIds !== null) {
+    const project = await getProject(key.workspaceId, row.projectId, key.createdBy);
+    assertKeyProjectId(key, row.projectId, project?.key ?? row.projectId);
+  }
+  if (options.write) {
+    await assertKeyProjectWritable(key, row.projectId, options.write);
+  }
 }
 
 export function errorResponse(err: unknown): Response {

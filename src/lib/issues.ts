@@ -971,11 +971,61 @@ export async function getMembersSeeAllTasks(workspaceId: string): Promise<boolea
   return (await workspaceFacts(workspaceId)).seeAll;
 }
 
+async function notifyProjectCollabChanged(workspaceId: string, projectId?: string) {
+  try {
+    const db = getDb();
+    const rows = projectId
+      ? db
+          .select({ id: pages.id })
+          .from(pages)
+          .where(and(eq(pages.workspaceId, workspaceId), eq(pages.projectId, projectId), isNull(pages.deletedAt)))
+          .all()
+      : db
+          .select({ id: pages.id })
+          .from(pages)
+          .where(and(eq(pages.workspaceId, workspaceId), isNotNull(pages.projectId), isNull(pages.deletedAt)))
+          .all();
+    if (rows.length > 0) {
+      const { collabAccessChanged } = await import("./collab/live");
+      collabAccessChanged(rows.map((r) => r.id));
+    }
+  } catch {
+    /* ignore when collab server is not active */
+  }
+}
+
 export async function setMembersSeeAllTasks(workspaceId: string, enabled: boolean) {
   await getDb()
     .update(workspaces)
     .set({ membersSeeAllTasks: enabled ? 1 : 0 })
     .where(eq(workspaces.id, workspaceId));
+  if (!enabled) await notifyProjectCollabChanged(workspaceId);
+}
+
+/**
+ * Single source of truth for restricted project visibility:
+ * - returns `null` when unrestricted (owner, workspace admin, or membersSeeAllTasks = 1)
+ * - returns an empty Set when the user is not an active workspace member
+ * - otherwise returns live project IDs the viewer leads (`created_by`) or joined (`project_members`).
+ */
+export async function visibleProjectIds(
+  workspaceId: string,
+  viewerId: string
+): Promise<Set<string> | null> {
+  const facts = await workspaceFacts(workspaceId, viewerId);
+  if (!facts.role) return new Set();
+  if (facts.seeAll || facts.ownerId === viewerId || facts.role === "admin") return null;
+  const rows = getDb().$client
+    .prepare(
+      `SELECT p.id FROM projects p
+       WHERE p.workspace_id = ? AND p.deleted_at IS NULL AND (
+         p.created_by = ? OR EXISTS (
+           SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?
+         )
+       )`
+    )
+    .all(workspaceId, viewerId, viewerId) as { id: string }[];
+  return new Set(rows.map((r) => r.id));
 }
 
 // Agents (API keys/MCP) and workspace admins always see everything; when the owner
@@ -992,7 +1042,7 @@ export async function seesAllTasks(
 }
 
 /** Project visibility for a notification recipient; watchers must not leak task titles. */
-async function memberSeesProject(
+export async function memberSeesProject(
   workspaceId: string,
   projectId: string,
   userId: string
@@ -1043,6 +1093,10 @@ function ownIssueProjectCondition(viewerId: string) {
 }
 
 export async function listProjects(workspaceId: string, viewerId?: string): Promise<Project[]> {
+  if (viewerId) {
+    const facts = await workspaceFacts(workspaceId, viewerId);
+    if (!facts.role) return [];
+  }
   const conditions = [eq(projects.workspaceId, workspaceId), isNull(projects.deletedAt)];
   if (viewerId && !(await seesAllTasks(workspaceId, viewerId))) {
     conditions.push(ownProjectCondition(viewerId));
@@ -1054,12 +1108,34 @@ export async function listProjects(workspaceId: string, viewerId?: string): Prom
     .orderBy(projects.createdAt);
 }
 
-/** Writes obey the same rule as reads: a member outside a project cannot reach it by id. */
+/** Writes obey the same rule as reads: a member outside a project cannot reach it by id (live or trashed). */
 export async function assertSeesProject(workspaceId: string, idOrKey: string, viewerId: string): Promise<void> {
-  if (await seesAllTasks(workspaceId, viewerId)) return;
-  const row = await findProjectRow(workspaceId, idOrKey);
-  // A missing project keeps the error of the operation that names it.
-  if (row && !(await getProject(workspaceId, row.id, viewerId))) {
+  const facts = await workspaceFacts(workspaceId, viewerId);
+  if (!facts.role) throw new TacosError(`Project "${idOrKey}" not found`, 404);
+  if (facts.seeAll || facts.ownerId === viewerId || facts.role === "admin") return;
+  const raw = idOrKey.trim();
+  const row = getDb()
+    .select({ id: projects.id, createdBy: projects.createdBy, deletedAt: projects.deletedAt })
+    .from(projects)
+    .where(
+      and(
+        eq(projects.workspaceId, workspaceId),
+        or(eq(projects.id, raw), sql`${projects.key} = ${raw.toUpperCase()} COLLATE NOCASE`)
+      )
+    )
+    .get();
+  if (!row) return;
+  if (row.deletedAt) {
+    if (row.createdBy === viewerId) return;
+    const isMember = getDb()
+      .select({ userId: projectMembers.userId })
+      .from(projectMembers)
+      .where(and(eq(projectMembers.projectId, row.id), eq(projectMembers.userId, viewerId)))
+      .get();
+    if (!isMember) throw new TacosError(`Project "${idOrKey}" not found`, 404);
+    return;
+  }
+  if (!(await getProject(workspaceId, row.id, viewerId))) {
     throw new TacosError(`Project "${idOrKey}" not found`, 404);
   }
 }
@@ -1069,11 +1145,25 @@ export async function assertSeesIssue(
   idOrIdentifier: string,
   viewerId?: string
 ): Promise<void> {
-  if (await seesAllTasks(workspaceId, viewerId)) return;
-  const live = await findIssueRow(workspaceId, idOrIdentifier);
-  // Restoring and purging name a task that findIssueRow no longer returns.
-  const row = live ?? (await findTrashedIssueRow(workspaceId, idOrIdentifier));
-  if (row && !(await getProject(workspaceId, row.projectId, viewerId))) {
+  if (!viewerId) return;
+  const facts = await workspaceFacts(workspaceId, viewerId);
+  if (!facts.role) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  if (facts.seeAll || facts.ownerId === viewerId || facts.role === "admin") return;
+  const raw = idOrIdentifier.trim();
+  const row = getDb()
+    .select({ id: issues.id, projectId: issues.projectId })
+    .from(issues)
+    .where(
+      and(
+        eq(issues.workspaceId, workspaceId),
+        or(eq(issues.id, raw), sql`${issues.identifier} = ${raw.toUpperCase()} COLLATE NOCASE`)
+      )
+    )
+    .get();
+  if (!row) return;
+  try {
+    await assertSeesProject(workspaceId, row.projectId, viewerId);
+  } catch {
     throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
   }
 }
@@ -1353,13 +1443,10 @@ export async function createProject(input: {
 async function assertProjectOwner(workspaceId: string, projectId: string, userId: string) {
   const project = await findProjectById(workspaceId, projectId);
   if (!project) throw new TacosError("Project not found", 404);
-  if (project.createdBy === userId) return;
-  const [workspace] = await getDb()
-    .select({ createdBy: workspaces.createdBy })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId));
-  if (workspace?.createdBy === userId) return;
-  throw new TacosError("Only the project creator or the workspace owner can delete this project", 403);
+  const facts = await workspaceFacts(workspaceId, userId);
+  if (!facts.role) throw new TacosError("Project not found", 404);
+  if (project.createdBy === userId || facts.ownerId === userId || facts.role === "admin") return;
+  throw new TacosError("Only the project lead or a workspace admin can delete or restore this project", 403);
 }
 
 export async function trashProject(workspaceId: string, projectId: string, userId: string) {
@@ -1532,53 +1619,137 @@ const NO_OVERVIEW_ACCESS: OverviewAccess = {
   role: null,
 };
 
-export async function getOverviewAccess(
+export type ProjectAccess = OverviewAccess & {
+  projectId: string | null;
+  /** True when the user can create/edit/delete tasks, project docs, artifacts, milestones, and project notes. */
+  canEditWork: boolean;
+  /** True when a specific project_grants row explicitly set the user's role. */
+  explicitGrant: boolean;
+};
+
+const NO_PROJECT_ACCESS: ProjectAccess = {
+  ...NO_OVERVIEW_ACCESS,
+  projectId: null,
+  canEditWork: false,
+  explicitGrant: false,
+};
+
+/**
+ * Single source of truth for all project permissions (Overview, Tasks, Project Docs,
+ * Artifacts, Message Board, Milestones, Project Notes). Always canonicalizes `idOrKey`
+ * to `project.id` before consulting `project_grants` and `project_members`.
+ */
+export async function getProjectAccess(
   workspaceId: string,
-  projectId: string,
+  idOrKey: string,
   viewerId: string
-): Promise<OverviewAccess> {
-  const project = await findProjectRow(workspaceId, projectId);
-  if (!project) return NO_OVERVIEW_ACCESS;
+): Promise<ProjectAccess> {
+  const project = await findProjectRow(workspaceId, idOrKey);
+  if (!project) return NO_PROJECT_ACCESS;
   const facts = await workspaceFacts(workspaceId, viewerId);
-  if (!facts.role) return NO_OVERVIEW_ACCESS;
+  if (!facts.role) return NO_PROJECT_ACCESS;
   if (
     project.createdBy === viewerId ||
     facts.ownerId === viewerId ||
     facts.role === "admin"
   ) {
-    return { canView: true, canComment: true, canEdit: true, manage: true, role: "edit" };
+    return {
+      projectId: project.id,
+      canView: true,
+      canComment: true,
+      canEdit: true,
+      canEditWork: true,
+      manage: true,
+      role: "edit",
+      explicitGrant: false,
+    };
   }
   const [grant] = await getDb()
     .select({ role: projectGrants.role })
     .from(projectGrants)
-    .where(and(eq(projectGrants.projectId, projectId), eq(projectGrants.userId, viewerId)))
+    .where(and(eq(projectGrants.projectId, project.id), eq(projectGrants.userId, viewerId)))
     .limit(1);
   if (grant) {
     const role = normalizeOverviewRole(grant.role);
     return {
+      projectId: project.id,
       canView: true,
       canComment: role !== "view",
       canEdit: role === "edit",
+      canEditWork: role === "edit",
       manage: false,
       role,
+      explicitGrant: true,
     };
   }
-  // Inherit project visibility: any workspace member who can already see this project
-  // (via workspace-wide visibility or explicit project membership) can view and comment
-  // on its Overview and updates by default. Editing stays reserved for leads, admins,
-  // and explicit "edit" grants.
   if (facts.seeAll) {
-    return { canView: true, canComment: true, canEdit: false, manage: false, role: "comment" };
+    return {
+      projectId: project.id,
+      canView: true,
+      canComment: true,
+      canEdit: false,
+      canEditWork: true,
+      manage: false,
+      role: "comment",
+      explicitGrant: false,
+    };
   }
   const [membership] = await getDb()
     .select({ userId: projectMembers.userId })
     .from(projectMembers)
-    .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, viewerId)))
+    .where(and(eq(projectMembers.projectId, project.id), eq(projectMembers.userId, viewerId)))
     .limit(1);
   if (membership) {
-    return { canView: true, canComment: true, canEdit: false, manage: false, role: "comment" };
+    return {
+      projectId: project.id,
+      canView: true,
+      canComment: true,
+      canEdit: false,
+      canEditWork: true,
+      manage: false,
+      role: "comment",
+      explicitGrant: false,
+    };
   }
-  return NO_OVERVIEW_ACCESS;
+  return NO_PROJECT_ACCESS;
+}
+
+export async function assertProjectAccess(
+  workspaceId: string,
+  idOrKey: string,
+  viewerId: string,
+  level: "view" | "comment" | "edit" | "overview_edit" | "manage"
+): Promise<ProjectAccess> {
+  const access = await getProjectAccess(workspaceId, idOrKey, viewerId);
+  if (!access.canView || !access.projectId) {
+    throw new TacosError(`Project "${idOrKey}" not found`, 404);
+  }
+  if (level === "comment" && !access.canComment) {
+    throw new TacosError("You only have read-only access to this project", 403);
+  }
+  if (level === "edit" && !access.canEditWork) {
+    throw new TacosError("You need edit access on this project to make changes", 403);
+  }
+  if (level === "overview_edit" && !access.canEdit) {
+    throw new TacosError("You cannot edit this project overview", 403);
+  }
+  if (level === "manage" && !access.manage) {
+    throw new TacosError("Only the project lead or a workspace admin can do that", 403);
+  }
+  return access;
+}
+
+export async function getOverviewAccess(
+  workspaceId: string,
+  projectId: string,
+  viewerId: string
+): Promise<OverviewAccess> {
+  const { canView, canComment, canEdit, manage, role } = await getProjectAccess(
+    workspaceId,
+    projectId,
+    viewerId
+  );
+  return { canView, canComment, canEdit, manage, role };
 }
 
 function normalizeOverviewRole(stored: string): OverviewRole {
@@ -1621,59 +1792,61 @@ export async function setOverviewGrant(
   userId: string,
   role: OverviewRole
 ) {
-  const access = await getOverviewAccess(workspaceId, projectId, actorId);
-  if (!access.manage) throw new TacosError("Only the project owner can share the overview", 403);
+  const access = await getProjectAccess(workspaceId, projectId, actorId);
+  if (!access.manage || !access.projectId) throw new TacosError("Only the project owner can share the overview", 403);
   if (role !== "view" && role !== "comment" && role !== "edit") {
     throw new TacosError("Unknown permission");
   }
-  const project = await findProjectRow(workspaceId, projectId);
+  const project = await findProjectRow(workspaceId, access.projectId);
   if (!project) throw new TacosError("Project not found", 404);
   if (project.createdBy === userId) return;
-  const [membership] = await getDb()
-    .select({ userId: workspaceMembers.userId })
-    .from(workspaceMembers)
-    .where(
-      and(
-        eq(workspaceMembers.workspaceId, workspaceId),
-        eq(workspaceMembers.userId, userId)
-      )
-    )
-    .limit(1);
-  if (!membership) throw new TacosError("Only workspace members can be invited to the overview");
-  await getDb()
-    .insert(projectGrants)
-    .values({ projectId, userId, role, createdAt: nowIso() })
-    .onConflictDoUpdate({ target: [projectGrants.projectId, projectGrants.userId], set: { role } });
+  const targetFacts = await workspaceFacts(workspaceId, userId);
+  if (!targetFacts.role) throw new TacosError("Only workspace members can be invited to the overview");
+  if (targetFacts.ownerId === userId || targetFacts.role === "admin") {
+    throw new TacosError("Workspace admins always have full access to every project", 400);
+  }
+  const createdAt = nowIso();
+  getDb().transaction((tx) => {
+    tx.insert(projectMembers).values({ projectId: project.id, userId, createdAt }).onConflictDoNothing().run();
+    tx.insert(projectGrants)
+      .values({ projectId: project.id, userId, role, createdAt })
+      .onConflictDoUpdate({ target: [projectGrants.projectId, projectGrants.userId], set: { role } })
+      .run();
+  });
+  await notifyProjectCollabChanged(workspaceId, project.id);
 }
 
 // Membership makes the project discoverable when workspace-wide task visibility
-// is off. The grant separately controls editing the Overview. Commit both together.
+// is off. The grant controls view/comment/edit across the whole project. Commit both together.
 export async function setProjectCollaborator(
   workspaceId: string, projectId: string, actorId: string, userId: string, role: OverviewRole | null
 ) {
-  const access = await getOverviewAccess(workspaceId, projectId, actorId);
-  if (!access.manage) throw new TacosError("Only the project owner can change access", 403);
-  const project = await findProjectRow(workspaceId, projectId);
+  const access = await getProjectAccess(workspaceId, projectId, actorId);
+  if (!access.manage || !access.projectId) throw new TacosError("Only the project owner can change access", 403);
+  const project = await findProjectRow(workspaceId, access.projectId);
   if (!project) throw new TacosError("Project not found", 404);
   if (project.createdBy === userId) throw new TacosError("The project lead cannot be removed");
   if (role !== null && role !== "view" && role !== "comment" && role !== "edit") {
     throw new TacosError("Unknown permission");
   }
+  const targetFacts = await workspaceFacts(workspaceId, userId);
+  if (role !== null && !targetFacts.role) throw new TacosError("Only workspace members can join a project");
+  if (targetFacts.role && (targetFacts.ownerId === userId || targetFacts.role === "admin")) {
+    throw new TacosError("Workspace admins always have full access to every project", 400);
+  }
   const db = getDb();
   db.transaction((tx) => {
     if (role === null) {
-      tx.delete(projectGrants).where(and(eq(projectGrants.projectId, projectId), eq(projectGrants.userId, userId))).run();
-      tx.delete(projectMembers).where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId))).run();
+      tx.delete(projectGrants).where(and(eq(projectGrants.projectId, project.id), eq(projectGrants.userId, userId))).run();
+      tx.delete(projectMembers).where(and(eq(projectMembers.projectId, project.id), eq(projectMembers.userId, userId))).run();
       return;
     }
-    const membership = tx.select({ userId: workspaceMembers.userId }).from(workspaceMembers)
-      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId))).get();
-    if (!membership) throw new TacosError("Only workspace members can join a project");
     const createdAt = nowIso();
-    tx.insert(projectMembers).values({ projectId, userId, createdAt }).onConflictDoNothing().run();
-    tx.insert(projectGrants).values({ projectId, userId, createdAt, role })
+    tx.insert(projectMembers).values({ projectId: project.id, userId, createdAt }).onConflictDoNothing().run();
+    tx.insert(projectGrants).values({ projectId: project.id, userId, createdAt, role })
       .onConflictDoUpdate({ target: [projectGrants.projectId, projectGrants.userId], set: { role } }).run();
   });
+  await notifyProjectCollabChanged(workspaceId, project.id);
 }
 
 export async function removeOverviewGrant(
@@ -1682,17 +1855,18 @@ export async function removeOverviewGrant(
   actorId: string,
   userId: string
 ) {
-  const access = await getOverviewAccess(workspaceId, projectId, actorId);
-  if (!access.manage) throw new TacosError("Only the project owner can change access", 403);
+  const access = await getProjectAccess(workspaceId, projectId, actorId);
+  if (!access.manage || !access.projectId) throw new TacosError("Only the project owner can change access", 403);
   const db = getDb();
   db.transaction((tx) => {
     tx.delete(projectGrants)
-      .where(and(eq(projectGrants.projectId, projectId), eq(projectGrants.userId, userId)))
+      .where(and(eq(projectGrants.projectId, access.projectId!), eq(projectGrants.userId, userId)))
       .run();
     tx.delete(projectMembers)
-      .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId)))
+      .where(and(eq(projectMembers.projectId, access.projectId!), eq(projectMembers.userId, userId)))
       .run();
   });
+  await notifyProjectCollabChanged(workspaceId, access.projectId);
 }
 
 export type OverviewComment = {
@@ -1870,14 +2044,15 @@ export async function toggleOverviewCommentReaction(
   emoji: string,
   options: { actorName?: string; isAgent?: boolean } = {}
 ): Promise<OverviewComment[]> {
-  const access = await getOverviewAccess(workspaceId, projectId, viewerId);
-  if (!access.canView) throw new TacosError("You cannot access this overview", 403);
+  const access = await getProjectAccess(workspaceId, projectId, viewerId);
+  if (!access.canView || !access.projectId) throw new TacosError("You cannot access this overview", 403);
+  if (!access.canComment) throw new TacosError("You only have read-only access to this project", 403);
   const [row] = await getDb()
     .select({ id: overviewComments.id, projectId: overviewComments.projectId })
     .from(overviewComments)
     .where(eq(overviewComments.id, commentId))
     .limit(1);
-  if (!row || row.projectId !== projectId) throw new TacosError("Comment not found", 404);
+  if (!row || row.projectId !== access.projectId) throw new TacosError("Comment not found", 404);
   toggleEntityReaction({
     workspaceId,
     targetType: "overview_comment",
@@ -1887,7 +2062,7 @@ export async function toggleOverviewCommentReaction(
       ? { userId: viewerId, actorName: options.actorName ?? "Agent", isAgent: true }
       : { userId: viewerId },
   });
-  return listOverviewComments(workspaceId, projectId, viewerId);
+  return listOverviewComments(workspaceId, access.projectId, viewerId);
 }
 
 // --- Overview edit history ---
@@ -2215,21 +2390,30 @@ export async function addProjectMember(workspaceId: string, projectId: string, u
 export async function removeProjectMember(workspaceId: string, projectId: string, userId: string, actorId: string) {
   const project = await requireProjectMembershipManager(workspaceId, projectId, actorId);
   if (project.createdBy === userId) throw new TacosError("The project lead cannot be removed");
+  const targetFacts = await workspaceFacts(workspaceId, userId);
+  if (targetFacts.role && (targetFacts.ownerId === userId || targetFacts.role === "admin")) {
+    throw new TacosError("Workspace admins always have full access to every project", 400);
+  }
   const db = getDb();
   db.transaction((tx) => {
     tx.delete(projectGrants).where(and(eq(projectGrants.projectId, project.id), eq(projectGrants.userId, userId))).run();
     tx.delete(projectMembers).where(and(eq(projectMembers.projectId, project.id), eq(projectMembers.userId, userId))).run();
   });
+  await notifyProjectCollabChanged(workspaceId, project.id);
 }
 
 export async function purgeProject(workspaceId: string, projectId: string, userId: string) {
   await assertProjectOwner(workspaceId, projectId, userId);
-  const project = await findProjectRow(workspaceId, projectId);
+  const [project] = await getDb()
+    .select({ id: projects.id, deletedAt: projects.deletedAt })
+    .from(projects)
+    .where(and(eq(projects.workspaceId, workspaceId), eq(projects.id, projectId)))
+    .limit(1);
   if (!project || !project.deletedAt) {
     throw new TacosError("Move the project to Trash before deleting it permanently", 409);
   }
   const { purgeProjectRecords } = await import("./permanent-cleanup");
-  await purgeProjectRecords(workspaceId, projectId);
+  await purgeProjectRecords(workspaceId, project.id);
 }
 
 type ProjectRow = typeof projects.$inferSelect;
@@ -3501,13 +3685,17 @@ export async function createIssue(
   if (title.length > 500) throw new TacosError("Title must be at most 500 characters");
 
   const project = await findProjectRow(workspaceId, input.project);
+  const creatingViewerId = actor.kind === "user" ? actor.userId : actor.publishedBy ?? undefined;
   if (!project) {
-    const available = (await listProjects(workspaceId)).map((p) => p.key).join(", ");
+    const available = (await listProjects(workspaceId, creatingViewerId)).map((p) => p.key).join(", ");
     throw new TacosError(
       `Project "${input.project}" not found`,
       404,
       `Available projects: ${available || "none yet"}`
     );
+  }
+  if (creatingViewerId) {
+    await assertProjectAccess(workspaceId, project.id, creatingViewerId, "edit");
   }
 
   const status = input.status ?? "todo";
@@ -3722,7 +3910,10 @@ export async function updateIssue(
 ): Promise<IssueDetail> {
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
-  if (actor.kind === "user" && !(await findVisibleIssueRow(workspaceId, row.id, actor.userId))) throw new TacosError("Task not found", 404);
+  const editActorId = actor.kind === "user" ? actor.userId : actor.publishedBy ?? undefined;
+  if (editActorId) {
+    await assertProjectAccess(workspaceId, row.projectId, editActorId, "edit");
+  }
 
   const db = getDb();
   const sets: Record<string, unknown> = {};
@@ -4071,7 +4262,9 @@ export async function moveIssue(
 ): Promise<IssueDetail> {
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
-  if (actor.kind === "user" && !(await findVisibleIssueRow(workspaceId, row.id, actor.userId))) throw new TacosError("Task not found", 404);
+  if (actor.kind === "user") {
+    await assertProjectAccess(workspaceId, row.projectId, actor.userId, "edit");
+  }
   if (row.reviewStatus === "rejected") {
     throw new TacosError("This task was rejected and cannot be modified", 409);
   }
@@ -4196,13 +4389,13 @@ export async function moveIssueToProject(
 ): Promise<IssueDetail> {
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
-  if (actor.kind === "user" && !(await findVisibleIssueRow(workspaceId, row.id, actor.userId))) {
-    throw new TacosError("Task not found", 404);
+  if (actor.kind === "user") {
+    await assertProjectAccess(workspaceId, row.projectId, actor.userId, "edit");
   }
   const target = await findProjectRow(workspaceId, projectIdOrKey);
   if (!target) throw new TacosError(`Project "${projectIdOrKey}" not found`, 404);
-  if (actor.kind === "user" && !(await getProject(workspaceId, target.id, actor.userId))) {
-    throw new TacosError(`Project "${projectIdOrKey}" not found`, 404);
+  if (actor.kind === "user") {
+    await assertProjectAccess(workspaceId, target.id, actor.userId, "edit");
   }
   if (target.id === row.projectId) {
     const unchanged = await getIssueDetail(workspaceId, row.id, actorViewerId(actor));
@@ -4308,8 +4501,8 @@ export async function bulkUpdateIssues(
   if (patch.projectId !== undefined) {
     const target = await findProjectRow(workspaceId, patch.projectId);
     if (!target) throw new TacosError("Project not found", 404);
-    if (actor.kind === "user" && !(await getProject(workspaceId, target.id, actor.userId))) {
-      throw new TacosError("Project not found", 404);
+    if (actor.kind === "user") {
+      await assertProjectAccess(workspaceId, target.id, actor.userId, "edit");
     }
   }
   const db = getDb();
@@ -4402,6 +4595,7 @@ export async function claimIssue(
 ): Promise<IssueClaim> {
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  await assertProjectAccess(workspaceId, row.projectId, userId, "edit");
   if (row.reviewStatus !== "approved") throw new TacosError("This task is waiting for review", 409);
   if (row.status === "done" || row.status === "canceled") throw new TacosError("This task is closed", 409);
   const now = nowIso();
@@ -4464,14 +4658,16 @@ export async function transferClaim(
 ): Promise<IssueClaim> {
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  await assertProjectAccess(workspaceId, row.projectId, fromUserId, "edit");
   const [member] = await getDb()
     .select({ userId: workspaceMembers.userId })
     .from(workspaceMembers)
     .innerJoin(users, and(eq(users.id, workspaceMembers.userId), eq(users.kind, "person")))
     .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, toUserId)));
   if (!member) throw new TacosError("That person is not a member of this workspace", 400);
-  if (!(await memberSeesProject(workspaceId, row.projectId, toUserId))) {
-    throw new TacosError("That member cannot access this project", 403);
+  const toAccess = await getProjectAccess(workspaceId, row.projectId, toUserId);
+  if (!toAccess.canView || !toAccess.canEditWork) {
+    throw new TacosError("That member cannot edit tasks in this project", 403);
   }
   const now = nowIso();
   const updated = await getDb()
@@ -4607,6 +4803,7 @@ export async function reportBlocker(
   if (text.length > 5_000) throw new TacosError("Blocker description is too long (5k characters max)", 400);
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  await assertProjectAccess(workspaceId, row.projectId, authorId, "edit");
   const id = crypto.randomUUID();
   await getDb().insert(blockers).values({
     id,
@@ -4618,6 +4815,8 @@ export async function reportBlocker(
   await recordEvent(row.id, "blocker_reported", { body: text }, actor);
   const who = actor.kind === "user" ? actor.displayName : `Agent (${actor.label})`;
   for (const userId of await blockerRecipient(workspaceId, row, authorId)) {
+    if (!(await memberSeesProject(workspaceId, row.projectId, userId))) continue;
+    if (getDb().$client.prepare("SELECT 1 FROM users WHERE id = ? AND kind = 'agent'").get(userId)) continue;
     await notify({ workspaceId, userId, issueId: row.id, type: "blocker", body: who, data: { actorName: who } });
   }
   return { id };
@@ -4651,7 +4850,7 @@ export async function addDependency(
 ): Promise<IssueDetail> {
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
-  await assertSeesIssue(workspaceId, idOrIdentifier, viewerId);
+  if (viewerId) await assertProjectAccess(workspaceId, row.projectId, viewerId, "edit");
   const blocker = await findIssueRow(workspaceId, blockedBy);
   if (!blocker) throw new TacosError(`Issue "${blockedBy}" not found`, 404);
   await assertSeesIssue(workspaceId, blockedBy, viewerId);
@@ -4703,6 +4902,7 @@ export async function removeDependency(
 ): Promise<IssueDetail> {
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  if (viewerId) await assertProjectAccess(workspaceId, row.projectId, viewerId, "edit");
   const blocker = await findIssueRow(workspaceId, blockedBy);
   if (!blocker) throw new TacosError(`Issue "${blockedBy}" not found`, 404);
   await assertSeesIssue(workspaceId, blockedBy, viewerId);
@@ -4839,13 +5039,13 @@ export async function reviewIssue(
   if (decision !== "approve" && decision !== "reject") throw new TacosError("Unknown review decision", 400);
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  await assertProjectAccess(workspaceId, row.projectId, reviewerId, "edit");
   if (
     actor?.kind === "key" &&
     decision === "approve" &&
-    projectMcpAutoApprove(workspaceId, row.projectId) &&
     (!row.publishedBy || row.publishedBy === reviewerId || row.claimedBy === reviewerId)
   ) {
-    throw new TacosError("External API keys cannot self-approve their own tasks when trusted auto-approve is enabled", 403);
+    throw new TacosError("External API keys cannot self-approve pending tasks", 403);
   }
   const now = nowIso();
   const reviewStatus: ReviewStatus = decision === "approve" ? "approved" : "rejected";
@@ -4888,6 +5088,8 @@ export async function deleteIssue(
 ): Promise<Issue> {
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  const actorUserId = actor?.kind === "user" ? actor.userId : actor?.publishedBy ?? undefined;
+  if (actorUserId) await assertProjectAccess(workspaceId, row.projectId, actorUserId, "edit");
   await getDb()
     .update(issues)
     .set({ deletedAt: nowIso() })
@@ -5049,6 +5251,8 @@ export async function restoreIssue(
 ) {
   const row = await findTrashedIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" is not in the trash`, 404);
+  const actorUserId = actor?.kind === "user" ? actor.userId : actor?.publishedBy ?? undefined;
+  if (actorUserId) await assertProjectAccess(workspaceId, row.projectId, actorUserId, "edit");
   await getDb()
     .update(issues)
     .set({ deletedAt: null })
@@ -5058,9 +5262,22 @@ export async function restoreIssue(
 }
 
 // Only ever called from the Trash, so the issue has to be soft-deleted first.
-export async function purgeIssue(workspaceId: string, issueId: string) {
+export async function purgeIssue(workspaceId: string, issueId: string, viewerId?: string) {
+  const row = getDb()
+    .select({ id: issues.id, projectId: issues.projectId, createdBy: issues.createdBy, publishedBy: issues.publishedBy })
+    .from(issues)
+    .where(and(eq(issues.workspaceId, workspaceId), eq(issues.id, issueId), isNotNull(issues.deletedAt)))
+    .get();
+  if (!row) return;
+  if (viewerId) {
+    const access = await getProjectAccess(workspaceId, row.projectId, viewerId);
+    const isAuthor = row.createdBy === viewerId || row.publishedBy === viewerId;
+    if (!access.manage && !(access.canEditWork && isAuthor)) {
+      throw new TacosError("Only the task creator, project lead, or a workspace admin can permanently delete this task", 403);
+    }
+  }
   const {deleteTaskRecords}=await import("./permanent-cleanup");
-  getDb().$client.transaction(()=>{const row=getDb().$client.prepare("SELECT id FROM issues WHERE workspace_id=? AND id=? AND deleted_at IS NOT NULL").get(workspaceId,issueId);if(row)deleteTaskRecords([issueId]);}).immediate();
+  getDb().$client.transaction(()=>{const exists=getDb().$client.prepare("SELECT id FROM issues WHERE workspace_id=? AND id=? AND deleted_at IS NOT NULL").get(workspaceId,issueId);if(exists)deleteTaskRecords([issueId]);}).immediate();
 }
 
 export type CommentOptions = {
@@ -5110,6 +5327,18 @@ export async function addComment(
   if (text.length > 5_000) throw new TacosError("Comment is too long (5k characters max)");
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  const commentActorId = actor.kind === "user" ? actor.userId : actor.publishedBy ?? undefined;
+  if (commentActorId) {
+    await assertProjectAccess(
+      workspaceId,
+      row.projectId,
+      commentActorId,
+      options.reviewState ? "edit" : "comment"
+    );
+  }
+  if (actor.kind === "key" && options.reviewState === "approve") {
+    throw new TacosError("External API keys cannot approve review via comments", 403);
+  }
 
   let parent: typeof comments.$inferSelect | null = null;
   if (options.parentId) {
@@ -5298,6 +5527,7 @@ export async function editComment(
   }
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  await assertProjectAccess(workspaceId, row.projectId, actor.userId, "comment");
   const comment = await issueComment(workspaceId, row.id, commentId);
   if (comment.authorId !== actor.userId) {
     throw new TacosError("Only the author can edit this comment", 403);
@@ -5326,6 +5556,7 @@ export async function deleteComment(
   }
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  await assertProjectAccess(workspaceId, row.projectId, actor.userId, "comment");
   const comment = await issueComment(workspaceId, row.id, commentId);
   const actorUserId = actor.userId;
   if (comment.authorId !== actorUserId && row.createdBy !== actorUserId) {
@@ -5349,6 +5580,7 @@ export async function restoreComment(
   }
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  await assertProjectAccess(workspaceId, row.projectId, actor.userId, "comment");
   const comment = await issueComment(workspaceId, row.id, commentId);
   const actorUserId = actor.userId;
   if (comment.authorId !== actorUserId && row.createdBy !== actorUserId) {
@@ -5369,6 +5601,10 @@ export async function setCommentResolved(
 ): Promise<IssueDetail> {
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  const actorId = actor.kind === "user" ? actor.userId : actor.publishedBy ?? undefined;
+  if (actorId) {
+    await assertProjectAccess(workspaceId, row.projectId, actorId, "comment");
+  }
   const comment = await issueComment(workspaceId, row.id, commentId);
   if (comment.parentId) throw new TacosError("Resolve the thread's first comment", 400);
   await getDb()
@@ -5393,6 +5629,7 @@ export async function toggleCommentReaction(
   }
   const row = await findIssueRow(workspaceId, idOrIdentifier);
   if (!row) throw new TacosError(`Issue "${idOrIdentifier}" not found`, 404);
+  await assertProjectAccess(workspaceId, row.projectId, userId, "comment");
   const comment = await issueComment(workspaceId, row.id, commentId);
   if (comment.deletedAt) throw new TacosError("A deleted comment cannot be reacted to", 409);
   if (options.actorLabel) {
@@ -5513,25 +5750,33 @@ function notificationScope(workspaceId: string, userId: string) {
     // A deleted workspace cannot be opened, so its farewell notice follows the member
     // into whichever workspace they still have.
     or(eq(notifications.workspaceId, workspaceId), eq(notifications.type, "workspace_deleted")),
-    // A saved Overview notice must not outlive access to that Overview.
-    or(ne(notifications.type, "project_commented"), sql`EXISTS (
-      SELECT 1 FROM projects notice_project
-      JOIN workspaces notice_ws ON notice_ws.id = notice_project.workspace_id
-      JOIN workspace_members notice_member
-        ON notice_member.workspace_id = notice_ws.id AND notice_member.user_id = ${userId}
-      WHERE notice_project.id = CASE WHEN json_valid(${notifications.data})
-        THEN json_extract(${notifications.data}, '$.projectId') END
-        AND notice_project.workspace_id = ${workspaceId}
-        AND notice_project.deleted_at IS NULL AND notice_ws.deleted_at IS NULL
-        AND (
-          notice_project.created_by = ${userId} OR notice_ws.created_by = ${userId}
-          OR notice_member.role = 'admin'
-          OR notice_ws.members_see_all_tasks = 1
-          OR EXISTS (
-            SELECT 1 FROM project_members notice_roster
-            WHERE notice_roster.project_id = notice_project.id AND notice_roster.user_id = ${userId})
-        )
-    )`),
+    // A saved project notice (Overview comments, Message Board @mentions, etc.) must not outlive access to that project.
+    or(
+      eq(notifications.type, "workspace_deleted"),
+      sql`NOT (
+        ${notifications.issueId} = ''
+        AND ${notifications.pageId} IS NULL
+        AND json_valid(${notifications.data})
+        AND COALESCE(json_extract(${notifications.data}, '$.projectId'), '') <> ''
+      )`,
+      sql`EXISTS (
+        SELECT 1 FROM projects notice_project
+        JOIN workspaces notice_ws ON notice_ws.id = notice_project.workspace_id
+        JOIN workspace_members notice_member
+          ON notice_member.workspace_id = notice_ws.id AND notice_member.user_id = ${userId}
+        WHERE notice_project.id = json_extract(${notifications.data}, '$.projectId')
+          AND notice_project.workspace_id = ${workspaceId}
+          AND notice_project.deleted_at IS NULL AND notice_ws.deleted_at IS NULL
+          AND (
+            notice_project.created_by = ${userId} OR notice_ws.created_by = ${userId}
+            OR notice_member.role = 'admin'
+            OR notice_ws.members_see_all_tasks = 1
+            OR EXISTS (
+              SELECT 1 FROM project_members notice_roster
+              WHERE notice_roster.project_id = notice_project.id AND notice_roster.user_id = ${userId})
+          )
+      )`
+    ),
     // Task notices require a live, non-deleted, visible task.
     or(
       eq(notifications.type, "workspace_deleted"),
@@ -5549,7 +5794,7 @@ function notificationScope(workspaceId: string, userId: string) {
             OR EXISTS (SELECT 1 FROM project_members npm WHERE npm.project_id = np.id AND npm.user_id = ${userId}))
       )`
     ),
-    // Page notices require a live, non-deleted, visible page.
+    // Page notices require a live, non-deleted, visible page (and visible project in restricted workspaces).
     or(
       eq(notifications.type, "workspace_deleted"),
       isNull(notifications.pageId),
@@ -5560,8 +5805,17 @@ function notificationScope(workspaceId: string, userId: string) {
         WHERE pg.id = ${notifications.pageId}
           AND pg.workspace_id = ${workspaceId}
           AND pg.deleted_at IS NULL AND (nw.id IS NULL OR nw.deleted_at IS NULL)
-          AND (pg.created_by = ${userId} OR pg.shared = 1
-            OR EXISTS (SELECT 1 FROM page_access pa WHERE pa.page_id = pg.id AND pa.user_id = ${userId}))
+          AND (pg.created_by = ${userId} OR pg.shared = 1)
+          AND (
+            pg.project_id IS NULL OR pg.created_by = ${userId}
+            OR EXISTS (
+              SELECT 1 FROM projects np
+              WHERE np.id = pg.project_id AND np.workspace_id = ${workspaceId} AND np.deleted_at IS NULL
+                AND (COALESCE(nw.members_see_all_tasks, 1) = 1 OR nw.created_by = ${userId} OR nm.role = 'admin'
+                  OR np.created_by = ${userId}
+                  OR EXISTS (SELECT 1 FROM project_members npm WHERE npm.project_id = np.id AND npm.user_id = ${userId}))
+            )
+          )
       )`
     )
   );
@@ -5872,7 +6126,7 @@ export async function markNotificationsRead(workspaceId: string, userId: string)
 // is not part of the key because a deletion notice lives in a workspace you can no
 // longer open.
 export async function markNotificationRead(
-  _workspaceId: string,
+  workspaceId: string,
   userId: string,
   notificationId: string
 ) {
@@ -5884,7 +6138,8 @@ export async function markNotificationRead(
         eq(notifications.userId, userId),
         eq(notifications.id, notificationId),
         isNull(notifications.deletedAt),
-        ne(notifications.state, "done")
+        ne(notifications.state, "done"),
+        notificationWorkspaceFilter(workspaceId)
       )
     );
 }
@@ -6522,6 +6777,7 @@ export async function changeIssueCollection(workspaceId: string, id: string, cha
   if (actor.kind !== "user") throw new TacosError("A member is required", 403);
   const visible = await findVisibleIssueRow(workspaceId, id, actor.userId);
   if (!visible) throw new TacosError("Task not found",404);
+  await assertProjectAccess(workspaceId, visible.projectId, actor.userId, "edit");
   const issueId = visible.id;
   if (change.kind === "assignee" && visible.reviewStatus !== "approved") throw new TacosError("This task is waiting for review", 409);
   const db = getDb();
@@ -6554,7 +6810,7 @@ export async function changeIssueCollection(workspaceId: string, id: string, cha
     tx.insert(events).values({
       id: crypto.randomUUID(),
       workspaceId,
-      objectType: "issue",
+      objectType: "task",
       objectId: issueId,
       projectId: visible.projectId,
       visibility: "project",

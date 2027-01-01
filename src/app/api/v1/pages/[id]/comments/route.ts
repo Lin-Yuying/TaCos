@@ -2,6 +2,7 @@ import { errorResponse, readJsonBody, requireApiKey } from "@/lib/api-auth";
 import { visiblePageForKey } from "@/lib/api-pages";
 import { addPageComment, listPageComments } from "@/lib/page-comments";
 import { paginateList, pageLimit } from "@/lib/pagination";
+import { assertProjectNotPaused } from "@/lib/project-pause-guard";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -43,6 +44,7 @@ export async function POST(req: Request, ctx: Ctx) {
       return Response.json({ error: "parentId must be a string or null" }, { status: 400 });
     }
     const page = await visiblePageForKey(key, id);
+    if (page.projectId) assertProjectNotPaused(key.workspaceId, page.projectId);
     const [comment] = await addPageComment(
       key.workspaceId,
       page.id,

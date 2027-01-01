@@ -387,6 +387,15 @@ export function ProjectMeta({
   }
 
   function personMenu(person: { id: string; displayName: string; avatar: string | null }, existing: boolean) {
+    if (adminIds.has(person.id)) {
+      return (
+        <div key={person.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-small text-text">
+          <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={16} />
+          <span className="min-w-0 flex-1 truncate">{person.displayName}</span>
+          <span className="shrink-0 text-caption text-faint">{t("Admin")}</span>
+        </div>
+      );
+    }
     return (
       <MenuSub key={person.id} open={chosenPersonId === person.id}
         onOpenChange={(open) => {

@@ -3,12 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { DATA_DIR, getDb } from "@/db/client";
 import { artifacts, projects, users, workspaceStorageSettings } from "@/db/schema";
 import { recordActivity, type ActivityActor } from "@/lib/activity";
-import { getProject, nowIso } from "@/lib/issues";
+import { getOverviewAccess, getProject, nowIso } from "@/lib/issues";
 import { assertProjectNotPaused } from "@/lib/project-pause-guard";
 import { isServerMode } from "@/lib/server-mode";
+import { getProjectMount } from "@/runner/keys";
 import { TacosError } from "@/lib/tacos-error";
 
 export type ArtifactBackend = "local_ref" | "server_disk" | "s3";
@@ -300,11 +301,48 @@ export async function publishArtifact(input: {
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
       throw new TacosError(`Local file not found: ${input.localPath}`, 404);
     }
-    const stat = fs.statSync(resolved);
+    const realTarget = fs.realpathSync(resolved);
+    const baseName = path.basename(realTarget).toLowerCase();
+    if (
+      baseName.startsWith("tacos.db") ||
+      baseName === ".env" ||
+      baseName.startsWith(".env.") ||
+      realTarget.includes(`${path.sep}.ssh${path.sep}`) ||
+      realTarget.includes(`${path.sep}.gnupg${path.sep}`) ||
+      realTarget.includes(`${path.sep}.aws${path.sep}`) ||
+      realTarget.includes(`${path.sep}.kube${path.sep}`)
+    ) {
+      throw new TacosError("That local file path is not allowed to be published as an artifact", 403);
+    }
+    const runnerRoot = process.env.TACOS_RUNNER_DIR || path.join(os.homedir(), ".tacos");
+    const allowedRoots = [
+      path.join(DATA_DIR, "agent", input.workspaceId),
+      path.join(DATA_DIR, "artifacts"),
+      path.join(runnerRoot, "shared-agents"),
+      getProjectMount(input.projectId)?.localPath ?? null,
+    ]
+      .filter((dir): dir is string => Boolean(dir))
+      .map((dir) => {
+        try {
+          return fs.realpathSync(path.resolve(dir));
+        } catch {
+          return path.resolve(dir);
+        }
+      });
+    const allowed = allowedRoots.some(
+      (root) => realTarget === root || realTarget.startsWith(root + path.sep)
+    );
+    if (!allowed) {
+      throw new TacosError(
+        "Local artifact path must stay inside the agent workspace or mounted project folder",
+        403
+      );
+    }
+    const stat = fs.statSync(realTarget);
     sizeBytes = stat.size;
     // Hash file stream in chunks so even multi-hundred-MB local artifacts stay zero-copy!
     const hash = crypto.createHash("sha256");
-    const fd = fs.openSync(resolved, "r");
+    const fd = fs.openSync(realTarget, "r");
     try {
       const buf = Buffer.allocUnsafe(64 * 1024);
       let read = 0;
@@ -316,7 +354,7 @@ export async function publishArtifact(input: {
     }
     sha256 = hash.digest("hex");
     storageBackend = "local_ref";
-    storageKey = resolved;
+    storageKey = realTarget;
   } else if (Buffer.isBuffer(input.contentBuffer)) {
     bytes = input.contentBuffer;
   } else if (typeof input.contentBase64 === "string") {
@@ -480,17 +518,22 @@ export async function deleteProjectArtifact(
   workspaceId: string,
   projectId: string,
   artifactId: string,
-  userId: string
+  userId: string,
+  options?: { fromAgent?: boolean }
 ): Promise<boolean> {
   const project = await getProject(workspaceId, projectId, userId);
   if (!project) throw new TacosError("Project not found", 404);
-  assertProjectNotPaused(workspaceId, projectId);
+  const access = await getOverviewAccess(workspaceId, project.id, userId);
+  if (!access.canEdit) {
+    throw new TacosError("You need edit access on this project to delete files", 403);
+  }
+  if (options?.fromAgent) assertProjectNotPaused(workspaceId, project.id);
 
   const db = getDb();
   const row = db
     .select()
     .from(artifacts)
-    .where(and(eq(artifacts.id, artifactId), eq(artifacts.workspaceId, workspaceId), eq(artifacts.projectId, projectId)))
+    .where(and(eq(artifacts.id, artifactId), eq(artifacts.workspaceId, workspaceId), eq(artifacts.projectId, project.id)))
     .get();
   if (!row) return false;
 

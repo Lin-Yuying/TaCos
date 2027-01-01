@@ -67,6 +67,8 @@ export function ProjectBoard({
   agents = [],
   issues,
   currentUserId,
+  canComment = true,
+  canManage = false,
   paused = false,
   onOpenTask,
 }: {
@@ -79,6 +81,8 @@ export function ProjectBoard({
   agents?: BoardAgentMention[];
   issues: IssueWithLabels[];
   currentUserId: string;
+  canComment?: boolean;
+  canManage?: boolean;
   paused?: boolean;
   onOpenTask?: (issueId: string) => void;
 }) {
@@ -390,6 +394,7 @@ export function ProjectBoard({
           <ReactionBar
             reactions={msg.reactions}
             compact={inThread}
+            disabled={!canComment}
             summaryTestId={`board-reaction-summary-${msg.id}`}
             onToggle={(emoji) => void mutate(() => toggleBoardReactionAction(workspaceId, projectId, msg.id, emoji))}
           />
@@ -412,15 +417,17 @@ export function ProjectBoard({
         </div>
 
         {/* Floating Slack/Discord hover action toolbar */}
-        {!isEditing && (
+        {!isEditing && (canComment || canManage || isAuthor) && (
           <div className="absolute right-2 top-1.5 flex items-center gap-0.5 rounded-xl bg-overlay px-1 py-0.5 opacity-0 shadow-[var(--shadow-popover)] transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-            <ReactionPickerTrigger
-              compact={inThread}
-              showQuickStrip={!inThread}
-              triggerTestId={`board-reactions-${msg.id}`}
-              onToggle={(emoji) => void mutate(() => toggleBoardReactionAction(workspaceId, projectId, msg.id, emoji))}
-            />
-            {!inThread && !msg.parentId && (
+            {canComment && (
+              <ReactionPickerTrigger
+                compact={inThread}
+                showQuickStrip={!inThread}
+                triggerTestId={`board-reactions-${msg.id}`}
+                onToggle={(emoji) => void mutate(() => toggleBoardReactionAction(workspaceId, projectId, msg.id, emoji))}
+              />
+            )}
+            {!inThread && !msg.parentId && canComment && (
               <button
                 type="button"
                 title={t("Reply in thread")}
@@ -431,18 +438,20 @@ export function ProjectBoard({
                 <MessageSquare size={13} aria-hidden />
               </button>
             )}
-            <button
-              type="button"
-              title={t(msg.pinnedAt ? "Unpin" : "Pin to board")}
-              aria-label={t(msg.pinnedAt ? "Unpin" : "Pin to board")}
-              onClick={() => void mutate(() => togglePinBoardMessageAction(workspaceId, projectId, msg.id))}
-              className={`rounded-md p-1 transition-colors hover:bg-elevated hover:text-text ${
-                msg.pinnedAt ? "text-control-accent" : "text-faint"
-              }`}
-            >
-              {msg.pinnedAt ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
-            </button>
-            {isAuthor && (
+            {canManage && (
+              <button
+                type="button"
+                title={t(msg.pinnedAt ? "Unpin" : "Pin to board")}
+                aria-label={t(msg.pinnedAt ? "Unpin" : "Pin to board")}
+                onClick={() => void mutate(() => togglePinBoardMessageAction(workspaceId, projectId, msg.id))}
+                className={`rounded-md p-1 transition-colors hover:bg-elevated hover:text-text ${
+                  msg.pinnedAt ? "text-control-accent" : "text-faint"
+                }`}
+              >
+                {msg.pinnedAt ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
+              </button>
+            )}
+            {isAuthor && canComment && (
               <button
                 type="button"
                 title={t("Edit")}
@@ -453,7 +462,7 @@ export function ProjectBoard({
                 <Pencil size={13} aria-hidden />
               </button>
             )}
-            {isAuthor && (
+            {(isAuthor || canManage) && (
               <button
                 type="button"
                 title={t("Delete")}
@@ -506,18 +515,21 @@ export function ProjectBoard({
                         <span className="font-medium text-text">{pin.author.name}</span>
                         <span className="ml-2 text-body text-text">{pin.body}</span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void mutate(() => togglePinBoardMessageAction(workspaceId, projectId, pin.id))}
-                        className="shrink-0 rounded p-1 text-faint hover:bg-elevated hover:text-text"
-                        title={t("Unpin")}
-                      >
-                        <PinOff size={12} aria-hidden />
-                      </button>
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => void mutate(() => togglePinBoardMessageAction(workspaceId, projectId, pin.id))}
+                          className="shrink-0 rounded p-1 text-faint hover:bg-elevated hover:text-text"
+                          title={t("Unpin")}
+                        >
+                          <PinOff size={12} aria-hidden />
+                        </button>
+                      )}
                     </div>
                     <ReactionBar
                       reactions={pin.reactions}
                       showAddButton={false}
+                      disabled={!canComment}
                       onToggle={(emoji) => void mutate(() => toggleBoardReactionAction(workspaceId, projectId, pin.id, emoji))}
                     />
                   </div>
@@ -564,6 +576,7 @@ export function ProjectBoard({
         </div>
 
         {/* Bottom Composer */}
+        {canComment && (
         <div className="shrink-0 border-t border-border bg-bg px-4 py-3 sm:px-6">
           <div className="relative mx-auto max-w-[820px]">
             {mentionQuery && mentionSuggestions.length > 0 && (
@@ -669,6 +682,7 @@ export function ProjectBoard({
             </div>
           </div>
         </div>
+        )}
       </div>
 
       {/* On-Demand Right Thread Slide-Over */}
@@ -697,6 +711,7 @@ export function ProjectBoard({
               {activeThreadReplies.map((reply) => renderMessage(reply, true))}
             </div>
 
+            {canComment && (
             <div className="shrink-0 border-t border-border p-3">
               <div className="rounded-xl border border-border bg-bg p-2 focus-within:border-border-strong focus-within:shadow-[0_0_0_3px_var(--color-active)]">
                 <textarea
@@ -735,6 +750,7 @@ export function ProjectBoard({
                 </div>
               </div>
             </div>
+            )}
           </aside>
         </SidePanel>
       )}

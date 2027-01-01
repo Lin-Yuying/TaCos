@@ -5,7 +5,16 @@ import { pageComments, users } from "../db/schema";
 import type { DocAnchor } from "./doc-anchor";
 import { TacosError, listMembers, notify, nowIso } from "./issues";
 import { parseMentions } from "./mentions";
-import { getPage, pageVisible, requirePageLevel, type DocPage, type PageAuthor } from "./pages";
+import {
+  canManageSharedPage,
+  getPage,
+  pageAllowedByProject,
+  pageVisible,
+  requirePageLevel,
+  restrictedVisibleProjectIds,
+  type DocPage,
+  type PageAuthor,
+} from "./pages";
 import { autoFollow, watcherIds } from "./watchers";
 import { recordActivity } from "./activity";
 import { listEntityReactionsMap, toggleEntityReaction } from "./reactions";
@@ -101,10 +110,13 @@ async function notifyPageComment(
       body: who,
       data: { actorName: who, title: page.title },
     });
+  const canSeePage = (userId: string) =>
+    pageVisible(page, userId) &&
+    pageAllowedByProject(restrictedVisibleProjectIds(page.workspaceId, userId), page, userId);
   const mentioned = new Set<string>();
   for (const member of members) {
     if (!names.includes(member.username.toLowerCase())) continue;
-    if (!pageVisible(page, member.id)) continue;
+    if (!canSeePage(member.id)) continue;
     if (member.id === authorId) continue;
     // A mention follows the document.
     await autoFollow(page.workspaceId, member.id, "page", page.id, "mention");
@@ -116,11 +128,11 @@ async function notifyPageComment(
   if (parentAuthorId) targets.add(parentAuthorId);
   targets.delete(authorId);
   for (const userId of mentioned) targets.delete(userId);
-  // A private page's watcher list may include people from when it was shared; never
-  // send them a document title they can no longer open, and never notify removed members.
+  // A private or restricted-project page's watcher list may include people who lost access;
+  // never send them a document title they can no longer open, and never notify removed members.
   const memberIds = new Set(members.map((member) => member.id));
   for (const userId of targets) {
-    if (!memberIds.has(userId) || !pageVisible(page, userId)) continue;
+    if (!memberIds.has(userId) || !canSeePage(userId)) continue;
     await send(userId, "doc_commented");
   }
 }
@@ -222,7 +234,7 @@ export async function removePageComment(
 ): Promise<PageComment[]> {
   const page = await readablePage(workspaceId, pageId, viewerId);
   const row = await commentOn(pageId, commentId);
-  if (row.authorId !== viewerId && page.createdBy !== viewerId) {
+  if (row.authorId !== viewerId && !(await canManageSharedPage(workspaceId, page, viewerId))) {
     throw new TacosError("You cannot delete this comment", 403);
   }
   await getDb().update(pageComments).set({deletedAt:nowIso()}).where(eq(pageComments.id, commentId));
@@ -238,7 +250,7 @@ export async function editPageComment(workspaceId:string,pageId:string,viewerId:
 }
 export async function restorePageComment(workspaceId:string,pageId:string,viewerId:string,commentId:string,options:{incremental?:boolean}={}):Promise<PageComment[]> {
  const page=await readablePage(workspaceId,pageId,viewerId);await requirePageLevel(page,viewerId,"comment");
- const row=await commentOn(pageId,commentId);if(row.authorId!==viewerId&&page.createdBy!==viewerId)throw new TacosError("You cannot restore this comment",403);
+ const row=await commentOn(pageId,commentId);if(row.authorId!==viewerId&&!(await canManageSharedPage(workspaceId, page, viewerId)))throw new TacosError("You cannot restore this comment",403);
  await getDb().update(pageComments).set({deletedAt:null}).where(eq(pageComments.id,commentId));return listPageComments(workspaceId,pageId,viewerId,{ids:options.incremental?[commentId]:undefined});
 }
 
@@ -250,7 +262,8 @@ export async function togglePageCommentReaction(
   emoji: string,
   options: { incremental?: boolean; actorName?: string; isAgent?: boolean } = {}
 ): Promise<PageComment[]> {
-  await readablePage(workspaceId, pageId, viewerId);
+  const page = await readablePage(workspaceId, pageId, viewerId);
+  await requirePageLevel(page, viewerId, "comment");
   const row = await commentOn(pageId, commentId);
   if (row.deletedAt) throw new TacosError("A deleted comment cannot be reacted to", 409);
   toggleEntityReaction({

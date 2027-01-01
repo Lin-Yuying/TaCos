@@ -593,10 +593,13 @@ export async function getRunnerConcurrencyAction(workspaceId: string): Promise<A
 
 export async function saveRunnerConcurrencyAction(workspaceId: string, slots: number): Promise<ActionResult<{ slots: number }>> {
   return run(async () => {
-    await requireWorkspace(workspaceId);
+    const ctx = await requireWorkspace(workspaceId);
     const { isServerMode } = await import("@/lib/server-mode");
     if (isServerMode()) {
       throw new TacosError("Concurrent run slots are configured on each member's local computer", 400);
+    }
+    if (ctx.role !== "admin") {
+      throw new TacosError("Only workspace admins can change concurrent run slots", 403);
     }
     const { setRunnerConcurrency } = await import("@/runner/keys");
     return { slots: setRunnerConcurrency(slots) };

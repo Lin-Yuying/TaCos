@@ -216,21 +216,63 @@ async function grantFor(row: typeof agentRuns.$inferSelect, payload: RunPayload)
     ? await getDb().select({ key: projects.key }).from(projects).where(eq(projects.id, payload.projectId)).limit(1)
     : [];
   const agentRow = row.agentId
-    ? (getDb().$client.prepare("SELECT personal FROM workspace_agents WHERE id = ?").get(row.agentId) as { personal: number } | undefined)
+    ? (getDb().$client
+        .prepare("SELECT personal, project_ids AS projectIds FROM workspace_agents WHERE id = ?")
+        .get(row.agentId) as { personal: number; projectIds: string | null } | undefined)
+    : undefined;
+  const threadMeta = payload.threadId
+    ? (getDb().$client
+        .prepare("SELECT thread_kind AS threadKind, created_by AS createdBy, peer_user_id AS peerUserId FROM agent_threads WHERE id = ?")
+        .get(payload.threadId) as { threadKind: string | null; createdBy: string; peerUserId: string | null } | undefined)
     : undefined;
   const isSharedAgent = Boolean(agentRow && agentRow.personal === 0);
-  let allowedProjectIds: string[] | null = null;
-  if (isSharedAgent) {
+  const isPeerThread = Boolean(payload.peerReply || threadMeta?.threadKind === "peer_agent");
+  let allowedProjectIds: string[] | null =
+    payload.allowedProjectIds !== undefined ? payload.allowedProjectIds : null;
+  if (allowedProjectIds === null && isSharedAgent) {
+    let agentScopedProjects: string[] | null = null;
+    try {
+      const parsed = JSON.parse(agentRow?.projectIds || "[]") as unknown;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        agentScopedProjects = parsed.filter((id): id is string => typeof id === "string" && id.length > 0);
+      }
+    } catch {
+      /* ignore malformed json */
+    }
     if (payload.projectId) {
-      allowedProjectIds = [payload.projectId];
+      allowedProjectIds =
+        agentScopedProjects && !agentScopedProjects.includes(payload.projectId)
+          ? []
+          : [payload.projectId];
     } else if (row.issueId) {
-      const issueRow = getDb().$client.prepare("SELECT project_id AS projectId FROM issues WHERE id = ? AND workspace_id = ?").get(row.issueId, row.workspaceId) as { projectId: string } | undefined;
-      allowedProjectIds = issueRow ? [issueRow.projectId] : [];
+      const issueRow = getDb().$client
+        .prepare("SELECT project_id AS projectId FROM issues WHERE id = ? AND workspace_id = ?")
+        .get(row.issueId, row.workspaceId) as { projectId: string } | undefined;
+      allowedProjectIds =
+        issueRow && (!agentScopedProjects || agentScopedProjects.includes(issueRow.projectId))
+          ? [issueRow.projectId]
+          : [];
     } else {
       const { listProjects } = await import("@/lib/issues");
-      allowedProjectIds = (await listProjects(row.workspaceId, row.userId)).map((p) => p.id);
+      const visible = (await listProjects(row.workspaceId, row.userId)).map((p) => p.id);
+      allowedProjectIds = agentScopedProjects
+        ? visible.filter((id) => agentScopedProjects!.includes(id))
+        : visible;
     }
+  } else if (allowedProjectIds === null && isPeerThread && threadMeta) {
+    const otherUserId = threadMeta.createdBy === row.userId ? threadMeta.peerUserId : threadMeta.createdBy;
+    const { listProjects } = await import("@/lib/issues");
+    const [mine, theirs] = await Promise.all([
+      listProjects(row.workspaceId, row.userId),
+      otherUserId ? listProjects(row.workspaceId, otherUserId) : Promise.resolve([]),
+    ]);
+    const otherSet = new Set(theirs.map((p) => p.id));
+    allowedProjectIds = mine.filter((p) => otherSet.has(p.id)).map((p) => p.id);
   }
+  const allowCrossWorkspace =
+    isSharedAgent || isPeerThread || payload.allowCrossWorkspace === false ? false : undefined;
+  const allowPrivateDocs =
+    isSharedAgent || isPeerThread || payload.allowPrivateDocs === false ? false : undefined;
   const grant = issueAgentToolGrant({
     threadId: payload.threadId,
     workspaceId: row.workspaceId,
@@ -244,9 +286,9 @@ async function grantFor(row: typeof agentRuns.$inferSelect, payload: RunPayload)
     readOnly: payload.readOnly,
     agentId: row.agentId ?? null,
     runId: row.id,
-    ...(isSharedAgent
-      ? { allowCrossWorkspace: false, allowedProjectIds, allowPrivateDocs: false }
-      : {}),
+    ...(allowCrossWorkspace === false ? { allowCrossWorkspace: false } : {}),
+    ...(allowedProjectIds !== null ? { allowedProjectIds } : {}),
+    ...(allowPrivateDocs === false ? { allowPrivateDocs: false } : {}),
   });
   return grant.token;
 }
@@ -337,6 +379,7 @@ export async function startRun(input: {
   workspaceId: string;
   threadId?: string | null;
   issueId?: string | null;
+  agentId?: string | null;
   payload: RunPayload;
   signal?: AbortSignal;
 }): Promise<AsyncGenerator<TurnEvent>> {
@@ -348,6 +391,7 @@ export async function startRun(input: {
     workspaceId: input.workspaceId,
     threadId: input.threadId ?? null,
     issueId: input.issueId ?? null,
+    agentId: input.agentId ?? null,
     payload: JSON.stringify(input.payload),
     status: "queued",
     createdAt: new Date().toISOString(),

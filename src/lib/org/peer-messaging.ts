@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { getDb } from "@/db/client";
-import { getProject, listMembers, notify } from "@/lib/issues";
+import { getProject, listMembers, memberSeesProject, notify } from "@/lib/issues";
 import { ensurePersonalAgent } from "@/lib/workspace-agents";
 import { TacosError } from "@/lib/tacos-error";
 
@@ -80,13 +80,16 @@ export async function sendPeerAgentMessage(input: {
   if (!body) throw new TacosError("Message body is required", 400);
   if (body.length > 16_000) throw new TacosError("Message is too long (16,000 characters max)", 400);
 
-  const projectId = (input.projectId ?? "").trim();
+  const peer = await resolvePeerMember(input.workspaceId, input.toMember, input.fromUserId);
+  let projectId = (input.projectId ?? "").trim();
   if (projectId) {
     const project = await getProject(input.workspaceId, projectId, input.fromUserId);
     if (!project) throw new TacosError("Project not found", 404);
+    if (!(await memberSeesProject(input.workspaceId, project.id, peer.id))) {
+      throw new TacosError("That teammate does not have access to this project", 403);
+    }
+    projectId = project.id;
   }
-
-  const peer = await resolvePeerMember(input.workspaceId, input.toMember, input.fromUserId);
   const sender = sqlite()
     .prepare("SELECT display_name AS displayName, username FROM users WHERE id = ?")
     .get(input.fromUserId) as { displayName: string; username: string } | undefined;
@@ -285,7 +288,16 @@ export async function openOrCreatePeerThread(
   projectId = ""
 ): Promise<{ threadId: string }> {
   const peer = await resolvePeerMember(workspaceId, toUserId, fromUserId);
-  const existing = findPeerThreadRow(workspaceId, fromUserId, peer.id, projectId);
+  let canonicalProjectId = projectId.trim();
+  if (canonicalProjectId) {
+    const project = await getProject(workspaceId, canonicalProjectId, fromUserId);
+    if (!project) throw new TacosError("Project not found", 404);
+    if (!(await memberSeesProject(workspaceId, project.id, peer.id))) {
+      throw new TacosError("That teammate does not have access to this project", 403);
+    }
+    canonicalProjectId = project.id;
+  }
+  const existing = findPeerThreadRow(workspaceId, fromUserId, peer.id, canonicalProjectId);
   if (existing) return { threadId: existing.id };
   const sender = sqlite()
     .prepare("SELECT display_name AS displayName, username FROM users WHERE id = ?")
@@ -303,7 +315,7 @@ export async function openOrCreatePeerThread(
     .run(
       id,
       workspaceId,
-      projectId,
+      canonicalProjectId,
       title,
       senderAgent.engine || "codex",
       senderAgent.model || "",

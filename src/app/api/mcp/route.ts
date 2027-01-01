@@ -15,15 +15,18 @@ type JsonRpcMessage = {
 const MAX_MCP_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_MCP_BATCH_ITEMS = 64;
 
-function parseMessages(raw: string): JsonRpcMessage[] | null {
-  if (!raw.trim()) return null;
+function parseMessages(raw: string): { messages: JsonRpcMessage[] | null; tooLarge: boolean } {
+  if (!raw.trim()) return { messages: null, tooLarge: false };
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed)) return parsed.slice(0, MAX_MCP_BATCH_ITEMS) as JsonRpcMessage[];
-    if (parsed && typeof parsed === "object") return [parsed as JsonRpcMessage];
-    return null;
+    if (Array.isArray(parsed)) {
+      if (parsed.length > MAX_MCP_BATCH_ITEMS) return { messages: null, tooLarge: true };
+      return { messages: parsed as JsonRpcMessage[], tooLarge: false };
+    }
+    if (parsed && typeof parsed === "object") return { messages: [parsed as JsonRpcMessage], tooLarge: false };
+    return { messages: null, tooLarge: false };
   } catch {
-    return null;
+    return { messages: null, tooLarge: false };
   }
 }
 
@@ -97,7 +100,13 @@ export async function POST(req: Request) {
   if (Buffer.byteLength(rawBody, "utf8") > MAX_MCP_BODY_BYTES) {
     return errorResponse(new TacosError("MCP request body exceeds 2 MB limit.", 413));
   }
-  const messages = parseMessages(rawBody);
+  const { messages, tooLarge } = parseMessages(rawBody);
+  if (tooLarge) {
+    return Response.json(
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: `JSON-RPC batch exceeds ${MAX_MCP_BATCH_ITEMS} items` } },
+      { status: 400 }
+    );
+  }
   if (messages && messages.some((m) => !m || typeof m !== "object" || Array.isArray(m))) {
     return Response.json(
       { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },

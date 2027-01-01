@@ -55,7 +55,7 @@ async function View({
 
   const [settings, cycles, members, projects, labels] = await Promise.all([
     getCycleSettings(workspaceId),
-    listCycles(workspaceId),
+    listCycles(workspaceId, user.id),
     planningMembers(workspaceId),
     listProjects(workspaceId, user.id),
     listLabels(workspaceId),

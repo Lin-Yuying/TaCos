@@ -101,17 +101,17 @@ export async function startCollabServer(port = collabPort()): Promise<{ stop: ()
       return;
     }
 
+    // Verify every unpersisted editor since the last flush still has edit access;
+    // never persist a revoked user's unverified delta under another user's identity.
     let chosen: { workspaceId: string; userId: string; page: NonNullable<Awaited<ReturnType<typeof getPage>>> } | null = null;
-    for (let i = recent.length - 1; i >= 0; i -= 1) {
+    for (let i = 0; i < recent.length; i += 1) {
       const ctx = recent[i];
-      if (!activeMember(ctx.workspaceId, ctx.userId)) continue;
+      if (!activeMember(ctx.workspaceId, ctx.userId)) return;
       const page = await getPage(ctx.workspaceId, documentName, ctx.userId);
-      if (!page) continue;
+      if (!page) return;
       const canEdit = await requirePageLevel(page, ctx.userId, "edit").then(() => true, () => false);
-      if (canEdit) {
-        chosen = { workspaceId: ctx.workspaceId, userId: ctx.userId, page };
-        break;
-      }
+      if (!canEdit) return;
+      chosen = { workspaceId: ctx.workspaceId, userId: ctx.userId, page };
     }
     if (!chosen) return;
 
@@ -136,6 +136,7 @@ export async function startCollabServer(port = collabPort()): Promise<{ stop: ()
       throw err;
     }
     await saveState(documentName, state, revision);
+    editors.delete(documentName);
   }
 
   const server = new Server<Context>({
@@ -207,6 +208,11 @@ export async function startCollabServer(port = collabPort()): Promise<{ stop: ()
           connection.close();
           connection.webSocket.close(4000,"Document access changed");
         }
+        const remaining = keepUserId
+          ? editors.get(pageId)?.filter((entry) => entry.userId === keepUserId)
+          : undefined;
+        if (remaining && remaining.length > 0) editors.set(pageId, remaining);
+        else editors.delete(pageId);
       }
     },
     userRemoved(workspaceId, userId) {

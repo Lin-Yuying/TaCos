@@ -3,7 +3,14 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { projectBoardMessages, projects, users } from "@/db/schema";
 import { recordActivity, type ActivityActor } from "@/lib/activity";
-import { getProject, listMembers, notify, nowIso } from "@/lib/issues";
+import {
+  assertProjectAccess,
+  getProject,
+  listMembers,
+  memberSeesProject,
+  notify,
+  nowIso,
+} from "@/lib/issues";
 import { parseMentions } from "@/lib/mentions";
 import { listEntityReactionsMap, toggleEntityReaction } from "@/lib/reactions";
 import type { ReactionSummary } from "@/lib/emojis";
@@ -198,9 +205,10 @@ export async function postBoardMessage(input: {
   if (body.length > 20_000) {
     throw new TacosError("Message is too long (20k characters max)", 400);
   }
-  if (input.authorId && !input.agentId && !input.agentLabel) {
-    const project = await getProject(input.workspaceId, input.projectId, input.authorId);
-    if (!project) throw new TacosError("Project not found", 404);
+  let canManage = false;
+  if (input.authorId) {
+    const access = await assertProjectAccess(input.workspaceId, input.projectId, input.authorId, "comment");
+    canManage = access.manage;
   }
   let parentId = input.parentId?.trim() || null;
   if (parentId) {
@@ -223,8 +231,13 @@ export async function postBoardMessage(input: {
   const id = crypto.randomUUID();
   const now = nowIso();
   const kind = asBoardMessageKind(input.kind);
-  // Top-level directives auto-pin unless the caller explicitly sets pin: false.
-  const shouldPin = input.pin === true || (!parentId && kind === "directive" && input.pin !== false);
+  // Pinned messages are injected into every project agent's prompt as directives, so only
+  // project managers (lead/admin) or non-human system callers may pin messages.
+  const wantsPin = input.pin === true || (!parentId && kind === "directive" && input.pin !== false);
+  if (input.pin === true && input.authorId && !canManage) {
+    throw new TacosError("Only the project lead or a workspace admin can pin directives", 403);
+  }
+  const shouldPin = wantsPin && (!input.authorId || canManage);
   getDb()
     .insert(projectBoardMessages)
     .values({
@@ -256,6 +269,7 @@ export async function postBoardMessage(input: {
         for (const member of members) {
           if (member.id === input.authorId) continue;
           if (!mentions.includes(member.username.toLowerCase())) continue;
+          if (!(await memberSeesProject(input.workspaceId, input.projectId, member.id))) continue;
           await notify({
             workspaceId: input.workspaceId,
             userId: member.id,
@@ -339,6 +353,8 @@ export async function editBoardMessage(
   viewerId: string,
   body: string
 ): Promise<ProjectBoardView> {
+  const access = await assertProjectAccess(workspaceId, projectId, viewerId, "comment");
+  const canonicalProjectId = access.projectId!;
   const text = body.trim();
   if (!text || text.length > 20_000) throw new TacosError("Enter between 1 and 20000 characters", 400);
   const row = getDb()
@@ -348,7 +364,7 @@ export async function editBoardMessage(
       and(
         eq(projectBoardMessages.id, messageId),
         eq(projectBoardMessages.workspaceId, workspaceId),
-        eq(projectBoardMessages.projectId, projectId),
+        eq(projectBoardMessages.projectId, canonicalProjectId),
         isNull(projectBoardMessages.deletedAt)
       )
     )
@@ -360,7 +376,7 @@ export async function editBoardMessage(
     .set({ body: text, editedAt: nowIso() })
     .where(eq(projectBoardMessages.id, messageId))
     .run();
-  return listBoardMessages(workspaceId, projectId, viewerId);
+  return listBoardMessages(workspaceId, canonicalProjectId, viewerId);
 }
 
 export async function deleteBoardMessage(
@@ -370,6 +386,8 @@ export async function deleteBoardMessage(
   viewerId: string,
   isAdmin = false
 ): Promise<ProjectBoardView> {
+  const access = await assertProjectAccess(workspaceId, projectId, viewerId, "view");
+  const canonicalProjectId = access.projectId!;
   const row = getDb()
     .select({ authorId: projectBoardMessages.authorId })
     .from(projectBoardMessages)
@@ -377,19 +395,21 @@ export async function deleteBoardMessage(
       and(
         eq(projectBoardMessages.id, messageId),
         eq(projectBoardMessages.workspaceId, workspaceId),
-        eq(projectBoardMessages.projectId, projectId),
+        eq(projectBoardMessages.projectId, canonicalProjectId),
         isNull(projectBoardMessages.deletedAt)
       )
     )
     .get();
   if (!row) throw new TacosError("Message not found", 404);
-  if (row.authorId !== viewerId && !isAdmin) throw new TacosError("You cannot delete this message", 403);
+  if (row.authorId !== viewerId && !isAdmin && !access.manage) {
+    throw new TacosError("You cannot delete this message", 403);
+  }
   getDb()
     .update(projectBoardMessages)
     .set({ deletedAt: nowIso(), pinnedAt: null, pinnedBy: null })
     .where(eq(projectBoardMessages.id, messageId))
     .run();
-  return listBoardMessages(workspaceId, projectId, viewerId);
+  return listBoardMessages(workspaceId, canonicalProjectId, viewerId);
 }
 
 export async function togglePinBoardMessage(
@@ -399,6 +419,8 @@ export async function togglePinBoardMessage(
   actorId: string,
   pinned?: boolean
 ): Promise<ProjectBoardView> {
+  const access = await assertProjectAccess(workspaceId, projectId, actorId, "manage");
+  const canonicalProjectId = access.projectId!;
   const row = getDb()
     .select({ pinnedAt: projectBoardMessages.pinnedAt, body: projectBoardMessages.body })
     .from(projectBoardMessages)
@@ -406,7 +428,7 @@ export async function togglePinBoardMessage(
       and(
         eq(projectBoardMessages.id, messageId),
         eq(projectBoardMessages.workspaceId, workspaceId),
-        eq(projectBoardMessages.projectId, projectId),
+        eq(projectBoardMessages.projectId, canonicalProjectId),
         isNull(projectBoardMessages.deletedAt)
       )
     )
@@ -426,7 +448,7 @@ export async function togglePinBoardMessage(
       const projectRow = getDb()
         .select({ name: projects.name, createdBy: projects.createdBy })
         .from(projects)
-        .where(eq(projects.id, projectId))
+        .where(eq(projects.id, canonicalProjectId))
         .get();
       const userRow = getDb()
         .select({ displayName: users.displayName })
@@ -436,13 +458,13 @@ export async function togglePinBoardMessage(
       await recordActivity({
         workspaceId,
         objectType: "project",
-        objectId: projectId,
+        objectId: canonicalProjectId,
         type: "board_pinned",
         data: { title: projectRow?.name ?? "", messageId, preview: row.body.slice(0, 160) },
         actor: userRow
           ? { kind: "user", userId: actorId, displayName: userRow.displayName }
           : { kind: "key", label: actorId },
-        projectId,
+        projectId: canonicalProjectId,
         ownerId: projectRow?.createdBy ?? null,
         visibility: "project",
       });
@@ -450,7 +472,7 @@ export async function togglePinBoardMessage(
       // Best effort.
     }
   }
-  return listBoardMessages(workspaceId, projectId, actorId);
+  return listBoardMessages(workspaceId, canonicalProjectId, actorId);
 }
 
 export async function toggleResolveBoardMessage(
@@ -461,19 +483,29 @@ export async function toggleResolveBoardMessage(
   resolved?: boolean,
   viewerId?: string | null
 ): Promise<ProjectBoardView> {
+  let canonicalProjectId = projectId;
+  let canEditWork = true;
+  if (viewerId) {
+    const access = await assertProjectAccess(workspaceId, projectId, viewerId, "comment");
+    canonicalProjectId = access.projectId!;
+    canEditWork = access.canEditWork;
+  }
   const row = getDb()
-    .select({ resolvedAt: projectBoardMessages.resolvedAt })
+    .select({ resolvedAt: projectBoardMessages.resolvedAt, authorId: projectBoardMessages.authorId })
     .from(projectBoardMessages)
     .where(
       and(
         eq(projectBoardMessages.id, messageId),
         eq(projectBoardMessages.workspaceId, workspaceId),
-        eq(projectBoardMessages.projectId, projectId),
+        eq(projectBoardMessages.projectId, canonicalProjectId),
         isNull(projectBoardMessages.deletedAt)
       )
     )
     .get();
   if (!row) throw new TacosError("Message not found", 404);
+  if (viewerId && row.authorId !== viewerId && !canEditWork) {
+    throw new TacosError("You need edit access on this project to resolve others' messages", 403);
+  }
   const nextResolved = resolved !== undefined ? resolved : !row.resolvedAt;
   getDb()
     .update(projectBoardMessages)
@@ -483,7 +515,7 @@ export async function toggleResolveBoardMessage(
     })
     .where(eq(projectBoardMessages.id, messageId))
     .run();
-  return listBoardMessages(workspaceId, projectId, viewerId ?? null);
+  return listBoardMessages(workspaceId, canonicalProjectId, viewerId ?? null);
 }
 
 export async function toggleBoardMessageReaction(input: {
@@ -494,6 +526,11 @@ export async function toggleBoardMessageReaction(input: {
   userId?: string | null;
   agentLabel?: string | null;
 }): Promise<ProjectBoardView> {
+  let canonicalProjectId = input.projectId;
+  if (input.userId) {
+    const access = await assertProjectAccess(input.workspaceId, input.projectId, input.userId, "comment");
+    canonicalProjectId = access.projectId!;
+  }
   const row = getDb()
     .select({ id: projectBoardMessages.id })
     .from(projectBoardMessages)
@@ -501,7 +538,7 @@ export async function toggleBoardMessageReaction(input: {
       and(
         eq(projectBoardMessages.id, input.messageId),
         eq(projectBoardMessages.workspaceId, input.workspaceId),
-        eq(projectBoardMessages.projectId, input.projectId),
+        eq(projectBoardMessages.projectId, canonicalProjectId),
         isNull(projectBoardMessages.deletedAt)
       )
     )
@@ -516,5 +553,5 @@ export async function toggleBoardMessageReaction(input: {
       ? { userId: input.userId ?? null, actorName: input.agentLabel, isAgent: true }
       : { userId: input.userId ?? null },
   });
-  return listBoardMessages(input.workspaceId, input.projectId, input.userId ?? null);
+  return listBoardMessages(input.workspaceId, canonicalProjectId, input.userId ?? null);
 }

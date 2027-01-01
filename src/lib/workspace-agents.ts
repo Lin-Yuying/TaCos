@@ -389,7 +389,15 @@ export async function updateAgent(input: {
   }
   if (input.patch.instructions !== undefined) patch.instructions = input.patch.instructions.trim().slice(0, 4000);
   if (input.patch.sandboxReadonlyPaths !== undefined) {
-    patch.sandboxReadonlyPaths = JSON.stringify(normalizeSandboxReadonlyPaths(input.patch.sandboxReadonlyPaths));
+    // Host sovereignty: only the person whose computer hosts this agent may expose local
+    // directories on that machine (even a workspace admin cannot expose another member's disk).
+    const nextPaths = normalizeSandboxReadonlyPaths(input.patch.sandboxReadonlyPaths);
+    const existingPaths = parseSandboxReadonlyPaths(row.sandboxReadonlyPaths);
+    const changed = JSON.stringify(nextPaths) !== JSON.stringify(existingPaths);
+    if (changed && !current.personal && row.managerId !== input.userId) {
+      throw new TacosError("Only the computer hosting this agent can change its read-only directories", 403);
+    }
+    patch.sandboxReadonlyPaths = JSON.stringify(nextPaths);
   }
   if (input.patch.enabled !== undefined) patch.enabled = input.patch.enabled ? 1 : 0;
   await db.update(workspaceAgents).set(patch).where(eq(workspaceAgents.id, input.agentId));

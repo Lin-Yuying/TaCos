@@ -268,7 +268,7 @@ export async function listPageCommentsAction(
     const { user } = await requireWorkspace(workspaceId);
     return {
       comments: await listPageComments(workspaceId, pageId, user.id,{summary:true}),
-      members: await listMembers(workspaceId),
+      members: await listMembers(workspaceId, user.id),
     };
   });
 }

@@ -485,9 +485,11 @@ export function ProjectDocuments({
           )}
         </Menu>
       )}
-      <span className="ml-1">
-        <NewPageMenu workspaceId={workspaceId} projectId={projectId} onCreated={openPage} className={PRIMARY_BTN} />
-      </span>
+      {canEdit && (
+        <span className="ml-1">
+          <NewPageMenu workspaceId={workspaceId} projectId={projectId} onCreated={openPage} className={PRIMARY_BTN} />
+        </span>
+      )}
     </div>
   );
 

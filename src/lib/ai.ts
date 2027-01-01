@@ -628,6 +628,8 @@ export async function agentContext(input: {
   message?: string;
   /** Optional project allowlist for shared agents so unauthorized project names never leak. */
   allowedProjectIds?: string[] | null;
+  /** When false (shared agents / peer-agent chats), exclude private documents from injected project brief. */
+  allowPrivateDocs?: boolean;
 }): Promise<string> {
   const [rawProjects, rawIssues] = await Promise.all([
     listProjects(input.workspaceId, input.userId),
@@ -644,15 +646,17 @@ export async function agentContext(input: {
     : allIssues;
   const open = issues.filter((issue) => issue.status !== "done" && issue.status !== "canceled");
   const lines = [`Workspace: ${input.workspaceName} (key ${input.workspaceKey})`, `Signed-in user: ${input.userName}`];
-  if (input.project) {
+  const boundProject = input.project ? projects.find((p) => p.id === input.project?.id) ?? null : null;
+  if (boundProject) {
     lines.push(
-      `Bound project: ${input.project.name} (${input.project.key}) — this conversation is about this project.`
+      `Bound project: ${boundProject.name} (${boundProject.key}) — this conversation is about this project.`
     );
     const { buildProjectBrief } = await import("@/lib/project-brief");
     const brief = await buildProjectBrief({
       workspaceId: input.workspaceId,
-      projectId: input.project.id,
+      projectId: boundProject.id,
       viewerId: input.userId,
+      allowPrivateDocs: input.allowPrivateDocs,
     });
     if (brief) {
       lines.push("", brief.text);

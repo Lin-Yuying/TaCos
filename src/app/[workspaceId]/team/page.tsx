@@ -45,9 +45,9 @@ async function View({
   const ctx = await requireWorkspace(workspaceId);
   const raw = typeof query.tab === "string" ? query.tab : "";
   const tab: TeamTab = TABS.includes(raw as TeamTab) ? (raw as TeamTab) : "members";
-  if (tab === "activity") return <TeamActivity workspaceId={workspaceId} viewerId={user.id} query={query} team={teamOverview(workspaceId)} />;
+  if (tab === "activity") return <TeamActivity workspaceId={workspaceId} viewerId={user.id} query={query} team={teamOverview(workspaceId, undefined, user.id)} />;
   const admin = isWorkspaceAdmin(workspaceRole(user.id, ctx.role, ctx.workspace.createdBy));
-  return <TeamView workspaceId={workspaceId} viewerId={user.id} team={teamOverview(workspaceId)} tab={tab} invite={await getJoinInvite(workspaceId)} isAdmin={admin} serverMode={isServerMode()}
+  return <TeamView workspaceId={workspaceId} viewerId={user.id} team={teamOverview(workspaceId, undefined, user.id)} tab={tab} invite={admin ? await getJoinInvite(workspaceId) : null} isAdmin={admin} serverMode={isServerMode()}
     skills={tab === "skills" ? await skillsList(workspaceId, user.id) : undefined}
     squadSetup={tab === "squads" ? { ...squadCandidates(workspaceId, user.id), canCreate: admin || managesAnAgent(workspaceId, user.id) } : undefined} />;
 }

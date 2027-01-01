@@ -12,6 +12,7 @@ import {
   updateProject,
   type Project,
 } from "@/lib/issues";
+import { assertProjectNotPaused } from "@/lib/project-pause-guard";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -37,6 +38,7 @@ export async function GET(req: Request, ctx: Ctx) {
     const { id } = await ctx.params;
     const project = await assertKeyProject(key, id);
     await assertSeesProject(key.workspaceId, project.id, key.createdBy);
+    assertProjectNotPaused(key.workspaceId, project.id);
     return Response.json(
       await projectPayload(key.workspaceId, projectMeta(project), key.createdBy)
     );
@@ -60,6 +62,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
     }
     const project = await assertKeyProject(key, id);
     await assertSeesProject(key.workspaceId, project.id, key.createdBy);
+    assertProjectNotPaused(key.workspaceId, project.id);
     if (
       body.name === undefined &&
       body.description === undefined &&
@@ -94,6 +97,7 @@ export async function DELETE(req: Request, ctx: Ctx) {
     const { id } = await ctx.params;
     const project = await assertKeyProject(key, id);
     await assertSeesProject(key.workspaceId, project.id, key.createdBy);
+    assertProjectNotPaused(key.workspaceId, project.id);
     await trashProject(key.workspaceId, project.id, key.createdBy);
     return Response.json({
       deleted: { id: project.id, key: project.key, name: project.name },

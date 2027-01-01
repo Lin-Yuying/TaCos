@@ -1,4 +1,5 @@
 "use server";
+import { revalidatePath } from "next/cache";
 import { requireWorkspace } from "@/lib/auth";
 import {
   canManagePageTemplates,
@@ -62,6 +63,8 @@ export async function createPageFromTemplateAction(
 ) {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
-    return createPageFromTemplate(workspaceId, user.id, templateId, options);
+    const created = await createPageFromTemplate(workspaceId, user.id, templateId, options);
+    revalidatePath(`/${workspaceId}`, "layout");
+    return created;
   });
 }

@@ -450,9 +450,10 @@ async function reachLimit(squad: Squad, run: RunInfo, kind: "rounds" | "daily", 
 /** Assign a task to a squad (or take it off one with null). Wakes only the leader. */
 export async function assignIssueToSquad(workspaceId: string, actorId: string, issueId: string, squadId: string | null): Promise<void> {
   if (!roleIn(workspaceId, actorId)) throw new TacosError("Only people in this workspace can assign tasks", 403);
-  const { findVisibleIssueRow, recordEvent } = await import("@/lib/issues");
+  const { assertProjectAccess, findVisibleIssueRow, recordEvent } = await import("@/lib/issues");
   const visible = await findVisibleIssueRow(workspaceId, issueId, actorId);
   if (!visible) throw new TacosError("Task not found", 404);
+  await assertProjectAccess(workspaceId, visible.projectId, actorId, "edit");
   if (visible.squadId === squadId) return;
   const squad = squadId ? getSquad(workspaceId, squadId) : null;
   const { cancelAgentRun, startAssignedRun } = await import("@/lib/agent-delegation");
@@ -479,10 +480,17 @@ export async function wakeLeaderOnReply(input: { workspaceId: string; issueId: s
   const { startAssignedRun, hasOpenRun } = await import("@/lib/agent-delegation");
   if (await hasOpenRun(input.issueId, squad.leader.agentId)) return;
   await event(input.issueId, "squad_reply", { squadId: squad.id, leader: squad.leader.name }, squad.leader.name);
-  // The run goes to whoever gave the task to the squad (their computer, their thread with the
-  // leader), not to the person who replied.
+  // Verify the original assigner is still an active member with project access; otherwise run under the replier.
   const assigner = (sqlite().prepare("SELECT actor_id FROM events WHERE issue_id = ? AND type = 'squad_assigned' AND actor_id IS NOT NULL ORDER BY created_at DESC LIMIT 1").get(input.issueId) as { actor_id: string } | undefined)?.actor_id;
-  await startAssignedRun({ workspaceId: input.workspaceId, issueId: input.issueId, userId: assigner ?? input.actorUserId, agentId: squad.leader.agentId, assign: false, note: `${userName(input.actorUserId)} replied on the task. Read the latest comment and decide what happens next.` });
+  let runUserId = input.actorUserId;
+  if (assigner && roleIn(input.workspaceId, assigner)) {
+    const issueProj = (sqlite().prepare("SELECT project_id AS projectId FROM issues WHERE id = ?").get(input.issueId) as { projectId: string } | undefined)?.projectId;
+    const { getProjectAccess } = await import("@/lib/issues");
+    if (issueProj && (await getProjectAccess(input.workspaceId, issueProj, assigner)).canEditWork) {
+      runUserId = assigner;
+    }
+  }
+  await startAssignedRun({ workspaceId: input.workspaceId, issueId: input.issueId, userId: runUserId, agentId: squad.leader.agentId, assign: false, note: `${userName(input.actorUserId)} replied on the task. Read the latest comment and decide what happens next.` });
 }
 
 /**

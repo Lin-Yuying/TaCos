@@ -31,6 +31,35 @@ function safeSegment(raw: string, fallback: string): string {
   return cleaned || fallback;
 }
 
+const SENSITIVE_HOME_SEGMENTS = [
+  ".ssh",
+  ".gnupg",
+  ".aws",
+  ".kube",
+  ".tacos",
+  ".codex",
+  ".claude",
+  ".pi",
+  ".opencode",
+  ".codebuddy",
+  ".gemini",
+  path.join(".config", "gh"),
+  path.join("Library", "Keychains"),
+  path.join("Library", "Cookies"),
+  path.join("Library", "Application Support", "Tacos"),
+  path.join("Library", "Application Support", "TaCos"),
+];
+
+function isSensitiveHostPath(resolved: string): boolean {
+  const home = path.resolve(os.homedir());
+  if (resolved === "/" || resolved === home) return true;
+  for (const rel of SENSITIVE_HOME_SEGMENTS) {
+    const blocked = path.resolve(home, rel);
+    if (resolved === blocked || resolved.startsWith(blocked + path.sep)) return true;
+  }
+  return false;
+}
+
 export function normalizeSandboxReadonlyPaths(paths: unknown): string[] {
   if (!Array.isArray(paths)) return [];
   const out: string[] = [];
@@ -42,8 +71,13 @@ export function normalizeSandboxReadonlyPaths(paths: unknown): string[] {
     const expanded = trimmed.startsWith("~/") ? path.join(os.homedir(), trimmed.slice(2)) : trimmed;
     if (!path.isAbsolute(expanded)) continue;
     const resolved = path.resolve(expanded);
-    // Never allow granting "/" or the entire home directory wholesale.
-    if (resolved === "/" || resolved === path.resolve(os.homedir())) continue;
+    if (isSensitiveHostPath(resolved)) continue;
+    try {
+      const real = fs.realpathSync(resolved);
+      if (isSensitiveHostPath(real)) continue;
+    } catch {
+      // Directory may be created later; static check already passed.
+    }
     if (seen.has(resolved)) continue;
     seen.add(resolved);
     out.push(resolved);
@@ -184,7 +218,7 @@ export function buildSeatbeltProfile(input: {
     path.join(home, ".npmrc"),
   ];
 
-  // Host private CLI transcripts, memories, and TaCos runner state that MUST remain unreadable.
+  // Host private CLI transcripts, memories, credentials, and TaCos runner state that MUST remain unreadable.
   const privateHistoryDirs = [
     path.join(home, ".codex", "sessions"),
     path.join(home, ".codex", "archived_sessions"),
@@ -196,6 +230,15 @@ export function buildSeatbeltProfile(input: {
     path.join(home, ".claude", "plans"),
     path.join(home, ".pi", "agent", "sessions"),
     path.join(home, ".tacos"),
+    path.join(home, ".ssh"),
+    path.join(home, ".gnupg"),
+    path.join(home, ".aws"),
+    path.join(home, ".kube"),
+    path.join(home, ".config", "gh"),
+    path.join(home, "Library", "Keychains"),
+    path.join(home, "Library", "Cookies"),
+    path.join(home, "Library", "Application Support", "Tacos"),
+    path.join(home, "Library", "Application Support", "TaCos"),
   ];
   const privateHistoryFiles = [
     path.join(home, ".codex", "history.jsonl"),
@@ -250,15 +293,6 @@ export function buildSeatbeltProfile(input: {
     "(allow file-read* file-write*",
     literalRules(cliRuntimeFiles),
     ")",
-    ";; Block reading or writing host private CLI sessions, transcripts, memories, and ~/.tacos.",
-    "(deny file-read* file-write*",
-    subpathRules(privateHistoryDirs),
-    literalRules(privateHistoryFiles),
-    ")",
-    ";; Re-allow read/write strictly inside this shared agent's dedicated run directory.",
-    "(allow file-read* file-write*",
-    subpathRules([input.workdir]),
-    ")",
   ];
 
   if (roDirs.length > 0 || roFiles.length > 0) {
@@ -275,6 +309,21 @@ export function buildSeatbeltProfile(input: {
       ")"
     );
   }
+
+  // IMPORTANT (Seatbelt last-match-wins): keep sensitive/private deny rules AFTER roDirs
+  // so host-configured read-only paths can NEVER override ~/.tacos, CLI history, or credentials.
+  // Only the dedicated per-run workdir is re-allowed at the very end.
+  lines.push(
+    ";; Block reading or writing host private CLI sessions, transcripts, memories, credentials, and ~/.tacos.",
+    "(deny file-read* file-write*",
+    subpathRules(privateHistoryDirs),
+    literalRules(privateHistoryFiles),
+    ")",
+    ";; Re-allow read/write strictly inside this shared agent's dedicated run directory.",
+    "(allow file-read* file-write*",
+    subpathRules([input.workdir]),
+    ")"
+  );
 
   return `${lines.join("\n")}\n`;
 }

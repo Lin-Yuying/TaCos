@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { personalAgentLabel, personalAgentOwnerId, personalAgentOwnerNames } from "@/lib/org/personal-agents";
 import { getDb } from "../db/client";
 import {
@@ -170,7 +170,7 @@ async function visibleActivityScope(workspaceId: string, viewerId: string) {
     workspace?.ownerId === viewerId ||
     member?.role === "admin";
   if (seeAll) return { seeAll: true, projectIds: null as Set<string> | null };
-  const [mine, joined, granted] = await Promise.all([
+  const [mine, joined] = await Promise.all([
     db
       .select({ id: projects.id })
       .from(projects)
@@ -178,24 +178,27 @@ async function visibleActivityScope(workspaceId: string, viewerId: string) {
         and(
           eq(projects.workspaceId, workspaceId),
           eq(projects.createdBy, viewerId),
-          isNotNull(projects.createdBy)
+          isNotNull(projects.createdBy),
+          isNull(projects.deletedAt)
         )
       ),
     db
       .select({ id: projectMembers.projectId })
       .from(projectMembers)
-      .where(eq(projectMembers.userId, viewerId)),
-    db
-      .select({ id: projectGrants.projectId })
-      .from(projectGrants)
-      .where(eq(projectGrants.userId, viewerId)),
+      .innerJoin(projects, eq(projects.id, projectMembers.projectId))
+      .where(
+        and(
+          eq(projectMembers.userId, viewerId),
+          eq(projects.workspaceId, workspaceId),
+          isNull(projects.deletedAt)
+        )
+      ),
   ]);
   return {
     seeAll: false,
     projectIds: new Set([
       ...mine.map((row) => row.id),
       ...joined.map((row) => row.id),
-      ...granted.map((row) => row.id),
     ]),
   };
 }
@@ -204,7 +207,7 @@ async function followingSets(workspaceId: string, viewerId: string) {
   const rows = await getDb()
     .select({ scopeType: watchers.scopeType, scopeId: watchers.scopeId })
     .from(watchers)
-    .where(and(eq(watchers.workspaceId, workspaceId), eq(watchers.userId, viewerId)));
+    .where(and(eq(watchers.workspaceId, workspaceId), eq(watchers.userId, viewerId), eq(watchers.muted, 0)));
   return {
     issue: new Set(rows.filter((row) => row.scopeType === "issue").map((row) => row.scopeId)),
     page: new Set(rows.filter((row) => row.scopeType === "page").map((row) => row.scopeId)),
@@ -365,13 +368,34 @@ export async function listWorkspaceActivity(
 
   const canSee = (row: typeof events.$inferSelect) => {
     if (row.visibility === "private") return row.ownerId === viewerId;
-    // Documents flipped to private or deleted after an event must stay hidden regardless of scope.
+    const sqlite = getDb().$client;
+    // Documents flipped to private, deleted, or belonging to a hidden project must stay hidden regardless of scope.
     if (row.objectType === "document" && row.objectId) {
-      const doc = getDb()
-        .$client.prepare("SELECT shared, created_by AS createdBy, deleted_at AS deletedAt FROM pages WHERE id = ?")
-        .get(row.objectId) as { shared: number; createdBy: string; deletedAt: string | null } | undefined;
+      const doc = sqlite
+        .prepare("SELECT shared, created_by AS createdBy, deleted_at AS deletedAt, project_id AS projectId FROM pages WHERE id = ?")
+        .get(row.objectId) as { shared: number; createdBy: string; deletedAt: string | null; projectId: string | null } | undefined;
       if (!doc || doc.deletedAt) return false;
       if (!doc.shared && doc.createdBy !== viewerId) return false;
+      if (doc.projectId && !visible.seeAll && doc.createdBy !== viewerId && !visible.projectIds?.has(doc.projectId)) {
+        return false;
+      }
+      if (doc.projectId) {
+        const proj = sqlite.prepare("SELECT deleted_at AS deletedAt FROM projects WHERE id = ?").get(doc.projectId) as { deletedAt: string | null } | undefined;
+        if (proj?.deletedAt) return false;
+      }
+    }
+    if (row.objectType === "task" && row.objectId) {
+      const task = sqlite
+        .prepare("SELECT i.deleted_at AS deletedAt, i.review_status AS reviewStatus, i.project_id AS projectId, p.deleted_at AS projDeletedAt FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ?")
+        .get(row.objectId) as { deletedAt: string | null; reviewStatus: string; projectId: string; projDeletedAt: string | null } | undefined;
+      if (!task || task.deletedAt || task.projDeletedAt || task.reviewStatus === "rejected") return false;
+      if (!visible.seeAll && !visible.projectIds?.has(task.projectId)) return false;
+    }
+    if (row.objectType === "project" && row.objectId) {
+      const proj = sqlite
+        .prepare("SELECT deleted_at AS deletedAt FROM projects WHERE id = ?")
+        .get(row.objectId) as { deletedAt: string | null } | undefined;
+      if (!proj || proj.deletedAt) return false;
     }
     if (row.visibility === "workspace") return true;
     if (visible.seeAll) return true;

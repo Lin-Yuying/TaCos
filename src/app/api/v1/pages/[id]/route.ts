@@ -1,6 +1,7 @@
 import { errorResponse, readJsonBody, requireApiKey } from "@/lib/api-auth";
 import { pageApiPayload, visiblePageForKey } from "@/lib/api-pages";
 import { deletePage, updatePage } from "@/lib/pages";
+import { assertProjectNotPaused } from "@/lib/project-pause-guard";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -39,6 +40,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
       );
     }
     const page = await visiblePageForKey(key, id);
+    if (page.projectId) assertProjectNotPaused(key.workspaceId, page.projectId);
     const updated = await updatePage(
       key.workspaceId,
       page.id,
@@ -63,6 +65,7 @@ export async function DELETE(req: Request, ctx: Ctx) {
     const key = await requireApiKey(req);
     const { id } = await ctx.params;
     const page = await visiblePageForKey(key, id);
+    if (page.projectId) assertProjectNotPaused(key.workspaceId, page.projectId);
     await deletePage(key.workspaceId, page.id, key.createdBy);
     return Response.json({
       deleted: { id: page.id, title: page.title, parentId: page.parentId, projectId: page.projectId },

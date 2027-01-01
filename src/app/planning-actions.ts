@@ -3,6 +3,7 @@
 import { invalidatePath as revalidatePath } from "@/lib/revalidation";
 import { requireAdmin, requireWorkspace } from "@/lib/auth";
 import {
+  assertProjectAccess,
   assertSeesIssue,
   assertSeesProject,
   TacosError,
@@ -128,9 +129,9 @@ export async function createMilestoneAction(
 ): Promise<ActionResult<Awaited<ReturnType<typeof createMilestone>>>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
-    await assertSeesProject(workspaceId, projectId, user.id);
-    const milestone = await createMilestone(workspaceId, projectId, input, user.id);
-    refresh(workspaceId, projectId);
+    const access = await assertProjectAccess(workspaceId, projectId, user.id, "edit");
+    const milestone = await createMilestone(workspaceId, access.projectId!, input, user.id);
+    refresh(workspaceId, access.projectId!);
     return milestone;
   });
 }
@@ -143,9 +144,9 @@ export async function updateMilestoneAction(
 ): Promise<ActionResult<Awaited<ReturnType<typeof updateMilestone>>>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
-    await assertSeesProject(workspaceId, projectId, user.id);
-    const milestone = await updateMilestone(workspaceId, projectId, milestoneId, input, user.id);
-    refresh(workspaceId, projectId);
+    const access = await assertProjectAccess(workspaceId, projectId, user.id, "edit");
+    const milestone = await updateMilestone(workspaceId, access.projectId!, milestoneId, input, user.id);
+    refresh(workspaceId, access.projectId!);
     return milestone;
   });
 }
@@ -157,9 +158,9 @@ export async function deleteMilestoneAction(
 ): Promise<ActionResult<{ detached: number }>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
-    await assertSeesProject(workspaceId, projectId, user.id);
-    const result = await deleteMilestone(workspaceId, projectId, milestoneId, userActor(user));
-    refresh(workspaceId, projectId);
+    const access = await assertProjectAccess(workspaceId, projectId, user.id, "edit");
+    const result = await deleteMilestone(workspaceId, access.projectId!, milestoneId, userActor(user));
+    refresh(workspaceId, access.projectId!);
     return result;
   });
 }
@@ -172,9 +173,9 @@ export async function moveMilestoneAction(
 ): Promise<ActionResult<Awaited<ReturnType<typeof moveMilestone>>>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
-    await assertSeesProject(workspaceId, projectId, user.id);
-    const milestones = await moveMilestone(workspaceId, projectId, milestoneId, direction);
-    refresh(workspaceId, projectId);
+    const access = await assertProjectAccess(workspaceId, projectId, user.id, "edit");
+    const milestones = await moveMilestone(workspaceId, access.projectId!, milestoneId, direction);
+    refresh(workspaceId, access.projectId!);
     return milestones;
   });
 }
@@ -216,7 +217,12 @@ export async function updateInitiativeAction(
   projectIds?: string[]
 ): Promise<ActionResult<Awaited<ReturnType<typeof updateInitiative>>>> {
   return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
+    const { user, role } = await requireWorkspace(workspaceId);
+    const existing = await getInitiative(workspaceId, initiativeId, user.id);
+    if (!existing) throw new TacosError("Initiative not found", 404);
+    if (role !== "admin" && existing.createdBy !== user.id) {
+      throw new TacosError("Only the initiative creator or a workspace admin can edit it", 403);
+    }
     const initiative = await updateInitiative(workspaceId, initiativeId, input, user.id);
     if (projectIds !== undefined) await setInitiativeProjects(workspaceId, initiativeId, projectIds, user.id);
     refresh(workspaceId);
