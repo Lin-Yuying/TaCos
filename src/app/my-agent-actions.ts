@@ -11,6 +11,7 @@ import { addMemory, deleteMemory, listMemories, updateMemory } from "@/lib/org/m
 import { memoryRows, type MemoryRowView } from "@/lib/org/my-agent";
 import { addPersonalAutomation, listPersonalAutomations, removePersonalAutomation, setPersonalAutomationEnabled, type PersonalAutomation } from "@/lib/org/personal-automations";
 import { agentSkills, listSkills, setSkillOnAgent } from "@/lib/org/skills";
+import { openOrCreatePeerThread } from "@/lib/org/peer-messaging";
 import type { ActionResult } from "./actions";
 
 /**
@@ -238,5 +239,12 @@ export async function removePersonalAutomationAction(workspaceId: string, id: st
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
     return removePersonalAutomation(workspaceId, user.id, id);
+  });
+}
+
+export async function openPeerThreadAction(workspaceId: string, toUserId: string, projectId = ""): Promise<ActionResult<{ threadId: string }>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    return openOrCreatePeerThread(workspaceId, user.id, toUserId, projectId);
   });
 }

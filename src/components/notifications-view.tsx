@@ -789,11 +789,11 @@ export function NotificationsView({
   const tabClass = (on: boolean) => `${TAB} ${on ? "bg-elevated font-medium text-text" : "text-muted hover:text-text"}`;
   const tabs = (
     <div className="flex h-11 shrink-0 items-center gap-0.5 pr-3 pl-4" data-inbox-tabs>
-      <button type="button" data-testid="inbox-tab-unread" onClick={() => go("unread")} className={tabClass(view === "unread")}>
-        {t("Unread")}{counts.unread > 0 && <span className="font-normal tabular-nums text-faint">{counts.unread}</span>}
+      <button type="button" data-testid="inbox-tab-unread" onClick={() => go("unread")} title={counts.unread > 0 ? t("{count} unread", { count: counts.unread }) : undefined} className={tabClass(view === "unread")}>
+        {t("Unread")}{counts.unread > 0 && <span aria-hidden className="size-[6px] rounded-full bg-accent" />}
       </button>
-      <button type="button" data-testid="inbox-tab-review" onClick={() => go("review")} className={tabClass(view === "review")}>
-        {t("Review")}{reviewCount > 0 && <span className="font-normal tabular-nums text-faint">{reviewCount}</span>}
+      <button type="button" data-testid="inbox-tab-review" onClick={() => go("review")} title={reviewCount > 0 ? t("{count} waiting for review", { count: reviewCount }) : undefined} className={tabClass(view === "review")}>
+        {t("Review")}{reviewCount > 0 && <span aria-hidden className="size-[6px] rounded-full bg-[#f2994a]" />}
       </button>
       <button type="button" data-testid="inbox-tab-all" onClick={() => go("all")} className={tabClass(view === "all")}>{t("All")}</button>
       <span className="flex-1" />

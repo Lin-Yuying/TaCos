@@ -413,7 +413,7 @@ export function AgentPage({ workspaceId, viewerId, setup, runs, total, history, 
             </div>
           )}
           tabs={[
-            { label: t("Runs"), count: total, href: base, on: tab === "runs" },
+            { label: t("Runs"), href: base, on: tab === "runs" },
             { label: t("Activity"), href: `${base}?tab=activity`, on: tab === "activity" },
           ]}
           tabsRight={tab === "runs" ? (

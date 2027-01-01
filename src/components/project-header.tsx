@@ -3,9 +3,10 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { FAVORITE_COLOR } from "@/lib/page-chrome";
-import { Check, ChevronRight, Link2, MoreHorizontal, Smile, Star } from "lucide-react";
+import { Check, ChevronRight, History, Link2, MoreHorizontal, Smile, Star } from "lucide-react";
 import { Menu, MenuItem, MenuSub } from "@/components/menu";
 import { EmojiPickerPanel } from "@/components/ui/emoji-picker";
+import { HistoryUpdatesBadge } from "@/components/ui/history-updates-badge";
 import { ICON_BTN } from "@/components/ui/page-head";
 import { WatchControl } from "@/components/watch-control";
 import { useParams } from "next/navigation";
@@ -27,11 +28,12 @@ export function ProjectHeader({
   project,
   shareOrigin,
   tab,
-  issueCount,
-  documentCount,
   favorite,
   canViewOverview,
   canPickIcon,
+  activityOpen = false,
+  unseenActivity = 0,
+  onToggleActivity,
   onPickIcon,
   onTab,
   onToggleFavorite,
@@ -41,12 +43,15 @@ export function ProjectHeader({
   project: { id: string; name: string; color: string; icon: string | null };
   shareOrigin?: string;
   tab: ProjectTab;
-  issueCount: number;
-  documentCount: number;
+  issueCount?: number;
+  documentCount?: number;
   favorite: boolean;
   // Without a grant, the Overview pill is not shown at all — the document is private.
   canViewOverview: boolean;
   canPickIcon: boolean;
+  activityOpen?: boolean;
+  unseenActivity?: number;
+  onToggleActivity?: () => void;
   onPickIcon: (icon: string | null) => void;
   onTab: (tab: ProjectTab) => void;
   onToggleFavorite: () => void;
@@ -93,6 +98,20 @@ export function ProjectHeader({
           <button type="button" aria-label={t("Copy link")} title={t("Copy link")} onClick={() => void copyProjectLink()} className={ICON_BTN}>
             {copied ? <Check className="text-[#4cb782]" aria-hidden /> : <Link2 aria-hidden />}
           </button>
+          {onToggleActivity && (
+            <button
+              type="button"
+              data-testid="project-activity-trigger"
+              onClick={onToggleActivity}
+              aria-label={t("Project activity")}
+              aria-pressed={activityOpen}
+              title={t("Project activity")}
+              className={`relative ${ICON_BTN} ${activityOpen ? "bg-elevated text-text" : ""}`}
+            >
+              <History aria-hidden />
+              <HistoryUpdatesBadge count={activityOpen ? 0 : unseenActivity} />
+            </button>
+          )}
           <span id="project-header-tools" className="contents" />
           <Menu
             width={210}
@@ -133,7 +152,6 @@ export function ProjectHeader({
       <nav aria-label={t("Project views")} data-testid="project-tabs" className="flex shrink-0 items-center gap-0.5">
         {TABS.filter((item) => item.key !== "overview" || canViewOverview).map((item) => {
           const active = item.key === tab;
-          const count = item.key === "issues" ? issueCount : item.key === "documents" && documentCount > 0 ? documentCount : null;
           return (
             <button
               key={item.key}
@@ -143,7 +161,6 @@ export function ProjectHeader({
               className={`inline-flex h-[26px] items-center gap-1.5 rounded-md px-2 text-small transition-colors ${active ? "bg-elevated font-medium text-text" : "text-muted hover:bg-active hover:text-text"}`}
             >
               {t(item.label)}
-              {count !== null && <span className="font-normal tabular-nums text-faint">{count}</span>}
             </button>
           );
         })}

@@ -14,7 +14,7 @@ import { parseDocMentions } from "./mentions";
 import { pageLinkTargets, replacePageLinks } from "./page-links";
 import { emitAutomationEvent } from "./automations/dispatch";
 import { followScope } from "./watchers";
-import { recordActivity } from "./activity";
+import { recordActivity, type ActivityActor } from "./activity";
 import { pageReferences } from "./markdown";
 
 async function activityActor(workspaceId: string, userId: string) {
@@ -29,16 +29,25 @@ async function activityActor(workspaceId: string, userId: string) {
 /** Edits arrive keystroke by keystroke; Activity keeps one "edited" row per person and page an hour. */
 const PAGE_EDITED_WINDOW_MS = 60 * 60 * 1000;
 
+function pageActivityVisibility(page: { shared: boolean | number; projectId: string | null }): "workspace" | "project" | "private" {
+  if (!page.shared) return "private";
+  return page.projectId ? "project" : "workspace";
+}
+
 async function recordPageEdited(
   workspaceId: string,
   page: { id: string; title: string; projectId: string | null; createdBy: string | null; shared: boolean | number },
-  viewerId: string
+  viewerId: string,
+  actorOverride?: ActivityActor
 ): Promise<void> {
   const since = new Date(Date.now() - PAGE_EDITED_WINDOW_MS).toISOString();
+  const actorMatch = actorOverride?.kind === "key"
+    ? eq(events.agentActor, actorOverride.label)
+    : eq(events.actorId, viewerId);
   const [recent] = await getDb()
     .select({ id: events.id })
     .from(events)
-    .where(and(eq(events.objectType, "document"), eq(events.objectId, page.id), eq(events.type, "page_edited"), eq(events.actorId, viewerId), gte(events.createdAt, since)))
+    .where(and(eq(events.objectType, "document"), eq(events.objectId, page.id), eq(events.type, "page_edited"), actorMatch, gte(events.createdAt, since)))
     .limit(1);
   if (recent) return;
   await recordActivity({
@@ -47,10 +56,10 @@ async function recordPageEdited(
     objectId: page.id,
     type: "page_edited",
     data: { title: page.title },
-    actor: await activityActor(workspaceId, viewerId),
+    actor: actorOverride ?? (await activityActor(workspaceId, viewerId)),
     projectId: page.projectId,
     ownerId: page.createdBy,
-    visibility: page.shared ? "workspace" : "private",
+    visibility: pageActivityVisibility(page),
   });
 }
 
@@ -368,12 +377,14 @@ export async function createPage(
     title?: string;
     doc?: string;
     icon?: string | null;
+    /** Explicit sharing override; project docs default to shared, standalone docs default to private. */
+    shared?: boolean;
     // Where the starting text came from; recorded on the page and its first version.
     template?: { id: string; name: string };
   } = {},
   // The caller's attribution for the first version, e.g. `api:<key name>` or `mcp`.
   // The UI leaves it unset, so a page written there keeps the lazy "earlier" version.
-  options: { via?: string } = {}
+  options: { via?: string; activityActor?: ActivityActor } = {}
 ): Promise<DocPage> {
   const db = getDb();
   const parentId: string | null = input.parentId ?? null;
@@ -426,8 +437,9 @@ export async function createPage(
     icon: input.icon ?? null,
     doc: input.doc ?? "",
     createdBy: viewerId,
-    // A subpage has its parent's sharing, so a shared tree never hides a branch.
-    shared: inherit?.shared ? 1 : 0,
+    // Subpages inherit their parent's sharing; top-level project docs default to shared
+    // with the project so teammates & project activity see them right away; personal docs stay private.
+    shared: input.shared !== undefined ? (input.shared ? 1 : 0) : inherit ? (inherit.shared ? 1 : 0) : projectId ? 1 : 0,
     revision: 0,
     shareLevel: inherit?.shareLevel ?? "edit",
     templateId: input.template?.id ?? null,
@@ -466,10 +478,10 @@ export async function createPage(
     objectId: created.id,
     type: "page_created",
     data: { title: created.title },
-    actor: await activityActor(workspaceId, viewerId),
+    actor: options.activityActor ?? (await activityActor(workspaceId, viewerId)),
     projectId: created.projectId,
     ownerId: created.createdBy,
-    visibility: created.shared ? "workspace" : "private",
+    visibility: pageActivityVisibility(created),
   });
   return created;
 }
@@ -676,7 +688,7 @@ function applyPageMove(tx:Pick<ReturnType<typeof getDb>,"select"|"insert"|"updat
       if(people.length)tx.insert(pageAccess).values(ids.flatMap((id)=>people.map((person)=>({...person,pageId:id})))).run();
     }
     if(impact.sharingChanged){
-      tx.update(events).set({visibility:impact.shared?"workspace":"private"}).where(and(eq(events.workspaceId,workspaceId),eq(events.objectType,"document"),inArray(events.objectId,ids))).run();
+      tx.update(events).set({visibility:impact.shared?(impact.projectId?"project":"workspace"):"private"}).where(and(eq(events.workspaceId,workspaceId),eq(events.objectType,"document"),inArray(events.objectId,ids))).run();
     }
 }
 /** A batch is reviewed against one tree snapshot and committed in one transaction. */
@@ -975,7 +987,7 @@ export async function updatePage(
   pageId: string,
   viewerId: string,
   patch: { title?: string; doc?: string; icon?: string | null; baseRevision?: number },
-  options: { via?: string; fromCollab?: boolean } = {}
+  options: { via?: string; fromCollab?: boolean; activityActor?: ActivityActor } = {}
 ): Promise<DocPage> {
   const page = await getPage(workspaceId, pageId, viewerId);
   if (!page) throw new TacosError("Page not found", 404);
@@ -1054,15 +1066,15 @@ export async function updatePage(
       objectId: pageId,
       type: next.title !== undefined ? "page_renamed" : "page_icon_changed",
       data: next.title !== undefined ? { title: updated.title, from: page.title } : { title: updated.title },
-      actor: await activityActor(workspaceId, viewerId),
+      actor: options.activityActor ?? (await activityActor(workspaceId, viewerId)),
       projectId: updated.projectId,
       ownerId: updated.createdBy,
-      visibility: updated.shared ? "workspace" : "private",
+      visibility: pageActivityVisibility(updated),
     });
   }
   if (next.doc !== undefined) await notifyDocMentions(page, updated.doc, viewerId);
   if (next.doc !== undefined && !options.fromCollab) collabDocWritten(pageId, updated.doc, updated.revision);
-  if (next.doc !== undefined) await recordPageEdited(workspaceId, updated, viewerId);
+  if (next.doc !== undefined) await recordPageEdited(workspaceId, updated, viewerId, options.activityActor);
   if (next.doc !== undefined || next.title !== undefined) {
     const [editor] = await getDb()
       .select({ displayName: users.displayName })
@@ -1342,11 +1354,14 @@ export async function setPageShared(
       .where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, ids)));
   });
   collabAccessChanged(ids);
+  const updated = await findPage(workspaceId, pageId);
+  if (!updated) throw new TacosError("Page not found", 404);
+  const nextVisibility = pageActivityVisibility(updated);
   // A page's past activity follows its current visibility, so making a page private
   // does not leave its titles in the workspace feed.
   await getDb()
     .update(events)
-    .set({ visibility: shared ? "workspace" : "private" })
+    .set({ visibility: nextVisibility })
     .where(
       and(
         eq(events.workspaceId, workspaceId),
@@ -1354,8 +1369,6 @@ export async function setPageShared(
         inArray(events.objectId, ids)
       )
     );
-  const updated = await findPage(workspaceId, pageId);
-  if (!updated) throw new TacosError("Page not found", 404);
   await recordActivity({
     workspaceId,
     objectType: "document",
@@ -1365,7 +1378,7 @@ export async function setPageShared(
     actor: await activityActor(workspaceId, viewerId),
     projectId: updated.projectId,
     ownerId: updated.createdBy,
-    visibility: shared ? "workspace" : "private",
+    visibility: nextVisibility,
   });
   return updated;
 }

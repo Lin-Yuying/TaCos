@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getDb } from "@/db/client";
+import { recordActivity, type ActivityActor } from "@/lib/activity";
 import { TacosError, createProject, getOverviewAccess, getProject, listProjects } from "@/lib/issues";
 import { EMPTY_PROJECT_PROPERTIES, PROJECT_PHASES, PROJECT_URGENCIES, PROJECT_HEALTH, type ProjectHealth, type ProjectProperties, type ProjectUpdate, PROJECT_COVER_PRESETS, PROJECT_COVER_MAX_BYTES, type ProjectCover, type ProjectCoverPreset } from "./project-overview-details";
 
@@ -186,10 +187,35 @@ export async function patchProjectOverview(workspaceId: string, projectId: strin
   }
   client().prepare(`INSERT INTO project_overview_properties (project_id,${column}) VALUES (?,?)
     ON CONFLICT(project_id) DO UPDATE SET ${column}=excluded.${column}`).run(projectId, value);
+  try {
+    const db = client();
+    const proj = db.prepare("SELECT name, created_by AS createdBy FROM projects WHERE id=?").get(projectId) as { name: string; createdBy: string | null } | undefined;
+    const author = db.prepare("SELECT display_name AS name FROM users WHERE id=?").get(userId) as { name: string } | undefined;
+    await recordActivity({
+      workspaceId,
+      objectType: "project",
+      objectId: projectId,
+      type: "project_property_changed",
+      data: { title: proj?.name ?? "", property, to: value },
+      actor: { kind: "user", userId, displayName: author?.name ?? "A member" },
+      projectId,
+      ownerId: proj?.createdBy ?? null,
+      visibility: "project",
+    });
+  } catch {
+    // Activity errors never block property updates.
+  }
   return value;
 }
 
-export async function publishProjectOverviewUpdate(workspaceId: string, projectId: string, userId: string, health: ProjectHealth, text: string) {
+export async function publishProjectOverviewUpdate(
+  workspaceId: string,
+  projectId: string,
+  userId: string,
+  health: ProjectHealth,
+  text: string,
+  actorOverride?: ActivityActor
+) {
   await requireEditor(workspaceId, projectId, userId);
   validateUpdate(health, text);
   const db = client();
@@ -197,6 +223,22 @@ export async function publishProjectOverviewUpdate(workspaceId: string, projectI
   const update: ProjectUpdate = { id: randomUUID(), health, body: text.trim(), createdAt: new Date().toISOString(), authorId: userId, name: author?.name ?? null, avatar: author?.avatar ?? null };
   db.prepare("INSERT INTO project_overview_updates(id,project_id,health,body,created_by,created_at) VALUES(?,?,?,?,?,?)")
     .run(update.id, projectId, health, update.body, userId, update.createdAt);
+  try {
+    const proj = db.prepare("SELECT name, created_by AS createdBy FROM projects WHERE id=?").get(projectId) as { name: string; createdBy: string | null } | undefined;
+    await recordActivity({
+      workspaceId,
+      objectType: "project",
+      objectId: projectId,
+      type: "project_update_posted",
+      data: { title: proj?.name ?? "", health, preview: update.body.slice(0, 160) },
+      actor: actorOverride ?? { kind: "user", userId, displayName: author?.name ?? "A member" },
+      projectId,
+      ownerId: proj?.createdBy ?? null,
+      visibility: "project",
+    });
+  } catch {
+    // Activity errors never block publishing updates.
+  }
   return update;
 }
 

@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { BookOpen, Check, ChevronDown, ChevronRight, Ellipsis, FileCode, FileText, Info, Lock, Pencil, Plus, Search, Share2, X } from "lucide-react";
+import { BookOpen, Check, Ellipsis, FileCode, FileText, Info, Laptop, Lock, Pencil, Plus, Search, Share2, X } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { useT } from "@/components/i18n-context";
 import { Menu, MenuItem } from "@/components/menu";
@@ -72,28 +72,93 @@ function MountedOn({ skill }: { skill: SkillSummary }) {
   return <span className="text-faint">{t("Not mounted")}</span>;
 }
 
-// --- the library (p23/04) -----------------------------------------------------
+// --- the library (clean Team › Skills: one-click mount to My agent + modal import from this computer) ---
 
-const GRID = "grid grid-cols-[20px_minmax(0,1fr)_190px_150px_90px] items-center gap-3 rounded-lg px-3";
+const GRID = "grid grid-cols-[20px_minmax(0,1fr)_180px_130px_124px] items-center gap-3 rounded-lg px-3";
 
 export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: string; viewerId: string; tabs: PageTab[]; data: SkillsList }) {
   const t = useT();
   const { toast } = useUI();
   const router = useRouter();
-  const now = useMemo(() => new Date(), []);
   const [creating, setCreating] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [sharing, setSharing] = useState<string | null>(null);
+  const [mountingId, setMountingId] = useState<string | null>(null);
+  const [localMountState, setLocalMountState] = useState<Record<string, boolean>>({});
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  const [machineOpen, setMachineOpen] = useState(true);
   const needle = query.trim().toLowerCase();
   const match = (text: string) => !needle || text.toLowerCase().includes(needle);
   const skills = data.skills.filter((skill) => match(`${skill.name} ${skill.description}`));
-  const machine = data.machine.filter((skill) => match(`${skill.name} ${skill.path}`));
+  const myAgent = data.agents.find((agent) => agent.personal) ?? null;
+
+  function isMountedOnMyAgent(skill: SkillSummary): boolean {
+    if (skill.id in localMountState) return localMountState[skill.id];
+    if (!myAgent) return false;
+    return skill.mounts.some((m) => m.agentId === myAgent.id && m.enabled);
+  }
+
+  async function toggleMountOnMyAgent(skill: SkillSummary) {
+    if (!myAgent || mountingId) return;
+    const next = !isMountedOnMyAgent(skill);
+    setMountingId(skill.id);
+    setLocalMountState((prev) => ({ ...prev, [skill.id]: next }));
+    const res = await setSkillOnAgentAction(workspaceId, skill.id, myAgent.id, next);
+    setMountingId(null);
+    if (!res.ok) {
+      setLocalMountState((prev) => ({ ...prev, [skill.id]: !next }));
+      toast(t(res.error));
+      return;
+    }
+    toast(next ? t("Added to My agent") : t("Removed from My agent"));
+    router.refresh();
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-team-view="skills">
       {creating && <NewSkillDialog workspaceId={workspaceId} agents={data.agents} onClose={() => setCreating(false)} />}
+      {importOpen && (
+        <DialogFrame
+          from={t("Skills")}
+          title={t("Import from this computer")}
+          width={520}
+          onClose={() => setImportOpen(false)}
+          footer={<button type="button" onClick={() => setImportOpen(false)} className={GHOST_BTN}>{t("Done")}</button>}
+        >
+          <p className="mb-3 text-small leading-relaxed text-muted">
+            {t("Share a local skill folder with your team so teammates can add it to their agents.")}
+          </p>
+          <div className="divide-y divide-border-soft">
+            {data.machine.map((skill) => (
+              <div key={skill.path} className="flex items-center gap-3 py-2.5" data-machine-skill={skill.name}>
+                <BookOpen size={15} className="shrink-0 text-muted" aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-body text-text">{skill.name}</div>
+                  <div className="truncate text-caption text-faint">{skill.path}</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={sharing === skill.name}
+                  onClick={() => {
+                    setSharing(skill.name);
+                    void shareMachineSkillAction(workspaceId, skill.name).then((res) => {
+                      setSharing(null);
+                      if (!res.ok) toast(t(res.error));
+                      else {
+                        setImportOpen(false);
+                        router.push(`/${workspaceId}/team/skills/${res.data.id}`);
+                      }
+                    });
+                  }}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-border px-2.5 text-small text-text transition-colors hover:bg-active disabled:opacity-50"
+                >
+                  <Share2 size={12} aria-hidden />{t("Share to team")}
+                </button>
+              </div>
+            ))}
+          </div>
+        </DialogFrame>
+      )}
       <PageHead
         title={t("Team")}
         tabs={tabs}
@@ -103,86 +168,78 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
               <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => { if (event.key === "Escape") { setQuery(""); setSearching(false); } }}
                 placeholder={t("Find a skill")} aria-label={t("Find a skill")}
-                className="mr-1 h-[30px] w-56 rounded-lg border border-border-strong bg-bg px-2.5 text-small text-text placeholder:text-faint focus:outline-none" />
+                className="mr-1 h-[30px] w-52 rounded-lg border border-border-strong bg-bg px-2.5 text-small text-text placeholder:text-faint focus:outline-none" />
             )}
             <button type="button" aria-label={t("Search skills")} aria-pressed={searching} onClick={() => { setSearching(!searching); setQuery(""); }} className={ICON_BTN}><Search /></button>
+            {data.machine.length > 0 && (
+              <button type="button" onClick={() => setImportOpen(true)} className={`${GHOST_BTN} ml-0.5`}>
+                <Laptop aria-hidden />{t("Import local")}
+              </button>
+            )}
             <button type="button" onClick={() => setCreating(true)} className={`${PRIMARY_BTN} ml-1`}><Plus />{t("New skill")}</button>
           </>
         )}
       />
-      {data.skills.length === 0 && data.machine.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center px-6 pt-[170px] text-center">
+      {data.skills.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center px-6 pt-[160px] text-center">
           <span className="mb-3.5 grid size-7 place-items-center rounded-md bg-surface text-muted shadow-[inset_0_0_0_1px_var(--color-border)]" aria-hidden>
             <BookOpen size={15} strokeWidth={1.75} />
           </span>
-          <p className="m-0 mb-1.5 text-lead font-semibold text-text">{t("No skills yet.")}</p>
-          <p className="m-0 mb-4 max-w-[420px] text-balance text-body leading-[1.6] text-muted">{t("A skill is a SKILL.md with steps an agent follows.")}</p>
-          <button type="button" onClick={() => setCreating(true)} className={GHOST_BTN}><Plus />{t("New skill")}</button>
+          <p className="m-0 mb-1.5 text-lead font-semibold text-text">{t("No shared skills yet")}</p>
+          <p className="m-0 mb-4 max-w-[420px] text-balance text-body leading-[1.6] text-muted">{t("Skills are reusable instructions and workflows that any agent can follow.")}</p>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setCreating(true)} className={PRIMARY_BTN}><Plus />{t("New skill")}</button>
+            {data.machine.length > 0 && (
+              <button type="button" onClick={() => setImportOpen(true)} className={GHOST_BTN}><Laptop />{t("Import from this computer")}</button>
+            )}
+          </div>
         </div>
       ) : (
       <div className="min-h-0 flex-1 overflow-y-auto pb-6">
         <div className="max-w-[1160px] px-2 pt-2">
           <div className={`${GRID} min-h-9 text-meta font-medium text-faint`} aria-hidden>
-            <span /><span>{t("Skill")}</span><span>{t("Mounted on")}</span><span>{t("Created by")}</span><span className="text-right">{t("Updated")}</span>
+            <span /><span>{t("Skill")}</span><span>{t("Used by")}</span><span>{t("Author")}</span><span />
           </div>
-          {skills.map((skill) => (
-            <div key={skill.id} data-skill-row={skill.slug} onClick={() => router.push(`/${workspaceId}/team/skills/${skill.id}`)}
-              className={`${GRID} min-h-14 cursor-pointer text-body hover:bg-surface`}>
-              <BookOpen size={16} className="text-muted" aria-hidden />
-              <span className="min-w-0">
-                <span className="block truncate text-text">{skill.name}</span>
-                <span className="mt-0.5 block truncate text-small text-faint">{skill.description}</span>
-              </span>
-              <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted"><MountedOn skill={skill} /></span>
-              <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted">
-                {skill.createdBy
-                  ? <><AssigneeAvatar displayName={skill.createdBy.displayName} avatar={skill.createdBy.avatar} size={20} /><span className="truncate">{skill.createdBy.id === viewerId ? t("You") : skill.createdBy.displayName}</span></>
-                  : "—"}
-              </span>
-              <span className="text-right text-meta tabular-nums text-faint">{dayLabel(skill.updatedAt, now, t)}</span>
-            </div>
-          ))}
-          {data.skills.length === 0 && <p className="px-3 py-6 text-small text-faint">{t("No skills yet. A skill is a SKILL.md with steps an agent follows.")}</p>}
-          {data.machine.length > 0 && (
-            <>
-              <button type="button" onClick={() => setMachineOpen(!machineOpen)} aria-expanded={machineOpen}
-                className="mt-5 flex h-9 items-center gap-2 px-3 text-meta font-medium text-faint">
-                {machineOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{t("On this machine")}
-                <span className="font-normal tabular-nums text-faint">{t("{n} · read only", { n: data.machine.length })}</span>
-              </button>
-              {machineOpen && machine.map((skill) => (
-                <div key={skill.path} className={`${GRID} min-h-14 text-body hover:bg-surface`} data-machine-skill={skill.name}>
-                  <Lock size={16} className="text-muted" aria-hidden />
-                  <span className="min-w-0">
-                    <span className="block truncate text-muted">{skill.name}</span>
-                    <span className="mt-0.5 block truncate text-small text-faint">{skill.path}</span>
-                  </span>
-                  <span className="text-small text-muted">—</span>
-                  <span className="flex items-center">
+          {skills.map((skill) => {
+            const onMine = isMountedOnMyAgent(skill);
+            return (
+              <div key={skill.id} data-skill-row={skill.slug}
+                onClick={(event) => { if (!(event.target as HTMLElement).closest("button")) router.push(`/${workspaceId}/team/skills/${skill.id}`); }}
+                className={`${GRID} min-h-14 cursor-pointer text-body hover:bg-surface`}>
+                <BookOpen size={16} className="text-muted" aria-hidden />
+                <span className="min-w-0">
+                  <span className="block truncate text-text">{skill.name}</span>
+                  <span className="mt-0.5 block truncate text-small text-faint">{skill.description}</span>
+                </span>
+                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted"><MountedOn skill={skill} /></span>
+                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted">
+                  {skill.createdBy
+                    ? <><AssigneeAvatar displayName={skill.createdBy.displayName} avatar={skill.createdBy.avatar} size={20} /><span className="truncate">{skill.createdBy.id === viewerId ? t("You") : skill.createdBy.displayName}</span></>
+                    : "—"}
+                </span>
+                <span className="flex justify-end">
+                  {myAgent && (
                     <button
                       type="button"
-                      disabled={sharing === skill.name}
-                      onClick={() => {
-                        setSharing(skill.name);
-                        void shareMachineSkillAction(workspaceId, skill.name).then((res) => {
-                          setSharing(null);
-                          if (!res.ok) toast(t(res.error));
-                          else router.push(`/${workspaceId}/team/skills/${res.data.id}`);
-                        });
-                      }}
-                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-small text-muted transition-colors hover:bg-active hover:text-text disabled:opacity-50"
+                      disabled={mountingId === skill.id}
+                      onClick={() => void toggleMountOnMyAgent(skill)}
+                      className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-caption transition-colors disabled:opacity-50 ${
+                        onMine
+                          ? "bg-elevated font-medium text-text hover:bg-active"
+                          : "text-muted hover:bg-elevated hover:text-text"
+                      }`}
                     >
-                      <Share2 size={12} aria-hidden />{t("Share to team")}
+                      {onMine ? <><Check size={12} aria-hidden />{t("On My agent")}</> : <><Plus size={12} aria-hidden />{t("Use on My agent")}</>}
                     </button>
-                  </span>
-                  <span className="text-right text-meta tabular-nums text-faint">{skill.updatedAt ? dayLabel(skill.updatedAt, now, t) : "—"}</span>
-                </div>
-              ))}
-            </>
-          )}
+                  )}
+                </span>
+              </div>
+            );
+          })}
+          {skills.length === 0 && needle && <p className="px-3 py-6 text-small text-faint">{t("No matching skills.")}</p>}
         </div>
         <div className="mx-5 my-3 flex max-w-[680px] items-center gap-1.5 text-small text-faint">
-          <Info size={13} className="shrink-0" aria-hidden />{t("Anyone can add a skill. Only its creator or an admin can change it. Changes apply to runs that start after saving.")}
+          <Info size={13} className="shrink-0" aria-hidden />{t("Anyone can share a skill. Only its author or an admin can edit it.")}
         </div>
       </div>
       )}

@@ -191,60 +191,70 @@ export function DocUpdatesPanel({
             : byAgent
               ? t("{name}'s Agent", { name: newest.actor?.displayName || t("Someone") })
               : versionLabel(newest, t);
+          const isSelected = selected === group.id;
           return (
-            <div key={group.id} className="border-b border-border">
-              <div className={`flex items-center gap-2 px-3 py-2 transition-colors ${selected === group.id ? "bg-elevated" : "hover:bg-elevated/60"}`}>
+            <div key={group.id} className="border-b border-border-soft">
+              <div className={`flex items-center gap-2 px-3 py-2.5 transition-colors ${isSelected ? "bg-surface" : "hover:bg-surface/60"}`}>
                 <button
                   type="button"
-                  onClick={() => void (selected === group.id ? (selectedRef.current=null,setSelected(null),setChange(null)) : open(newest.id, oldest.id))}
-                  aria-expanded={selected === group.id}
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  onClick={() => void (isSelected ? (selectedRef.current=null,setSelected(null),setChange(null)) : open(newest.id, oldest.id))}
+                  aria-expanded={isSelected}
+                  className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
                 >
-                  {multiple ? (
-                    <EditorFaces people={people} />
-                  ) : (
-                    newest.actor && (
-                      <AssigneeAvatar displayName={newest.actor.displayName} avatar={newest.actor.avatar} size={16} />
-                    )
-                  )}
+                  <span className="mt-0.5 shrink-0">
+                    {multiple ? (
+                      <EditorFaces people={people} />
+                    ) : (
+                      newest.actor && (
+                        <AssigneeAvatar displayName={newest.actor.displayName} avatar={newest.actor.avatar} size={18} />
+                      )
+                    )}
+                  </span>
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5 text-body text-text">
+                    <span className="flex items-center gap-1.5 text-small text-text">
+                      <span className="truncate font-medium">{who}</span>
+                      <span suppressHydrationWarning className="shrink-0 text-caption tabular-nums text-faint">
+                        {timeAgo(group.updatedAt, locale)}
+                      </span>
+                      {isCurrent && <span className="ml-auto shrink-0 rounded bg-elevated px-1.5 py-px text-caption text-muted">{t("Current")}</span>}
+                    </span>
+                    <span className="mt-0.5 flex items-center gap-1.5 text-caption text-faint">
                       <span className="tabular-nums">
                         {multiple
-                          ? t("Versions {from} to {to}", { from: oldest.seq, to: newest.seq })
-                          : t("Version {n}", { n: newest.seq })}
+                          ? t("v{from}–v{to}", { from: String(oldest.seq), to: String(newest.seq) })
+                          : `v${newest.seq}`}
                       </span>
-                      {isCurrent && <span className="shrink-0 rounded bg-surface px-1 text-caption text-muted">{t("Current")}</span>}
-                    </span>
-                    <span className="block truncate text-small text-muted">
-                      {who} · <span suppressHydrationWarning>{timeAgo(group.updatedAt, locale)}</span>
+                      {newest.title && <span className="truncate">· {newest.title}</span>}
                     </span>
                   </span>
                 </button>
-                {canEdit && byAgent && isCurrent && (
-                  <button
-                    type="button"
-                    data-doc-undo-agent
-                    disabled={busy}
-                    onClick={() => {selectedRef.current=newest.id;void restore(newest.id, undoAgentEditAction);}}
-                    className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 border border-border font-medium bg-bg text-text hover:bg-active"
-                  >
-                    {t("Undo this Agent edit")}
-                  </button>
-                )}
-                {canEdit && !isCurrent && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {selectedRef.current=newest.id;void restore(newest.id);}}
-                    className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 border border-border font-medium bg-bg text-text hover:bg-active"
-                  >
-                    {t("Restore this version")}
-                  </button>
-                )}
               </div>
-              {selected === group.id && (compact || multiple) && (
+              {isSelected && (
                 <div className="px-3 pb-3 pt-1">
+                  {canEdit && (byAgent && isCurrent ? (
+                    <div className="mb-2 flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-doc-undo-agent
+                        disabled={busy}
+                        onClick={() => {selectedRef.current=newest.id;void restore(newest.id, undoAgentEditAction);}}
+                        className="inline-flex h-7 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-bg px-2.5 text-caption font-medium text-text hover:bg-active"
+                      >
+                        {t("Undo this Agent edit")}
+                      </button>
+                    </div>
+                  ) : !isCurrent ? (
+                    <div className="mb-2 flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {selectedRef.current=newest.id;void restore(newest.id);}}
+                        className="inline-flex h-7 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-bg px-2.5 text-caption font-medium text-text hover:bg-active"
+                      >
+                        {t("Restore this version")}
+                      </button>
+                    </div>
+                  ) : null)}
                   {compact && change && (
                     <>
                       {change.beforeTitle !== change.title && (
@@ -269,15 +279,15 @@ export function DocUpdatesPanel({
                           <span className="min-w-0 flex-1 truncate text-text">
                             {version.actor?.displayName || t("Someone")}
                           </span>
-                          <span className="shrink-0 text-caption text-faint tabular-nums">{t("Version {n}", { n: version.seq })}</span>
+                          <span className="shrink-0 text-caption tabular-nums text-faint">v{version.seq}</span>
                           {canEdit && version.id !== current && (
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => {selectedRef.current=version.id;void restore(version.id);}}
-                              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 border border-border font-medium bg-bg text-text hover:bg-active"
+                              className="inline-flex h-6 shrink-0 items-center justify-center rounded-md px-2 text-caption text-muted hover:bg-elevated hover:text-text"
                             >
-                              {t("Restore this version")}
+                              {t("Restore")}
                             </button>
                           )}
                         </li>

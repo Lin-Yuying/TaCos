@@ -3,11 +3,13 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Ellipsis, MessageSquare } from "lucide-react";
+import { openPeerThreadAction } from "@/app/my-agent-actions";
 import { ProjectIcon } from "@/components/icons";
 import { AssigneeAvatar, IssueTable } from "@/components/issue-table";
 import { useT } from "@/components/i18n-context";
 import { Menu, MenuItem } from "@/components/menu";
 import { AgentFace } from "@/components/team-view";
+import { useUI } from "@/components/ui-context";
 import { ICON_BTN, PageHead } from "@/components/ui/page-head";
 import type { IssueWithLabels, Member, PersonProject } from "@/lib/issues";
 import type { PersonProfile } from "@/lib/org/team";
@@ -25,6 +27,7 @@ const PROPERTIES: ViewProperty[] = ["id", "status", "priority", "dates"];
  */
 export function PersonPage({
   workspaceId,
+  viewerId,
   person,
   workspaceRole,
   projects,
@@ -34,6 +37,7 @@ export function PersonPage({
   tab,
 }: {
   workspaceId: string;
+  viewerId: string;
   person: Member;
   workspaceRole: string;
   projects: PersonProject[];
@@ -44,25 +48,44 @@ export function PersonPage({
 }) {
   const t = useT();
   const router = useRouter();
+  const { toast } = useUI();
   const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [openingPeer, setOpeningPeer] = useState(false);
   const base = `/${workspaceId}/people/${person.id}`;
   const issues = tab === "created" ? created : assigned;
   const joined = profile.joinedAt ? new Date(profile.joinedAt).toLocaleDateString("en-US", { month: "short", year: "numeric" }) : "—";
+
+  async function openPeerChat() {
+    if (openingPeer) return;
+    setOpeningPeer(true);
+    const res = await openPeerThreadAction(workspaceId, person.id);
+    setOpeningPeer(false);
+    if (!res.ok) {
+      toast(t(res.error));
+      return;
+    }
+    router.push(`/${workspaceId}/agent?thread=${encodeURIComponent(res.data.threadId)}`);
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-person-page={person.id}>
       <PageHead
         crumbs={[
           { label: t("Team"), href: `/${workspaceId}/team` },
-          { label: t("Members"), href: `/${workspaceId}/team?tab=members` },
+          { label: t("Members"), href: `/${workspaceId}/team` },
           { label: person.displayName },
         ]}
         actions={(
           <>
-            {person.email && (
-              <a href={`mailto:${person.email}`} className="inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5">
-                <MessageSquare />{t("Message")}
-              </a>
+            {person.id !== viewerId && (
+              <button
+                type="button"
+                disabled={openingPeer}
+                onClick={() => void openPeerChat()}
+                className="inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text disabled:opacity-50 [&>svg]:size-3.5"
+              >
+                <MessageSquare />{t("Message agent")}
+              </button>
             )}
             <Menu align="right" width={200} ariaLabel={t("More for {name}", { name: person.displayName })} triggerClassName={ICON_BTN} trigger={<Ellipsis size={16} />}>
               {() => (
@@ -75,8 +98,8 @@ export function PersonPage({
           </>
         )}
         tabs={[
-          { label: t("Assigned"), count: assigned.length, href: base, on: tab === "assigned" },
-          { label: t("Created"), count: created.length, href: `${base}?tab=created`, on: tab === "created" },
+          { label: t("Assigned"), href: base, on: tab === "assigned" },
+          { label: t("Created"), href: `${base}?tab=created`, on: tab === "created" },
           { label: t("Activity"), href: `/${workspaceId}/team?tab=activity&person=${person.id}`, on: false },
         ]}
       />

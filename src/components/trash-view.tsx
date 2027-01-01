@@ -114,9 +114,9 @@ export function TrashView({
       </div>
     );
   };
-  const section = (title: string, count: number, children: ReactNode) => (
+  const section = (title: string, children: ReactNode) => (
     <section className="max-w-[1160px] pt-6">
-      <h2 className="mb-1.5 flex items-baseline gap-2 px-5 text-small font-semibold text-muted">{title}<span className="text-meta font-normal tabular-nums text-faint">{count}</span></h2>
+      <h2 className="mb-1.5 flex items-baseline gap-2 px-5 text-small font-semibold text-muted">{title}</h2>
       {children}
     </section>
   );
@@ -125,7 +125,6 @@ export function TrashView({
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHead
         title={t("Trash")}
-        count={total}
         actions={<span className="text-small text-faint">{t("Restorable for {n} days", { n: TRASH_DAYS })}</span>}
         tabs={TABS.map(([value, label]) => ({ label: t(label), href: value === "all" ? "?" : `?tab=${value}`, on: tab === value }))}
       />
@@ -135,7 +134,7 @@ export function TrashView({
           <EmptyState className="pt-[172px]" icon={<Trash2 size={18} />} title={t("Trash is empty.")}
             hint={<span className="block max-w-[420px] text-balance text-body">{t("Deleted tasks, documents and projects stay here for {n} days.", { n: TRASH_DAYS })}</span>} />
         )}
-        {issues.length > 0 && shown("tasks") && section(t("Tasks"), issues.length, byExpiry(issues).map((issue) => row(
+        {issues.length > 0 && shown("tasks") && section(t("Tasks"), byExpiry(issues).map((issue) => row(
           issue.id,
           <StatusIcon status={issue.status} size={14} />,
           <><span className="shrink-0 text-meta tabular-nums text-faint">{issueRef(issue)}</span><span className="truncate">{issue.title}</span></>,
@@ -145,7 +144,7 @@ export function TrashView({
           () => void purgeIssue(issue),
           issueRef(issue),
         )))}
-        {docs.length > 0 && shown("docs") && section(t("Documents"), docs.length, byExpiry(docs).map((doc) => row(
+        {docs.length > 0 && shown("docs") && section(t("Documents"), byExpiry(docs).map((doc) => row(
           doc.id,
           doc.icon ? <span className="text-body leading-none">{doc.icon}</span> : <FileText />,
           <span className="truncate" data-trashed-doc>{doc.title}</span>,
@@ -155,7 +154,7 @@ export function TrashView({
           doc.createdBy === userId || isOwner ? () => void purgeDoc(doc) : null,
           doc.title,
         )))}
-        {projects.length > 0 && shown("projects") && section(t("Projects"), projects.length, byExpiry(projects).map((project) => row(
+        {projects.length > 0 && shown("projects") && section(t("Projects"), byExpiry(projects).map((project) => row(
           project.id,
           <ProjectIcon color={project.color} icon={project.icon} size={15} />,
           <span className="truncate">{project.name}</span>,

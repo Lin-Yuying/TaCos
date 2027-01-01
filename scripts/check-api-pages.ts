@@ -111,11 +111,12 @@ async function main() {
     doc: "Shared body",
     projectId: "p-a",
   });
-  await lib.setPageShared("pages-ws", paShared.id, "owner", true);
+  assert(paShared.shared === true, "project docs default to shared with the project");
   const paPrivate = await lib.createPage("pages-ws", "member", {
     title: "Member private",
     doc: "Only member",
     projectId: "p-a",
+    shared: false,
   });
   const pbShared = await lib.createPage("pages-ws", "owner", {
     title: "Beta shared",
@@ -247,7 +248,7 @@ async function main() {
   assert(outsideGet.status === 403, `a scoped key cannot read another project's page: ${outsideGet.status}`);
   assert(/not allowed to use project/.test(String(objectBody(outsideGet).error)), "the refusal names the restricted project");
 
-  // 7. Create: project/parent association, private default, attribution, limits.
+  // 7. Create: project docs default to shared with the project, standalone docs stay private.
   const created = await call(createPageRoute, fullKey.key, "/api/v1/pages", {
     method: "POST",
     body: { title: "API created", doc: "Hello **markdown**", project: "PA" },
@@ -255,8 +256,15 @@ async function main() {
   const createdBody = objectBody(created);
   assert(created.status === 201, `create page: ${created.status} ${String(createdBody.error ?? "")}`);
   assert(createdBody.createdBy === "owner", "the key's person owns the new page");
-  assert(createdBody.projectId === "p-a" && createdBody.shared === false, "a new API page is private and project-bound");
+  assert(createdBody.projectId === "p-a" && createdBody.shared === true, "a new project-bound API page defaults to shared");
   assert(created.headers.get("location") === `/api/v1/pages/${String(createdBody.id)}`, "Location names the page");
+  const createdStandalone = await call(createPageRoute, fullKey.key, "/api/v1/pages", {
+    method: "POST",
+    body: { title: "API standalone", doc: "Private draft" },
+  });
+  const createdStandaloneBody = objectBody(createdStandalone);
+  assert(createdStandalone.status === 201, `create standalone page: ${createdStandalone.status}`);
+  assert(createdStandaloneBody.projectId === null && createdStandaloneBody.shared === false, "a standalone API page defaults to private");
   const createdVersion = await db
     .select()
     .from(pageVersions)

@@ -68,21 +68,18 @@ export function ChangelogButton({ events, issueId, viewerId, open: openProp, onO
         </div>
         <div className={MODAL_BODY}>
           {entries.length ? (
-            <>
-              <p className="text-small text-faint">{t(entries.length === 1 ? "{count} update" : "{count} updates", { count: entries.length })}</p>
-              <ol className="divide-y divide-border" data-testid="task-changelog-entries">
-                {entries.map(({ event, text }) => (
-                  <li key={event.id} className="flex items-baseline gap-2 py-1.5">
-                    <span className="min-w-0 flex-1 break-words text-small text-muted">
-                      <span className="font-medium text-text">{actorName(event, t)}</span> {text}
-                    </span>
-                    <span suppressHydrationWarning className="shrink-0 text-caption text-faint">
-                      {timeAgo(event.createdAt, locale)}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </>
+            <ol className="divide-y divide-border" data-testid="task-changelog-entries">
+              {entries.map(({ event, text }) => (
+                <li key={event.id} className="flex items-baseline gap-2 py-1.5">
+                  <span className="min-w-0 flex-1 break-words text-small text-muted">
+                    <span className="font-medium text-text">{actorName(event, t)}</span> {text}
+                  </span>
+                  <span suppressHydrationWarning className="shrink-0 text-caption text-faint">
+                    {timeAgo(event.createdAt, locale)}
+                  </span>
+                </li>
+              ))}
+            </ol>
           ) : <p className="text-small text-muted">{t("No changes yet.")}</p>}
         </div>
       </Modal>

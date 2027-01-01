@@ -40,7 +40,6 @@ export function ThreadGeneratedTasks({ workspaceId, threadId, busy }: {
         trigger={<>
           <ListTodo size={13} aria-hidden />
           {t("Tasks generated")}
-          <span className="text-caption tabular-nums text-faint">{tasks.length}</span>
           <ChevronDown size={12} aria-hidden />
         </>}
       >

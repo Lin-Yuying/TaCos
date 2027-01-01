@@ -332,7 +332,7 @@ function SidebarNav({
               </PinnableRow>
             ))}
             {(sidebar.projects.total > sidebar.projects.rows.length || allProjects) &&
-              <AllRow href={`/${workspaceId}/projects`} label={t("All projects")} count={sidebar.projects.total} active={allProjects} />}
+              <AllRow href={`/${workspaceId}/projects`} label={t("All projects")} active={allProjects} />}
           </div>
         )}
       </div>),
@@ -363,7 +363,7 @@ function SidebarNav({
               </PinnableRow>
             ))}
             {(sidebar.docs.total > sidebar.docs.rows.length || allDocs) &&
-              <AllRow href={`/${workspaceId}/docs`} label={t("All docs")} count={sidebar.docs.total} active={allDocs} />}
+              <AllRow href={`/${workspaceId}/docs`} label={t("All docs")} active={allDocs} />}
           </div>
         )}
       </div>),
@@ -397,7 +397,13 @@ function SidebarNav({
         href={`/${workspaceId}/notifications`}
         active={onInbox && !onReview}
         icon={<Inbox size={15} />}
-        tag={inboxCount ? <span className="text-meta font-medium tabular-nums text-text">{inboxCount}</span> : undefined}
+        title={inboxCount ? t("{count} unread", { count: inboxCount }) : undefined}
+        tag={inboxCount ? (
+          <span className="inline-flex items-center" title={t("{count} unread", { count: inboxCount })}>
+            <span aria-hidden className="size-[7px] rounded-full bg-accent" />
+            <span className="sr-only">{t("{count} unread", { count: inboxCount })}</span>
+          </span>
+        ) : undefined}
       >
         {t("Inbox")}
       </NavItem>
@@ -408,7 +414,13 @@ function SidebarNav({
         active={onReview}
         testId="sidebar-inbox-review"
         icon={<CornerDownRight size={13} className="text-faint" aria-hidden />}
-        tag={reviewTasks ? <span className="text-meta tabular-nums text-muted">{reviewTasks}</span> : undefined}
+        title={t("{count} waiting for review", { count: reviewTasks })}
+        tag={(
+          <span className="inline-flex items-center" title={t("{count} waiting for review", { count: reviewTasks })}>
+            <span aria-hidden className="size-[6px] rounded-full bg-[#f2994a]" />
+            <span className="sr-only">{t("{count} waiting for review", { count: reviewTasks })}</span>
+          </span>
+        )}
       >
         {t("Review")}
       </NavItem>}
@@ -420,11 +432,29 @@ function SidebarNav({
         active={pathname.endsWith("/agent")}
         icon={<Bot size={15} />}
         disabled={!agentAllowed}
-        title={agentAllowed ? undefined : t("Agent is disabled. Install or set up a harness in Settings.")}
+        title={
+          !agentAllowed
+            ? t("Agent is disabled. Install or set up a harness in Settings.")
+            : agentState.needsYou
+              ? t("{count} needs you", { count: agentState.needsYou })
+              : agentState.running
+                ? t("{count} running", { count: agentState.running })
+                : undefined
+        }
         tag={agentState.needsYou
-          ? <span className="text-meta font-medium tabular-nums text-[#f2994a]">{t("{count} needs you", { count: agentState.needsYou })}</span>
+          ? (
+            <span className="inline-flex items-center" title={t("{count} needs you", { count: agentState.needsYou })}>
+              <span aria-hidden className="size-[7px] rounded-full bg-[#f2994a]" />
+              <span className="sr-only">{t("{count} needs you", { count: agentState.needsYou })}</span>
+            </span>
+          )
           : agentState.running
-            ? <span className="inline-flex items-center gap-[5px] text-meta tabular-nums text-muted"><LoaderCircle size={12} className="animate-spin text-[#f2c94c]" />{agentState.running}</span>
+            ? (
+              <span className="inline-flex items-center" title={t("{count} running", { count: agentState.running })}>
+                <LoaderCircle size={12} className="animate-spin text-[#f2c94c]" aria-hidden />
+                <span className="sr-only">{t("{count} running", { count: agentState.running })}</span>
+              </span>
+            )
             : undefined}
       >
         {t("My agent")}

@@ -33,6 +33,7 @@ import { applyDocEdits } from "./doc-edits";
 import { searchWorkspace } from "./search";
 import { listFieldValues, listTaskFields, setTaskFieldValuesByName } from "./task-fields";
 import { createPage, getPage, listPages, undoAgentEdit, updatePage } from "./pages";
+import { personalAgentLabel } from "./org/personal-agents";
 import { togglePageCommentReaction } from "./page-comments";
 import { PRIORITY_NAMES, STATUS_META } from "./constants";
 import { buildProjectBrief } from "./project-brief";
@@ -1153,6 +1154,13 @@ function lookupSharedAgentName(agentId: string | null | undefined): string | nul
   return null;
 }
 
+function toolActivityActor(ctx: AgentToolContext): { kind: "key"; label: string } {
+  const sharedName = lookupSharedAgentName(ctx.agentId);
+  if (sharedName) return { kind: "key", label: sharedName };
+  if (ctx.userId) return { kind: "key", label: personalAgentLabel(ctx.userId) };
+  return { kind: "key", label: boardAgentLabel(ctx) };
+}
+
 function boardAgentLabel(ctx: AgentToolContext): string {
   const sharedName = lookupSharedAgentName(ctx.agentId);
   if (sharedName) return sharedName;
@@ -1856,6 +1864,7 @@ async function runAgentTool(
         authorId: ctx.userId,
         agentId: ctx.agentId ?? null,
         agentLabel: boardAgentLabel(ctx),
+        activityActor: toolActivityActor(ctx),
       });
       return { text: JSON.stringify(posted, null, 2) };
     }
@@ -1959,7 +1968,8 @@ async function runAgentTool(
         issueId,
         boardMessageId: str(args.boardMessageId) || null,
         createdBy: ctx.userId,
-        agentLabel: "Agent",
+        agentLabel: boardAgentLabel(ctx),
+        activityActor: toolActivityActor(ctx),
       });
       return { text: JSON.stringify(created, null, 2) };
     }
@@ -2043,7 +2053,14 @@ async function runAgentTool(
         throw new TacosError('health must be "on_track", "at_risk", or "off_track"');
       }
       if (!body) throw new TacosError("Update body is required");
-      const created = await publishProjectOverviewUpdate(ctx.workspaceId, ctx.projectId, ctx.userId, health, body);
+      const created = await publishProjectOverviewUpdate(
+        ctx.workspaceId,
+        ctx.projectId,
+        ctx.userId,
+        health,
+        body,
+        toolActivityActor(ctx)
+      );
       return {
         text: JSON.stringify(
           {
@@ -2207,7 +2224,9 @@ async function runAgentTool(
       if (!markdown.trim()) throw new TacosError("The new overview is empty");
       // The requesting user's own Overview permission applies: an agent cannot grant
       // itself edit rights the person does not have.
-      await updateProject(ctx.workspaceId, ctx.projectId, { doc: markdown }, ctx.userId);
+      await updateProject(ctx.workspaceId, ctx.projectId, { doc: markdown }, ctx.userId, {
+        activityActor: toolActivityActor(ctx),
+      });
       return { text: `Replaced the ${ctx.projectKey} overview (${markdown.length} characters)` };
     }
     case "create_project": {
@@ -2226,13 +2245,19 @@ async function runAgentTool(
     case "create_doc": {
       const title = str(args.title);
       if (!title) throw new TacosError("Document title is required");
-      const page = await createPage(ctx.workspaceId, ctx.userId, {
-        projectId: ctx.projectId || null,
-        title,
-      });
+      const agentActor = toolActivityActor(ctx);
+      const page = await createPage(
+        ctx.workspaceId,
+        ctx.userId,
+        {
+          projectId: ctx.projectId || null,
+          title,
+        },
+        { via: "mcp", activityActor: agentActor }
+      );
       const markdown = typeof args.markdown === "string" ? args.markdown : "";
       if (markdown.trim()) {
-        await updatePage(ctx.workspaceId, page.id, ctx.userId, { doc: markdown }, { via: "mcp" });
+        await updatePage(ctx.workspaceId, page.id, ctx.userId, { doc: markdown }, { via: "mcp", activityActor: agentActor });
       }
       return { text: `Created document "${page.title}" in ${ctx.projectKey}` };
     }
@@ -2249,7 +2274,13 @@ async function runAgentTool(
         const markdown = args.markdown;
         if (!markdown.trim()) throw new TacosError("The new document is empty");
         // updatePage applies the person's own page permissions to the agent's write.
-        const replaced = await updatePage(ctx.workspaceId, id, ctx.userId, { doc: markdown }, { via: "mcp" });
+        const replaced = await updatePage(
+          ctx.workspaceId,
+          id,
+          ctx.userId,
+          { doc: markdown },
+          { via: "mcp", activityActor: toolActivityActor(ctx) }
+        );
         return { text: `Replaced document "${replaced.title}" (${markdown.length} characters)` };
       }
       const edits = (Array.isArray(args.edits) ? args.edits : []).map((raw) => {
@@ -2261,7 +2292,13 @@ async function runAgentTool(
       });
       const doc = applyDocEdits(page.doc, edits);
       // baseRevision refuses the write when someone saved after the edits were matched.
-      await updatePage(ctx.workspaceId, id, ctx.userId, { doc, baseRevision: page.revision }, { via: "mcp" });
+      await updatePage(
+        ctx.workspaceId,
+        id,
+        ctx.userId,
+        { doc, baseRevision: page.revision },
+        { via: "mcp", activityActor: toolActivityActor(ctx) }
+      );
       return { text: `Edited "${page.title}": ${edits.length} passage(s) changed; the rest is as it was` };
     }
     case "undo_doc_edit": {

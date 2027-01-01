@@ -16,6 +16,7 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
   getTableColumns,
   isNotNull,
@@ -91,7 +92,7 @@ import {
   watcherIds,
   watchState,
 } from "./watchers";
-import { recordActivity } from "./activity";
+import { recordActivity, type ActivityActor } from "./activity";
 import { isAllowedReactionEmoji, type ReactionReactor, type ReactionSummary } from "./emojis";
 import { listEntityReactionsMap, toggleEntityReaction } from "./reactions";
 import { projectMcpAutoApprove } from "./project-pause-guard";
@@ -1388,7 +1389,7 @@ export async function updateProject(
   projectId: string,
   patch: { name?: string; description?: string; doc?: string; color?: string; icon?: string | null },
   viewerId?: string,
-  opts?: { forceNewHistory?: boolean }
+  opts?: { forceNewHistory?: boolean; activityActor?: ActivityActor }
 ): Promise<Project> {
   if (viewerId) {
     const access = await getOverviewAccess(workspaceId, projectId, viewerId);
@@ -1457,11 +1458,46 @@ export async function updateProject(
       objectId: projectId,
       type: next.name !== undefined ? "project_renamed" : "project_updated",
       data: { title: updated.name },
-      actor: await userActor(viewerId),
+      actor: opts?.activityActor ?? (await userActor(viewerId)),
       projectId,
       ownerId: updated.createdBy,
       visibility: "project",
     });
+  } else if (docEdit && viewerId) {
+    // Debounce overview body edits in the project activity stream (one entry per actor per 10 min).
+    try {
+      const actor = opts?.activityActor ?? (await userActor(viewerId));
+      const since = new Date(Date.now() - 10 * 60_000).toISOString();
+      const actorMatch = actor.kind === "key" ? eq(events.agentActor, actor.label) : eq(events.actorId, viewerId);
+      const [recent] = await getDb()
+        .select({ id: events.id })
+        .from(events)
+        .where(
+          and(
+            eq(events.objectType, "project"),
+            eq(events.objectId, projectId),
+            eq(events.type, "overview_edited"),
+            actorMatch,
+            gte(events.createdAt, since)
+          )
+        )
+        .limit(1);
+      if (!recent) {
+        await recordActivity({
+          workspaceId,
+          objectType: "project",
+          objectId: projectId,
+          type: "overview_edited",
+          data: { title: updated.name },
+          actor,
+          projectId,
+          ownerId: updated.createdBy,
+          visibility: "project",
+        });
+      }
+    } catch {
+      // Activity errors never block overview edits.
+    }
   }
   return updated;
 }
@@ -1865,6 +1901,8 @@ export type OverviewDocEdit = {
   // whole document to the browser. `added`/`removed` keep the real totals.
   addedLines: string[];
   removedLines: string[];
+  /** Human-readable plain-text summary of the primary changed heading or paragraph. */
+  summary: string;
   author: Assignee | null;
 };
 
@@ -1969,6 +2007,21 @@ function lineDiff(before: string, after: string): {
   };
 }
 
+function summarizeDiffLines(addedLines: string[], removedLines: string[]): string {
+  const clean = (line: string) =>
+    line
+      .replace(/^\s*#{1,6}\s+/, "")
+      .replace(/^\s*[-*+]\s+(\[[ xX]\]\s+)?/, "")
+      .replace(/^\s*\d+\.\s+/, "")
+      .replace(/^\s*>\s+/, "")
+      .replace(/[*_`~]/g, "")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .trim();
+  const preferred = [...addedLines, ...removedLines].map(clean).find((line) => line.length >= 2);
+  if (!preferred) return "";
+  return preferred.length > 90 ? `${preferred.slice(0, 89)}…` : preferred;
+}
+
 export async function listOverviewDocEdits(
   workspaceId: string,
   projectId: string
@@ -1990,19 +2043,44 @@ export async function listOverviewDocEdits(
     .where(eq(overviewDocEdits.projectId, projectId))
     .orderBy(desc(overviewDocEdits.createdAt))
     .limit(100);
-  return rows.map((row) => ({
-    id: row.id,
-    createdAt: row.createdAt,
-    ...lineDiff(row.docBefore, row.docAfter),
-    author: row.authorId
-      ? {
-          id: row.authorId,
-          username: row.username ?? "",
-          displayName: row.displayName ?? "",
-          avatar: row.avatar ?? null,
-        }
-      : null,
-  }));
+  return rows.map((row) => {
+    const diff = lineDiff(row.docBefore, row.docAfter);
+    return {
+      id: row.id,
+      createdAt: row.createdAt,
+      ...diff,
+      summary: summarizeDiffLines(diff.addedLines, diff.removedLines),
+      author: row.authorId
+        ? {
+            id: row.authorId,
+            username: row.username ?? "",
+            displayName: row.displayName ?? "",
+            avatar: row.avatar ?? null,
+          }
+        : null,
+    };
+  });
+}
+
+export async function getOverviewDocEditDiff(
+  workspaceId: string,
+  projectId: string,
+  editId: string,
+  viewerId: string
+): Promise<{ before: string; after: string }> {
+  const access = await getOverviewAccess(workspaceId, projectId, viewerId);
+  if (!access.canView) throw new TacosError("You cannot view this overview", 403);
+  const [row] = await getDb()
+    .select({ docBefore: overviewDocEdits.docBefore, docAfter: overviewDocEdits.docAfter })
+    .from(overviewDocEdits)
+    .innerJoin(
+      projects,
+      and(eq(projects.id, overviewDocEdits.projectId), eq(projects.workspaceId, workspaceId), isNull(projects.deletedAt))
+    )
+    .where(and(eq(overviewDocEdits.projectId, projectId), eq(overviewDocEdits.id, editId)))
+    .limit(1);
+  if (!row) throw new TacosError("History entry not found", 404);
+  return { before: row.docBefore, after: row.docAfter };
 }
 
 // Undo an entry by writing its "before" text back as a new edit. It goes through the

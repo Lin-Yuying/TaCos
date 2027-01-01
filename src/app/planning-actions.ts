@@ -144,7 +144,7 @@ export async function updateMilestoneAction(
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
     await assertSeesProject(workspaceId, projectId, user.id);
-    const milestone = await updateMilestone(workspaceId, projectId, milestoneId, input);
+    const milestone = await updateMilestone(workspaceId, projectId, milestoneId, input, user.id);
     refresh(workspaceId, projectId);
     return milestone;
   });

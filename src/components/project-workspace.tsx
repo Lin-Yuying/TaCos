@@ -10,8 +10,10 @@ import { Search, X } from "lucide-react";
 import { useUI } from "@/components/ui-context";
 import { StatusIcon } from "@/components/icons";
 import { IssueLayout, LayoutToggle } from "@/components/issue-layout";
-import { toggleProjectFavoriteAction, updateProjectAction } from "@/app/actions";
+import { markDocEditsSeenAction, toggleProjectFavoriteAction, updateProjectAction } from "@/app/actions";
+import { saveProjectOverviewProperty } from "@/app/project-overview-actions";
 import { ProjectHeader, type ProjectTab } from "@/components/project-header";
+import { ProjectActivityDrawer } from "@/components/project-activity-drawer";
 import { ProjectMeta, MetaRowsItems, useMetaRows } from "@/components/project-meta";
 import { ProjectOverview, type ProjectOverviewControls } from "@/components/project-overview";
 import { ProjectDocuments } from "@/components/project-documents";
@@ -139,7 +141,39 @@ export function ProjectWorkspace({
   }
   const [favorite, setFavorite] = useState(initialFavorite);
   const [icon, setIcon] = useState<string | null>(project.icon);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [unseenEdits, setUnseenEdits] = useState(unseenDocEdits);
+  const [mcpAutoApprove, setMcpAutoApprove] = useState(Boolean(overviewDetails.properties.mcpAutoApproveIssues));
+  const [savingAutoApprove, setSavingAutoApprove] = useState(false);
   const metaRows = useMetaRows();
+
+  useEffect(() => {
+    setUnseenEdits(unseenDocEdits);
+  }, [unseenDocEdits]);
+
+  useEffect(() => {
+    setMcpAutoApprove(Boolean(overviewDetails.properties.mcpAutoApproveIssues));
+  }, [overviewDetails.properties.mcpAutoApproveIssues]);
+
+  function toggleActivity() {
+    const next = !activityOpen;
+    setActivityOpen(next);
+    if (next && unseenEdits > 0) {
+      setUnseenEdits(0);
+      void markDocEditsSeenAction(workspaceId, project.id);
+    }
+  }
+
+  async function toggleMcpAutoApprove() {
+    if (!access.canEdit || savingAutoApprove) return;
+    const next = !mcpAutoApprove;
+    setSavingAutoApprove(true);
+    setMcpAutoApprove(next);
+    const res = await saveProjectOverviewProperty(workspaceId, project.id, "mcpAutoApproveIssues", next ? "1" : "0");
+    setSavingAutoApprove(false);
+    if (!res.ok) setMcpAutoApprove(!next);
+    else router.refresh();
+  }
 
   // Optimistic: the star is a one-click toggle, and revalidating the layout is what
   // lands it in (or lifts it out of) the sidebar's Favorites group.
@@ -184,22 +218,30 @@ export function ProjectWorkspace({
         favorite={favorite}
         canViewOverview={access.canView}
         canPickIcon={access.canEdit}
+        activityOpen={activityOpen}
+        unseenActivity={unseenEdits}
+        onToggleActivity={toggleActivity}
         onPickIcon={pickIcon}
         onTab={changeTab}
         onToggleFavorite={toggleFavorite}
         toolsSlot={setToolsSlot}
         metaMenu={
-          access.canView && tab==="overview" ? (close: () => void) => (
+          access.canView ? (close: () => void) => (
             <MetaRowsItems
               close={close}
-              onWriteUpdate={access.canEdit ? () => updateControls.current?.start() : undefined}
+              onWriteUpdate={tab === "overview" && access.canEdit ? () => updateControls.current?.start() : undefined}
               hidden={metaRows.hidden}
               onToggle={metaRows.toggle}
-              onComments={() => overviewControls.current?.openComments()}
+              onComments={tab === "overview" ? () => { setActivityOpen(false); overviewControls.current?.openComments(); } : undefined}
+              showSectionToggles={tab === "overview"}
+              mcpAutoApprove={access.canEdit ? mcpAutoApprove : undefined}
+              onToggleMcpAutoApprove={access.canEdit ? () => void toggleMcpAutoApprove() : undefined}
             />
           ) : undefined
         }
       />
+      <div className="@container relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {tab === "overview" ? (
         <ProjectOverview
           workspaceId={workspaceId}
@@ -349,6 +391,32 @@ export function ProjectWorkspace({
             sourceLabels={[project.name, t("Tasks")]}
           />
       )}
+      </div>
+      {activityOpen && (
+        <ProjectActivityDrawer
+          workspaceId={workspaceId}
+          projectId={project.id}
+          viewerId={currentUserId}
+          canViewOverview={access.canView}
+          canEditOverview={access.canEdit}
+          edits={edits}
+          onSelectTab={(nextTab) => {
+            changeTab(nextTab);
+            setActivityOpen(false);
+          }}
+          onRevealEdit={(edit) => {
+            if (tab !== "overview") changeTab("overview");
+            setActivityOpen(false);
+            requestAnimationFrame(() => overviewControls.current?.revealEdit(edit));
+          }}
+          onRestoredDoc={(nextDoc) => {
+            overviewControls.current?.applyRestoredDoc(nextDoc);
+            router.refresh();
+          }}
+          onClose={() => setActivityOpen(false)}
+        />
+      )}
+      </div>
     </div>
   );
 }

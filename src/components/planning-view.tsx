@@ -80,7 +80,6 @@ export function PlanningView({
   }
   const tabs: PageTab[] = TABS.map(({ key, label }) => ({
     label: t(label),
-    count: key === "initiatives" ? initiatives.length : undefined,
     href: tabHref(key),
     on: tab === key,
   }));

@@ -19,7 +19,7 @@ async function main() {
     const owner = db.select().from(users).where(eq(users.username, "alex")).get()!;
     const other = db.select().from(users).where(eq(users.username, "sam")).get()!;
     const ws = project.workspaceId;
-    const source = await createPage(ws, owner.id, { projectId: project.id, title: "Research notes", doc: "# Saved body", icon: "🐙" });
+    const source = await createPage(ws, owner.id, { projectId: project.id, title: "Research notes", doc: "# Saved body", icon: "🐙", shared: false });
     await assert.rejects(duplicatePage(ws, source.id, other.id), { status: 404 });
     await setPageShared(ws, source.id, owner.id, true);
     const copy = await duplicatePage(ws, source.id, owner.id);
@@ -27,21 +27,20 @@ async function main() {
     assert.equal(copy.doc, source.doc);
     assert.equal(copy.icon, "🐙");
     assert.equal(copy.projectId, source.projectId);
-    assert.equal(copy.shared, false);
-    assert.equal(await getPage(ws, copy.id, other.id), null);
+    assert.equal(copy.shared, true);
     assert.equal((await getPage(ws, source.id, owner.id))?.shared, true);
     const again = await duplicatePage(ws, source.id, owner.id);
     assert.equal(again.title, "Research notes (copy 2)");
     await setProjectCollaborator(ws, project.id, owner.id, other.id, "view");
     await assert.rejects(importProjectMarkdown(ws, project.id, other.id, { title: "Protected import", doc: "text" }), { status: 403 });
     const imported = await importProjectMarkdown(ws, project.id, owner.id, { title: "Imported notes", doc: "Read from file." });
-    assert.equal(imported.page.shared, false);
+    assert.equal(imported.page.shared, true);
     assert.equal(imported.page.projectId, project.id);
     assert.equal(imported.page.doc, "Read from file.");
     assert.equal(imported.resource?.pageId, imported.page.id);
     assert.ok((await listProjectResources(ws, project.id, owner.id)).some((resource) => resource.pageId === imported.page.id));
-    assert.equal((await listProjectResources(ws, project.id, other.id)).some((resource) => resource.pageId === imported.page.id), false);
-    console.log("A private, independent project copy preserves saved content and icon. Import requires edit permission and attaches a private project document.");
+    assert.ok((await listProjectResources(ws, project.id, other.id)).some((resource) => resource.pageId === imported.page.id));
+    console.log("Project copy and import preserve saved content, icon, and project-shared visibility.");
   } finally { db.$client.close(); }
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; })

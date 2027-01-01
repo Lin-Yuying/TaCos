@@ -51,7 +51,7 @@ function unitLabel(start: string, scale: Scale, locale: "en" | "zh") {
   return `Q${Math.floor(date.getUTCMonth() / 3) + 1} ${date.getUTCFullYear()}`;
 }
 
-type Bar = { from: string; to: string; tone: "done" | "progress" | "todo"; label: string };
+type Bar = { from: string; to: string; tone: "done" | "progress" | "todo"; label: string; undated?: boolean };
 type Line = { kind: "milestone"; milestone: Milestone | null; name: string } | { kind: "task"; task: IssueWithLabels; bar: Bar | null };
 
 /**
@@ -90,12 +90,15 @@ export function ProjectTimeline({
       const from = task.createdAt.slice(0, 10);
       const done = task.status === "done" || task.status === "canceled";
       const to = task.dueDate ?? (done ? task.updatedAt.slice(0, 10) : null);
-      if (!to) return null;
       const review = task.reviewStatus === "pending" || task.delegationStatus === "review";
       const lead = task.assignees[0]?.displayName.split(" ")[0];
       const tone = done ? "done" : task.status === "in_progress" || review ? "progress" : "todo";
       const label = done ? t("Done") : review ? t("Needs review")
         : task.status === "in_progress" ? (lead ? `${t("In progress")} · ${lead}` : t("In progress")) : t("Todo");
+      if (!to) {
+        // Show undated open tasks as a soft open-ended marker so the timeline row isn't mysteriously blank.
+        return { from, to: from < today ? today : from, tone, label: `${label} · ${t("No due date")}`, undated: true };
+      }
       return { from: to < from ? to : from, to, tone, label };
     };
     // Within a milestone, in the order the bars start (then by number).
@@ -224,14 +227,26 @@ export function ProjectTimeline({
               {units.map((start, index) => (
                 <span key={start} className={`flex min-w-0 flex-1 items-center px-2.5 text-small text-faint ${index ? "border-l border-border" : ""}`}>{unitLabel(start, scale, locale)}</span>
               ))}
+              {todayAt > 0 && todayAt < units.length && (
+                <b
+                  aria-hidden
+                  className="pointer-events-none absolute top-2 z-20 -translate-x-1/2 rounded-[5px] bg-bg px-1.5 text-center text-caption font-medium leading-[22px] text-[#f2994a] ring-1 ring-[#f2994a]/30"
+                  style={{ left: pct(todayAt) }}
+                >
+                  {t("Today")}
+                </b>
+              )}
             </div>
             <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 top-10 flex">
               {units.map((start, index) => <i key={start} className={`flex-1 ${index ? "border-l border-surface" : ""}`} />)}
             </div>
             {todayAt > 0 && todayAt < units.length && (
-              <div aria-hidden className="pointer-events-none absolute bottom-0 top-10 w-px bg-[#f2994a]" style={{ left: pct(todayAt) }}>
-                <b className="absolute bottom-3 -left-[22px] w-11 rounded-[5px] bg-bg text-center text-caption font-medium leading-[18px] text-[#f2994a]">{t("Today")}</b>
-              </div>
+              <div aria-hidden className="pointer-events-none absolute bottom-0 top-10 w-px bg-[#f2994a]/70" style={{ left: pct(todayAt) }} />
+            )}
+            {lines.length === 0 && (
+              <p className="relative z-[1] px-6 py-10 text-small text-faint">
+                {t("Add milestones or set task due dates to plan this project on the timeline.")}
+              </p>
             )}
             {lines.map((line, index) => {
               const top = ROW + index * ROW;
@@ -243,13 +258,15 @@ export function ProjectTimeline({
                   className={`absolute z-[1] -translate-x-1/2 ${done ? "fill-text text-text" : "text-text"}`} style={{ top: top + 12, left: pct(at(day)) }} />;
               }
               if (!line.bar) return null;
-              const left = at(line.bar.from), right = Math.max(at(line.bar.to), left + 0.08);
-              const tone = line.bar.tone === "done" ? "shadow-[inset_3px_0_0_#4cb782] text-muted"
-                : line.bar.tone === "progress" ? "shadow-[inset_3px_0_0_#f2c94c] text-text" : "shadow-[inset_3px_0_0_#8a8f98] text-muted";
+              const left = at(line.bar.from), right = Math.max(at(line.bar.to), left + (line.bar.undated ? 0.22 : 0.08));
+              const tone = line.bar.undated
+                ? "border border-dashed border-border-strong bg-surface/60 text-faint"
+                : line.bar.tone === "done" ? "bg-elevated shadow-[inset_3px_0_0_#4cb782] text-muted"
+                : line.bar.tone === "progress" ? "bg-elevated shadow-[inset_3px_0_0_#f2c94c] text-text" : "bg-elevated shadow-[inset_3px_0_0_#8a8f98] text-muted";
               return (
                 <button key={line.task.id} type="button" data-testid="timeline-bar" onClick={() => openIssue(line.task.id)}
                   title={`${issueRef(line.task)} ${line.task.title}`}
-                  className={`absolute z-[1] flex h-[22px] items-center overflow-hidden whitespace-nowrap rounded-md bg-elevated pl-[11px] pr-2 text-small hover:bg-active ${tone}`}
+                  className={`absolute z-[1] flex h-[22px] items-center overflow-hidden whitespace-nowrap rounded-md pl-[11px] pr-2 text-small hover:bg-active ${tone}`}
                   style={{ top: top + 9, left: pct(left), width: pct(right - left) }}>
                   {line.bar.label}
                 </button>

@@ -405,7 +405,7 @@ export function SquadPage({ workspaceId, viewerId, data, tab, projects }: {
             </>
           )}
           tabs={[
-            { label: t("Tasks"), count: data.tasks.length, href: base, on: tab === "tasks" },
+            { label: t("Tasks"), href: base, on: tab === "tasks" },
             { label: t("Activity"), href: `${base}?tab=activity`, on: tab === "activity" },
           ]}
           tabsRight={panelOpen ? null : filterMenu}

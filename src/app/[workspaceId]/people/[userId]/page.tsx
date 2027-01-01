@@ -53,6 +53,7 @@ async function Person({
   return (
     <PersonPage
       workspaceId={workspaceId}
+      viewerId={user.id}
       person={person}
       workspaceRole={ROLE_LABEL[workspaceRole(person.id, person.role, ctx.workspace.createdBy)]}
       projects={personProjects.filter((project) => visible.has(project.id))}

@@ -26,29 +26,23 @@ import { MarkdownSelectionToolbar } from "./ui/markdown-selection-toolbar";
 import { SelectionFormatActions, SelectionTool, SELECTION_TOOLBAR_CLASS } from "./ui/selection-format";
 import { OverviewOutline } from "./overview-outline";
 import { ProjectIcon } from "@/components/icons";
-import { HistoryUpdatesBadge } from "@/components/ui/history-updates-badge";
-import { historyWatermarks } from "@/lib/ui/use-history-unread";
 import { INLINE_COMMENT_FRAME, InlineCommentCard, InlineCommentLine } from "./ui/inline-comment-card";
 import { ReactionBar, ReactionPickerTrigger } from "./ui/reaction-bar";
 import { useRouter } from "next/navigation";
 import { useEntityLinks } from "@/components/ui/use-entity-links";
 import {
+  Bot,
   ChevronDown,
   ChevronRight,
   MousePointer2,
-  History,
   MessageSquare,
-  RotateCcw,
-  Sparkles,
   SquareArrowOutUpRight,
   X,
 } from "lucide-react";
 import {
   addOverviewCommentAction,
   editOverviewCommentAction,
-  markDocEditsSeenAction,
   removeOverviewCommentAction,
-  restoreDocEditAction,
   toggleOverviewCommentReactionAction,
   updateProjectAction,
 } from "@/app/actions";
@@ -206,7 +200,12 @@ const subscribeToOrigin = () => () => {};
 const readOrigin = () => location.origin;
 const serverOrigin = () => null;
 
-export type ProjectOverviewControls = { openComments: () => void; showComments: (rows: OverviewComment[]) => void };
+export type ProjectOverviewControls = {
+  openComments: () => void;
+  showComments: (rows: OverviewComment[]) => void;
+  revealEdit: (edit: OverviewDocEdit) => void;
+  applyRestoredDoc: (nextDoc: string) => void;
+};
 
 export function ProjectOverview({
   workspaceId,
@@ -352,19 +351,9 @@ export function ProjectOverview({
   // Editing column width, measured during the paint pass so the popover can stay inside it.
   // Anchors whose quoted passage no longer exists in the document.
   const [missing, setMissing] = useState<Set<string>>(new Set());
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [localHistorySeenAt, setLocalHistorySeenAt] = useState(0);
-  const historyRows = [
-    ...edits.map((edit) => ({ kind: "edit" as const, entry: edit })),
-    ...thread.filter((comment) => comment.quote).map((comment) => ({ kind: "comment" as const, entry: comment })),
-  ].sort((a, b) => b.entry.createdAt.localeCompare(a.entry.createdAt));
-  const otherHistory = historyWatermarks(historyRows.map(({ entry }) => ({ actorId: entry.author?.id, at: entry.createdAt })), currentUserId);
   const [historyJump, setHistoryJump] = useState<
     { kind: "comment"; entry: OverviewComment } | { kind: "edit"; entry: OverviewDocEdit } | null
   >(null);
-  const unseen = localHistorySeenAt ? otherHistory.filter((at) => at > localHistorySeenAt).length : unseenDocEdits;
-  const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
-  const [restoring, setRestoring] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const scrollKey = `${workspaceId}:${project.id}`;
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -1313,7 +1302,6 @@ export function ProjectOverview({
         const marker = [...(wrapRef.current?.querySelectorAll<HTMLButtonElement>("[data-overview-pin]") ?? [])]
           .find((node) => node.dataset.overviewPinKey === encodeURIComponent(key));
         if (!marker) return;
-        setHistoryOpen(false);
         marker.scrollIntoView({ block: "center", inline: "nearest" });
         marker.focus({ preventScroll: true });
         setInlineCommentError(null);
@@ -1325,66 +1313,55 @@ export function ProjectOverview({
         const blocks = editableBlocks.length ? editableBlocks
           : Array.from(descRef.current.firstElementChild?.children ?? []).filter((node): node is HTMLElement => node instanceof HTMLElement);
         const rendered = blocks.map((node) => ({ node, text: normalizeWithMap(node).text.trim() }));
-        let repeated = false;
         for (const line of historyJump.entry.addedLines) {
           const candidate = line.trim().replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|>\s*|\d+\.\s+)/, "")
             .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*_`]/g, "").replace(/\s+/g, " ");
           if (!candidate) continue;
           const exact = rendered.filter(({ text }) => text === candidate);
           const matches = exact.length ? exact : rendered.filter(({ text }) => (" " + text + " ").includes(" " + candidate + " "));
-          if (matches.length > 1) repeated = true;
           if (matches.length !== 1) continue;
           const block = matches[0].node;
-          setHistoryOpen(false);
           block.scrollIntoView({ block: "center", inline: "nearest" });
           block.animate([{ backgroundColor: "var(--color-update-bg)" }, { backgroundColor: "transparent" }], { duration: 1800 });
           setHistoryJump(null);
           return;
         }
         setHistoryJump(null);
-        setHistoryJumpError(repeated ? "The changed text appears in more than one place." : "The changed text is no longer in this version.");
       }
     });
     const timeout = window.setTimeout(() => {
       if (historyJump.kind === "comment" && historyJump.entry.id === targetCommentId) setCommentsOpen(true);
       setHistoryJump(null);
-      setHistoryJumpError("The quoted text has changed.");
     }, 900);
     return () => { cancelAnimationFrame(frame); window.clearTimeout(timeout); };
   }, [historyJump, descriptionFolded, pins, targetCommentId]);
-  const [historyJumpError, setHistoryJumpError] = useState<string | null>(null);
-  function revealHistory(entry: NonNullable<typeof historyJump>) {
-    setHistoryJumpError(null);
-    setDescriptionFolded(false);
-    setHistoryJump(entry);
-  }
-
-  function toggleHistory() {
-    const next = !historyOpen;
-    setCommentsOpen(false);
-    setHistoryOpen(next);
-    setHistoryJumpError(null);
-    closePopovers();
-    // Opening the log is reading it: clear the badge and remember the moment, so edits
-    // made after this point are the next unread ones.
-    if (next && unseen > 0) {
-      setLocalHistorySeenAt(Math.max(0, ...otherHistory));
-      void markDocEditsSeenAction(workspaceId, project.id);
-    }
-  }
 
   useImperativeHandle(controlsRef, () => ({
     showComments(rows) {
       setThread(rows);
-      setHistoryOpen(false);
       setCommentsOpen(true);
     },
     openComments() {
-      setHistoryOpen(false);
       setCommentsOpen(true);
       setInlineThread(null);
       setReplyKey(null);
       setComposer(null);
+    },
+    revealEdit(edit) {
+      setDescriptionFolded(false);
+      setHistoryJump({ kind: "edit", entry: edit });
+    },
+    applyRestoredDoc(nextDoc) {
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+      pending.current = null;
+      if (nextDoc !== docRef.current) {
+        historyPast.current.push(docRef.current);
+        if (historyPast.current.length > 200) historyPast.current.shift();
+        historyFuture.current = [];
+        docRef.current = nextDoc;
+        setDoc(nextDoc);
+      }
     },
   }), []);
 
@@ -1401,32 +1378,6 @@ export function ProjectOverview({
     }
     setThread(result.data);
     setDraft("");
-  }
-
-  async function restoreEdit(edit: OverviewDocEdit) {
-    if (restoring) return;
-    setRestoring(edit.id);
-    setError(null);
-    // Drop an unsaved keystroke so the debounce cannot land right after the restore.
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-    pending.current = null;
-    const result = await restoreDocEditAction(workspaceId, project.id, edit.id);
-    setRestoring(null);
-    setConfirmRestore(null);
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    // The server already persisted the restored doc; update local state without a redundant save.
-    if (result.data.doc !== docRef.current) {
-      historyPast.current.push(docRef.current);
-      if (historyPast.current.length > 200) historyPast.current.shift();
-      historyFuture.current = [];
-      docRef.current = result.data.doc;
-      setDoc(result.data.doc);
-    }
-    router.refresh();
   }
 
   // One card per anchored passage; a null quote is legacy data and groups as t("General").
@@ -1549,8 +1500,8 @@ export function ProjectOverview({
     // The scroll box and the floating History/AI dock are siblings, so the dock stays in
     // the corner instead of scrolling away with the document (Linear's arrangement).
     <div className="@container relative min-h-0 min-w-0 flex-1">
-      {!descriptionFolded && <OverviewOutline content={descRef} scroll={scrollRef} dockOpen={commentsOpen || historyOpen} />}
-      <div ref={scrollRef} className={`@container h-full overflow-y-auto ${commentsOpen || historyOpen ? "@min-[800px]:pr-[420px]" : ""}`}>
+      {!descriptionFolded && <OverviewOutline content={descRef} scroll={scrollRef} dockOpen={commentsOpen} />}
+      <div ref={scrollRef} className={`@container h-full overflow-y-auto ${commentsOpen ? "@min-[800px]:pr-[420px]" : ""}`}>
         {/* design-final p03/01: one 760 px column, every block on the same left edge, 28 px apart;
             "On this page" sits in the 160 px beside it. */}
         <div data-reading-sheet="overview" className="relative pb-12 pl-14 pr-8 pt-7 @min-[1100px]:pr-[216px]" style={{ minHeight: descriptionFolded ? foldedScrollFloor : undefined }}>
@@ -1653,13 +1604,12 @@ export function ProjectOverview({
                             setInlineCommentError(null);
                             setInlineThread((current) => current?.key === pin.key ? null : { key: pin.key, trigger });
                             setCommentsOpen(false);
-                            setHistoryOpen(false);
                             setReplyKey(null);
                             setDraft("");
                             setComposer(null);
                           }}
                           style={{ top: pin.top, left: pin.left }}
-                          className="absolute z-20 flex h-[22px] min-w-[22px] items-center justify-center gap-0.5 rounded-full border border-[#ecd28a] bg-[#fdf3c7] px-1 text-caption font-medium text-[#8a6d1a] shadow-[0_1px_2px_rgba(0,0,0,0.08)] transition-colors hover:border-[#d9b64e] hover:bg-[#fbeaa9]"
+                          className="absolute z-20 flex h-[22px] min-w-[22px] items-center justify-center gap-0.5 rounded-full border border-border bg-overlay px-1 text-caption font-medium text-muted shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition-colors hover:border-border-strong hover:bg-elevated hover:text-text"
                         >
                           <MessageSquare size={11} />
                           {count > 1 && <span>{count}</span>}
@@ -1841,161 +1791,6 @@ export function ProjectOverview({
 
         </div>
       </div>
-      {historyOpen && (
-        <aside data-overview-history className="absolute inset-y-0 right-0 z-30 flex w-full flex-col border-l border-border bg-bg @min-[800px]:w-[420px]">
-          <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
-            <h2 className="text-body font-semibold text-text">{t("Document history")}</h2>
-            <span className="text-caption text-faint">
-              {t(historyRows.length === 1 ? "{count} change" : "{count} changes", { count: historyRows.length })}
-            </span>
-            <button
-              type="button"
-              aria-label={t("Close history")}
-              onClick={() => setHistoryOpen(false)}
-              className="ml-auto rounded p-1 text-faint transition-colors hover:bg-elevated hover:text-text"
-            >
-              <X size={14} />
-            </button>
-          </header>
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {historyJumpError && <p role="status" className="mb-2 text-small text-faint">{t(historyJumpError)}</p>}
-            {historyRows.length === 0 ? (
-              <p className="text-small text-faint">
-                {t("No changes yet. Edits to this document will show up here.")}
-              </p>
-            ) : (
-              <ul className="space-y-3">
-                {historyRows.map((item) => {
-                  if (item.kind === "comment") {
-                    const comment = item.entry;
-                    return <li key={comment.id} className="rounded-lg border border-border">
-                      <button type="button" data-history-source-comment={comment.id} onClick={() => revealHistory(item)}
-                        className="block w-full rounded-lg px-2.5 py-2 text-left hover:bg-elevated">
-                        <span className="flex items-center gap-1.5 text-small text-text">
-                          <MessageSquare size={13} aria-hidden />
-                          <span className="font-medium">{comment.author?.displayName ?? t("Unknown")}</span>
-                          <span className="text-caption text-faint">{timeAgo(comment.createdAt, locale)}</span>
-                        </span>
-                        <span className="mt-1 block truncate border-l-2 border-border-strong pl-2 text-caption text-muted">{comment.quote}</span>
-                        <span className="mt-1 block whitespace-pre-wrap break-words text-small text-text">{comment.body}</span>
-                      </button>
-                    </li>;
-                  }
-                  const edit = item.entry;
-                  return (
-                  <li key={edit.id} className={`rounded-lg border border-border px-2.5 py-2 ${confirmRestore === edit.id ? "bg-elevated" : ""}`}>
-                    <div className="flex items-start gap-2">
-                      <AssigneeAvatar
-                        displayName={edit.author?.displayName ?? t("Unknown")}
-                        avatar={edit.author?.avatar ?? null}
-                        size={20}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-small font-medium text-text">
-                            {edit.author?.displayName ?? t("Unknown")}
-                          </span>
-                          <span className="shrink-0 text-caption text-faint">
-                            {timeAgo(edit.createdAt, locale)}
-                          </span>
-                          <span className="ml-auto shrink-0 text-caption">
-                            {edit.added > 0 && (
-                              <span className="text-[#2da44e]">+{edit.added} </span>
-                            )}
-                            {edit.removed > 0 && (
-                              <span className="text-danger">−{edit.removed}</span>
-                            )}
-                            {edit.added === 0 && edit.removed === 0 && (
-                              <span className="text-faint">no text change</span>
-                            )}
-                          </span>
-                        </div>
-
-                        {(edit.removedLines.length > 0 || edit.addedLines.length > 0) && (
-                          <div className="mt-1.5 space-y-0.5 rounded-md border border-border/70 bg-surface/60 px-1.5 py-1 font-mono text-caption leading-relaxed">
-                            {edit.removedLines.map((line, i) => (
-                              <div key={`r${i}`} className="flex gap-1.5 text-danger">
-                                <span className="select-none opacity-70">−</span>
-                                <span
-                                  className="min-w-0 flex-1 truncate"
-                                  title={line}
-                                >
-                                  {line.trim() === "" ? "⏎" : line}
-                                </span>
-                              </div>
-                            ))}
-                            {edit.addedLines.map((line, i) => (
-                              <div
-                                key={`a${i}`}
-                                className="flex gap-1.5 text-[#2da44e]"
-                              >
-                                <span className="select-none opacity-70">+</span>
-                                <span
-                                  className="min-w-0 flex-1 truncate"
-                                  title={line}
-                                >
-                                  {line.trim() === "" ? "⏎" : line}
-                                </span>
-                              </div>
-                            ))}
-                            {(edit.added > edit.addedLines.length ||
-                              edit.removed > edit.removedLines.length) && (
-                              <div className="pt-0.5 text-caption text-faint">
-                                …and more
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {edit.addedLines.length > 0 && <button type="button" data-history-source-edit={edit.id}
-                          onClick={() => revealHistory(item)} className="mt-1.5 rounded px-1.5 py-0.5 text-caption text-muted hover:bg-elevated hover:text-text">
-                          {t("Go to change")}
-                        </button>}
-                        {access.canEdit && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                            {confirmRestore === edit.id ? (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={restoring === edit.id}
-                                  onClick={() => void restoreEdit(edit)}
-                                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white disabled:opacity-50 hover:bg-accent-hover"
-                                >
-                                  {restoring === edit.id ? t("Restoring…") : t("Confirm restore")}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmRestore(null)}
-                                  className="rounded px-1.5 py-0.5 text-caption text-muted transition-colors hover:bg-elevated hover:text-text"
-                                >
-                                  {t("Cancel")}
-                                </button>
-                                <span className="text-caption text-faint">
-                                  {t("Replaces the current document")}
-                                </span>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmRestore(edit.id)}
-                                title={t("Restore the document to how it was before this change")}
-                                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors bg-bg text-text hover:bg-active"
-                              >
-                                <RotateCcw size={11} /> {t("Restore")}
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </aside>
-      )}
       {commentsOpen && (
         <aside data-overview-comments className="absolute inset-y-0 right-0 z-30 flex w-full flex-col border-l border-border bg-bg @min-[800px]:w-[420px]">
           <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
@@ -2044,32 +1839,16 @@ export function ProjectOverview({
           )}
         </aside>
       )}
-      {toolsHost && createPortal(
-        <>
-          <button
-            type="button"
-            onClick={toggleHistory}
-            aria-label={t("Document history")}
-            aria-description={unseen && !historyOpen ? t("{count} unread updates", { count: unseen }) : undefined}
-            aria-pressed={historyOpen}
-            title={t("Document history")}
-            className={`relative ${HEADER_TOOL} ${historyOpen ? "bg-elevated text-text" : ""}`}
-          >
-            <History size={15} />
-            <HistoryUpdatesBadge count={historyOpen ? 0 : unseen} />
-          </button>
-          {aiReady && access.canEdit && (
-            <button
-              type="button"
-              onClick={(event) => openAiForDocument(event.currentTarget)}
-              aria-label={t("Edit with AI")}
-              title={t("Edit this document with AI")}
-              className={HEADER_TOOL}
-            >
-              <Sparkles size={15} />
-            </button>
-          )}
-        </>,
+      {toolsHost && aiReady && access.canEdit && createPortal(
+        <button
+          type="button"
+          onClick={(event) => openAiForDocument(event.currentTarget)}
+          aria-label={t("Edit with My agent")}
+          title={t("Edit this overview with My agent")}
+          className={HEADER_TOOL}
+        >
+          <Bot size={15} />
+        </button>,
         toolsHost,
       )}
     </div>

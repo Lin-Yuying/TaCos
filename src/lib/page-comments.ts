@@ -167,7 +167,7 @@ export async function addPageComment(
     actor: { kind: "user", userId: viewerId, displayName: member?.displayName ?? "A member" },
     projectId: page.projectId,
     ownerId: page.createdBy,
-    visibility: page.shared ? "workspace" : "private",
+    visibility: page.shared ? (page.projectId ? "project" : "workspace") : "private",
   });
   return listPageComments(workspaceId, pageId, viewerId,{ids:options.incremental?[id]:undefined});
 }
@@ -207,7 +207,7 @@ export async function setPageCommentResolved(
     actor: { kind: "user", userId: viewerId, displayName: member?.displayName ?? "A member" },
     projectId: page.projectId,
     ownerId: page.createdBy,
-    visibility: page.shared ? "workspace" : "private",
+    visibility: page.shared ? (page.projectId ? "project" : "workspace") : "private",
   });
   return listPageComments(workspaceId, pageId, viewerId,{ids:options.incremental?[commentId]:undefined});
 }

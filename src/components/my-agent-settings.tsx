@@ -510,9 +510,9 @@ function Memory({ workspaceId, memories, onChange }: { workspaceId: string; memo
   const commitments = memories.filter((one) => one.kind === "commitment").sort((a, b) =>
     Number(a.status !== "open") - Number(b.status !== "open") || (a.dueAt ?? "9").localeCompare(b.dueAt ?? "9") || newest(a, b));
   const groups = [
-    { id: "commitment", label: t("Commitments"), count: t("{count} open", { count: String(commitments.filter((one) => one.status === "open").length) }), rows: commitments },
-    { id: "preference", label: t("Preferences"), count: String(memories.filter((one) => one.kind === "preference").length), rows: memories.filter((one) => one.kind === "preference").sort(newest) },
-    { id: "fact", label: t("Facts"), count: String(memories.filter((one) => one.kind === "fact").length), rows: memories.filter((one) => one.kind === "fact").sort(newest) },
+    { id: "commitment", label: t("Commitments"), rows: commitments },
+    { id: "preference", label: t("Preferences"), rows: memories.filter((one) => one.kind === "preference").sort(newest) },
+    { id: "fact", label: t("Facts"), rows: memories.filter((one) => one.kind === "fact").sort(newest) },
   ];
   const apply = async (work: Promise<{ ok: true; data: MemoryRowView[] } | { ok: false; error: string }>) => {
     setBusy(true);
@@ -576,7 +576,7 @@ function Memory({ workspaceId, memories, onChange }: { workspaceId: string; memo
       {memories.length === 0 && !adding && <p className="text-body text-muted">{t("Nothing yet. My agent adds what you tell it to keep; you can add your own.")}</p>}
       {groups.filter((group) => group.rows.length).map((group) => (
         <div key={group.id} className="contents">
-          <p className={GROUP_HEAD}>{group.label}<span className="font-normal text-faint">{group.count}</span></p>
+          <p className={GROUP_HEAD}>{group.label}</p>
           <div className={LIST} data-testid={`memory-group-${group.id}`}>
             {group.rows.map((one) => {
               const Icon = SOURCE_ICON[one.source.kind];

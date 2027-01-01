@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { artifacts, workspaceStorageSettings } from "@/db/schema";
+import { artifacts, projects, users, workspaceStorageSettings } from "@/db/schema";
+import { recordActivity, type ActivityActor } from "@/lib/activity";
 import { getProject, nowIso } from "@/lib/issues";
 import { assertProjectNotPaused } from "@/lib/project-pause-guard";
 import { isServerMode } from "@/lib/server-mode";
@@ -282,6 +283,7 @@ export async function publishArtifact(input: {
   boardMessageId?: string | null;
   createdBy?: string | null;
   agentLabel?: string | null;
+  activityActor?: ActivityActor;
 }): Promise<ArtifactRecord & { uploadUrl?: string }> {
   const safeName = input.name.trim().replace(/^\/+/, "").replace(/\.\./g, "_").slice(0, 180);
   if (!safeName) throw new TacosError("Artifact name is required", 400);
@@ -399,7 +401,37 @@ export async function publishArtifact(input: {
     createdAt,
   };
   getDb().insert(artifacts).values(row).run();
-  return { ...toRecord(row), ...(uploadUrl ? { uploadUrl } : {}) };
+  const record = toRecord(row);
+  try {
+    const projectRow = getDb()
+      .select({ name: projects.name, createdBy: projects.createdBy })
+      .from(projects)
+      .where(eq(projects.id, input.projectId))
+      .get();
+    let actor: ActivityActor | null = input.activityActor ?? null;
+    if (!actor && input.agentLabel) {
+      actor = { kind: "key", label: input.agentLabel };
+    } else if (!actor && input.createdBy) {
+      const u = getDb().select({ displayName: users.displayName }).from(users).where(eq(users.id, input.createdBy)).get();
+      actor = { kind: "user", userId: input.createdBy, displayName: u?.displayName ?? "A member" };
+    }
+    if (actor) {
+      await recordActivity({
+        workspaceId: input.workspaceId,
+        objectType: "project",
+        objectId: input.projectId,
+        type: "artifact_published",
+        data: { title: safeName, artifactId: id, url: record.downloadUrl, projectName: projectRow?.name ?? "" },
+        actor,
+        projectId: input.projectId,
+        ownerId: projectRow?.createdBy ?? null,
+        visibility: "project",
+      });
+    }
+  } catch {
+    // Activity errors never block artifact uploads.
+  }
+  return { ...record, ...(uploadUrl ? { uploadUrl } : {}) };
 }
 
 export async function fetchArtifact(input: {

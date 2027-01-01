@@ -9,7 +9,6 @@ import {
   ChevronRight,
   FileText,
   Link2,
-  Package,
   Upload,
   Plus,
   X,
@@ -105,6 +104,9 @@ export function MetaRowsItems({
   onToggle,
   onComments,
   onWriteUpdate,
+  showSectionToggles = true,
+  mcpAutoApprove,
+  onToggleMcpAutoApprove,
   close,
 }: {
   hidden: MetaRowKey[];
@@ -112,6 +114,9 @@ export function MetaRowsItems({
   onComments?: () => void;
   /** design-final p03/02 draws the composer but no button for it; the header menu opens it. */
   onWriteUpdate?: () => void;
+  showSectionToggles?: boolean;
+  mcpAutoApprove?: boolean;
+  onToggleMcpAutoApprove?: () => void;
   close: () => void;
 }) {
   const t = useT();
@@ -119,12 +124,24 @@ export function MetaRowsItems({
     <>
       {onWriteUpdate && <MenuItem onSelect={() => { close(); onWriteUpdate(); }}>{t("Write a project update")}</MenuItem>}
       {onComments && <MenuItem onSelect={() => { close(); onComments(); }}>{t("Comments")}</MenuItem>}
-      <div className="my-1 border-t border-border" />
-      {META_ROWS.map(({ key, label }) => (
-        <MenuItem key={key} active={!hidden.includes(key)} onSelect={() => onToggle(key)}>
-          {t(label)}
-        </MenuItem>
-      ))}
+      {onToggleMcpAutoApprove && (
+        <>
+          <div className="my-1 border-t border-border" />
+          <MenuItem active={Boolean(mcpAutoApprove)} onSelect={() => { close(); onToggleMcpAutoApprove(); }}>
+            {t("Agents create tasks without review")}
+          </MenuItem>
+        </>
+      )}
+      {showSectionToggles && (
+        <>
+          <div className="my-1 border-t border-border" />
+          {META_ROWS.map(({ key, label }) => (
+            <MenuItem key={key} active={!hidden.includes(key)} onSelect={() => onToggle(key)}>
+              {t(label)}
+            </MenuItem>
+          ))}
+        </>
+      )}
     </>
   );
 }
@@ -400,9 +417,11 @@ export function ProjectMeta({
     );
   }
 
+  // Overview Resources focuses on pinned key docs & external links; uploaded files/artifacts
+  // live in the dedicated Documents tab so the overview stays uncluttered.
   const linkResources = resources.filter((resource) => resource.kind === "link");
   const docResources = resources.filter((resource) => resource.kind === "doc");
-  const artifactResources = resources.filter((resource) => resource.kind === "artifact");
+  const pinnedResources = [...docResources, ...linkResources];
 
   // A document's name and icon belong to the page, not to the attachment: deriving them
   // keeps the row in step with a rename made in the pane.
@@ -530,23 +549,13 @@ export function ProjectMeta({
           </span>
           <span className="text-faint tabular-nums">{t("{done} of {total}", { done: String(progress.done), total: String(progress.total) })}</span>
         </span>
-        {access.canEdit && (
-          <button
-            type="button"
-            disabled={Boolean(savingProperty)}
-            onClick={() => void changeProperty("mcpAutoApproveIssues", properties.mcpAutoApproveIssues ? "0" : "1")}
-            title={t("Allow trusted write API keys to create approved tasks directly in this project")}
-            className={`${plain} text-small ${properties.mcpAutoApproveIssues ? "text-control-accent" : "text-muted"}`}
-          >
-            {properties.mcpAutoApproveIssues ? t("MCP direct approve: On") : t("MCP direct approve: Off")}
-          </button>
-        )}
         {propertyError && <span role="alert" className="basis-full text-small text-danger">{t(propertyError)}</span>}
       </div>
     );
   }
 
   if (!showResources) return null;
+  if (!access.canEdit && pinnedResources.length === 0) return null;
   const rowClass = "group -mx-2 flex h-9 min-w-0 items-center gap-2.5 rounded-lg px-2 text-body text-text transition-colors hover:bg-active";
   const remove = (resource: ProjectResource, title: string) => access.canEdit && (
     <button type="button" aria-label={t("Remove {name}", { name: title })} title={t("Remove")}
@@ -556,7 +565,7 @@ export function ProjectMeta({
     </button>
   );
   return (
-    // design-final p03/01: Resources, one row each with who added it and when (a link shows its site).
+    // Overview Resources: pinned key docs & external links (uploaded files live in Documents tab).
     <section data-testid="project-resources" className="min-w-0">
       {access.canEdit && <input hidden type="file" multiple ref={fileInput} data-testid="project-resource-import"
         accept=".md,.markdown,.mdx,.txt,.pdf,.doc,.docx,.xls,.xlsx,.csv,.tsv,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.gif,.json,.yaml,.yml,.zip" onChange={(event) => {
@@ -564,22 +573,19 @@ export function ProjectMeta({
           event.currentTarget.value = "";
           if (picked.length > 0) void importResources(picked);
         }} />}
-      <h2 className="mb-2 text-small font-semibold text-muted">{t("Resources")}</h2>
+      <h2 className="mb-2 text-small font-semibold text-muted">{t("Key resources")}</h2>
       <div className="flex flex-col gap-0.5">
-        {[...docResources, ...linkResources, ...artifactResources].map((resource) => {
+        {pinnedResources.map((resource) => {
           const page = documentOf(resource);
           const title = page?.title ?? resource.title;
-          const icon = resource.kind === "artifact" ? <Package size={16} className="shrink-0 text-control-accent" aria-hidden />
-            : resource.kind === "link" ? <Link2 size={16} className="shrink-0 text-muted" aria-hidden />
+          const icon = resource.kind === "link" ? <Link2 size={16} className="shrink-0 text-muted" aria-hidden />
             : page?.icon ? <span className="w-4 shrink-0 text-center text-body leading-none">{page.icon}</span>
             : <FileText size={16} className="shrink-0 text-muted" aria-hidden />;
           const label = <><span className="min-w-0 truncate">{title}</span><span className="ml-auto shrink-0 text-meta tabular-nums text-faint">{resourceMeta(resource)}</span></>;
           return (
             <div key={resource.id} data-testid="project-resource" className={rowClass}>
               {icon}
-              {resource.kind === "artifact" ? (
-                <a href={resource.url ?? "#"} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-2.5">{label}</a>
-              ) : resource.kind === "link" ? (
+              {resource.kind === "link" ? (
                 <a href={resource.url ?? "#"} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-2.5">{label}</a>
               ) : page ? (
                 <Link href={`/${workspaceId}/docs/${page.id}`} className="flex min-w-0 flex-1 items-center gap-2.5"
@@ -589,7 +595,7 @@ export function ProjectMeta({
                     openPage(page.id);
                   }}>{label}</Link>
               ) : <span className="flex min-w-0 flex-1 items-center gap-2.5">{label}</span>}
-              {resource.kind !== "artifact" && remove(resource, title)}
+              {remove(resource, title)}
             </div>
           );
         })}

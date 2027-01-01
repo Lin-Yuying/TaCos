@@ -6,6 +6,7 @@ import {
   events,
   issues,
   pages,
+  projectGrants,
   projectMembers,
   projects,
   users,
@@ -169,7 +170,7 @@ async function visibleActivityScope(workspaceId: string, viewerId: string) {
     workspace?.ownerId === viewerId ||
     member?.role === "admin";
   if (seeAll) return { seeAll: true, projectIds: null as Set<string> | null };
-  const [mine, joined] = await Promise.all([
+  const [mine, joined, granted] = await Promise.all([
     db
       .select({ id: projects.id })
       .from(projects)
@@ -184,10 +185,18 @@ async function visibleActivityScope(workspaceId: string, viewerId: string) {
       .select({ id: projectMembers.projectId })
       .from(projectMembers)
       .where(eq(projectMembers.userId, viewerId)),
+    db
+      .select({ id: projectGrants.projectId })
+      .from(projectGrants)
+      .where(eq(projectGrants.userId, viewerId)),
   ]);
   return {
     seeAll: false,
-    projectIds: new Set([...mine.map((row) => row.id), ...joined.map((row) => row.id)]),
+    projectIds: new Set([
+      ...mine.map((row) => row.id),
+      ...joined.map((row) => row.id),
+      ...granted.map((row) => row.id),
+    ]),
   };
 }
 
@@ -277,7 +286,14 @@ async function hydrate(rows: (typeof events.$inferSelect)[]): Promise<WorkspaceA
     const comment = row.type === "commented" && typeof data.commentId === "string" ? commentMap.get(data.commentId) : undefined;
     const quote = comment && !comment.deletedAt
       ? comment.body
-      : row.type === "project_commented" && typeof data.preview === "string" ? data.preview : null;
+      : (row.type === "project_commented" ||
+          row.type === "board_posted" ||
+          row.type === "board_replied" ||
+          row.type === "board_pinned" ||
+          row.type === "project_update_posted") &&
+          typeof data.preview === "string"
+        ? data.preview
+        : null;
     const reviewerId = reviewerOf(row);
     const reviewer = reviewerId ? actorMap.get(reviewerId) : undefined;
     return {
@@ -349,15 +365,15 @@ export async function listWorkspaceActivity(
 
   const canSee = (row: typeof events.$inferSelect) => {
     if (row.visibility === "private") return row.ownerId === viewerId;
-    if (row.visibility === "workspace") {
-      // Documents flipped to private after an event must stay hidden.
-      if (row.objectType === "document" && row.objectId) {
-        const doc = getDb().$client.prepare("SELECT shared, created_by AS createdBy, deleted_at AS deletedAt FROM pages WHERE id = ?").get(row.objectId) as { shared: number; createdBy: string; deletedAt: string | null } | undefined;
-        if (!doc || doc.deletedAt) return false;
-        if (!doc.shared && doc.createdBy !== viewerId) return false;
-      }
-      return true;
+    // Documents flipped to private or deleted after an event must stay hidden regardless of scope.
+    if (row.objectType === "document" && row.objectId) {
+      const doc = getDb()
+        .$client.prepare("SELECT shared, created_by AS createdBy, deleted_at AS deletedAt FROM pages WHERE id = ?")
+        .get(row.objectId) as { shared: number; createdBy: string; deletedAt: string | null } | undefined;
+      if (!doc || doc.deletedAt) return false;
+      if (!doc.shared && doc.createdBy !== viewerId) return false;
     }
+    if (row.visibility === "workspace") return true;
     if (visible.seeAll) return true;
     return row.projectId ? visible.projectIds?.has(row.projectId) ?? false : false;
   };

@@ -1,6 +1,7 @@
 "use server";
 
 import { requireWorkspace } from "@/lib/auth";
+import { getOverviewDocEditDiff } from "@/lib/issues";
 import { invalidatePath } from "@/lib/revalidation";
 import { deleteProjectOverviewUpdate, editProjectOverviewUpdate, listProjectOverviewUpdates, patchProjectOverview, publishProjectOverviewUpdate, saveOverviewCover, setOverviewSpacing } from "@/lib/project-overview-store";
 import type { ProjectCover, ProjectHealth, ProjectProperties, ProjectUpdate } from "@/lib/project-overview-details";
@@ -74,4 +75,17 @@ export async function saveProjectOverviewSpacing(workspaceId: string, projectId:
     refresh(workspaceId, projectId);
     return { ok: true, data };
   } catch (error) { return { ok: false, error: error instanceof Error ? error.message : "Could not save. Retry." }; }
+}
+
+export async function getOverviewDocEditDiffAction(
+  workspaceId: string,
+  projectId: string,
+  editId: string
+): Promise<ActionResult<{ before: string; after: string }>> {
+  try {
+    const { user } = await requireWorkspace(workspaceId);
+    return { ok: true, data: await getOverviewDocEditDiff(workspaceId, projectId, editId, user.id) };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not load. Retry." };
+  }
 }

@@ -4284,7 +4284,7 @@ function Conversation({
               className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors ${inspectorOpen ? "bg-elevated font-medium text-text" : "text-muted hover:bg-elevated hover:text-text"}`}
             >
               <PanelRight size={14} aria-hidden />
-              <span>{outputCount > 0 ? t("Outputs {count}", { count: String(outputCount) }) : t("Outputs")}</span>
+              <span>{t("Outputs")}</span>
             </button>
           )}
           <ThreadMenu

@@ -36,7 +36,7 @@ type ProjectRow = {
 type Tab = "active" | "completed" | "all";
 type Sort = "target" | "name" | "updated" | "created";
 const SORTS: [Sort, string][] = [["target", "Target date"], ["name", "Name"], ["updated", "Last updated"], ["created", "Created"]];
-const HEALTH_TEXT = { on_track: "text-[#17694a]", at_risk: "text-muted", off_track: "text-muted" } as const;
+const HEALTH_TEXT = { on_track: "text-[#17694a]", at_risk: "text-[#8a6d0b]", off_track: "text-[#a9541a]" } as const;
 const GRID = "grid grid-cols-[minmax(0,1fr)_148px_136px_166px_126px_96px] items-center @max-[900px]:grid-cols-[minmax(0,1fr)_148px_92px]";
 const WIDE = "@max-[900px]:hidden";
 const TOOL = "flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small hover:bg-elevated hover:text-text [&>svg]:size-3.5";
@@ -73,7 +73,6 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
   const completed = (project: ProjectRow) => project.status === "done";
   const active = matching.filter((project) => !completed(project)).sort(compare);
   const done = matching.filter(completed).sort(compare);
-  const counts = { active: projects.filter((project) => !completed(project)).length, completed: projects.filter(completed).length, all: projects.length };
   const shown = tab === "completed" ? done : tab === "all" ? [...matching].sort(compare) : active;
   const leads = [...new Map(projects.flatMap((project) => project.lead ? [[project.lead.id, project.lead] as const] : [])).values()];
   const filters = (leadFilter ? 1 : 0) + (healthFilter ? 1 : 0);
@@ -123,8 +122,8 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
 
   return (
     <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-      <PageHead title={t("Projects")} count={shown.length}
-        tabs={(["active", "completed", "all"] as Tab[]).map((key) => ({ label: t(key === "active" ? "Active" : key === "completed" ? "Completed" : "All"), count: counts[key], href: href(key), on: tab === key }))}
+      <PageHead title={t("Projects")}
+        tabs={(["active", "completed", "all"] as Tab[]).map((key) => ({ label: t(key === "active" ? "Active" : key === "completed" ? "Completed" : "All"), href: href(key), on: tab === key }))}
         actions={<>
           {searching || query ? (
             <label className={`${SEARCH_FIELD} w-[220px]`}>

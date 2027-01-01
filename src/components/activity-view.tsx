@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Activity, ArrowRight, ChevronDown, ChevronRight, Clock, FileText, Layers, User, Users } from "lucide-react";
+import { Activity, ArrowRight, ChevronDown, ChevronRight, Clock, FileText, Flag, Layers, Link2, MessageSquare, Package, Pin, User, Users } from "lucide-react";
 import { ProjectIcon, StatusIcon } from "@/components/icons";
+import { HEALTH_DOT } from "@/components/project-latest-update";
+import { PROJECT_HEALTH, PROJECT_PHASES, PROJECT_URGENCIES, type ProjectHealth } from "@/lib/project-overview-details";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { useUI } from "@/components/ui-context";
 import { useLiveTick } from "@/components/live-refresh";
@@ -290,6 +292,166 @@ export function ActivityView({
             <div className="mt-1 flex items-center gap-1.5 text-small text-muted [&>svg]:size-3 [&>svg]:text-faint">
               <Clock />{minutes === 1 ? t("1 min") : t("{n} min", { n: minutes })}
             </div>
+          ),
+        };
+      }
+      case "board_posted":
+      case "board_replied":
+        return {
+          text: (
+            <>
+              {t(item.type === "board_replied" ? "replied on the message board of" : "posted on the message board of")}{" "}
+              <Link
+                href={`/${workspaceId}/projects/${item.objectId}?tab=board`}
+                className="inline-flex items-center gap-[5px] text-text hover:underline"
+              >
+                <MessageSquare size={12} className="text-muted" aria-hidden />
+                {item.title || item.projectName || t("Project")}
+              </Link>
+            </>
+          ),
+          extra: item.quote && <Quote text={item.quote} />,
+        };
+      case "board_pinned":
+        return {
+          text: (
+            <>
+              {t("pinned a message in")}{" "}
+              <Link
+                href={`/${workspaceId}/projects/${item.objectId}?tab=board`}
+                className="inline-flex items-center gap-[5px] text-text hover:underline"
+              >
+                <Pin size={12} className="text-muted" aria-hidden />
+                {item.title || item.projectName || t("Project")}
+              </Link>
+            </>
+          ),
+          extra: item.quote && <Quote text={item.quote} />,
+        };
+      case "project_update_posted": {
+        const health =
+          typeof data.health === "string" && Object.hasOwn(PROJECT_HEALTH, data.health)
+            ? (data.health as ProjectHealth)
+            : null;
+        return {
+          text: (
+            <>
+              {t("posted an update on")} {obj}
+              {health && (
+                <span className="ml-1.5 inline-flex items-center gap-1 text-small text-muted">
+                  <i aria-hidden className="inline-block size-1.5 rounded-full" style={{ background: HEALTH_DOT[health] }} />
+                  {t(PROJECT_HEALTH[health])}
+                </span>
+              )}
+            </>
+          ),
+          extra: item.quote && <Quote text={item.quote} />,
+        };
+      }
+      case "project_property_changed": {
+        const propName =
+          data.property === "status"
+            ? t("status")
+            : data.property === "priority"
+              ? t("priority")
+              : data.property === "targetDate"
+                ? t("target date")
+                : String(data.property ?? "");
+        const val =
+          data.to === null || data.to === undefined || data.to === ""
+            ? t("Cleared")
+            : data.property === "status" && typeof data.to === "string" && Object.hasOwn(PROJECT_PHASES, data.to)
+              ? t(PROJECT_PHASES[data.to as keyof typeof PROJECT_PHASES])
+              : data.property === "priority" && typeof data.to === "string" && Object.hasOwn(PROJECT_URGENCIES, data.to)
+                ? t(PROJECT_URGENCIES[data.to as keyof typeof PROJECT_URGENCIES])
+                : String(data.to);
+        return {
+          text: (
+            <>
+              {t("updated {field}", { field: propName })} {obj} · <span className="text-muted">{val}</span>
+            </>
+          ),
+        };
+      }
+      case "overview_edited":
+        return { text: <>{t("edited the overview of")} {obj}</> };
+      case "artifact_published": {
+        const name = typeof data.title === "string" && data.title ? data.title : t("File");
+        const url = typeof data.url === "string" ? data.url : null;
+        return {
+          text: (
+            <>
+              {t("uploaded")}{" "}
+              {url ? (
+                <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-[5px] text-text hover:underline">
+                  <Package size={12} className="text-muted" aria-hidden />
+                  {name}
+                </a>
+              ) : (
+                <span className="text-text">{name}</span>
+              )}
+              {item.projectName && (
+                <>
+                  {" "}
+                  {t("in")}{" "}
+                  <Link href={`/${workspaceId}/projects/${item.objectId}?tab=documents`} className="text-text hover:underline">
+                    {item.projectName}
+                  </Link>
+                </>
+              )}
+            </>
+          ),
+        };
+      }
+      case "resource_added": {
+        const name = typeof data.title === "string" && data.title ? data.title : t("Link");
+        const url = typeof data.url === "string" ? data.url : null;
+        return {
+          text: (
+            <>
+              {t("added link")}{" "}
+              {url ? (
+                <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-[5px] text-text hover:underline">
+                  <Link2 size={12} className="text-muted" aria-hidden />
+                  {name}
+                </a>
+              ) : (
+                <span className="text-text">{name}</span>
+              )}
+              {item.projectName && (
+                <>
+                  {" "}
+                  {t("in")}{" "}
+                  <Link href={`/${workspaceId}/projects/${item.objectId}`} className="text-text hover:underline">
+                    {item.projectName}
+                  </Link>
+                </>
+              )}
+            </>
+          ),
+        };
+      }
+      case "milestone_created":
+      case "milestone_updated": {
+        const name = typeof data.title === "string" && data.title ? data.title : t("Milestone");
+        return {
+          text: (
+            <>
+              {t(item.type === "milestone_created" ? "created milestone" : "updated milestone")}{" "}
+              <Link href={`/${workspaceId}/projects/${item.objectId}?tab=timeline`} className="inline-flex items-center gap-[5px] text-text hover:underline">
+                <Flag size={12} className="text-muted" aria-hidden />
+                {name}
+              </Link>
+              {item.projectName && (
+                <>
+                  {" "}
+                  {t("in")}{" "}
+                  <Link href={`/${workspaceId}/projects/${item.objectId}?tab=timeline`} className="text-text hover:underline">
+                    {item.projectName}
+                  </Link>
+                </>
+              )}
+            </>
           ),
         };
       }

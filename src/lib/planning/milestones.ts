@@ -1,7 +1,8 @@
 import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import crypto from "node:crypto";
 import { getDb } from "../../db/client";
-import { issues, projectMilestones, projects } from "../../db/schema";
+import { issues, projectMilestones, projects, users } from "../../db/schema";
+import { recordActivity } from "../activity";
 import { listIssues, updateIssue, type IssueWithLabels, type MutationActor } from "../issues";
 import { TacosError } from "../tacos-error";
 import { normalizeDay } from "./dates";
@@ -185,6 +186,25 @@ export async function createMilestone(
   const milestones = await listProjectMilestones(workspaceId, projectId);
   const created = milestones.find((milestone) => milestone.id === id);
   if (!created) throw new TacosError("Milestone was not created", 500);
+  if (createdBy) {
+    try {
+      const proj = db.select({ name: projects.name, createdBy: projects.createdBy }).from(projects).where(eq(projects.id, projectId)).get();
+      const u = db.select({ displayName: users.displayName }).from(users).where(eq(users.id, createdBy)).get();
+      await recordActivity({
+        workspaceId,
+        objectType: "project",
+        objectId: projectId,
+        type: "milestone_created",
+        data: { title: created.name, targetDate: created.targetDate, projectName: proj?.name ?? "" },
+        actor: { kind: "user", userId: createdBy, displayName: u?.displayName ?? "A member" },
+        projectId,
+        ownerId: proj?.createdBy ?? null,
+        visibility: "project",
+      });
+    } catch {
+      // Activity errors never block milestone creation.
+    }
+  }
   return created;
 }
 
@@ -192,7 +212,8 @@ export async function updateMilestone(
   workspaceId: string,
   projectId: string,
   milestoneId: string,
-  input: Partial<MilestoneInput>
+  input: Partial<MilestoneInput>,
+  actorUserId?: string | null
 ): Promise<Milestone> {
   const db = getDb();
   const [row] = await db
@@ -217,6 +238,25 @@ export async function updateMilestone(
   const milestones = await listProjectMilestones(workspaceId, projectId);
   const updated = milestones.find((milestone) => milestone.id === milestoneId);
   if (!updated) throw new TacosError("Milestone not found", 404);
+  if (actorUserId && Object.keys(sets).length > 0) {
+    try {
+      const proj = db.select({ name: projects.name, createdBy: projects.createdBy }).from(projects).where(eq(projects.id, projectId)).get();
+      const u = db.select({ displayName: users.displayName }).from(users).where(eq(users.id, actorUserId)).get();
+      await recordActivity({
+        workspaceId,
+        objectType: "project",
+        objectId: projectId,
+        type: "milestone_updated",
+        data: { title: updated.name, targetDate: updated.targetDate, projectName: proj?.name ?? "" },
+        actor: { kind: "user", userId: actorUserId, displayName: u?.displayName ?? "A member" },
+        projectId,
+        ownerId: proj?.createdBy ?? null,
+        visibility: "project",
+      });
+    } catch {
+      // Activity errors never block milestone updates.
+    }
+  }
   return updated;
 }
 

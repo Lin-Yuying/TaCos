@@ -276,3 +276,43 @@ export async function recordPeerHumanIntervention(workspaceId: string, threadId:
     data: { actorName: name, projectId: row.projectId || undefined, threadId } as never,
   }).catch(() => {});
 }
+
+/** Find or create a direct peer-agent conversation between two workspace members so the UI can open it directly. */
+export async function openOrCreatePeerThread(
+  workspaceId: string,
+  fromUserId: string,
+  toUserId: string,
+  projectId = ""
+): Promise<{ threadId: string }> {
+  const peer = await resolvePeerMember(workspaceId, toUserId, fromUserId);
+  const existing = findPeerThreadRow(workspaceId, fromUserId, peer.id, projectId);
+  if (existing) return { threadId: existing.id };
+  const sender = sqlite()
+    .prepare("SELECT display_name AS displayName, username FROM users WHERE id = ?")
+    .get(fromUserId) as { displayName: string; username: string } | undefined;
+  const senderName = sender?.displayName?.trim() || sender?.username || "Member";
+  const senderAgent = await ensurePersonalAgent(workspaceId, fromUserId);
+  const id = crypto.randomUUID();
+  const title = `${senderName} ↔ ${peer.displayName}`;
+  const now = new Date().toISOString();
+  sqlite()
+    .prepare(
+      `INSERT INTO agent_threads(id, workspace_id, project_id, title, engine, model, effort, approval, visibility, agent_id, temporary, thread_kind, peer_user_id, peer_auto_rounds, created_by, created_at, updated_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?, 'ask', 'private', ?, 0, 'peer_agent', ?, 0, ?, ?, ?)`
+    )
+    .run(
+      id,
+      workspaceId,
+      projectId,
+      title,
+      senderAgent.engine || "codex",
+      senderAgent.model || "",
+      senderAgent.effort || "",
+      senderAgent.id,
+      peer.id,
+      fromUserId,
+      now,
+      now
+    );
+  return { threadId: id };
+}

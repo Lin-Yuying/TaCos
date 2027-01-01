@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "../db/client";
-import { projectResources } from "../db/schema";
+import { projectResources, projects, users } from "../db/schema";
+import { recordActivity } from "./activity";
 import { TacosError, getOverviewAccess, nowIso } from "./issues";
 import { listProjectArtifacts } from "./artifacts";
 import { createPage, getPage, listPages, MAX_DOC_CHARS, type DocPage } from "./pages";
@@ -168,6 +169,23 @@ export async function addProjectLink(
     createdAt: at,
   };
   await db.insert(projectResources).values(record);
+  try {
+    const proj = db.select({ name: projects.name, createdBy: projects.createdBy }).from(projects).where(eq(projects.id, projectId)).get();
+    const u = db.select({ displayName: users.displayName }).from(users).where(eq(users.id, viewerId)).get();
+    await recordActivity({
+      workspaceId,
+      objectType: "project",
+      objectId: projectId,
+      type: "resource_added",
+      data: { title, url: link.url, projectName: proj?.name ?? "" },
+      actor: { kind: "user", userId: viewerId, displayName: u?.displayName ?? "A member" },
+      projectId,
+      ownerId: proj?.createdBy ?? null,
+      visibility: "project",
+    });
+  } catch {
+    // Activity errors never block adding links.
+  }
   return toResource(record);
 }
 

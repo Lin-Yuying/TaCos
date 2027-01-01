@@ -11,7 +11,6 @@ import { FadedPreview } from "@/components/ui/faded-preview";
 import { PRIMARY_BTN } from "@/components/ui/page-head";
 import { useLocale, useT } from "@/components/i18n-context";
 import { useUIActions } from "@/components/ui-context";
-import { addOverviewCommentAction } from "@/app/actions";
 import { deleteProjectUpdate, editProjectUpdate, postProjectOverviewUpdate, projectUpdatesAction } from "@/app/project-overview-actions";
 import { agoWords } from "@/lib/format";
 import type { OverviewComment } from "@/lib/issues";
@@ -45,10 +44,10 @@ function Byline({ update }: { update: ProjectUpdate }) {
   </span>;
 }
 
-export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, canManage, canComment = false, viewerId, aiReady, controlsRef, onCommentPosted }: {
+export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, canManage, viewerId, aiReady, controlsRef }: {
   workspaceId: string; projectId: string; latest: ProjectUpdate | null; canEdit: boolean;
   canManage: boolean; canComment?: boolean; viewerId: string; aiReady: boolean;
-  /** A comment posted from the composer opens the overview's comment thread. */
+  /** Kept optional for callers; project updates focus solely on status updates. */
   onCommentPosted?: (comments: OverviewComment[]) => void;
   /** The project header's "…" menu opens the composer through this. */
   controlsRef?: Ref<ProjectUpdateControls>;
@@ -66,7 +65,6 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
   const [folded, setFolded] = useState(true);
   const [writing, setWriting] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
-  const [mode, setMode] = useState<"update" | "comment">("update");
   const [body, setBody] = useState("");
   const [health, setHealth] = useState<ProjectHealth>("on_track");
   const [busy, setBusy] = useState(false);
@@ -79,7 +77,6 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
   function start(update?: ProjectUpdate) {
     setEditing(update?.id ?? null);
     setWriting(true);
-    setMode("update");
     setError(null);
     setAiOpen(false);
     setHealth(update?.health ?? current?.health ?? "on_track");
@@ -99,13 +96,6 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
     setBusy(true);
     setError(null);
     try {
-      if (mode === "comment") {
-        const posted = await addOverviewCommentAction(workspaceId, projectId, body.trim());
-        if (!posted.ok) { setError(posted.error); return; }
-        finish();
-        onCommentPosted?.(posted.data);
-        return;
-      }
       const result = editing
         ? await editProjectUpdate(workspaceId, projectId, editing, health, body)
         : await postProjectOverviewUpdate(workspaceId, projectId, health, body);
@@ -138,7 +128,6 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
 
   if (!current && !canEdit) return null;
   const heading = "mb-2 flex min-w-0 items-center gap-2 text-small font-semibold text-muted";
-  const commenting = mode === "comment";
 
   const composer = writing && (
     // design-final p03/02 drew the composer; it opens under the latest update (3.0.0).
@@ -147,39 +136,28 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
       <form onSubmit={(event) => { event.preventDefault(); void publish(); }}
         className="rounded-xl border border-border bg-surface/40 px-3.5 pb-2 pt-3 shadow-[0_0_0_3px_var(--color-active)]">
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          {!editing && canComment && (
-            <div role="group" aria-label={t("Post type")} className="inline-flex gap-px rounded-lg bg-elevated p-0.5">
-              {(["update", "comment"] as const).map((value) => (
-                <button key={value} type="button" aria-pressed={mode === value} disabled={busy}
-                  onClick={() => { setMode(value); setError(null); setAiOpen(false); input.current?.focus(); }}
-                  className={`inline-flex h-[26px] items-center rounded-md px-2.5 text-small ${mode === value ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,.08)]" : "text-muted hover:text-text"}`}>
-                  {t(value === "update" ? "Update" : "Comment")}
-                </button>
-              ))}
-            </div>
-          )}
-          {!commenting && <div role="radiogroup" aria-label={t("Update status")} className="inline-flex gap-px rounded-lg bg-elevated p-0.5">
+          <div role="radiogroup" aria-label={t("Update status")} className="inline-flex gap-px rounded-lg bg-elevated p-0.5">
             {(Object.keys(PROJECT_HEALTH) as ProjectHealth[]).map((value) => (
               <button key={value} type="button" role="radio" aria-checked={health === value} disabled={busy} onClick={() => setHealth(value)}
                 className={`inline-flex h-[26px] items-center gap-1.5 rounded-md px-2.5 text-small ${health === value ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,.08)]" : "text-muted hover:text-text"}`}>
                 <i aria-hidden className="inline-block size-1.5 rounded-full" style={{ background: HEALTH_DOT[value] }} />{t(PROJECT_HEALTH[value])}
               </button>
             ))}
-          </div>}
+          </div>
         </div>
-        <textarea ref={input} autoFocus disabled={busy} aria-label={t(commenting ? "Comment" : "Project update")}
-          placeholder={t(commenting ? "Leave a comment…" : "What changed since the last update?")}
-          rows={1} maxLength={commenting ? 5000 : 12000} value={body} onChange={(event) => setBody(event.target.value)}
+        <textarea ref={input} autoFocus disabled={busy} aria-label={t("Project update")}
+          placeholder={t("What changed since the last update?")}
+          rows={1} maxLength={12000} value={body} onChange={(event) => setBody(event.target.value)}
           onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void publish(); } }}
           className="block min-h-[25px] w-full resize-none bg-transparent text-body leading-[1.75] text-text outline-none [field-sizing:content] placeholder:text-faint" />
         <div className="-mx-1.5 mt-3 flex items-center gap-2">
-          {aiReady && !commenting ? <button type="button" className={TEXT_BTN} aria-expanded={aiOpen} onClick={() => setAiOpen(!aiOpen)}>
+          {aiReady ? <button type="button" className={TEXT_BTN} aria-expanded={aiOpen} onClick={() => setAiOpen(!aiOpen)}>
             <Bot aria-hidden />{t("Write with My agent")}
           </button> : <span />}
           <span className="flex-1" />
           <button type="button" disabled={busy} onClick={() => { setError(null); finish(); }} className={GHOST_BTN}>{t("Cancel")}</button>
           <button type="submit" data-testid="project-update-post" disabled={busy || !body.trim()} className={`${PRIMARY_BTN} disabled:opacity-40`}>
-            {t(editing ? "Save changes" : commenting ? "Post comment" : "Post update")}
+            {t(editing ? "Save changes" : "Post update")}
           </button>
         </div>
       </form>

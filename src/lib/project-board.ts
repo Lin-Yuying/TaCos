@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { projectBoardMessages, users } from "@/db/schema";
+import { projectBoardMessages, projects, users } from "@/db/schema";
+import { recordActivity, type ActivityActor } from "@/lib/activity";
 import { getProject, listMembers, notify, nowIso } from "@/lib/issues";
 import { parseMentions } from "@/lib/mentions";
 import { listEntityReactionsMap, toggleEntityReaction } from "@/lib/reactions";
@@ -187,6 +188,7 @@ export async function postBoardMessage(input: {
   authorId?: string | null;
   agentId?: string | null;
   agentLabel?: string | null;
+  activityActor?: ActivityActor;
 }): Promise<BoardMessage> {
   const body = input.body.trim();
   const attachments = input.attachments ?? [];
@@ -267,6 +269,47 @@ export async function postBoardMessage(input: {
     } catch {
       // Notification errors never block posting.
     }
+  }
+
+  // Record project-scoped activity so teammates see board discussions in Project & Team Activity.
+  try {
+    const projectRow = getDb()
+      .select({ name: projects.name, createdBy: projects.createdBy })
+      .from(projects)
+      .where(eq(projects.id, input.projectId))
+      .get();
+    let actor: ActivityActor | null = input.activityActor ?? null;
+    if (!actor && (input.agentId || input.agentLabel)) {
+      actor = { kind: "key", label: input.agentLabel?.trim() || "Agent" };
+    } else if (!actor && input.authorId) {
+      const sender = getDb()
+        .select({ displayName: users.displayName })
+        .from(users)
+        .where(eq(users.id, input.authorId))
+        .get();
+      actor = { kind: "user", userId: input.authorId, displayName: sender?.displayName ?? "A member" };
+    }
+    if (actor) {
+      await recordActivity({
+        workspaceId: input.workspaceId,
+        objectType: "project",
+        objectId: input.projectId,
+        type: parentId ? "board_replied" : "board_posted",
+        data: {
+          title: projectRow?.name ?? "",
+          messageId: id,
+          parentId,
+          preview: body.slice(0, 160),
+          pinned: shouldPin,
+        },
+        actor,
+        projectId: input.projectId,
+        ownerId: projectRow?.createdBy ?? null,
+        visibility: "project",
+      });
+    }
+  } catch {
+    // Activity errors never block posting.
   }
 
   // Wake personal agents of project participants (strictly scoped to this project).
@@ -357,7 +400,7 @@ export async function togglePinBoardMessage(
   pinned?: boolean
 ): Promise<ProjectBoardView> {
   const row = getDb()
-    .select({ pinnedAt: projectBoardMessages.pinnedAt })
+    .select({ pinnedAt: projectBoardMessages.pinnedAt, body: projectBoardMessages.body })
     .from(projectBoardMessages)
     .where(
       and(
@@ -378,6 +421,35 @@ export async function togglePinBoardMessage(
     })
     .where(eq(projectBoardMessages.id, messageId))
     .run();
+  if (nextPinned && actorId) {
+    try {
+      const projectRow = getDb()
+        .select({ name: projects.name, createdBy: projects.createdBy })
+        .from(projects)
+        .where(eq(projects.id, projectId))
+        .get();
+      const userRow = getDb()
+        .select({ displayName: users.displayName })
+        .from(users)
+        .where(eq(users.id, actorId))
+        .get();
+      await recordActivity({
+        workspaceId,
+        objectType: "project",
+        objectId: projectId,
+        type: "board_pinned",
+        data: { title: projectRow?.name ?? "", messageId, preview: row.body.slice(0, 160) },
+        actor: userRow
+          ? { kind: "user", userId: actorId, displayName: userRow.displayName }
+          : { kind: "key", label: actorId },
+        projectId,
+        ownerId: projectRow?.createdBy ?? null,
+        visibility: "project",
+      });
+    } catch {
+      // Best effort.
+    }
+  }
   return listBoardMessages(workspaceId, projectId, actorId);
 }
 

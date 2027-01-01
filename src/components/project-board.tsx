@@ -433,8 +433,8 @@ export function ProjectBoard({
             )}
             <button
               type="button"
-              title={t(msg.pinnedAt ? "Unpin" : "Pin to agent context")}
-              aria-label={t(msg.pinnedAt ? "Unpin" : "Pin to agent context")}
+              title={t(msg.pinnedAt ? "Unpin" : "Pin to board")}
+              aria-label={t(msg.pinnedAt ? "Unpin" : "Pin to board")}
               onClick={() => void mutate(() => togglePinBoardMessageAction(workspaceId, projectId, msg.id))}
               className={`rounded-md p-1 transition-colors hover:bg-elevated hover:text-text ${
                 msg.pinnedAt ? "text-control-accent" : "text-faint"
@@ -474,12 +474,12 @@ export function ProjectBoard({
     <div className="relative flex min-h-0 flex-1 overflow-hidden bg-bg" data-testid="project-board">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {paused && (
-          <div className="shrink-0 border-b border-border bg-[#fdf6e7] px-6 py-2 text-small text-[#8a6d0b]">
-            {t("Project is paused — agent write tools are frozen until resumed.")}
+          <div className="shrink-0 border-b border-border bg-surface px-6 py-2 text-small text-muted">
+            {t("Project is paused — agents will not make changes until resumed.")}
           </div>
         )}
 
-        {/* Collapsible Pinned Directives Banner */}
+        {/* Collapsible Pinned Banner */}
         {view.pinned.length > 0 && (
           <div className="shrink-0 border-b border-border bg-surface/65 px-6 py-2" data-testid="board-pinned-banner">
             <button
@@ -488,10 +488,10 @@ export function ProjectBoard({
               className="flex w-full items-center gap-1.5 text-left text-small font-medium text-text"
             >
               {pinnedOpen ? <ChevronDown size={14} className="text-muted" /> : <ChevronRight size={14} className="text-muted" />}
-              <Pin size={13} className="text-control-accent" aria-hidden />
-              <span>{t("Pinned directives ({count})", { count: String(view.pinned.length) })}</span>
+              <Pin size={13} className="text-muted" aria-hidden />
+              <span>{t("Pinned")}</span>
               <span className="ml-1 text-caption font-normal text-faint">
-                {t("Auto-injected into all concurrent agents in this project")}
+                {t("Followed by all agents working in this project")}
               </span>
             </button>
             {pinnedOpen && (
@@ -537,7 +537,7 @@ export function ProjectBoard({
                   {t("{name} message board", { name: projectName })}
                 </p>
                 <p className="mx-auto mt-1 max-w-[44ch] text-small text-faint">
-                  {t("Share directives, broadcast findings, @mention teammates or agents, or pin key rules for every concurrent agent to read.")}
+                  {t("Share updates, discuss findings, @mention teammates or agents, or pin key rules for the project.")}
                 </p>
               </div>
             ) : (

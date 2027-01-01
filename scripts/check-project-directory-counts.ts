@@ -27,8 +27,8 @@ async function main() {
     db.update(issues).set({ reviewStatus: "rejected" }).where(eq(issues.id, rejected.issue.id)).run();
     db.update(issues).set({ deletedAt: new Date().toISOString() }).where(eq(issues.id, trashed.issue.id)).run();
 
-    const createDoc = (title: string) => createPage(workspaceId, owner.id, { projectId: project.id, title });
-    await createDoc("A private document");
+    const createDoc = (title: string, shared?: boolean) => createPage(workspaceId, owner.id, { projectId: project.id, title, ...(shared !== undefined ? { shared } : {}) });
+    await createDoc("A private document", false);
     const shared = await createDoc("A shared document");
     await setPageShared(workspaceId, shared.id, owner.id, true);
     const deletedDoc = await createDoc("A deleted document");
@@ -40,6 +40,8 @@ async function main() {
       createdAt: db.select({ value: projects.createdAt }).from(projects).where(eq(projects.id, project.id)).get()!.value,
       updatedAt: publication.createdAt,
     });
+    // With membersSeeAllTasks=1, members inherit project overview visibility; turning it off hides overview dates & cover.
+    await setMembersSeeAllTasks(workspaceId, false);
     assert.equal((await listProjectDirectoryDates(workspaceId, member.id, visibleIds)).get(project.id)?.updatedAt, null);
     const preset = new FormData();
     preset.set("mode", "preset");
@@ -58,7 +60,6 @@ async function main() {
     invalid.set("mode", "upload");
     invalid.set("image", new File(["not an image"], "cover.png", { type: "image/png" }));
     await assert.rejects(saveOverviewCover(workspaceId, project.id, owner.id, invalid), /has to be an image/);
-    await setMembersSeeAllTasks(workspaceId, false);
     assert.equal((await listProjects(workspaceId, member.id)).some((row) => row.id === project.id), false);
     assert.equal((await countVisibleTasksByProject(workspaceId, member.id)).has(project.id), false);
     await setProjectCollaborator(workspaceId, project.id, owner.id, member.id, "view");

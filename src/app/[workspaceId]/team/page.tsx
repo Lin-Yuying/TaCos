@@ -13,9 +13,9 @@ import { skillsList } from "@/lib/org/skill-page";
 import { squadCandidates } from "@/lib/org/squad-page";
 import { getDb } from "@/db/client";
 
-const TABS: TeamTab[] = ["all", "members", "agents", "squads", "skills", "activity"];
+const TABS: TeamTab[] = ["members", "agents", "squads", "skills", "activity"];
 
-// Team holds the members, shared agents, squads, skills and activity (design-final p14).
+// Team holds the members, shared agents, skills and activity (Plan A 4-tab layout; squads appear if present).
 export default async function TeamPage({
   params,
   searchParams,
@@ -44,7 +44,7 @@ async function View({
   if (!user) redirect("/login");
   const ctx = await requireWorkspace(workspaceId);
   const raw = typeof query.tab === "string" ? query.tab : "";
-  const tab: TeamTab = TABS.includes(raw as TeamTab) ? (raw as TeamTab) : "all";
+  const tab: TeamTab = TABS.includes(raw as TeamTab) ? (raw as TeamTab) : "members";
   if (tab === "activity") return <TeamActivity workspaceId={workspaceId} viewerId={user.id} query={query} team={teamOverview(workspaceId)} />;
   const admin = isWorkspaceAdmin(workspaceRole(user.id, ctx.role, ctx.workspace.createdBy));
   return <TeamView workspaceId={workspaceId} viewerId={user.id} team={teamOverview(workspaceId)} tab={tab} invite={await getJoinInvite(workspaceId)} isAdmin={admin} serverMode={isServerMode()}
