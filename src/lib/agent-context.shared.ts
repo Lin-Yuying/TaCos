@@ -24,3 +24,13 @@ export function inferContextWindow(engine: string, model: string, knownWindow?: 
   if (/gemini/.test(slug) || engine === "agy") return 200_000;
   return 128_000;
 }
+
+/**
+ * Dynamic compaction threshold scaled to ~45% of the model's context window (clamped to
+ * [28k, 180k] chars) so 200k–1M models keep more live turns while smaller models compact early.
+ */
+export function compactionThresholdChars(engine: string, model: string, knownWindow?: number): number {
+  const windowTokens = inferContextWindow(engine, model, knownWindow);
+  const chars = Math.round(windowTokens * 0.45 * 2.2);
+  return Math.max(CONTEXT_COMPACT_CHARS, Math.min(180_000, chars));
+}

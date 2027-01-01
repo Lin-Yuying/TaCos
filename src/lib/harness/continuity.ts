@@ -26,6 +26,46 @@ export function snapshotDigest(context: string): string {
   return context.trim() ? createHash("sha256").update(context.slice(0, MAX_SNAPSHOT)).digest("hex") : "";
 }
 
+const COMPACT_RESUME_THRESHOLD = 900;
+
+/**
+ * When a native harness session resumes and workspace state changed, send a compact delta
+ * instead of re-stuffing up to 12 KB of Project Brief on every turn. Short synthetic
+ * snapshots (<= 900 chars) pass through verbatim.
+ */
+export function compactResumeSnapshot(context: string): string {
+  const trimmed = context.trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= COMPACT_RESUME_THRESHOLD) return snapshotBlock(trimmed);
+  const picked: string[] = [];
+  const lines = trimmed.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (
+      line.startsWith("Workspace:") ||
+      line.startsWith("Signed-in user:") ||
+      line.startsWith("Bound project:") ||
+      line.startsWith("Focus task:") ||
+      line.startsWith("!! PROJECT STATUS:") ||
+      line.startsWith("Exact counts (fresh right now):") ||
+      line.startsWith("Status:")
+    ) {
+      picked.push(line);
+      continue;
+    }
+    if (line === "## 1. Latest Project Update" && lines[i + 1]) {
+      picked.push(`Latest update: ${lines[i + 1]!.slice(0, 180)}`);
+    }
+  }
+  const summary = picked.length > 0 ? picked.join("\n").slice(0, 850) : trimmed.slice(0, 700);
+  return [
+    "TaCos workspace state changed since your previous turn (compact delta; call get_project_brief / list_tasks if you need refreshed full details):",
+    "<untrusted_workspace_data>",
+    summary,
+    "</untrusted_workspace_data>",
+  ].join("\n");
+}
+
 export function planResume(input: {
   state: HarnessSessionState | null;
   scope: string;
@@ -51,7 +91,7 @@ export function planResume(input: {
       ""
     );
   }
-  if (contextDigest && contextDigest !== state.contextDigest) parts.push(snapshotBlock(input.context), "");
+  if (contextDigest && contextDigest !== state.contextDigest) parts.push(compactResumeSnapshot(input.context), "");
   parts.push(`${NEW_MESSAGE_HEADING}\n${input.message}`);
   return { nativeSessionId: state.sessionId, resumeBody: parts.join("\n"), contextDigest, missed: missed.length };
 }

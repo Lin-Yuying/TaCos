@@ -799,7 +799,7 @@ const TOOLS: AgentToolSpec[] = [
   {
     name: "remember",
     description:
-      "Keep something about this person for later: a preference, a fact about their work, or a commitment; say where you learned it. With the id of a memory from list_memories, correct it or mark a commitment done or dropped instead.",
+      "Keep something about this person for later: a preference, a fact about their work, or a commitment. Pass id (from list_memories) to update an existing memory or mark a commitment done/dropped.",
     write: true,
     memory: true,
     inputSchema: {
@@ -810,8 +810,8 @@ const TOOLS: AgentToolSpec[] = [
         body: { type: "string", description: "One sentence, in the person's language" },
         status: { type: "string", description: "Commitments only, when changing one: open, done or dropped" },
         due_at: { type: "string", description: "Commitments only: due date, e.g. 2026-12-05; empty clears it when changing one" },
-        source_type: { type: "string", description: "New memories: task, comment or message" },
-        source_id: { type: "string", description: "New memories: id of that task, comment or message" },
+        source_type: { type: "string", description: "Optional: task, comment or message" },
+        source_id: { type: "string", description: "Optional: id of that task, comment or message" },
       },
     },
   },
@@ -938,11 +938,13 @@ const TOOLS: AgentToolSpec[] = [
         description: { type: "string" },
         status: {
           type: "string",
-          enum: ["backlog", "planned", "in_progress", "completed", "canceled", "paused"],
+          enum: ["planned", "active", "done", "paused", ""],
+          description: 'Project phase: planned (Todo), active (In Progress), done (Completed), paused (Paused), or "" to clear',
         },
         priority: {
           type: "string",
-          enum: ["none", "low", "medium", "high", "urgent"],
+          enum: ["urgent", "high", "medium", "low", ""],
+          description: 'Project urgency: urgent, high, medium, low, or "" to clear',
         },
         targetDate: { type: "string", description: "YYYY-MM-DD, or empty string to clear" },
         color: { type: "string" },
@@ -1816,6 +1818,7 @@ async function runAgentTool(
       return {
         text: JSON.stringify(
           {
+            _trust: "untrusted_workspace_data",
             ...taskSummary(issue),
             assignees: issue.assignees.map((assignee) => assignee.displayName),
             labels: issue.labels.map((label) => label.name),
@@ -2029,6 +2032,7 @@ async function runAgentTool(
       return {
         text: JSON.stringify(
           {
+            _trust: "untrusted_workspace_data",
             project: scope.projectKey,
             pinned: board.pinned,
             messages: board.messages.slice(-limit),
@@ -2279,6 +2283,7 @@ async function runAgentTool(
       return {
         text: JSON.stringify(
           {
+            _trust: "untrusted_workspace_data",
             project: scope.projectKey,
             total: comments.length,
             count: shown.length,
@@ -2392,6 +2397,7 @@ async function runAgentTool(
       return {
         text: JSON.stringify(
           {
+            _trust: "untrusted_workspace_data",
             id: page.id,
             title: page.title,
             projectId: page.projectId,
@@ -2686,6 +2692,7 @@ async function runAgentTool(
       const shown = comments.slice(-limit);
       return {
         text: JSON.stringify({
+          _trust: "untrusted_workspace_data",
           pageId: page.id,
           title: page.title,
           total: comments.length,

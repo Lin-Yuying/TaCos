@@ -9,6 +9,7 @@ import {
   writesElsewhere,
 } from "@/lib/agent-tools";
 import { decideToolApproval, deniedText } from "@/lib/agent-tool-policy";
+import { inferContextWindow } from "@/lib/agent-context.shared";
 import { isOwnAgentThread } from "@/lib/org/memories";
 import { toolRulesForThread } from "@/lib/org/tool-rules";
 import { newApprovalRequestId, publishToolApproval, waitForAgentApproval, type ToolGrant } from "@/lib/agent-sessions";
@@ -112,6 +113,36 @@ function toolResult(text: string): string {
   return text.slice(0, 20_000);
 }
 
+/**
+ * Mid-turn context guard: if a multi-step API turn accumulates huge tool outputs that
+ * approach the model's window, fold stale tool results (older than the latest 4) into
+ * compact previews so the turn finishes cleanly instead of hitting HTTP 400 context overflow.
+ */
+export function foldStaleToolResults(messages: ApiChatMessage[], model: string): number {
+  const windowTokens = inferContextWindow("api", model);
+  const budgetChars = Math.max(48_000, Math.min(240_000, Math.round(windowTokens * 0.55 * 2.2)));
+  let totalChars = messages.reduce((sum, m) => sum + (m.content?.length ?? 0), 0);
+  if (totalChars <= budgetChars) return 0;
+  const toolIndices: number[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i]!.role === "tool") toolIndices.push(i);
+  }
+  const foldable = toolIndices.slice(0, Math.max(0, toolIndices.length - 4));
+  let foldedCount = 0;
+  for (const idx of foldable) {
+    if (totalChars <= budgetChars) break;
+    const msg = messages[idx]!;
+    const raw = msg.content ?? "";
+    if (raw.length <= 600 || raw.startsWith("[Earlier tool output folded")) continue;
+    const preview = raw.slice(0, 280).replace(/\s+/g, " ").trim();
+    const compact = `[Earlier tool output folded to preserve context (${raw.length} chars). Preview: ${preview}…]`;
+    totalChars -= raw.length - compact.length;
+    messages[idx] = { ...msg, content: compact };
+    foldedCount += 1;
+  }
+  return foldedCount;
+}
+
 function parseArgs(raw: string): { ok: true; value: unknown } | { ok: false; error: string } {
   try {
     return { ok: true, value: raw.trim() ? JSON.parse(raw) : {} };
@@ -203,6 +234,7 @@ export async function* runApiAgentTurn(input: ApiTurnInput): AsyncGenerator<Turn
   const guard = maxIterations();
 
   for (let iteration = 0; iteration < guard; iteration++) {
+    foldStaleToolResults(messages, input.model);
     let text = "";
     const calls = new Map<number, { id: string; name: string; arguments: string }>();
     let turnUsage: TurnUsage | null = null;

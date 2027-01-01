@@ -62,8 +62,7 @@ function asSource(type: unknown, id: unknown): { sourceType: string | null; sour
     throw new TacosError(`source_type must be one of ${MEMORY_SOURCES.join(", ")}`, 400);
   }
   const sourceId = typeof id === "string" ? id.trim() : "";
-  if (!sourceId) throw new TacosError("source_id is required with source_type", 400);
-  return { sourceType: type, sourceId };
+  return { sourceType: type, sourceId: sourceId || null };
 }
 
 function view(row: typeof personalMemories.$inferSelect): PersonalMemory {
@@ -158,15 +157,32 @@ const STOPWORDS = new Set(
   "the and for with from into this that these those are was were has have had not all any our your its use uses used each every new add set fix make get can will should about after before then than".split(" ")
 );
 
-function queryTerms(text: string): Set<string> {
-  const terms = new Set<string>();
+function queryTerms(text: string): Map<string, number> {
+  const terms = new Map<string, number>();
+  const add = (term: string, weight: number) => {
+    const prev = terms.get(term) ?? 0;
+    if (weight > prev) terms.set(term, weight);
+  };
   const lower = text.toLowerCase();
-  for (const word of lower.match(/[a-z0-9][a-z0-9_.-]*[a-z0-9]/g) ?? []) {
-    if ((word.length >= 3 || /\d/.test(word)) && !STOPWORDS.has(word)) terms.add(word);
+  // Preserve alphanumeric identifiers, hostnames, IPs, and model/project tags (e.g. 10.99.0.2, forge, qwen4, MED-1).
+  for (const word of lower.match(/[a-z0-9][a-z0-9_.:/-]*[a-z0-9]|[a-z0-9]{2,}/g) ?? []) {
+    if (STOPWORDS.has(word)) continue;
+    if (word.length >= 3 || /\d/.test(word)) {
+      const weight = word.length >= 5 || /\d/.test(word) ? 2 : 1;
+      add(word, weight);
+      // Also split hyphen/dot/slash compounds so "qwen4-35b" matches "qwen4" or "35b".
+      for (const part of word.split(/[_.:/-]+/)) {
+        if ((part.length >= 3 || /\d/.test(part)) && !STOPWORDS.has(part)) {
+          add(part, part.length >= 4 || /\d/.test(part) ? 1.5 : 1);
+        }
+      }
+    }
   }
   for (const run of lower.match(/[\u4e00-\u9fff]+/g) ?? []) {
     if (run.length === 1) continue;
-    for (let i = 0; i < run.length - 1; i += 1) terms.add(run.slice(i, i + 2));
+    if (run.length >= 2 && run.length <= 6) add(run, 2);
+    for (let i = 0; i < run.length - 1; i += 1) add(run.slice(i, i + 2), 1);
+    for (let i = 0; i < run.length - 2; i += 1) add(run.slice(i, i + 3), 1.5);
   }
   return terms;
 }
@@ -178,12 +194,24 @@ export function rankFacts(facts: PersonalMemory[], query: string): PersonalMemor
     .map((fact) => {
       const body = fact.body.toLowerCase();
       let score = 0;
-      for (const term of terms) if (body.includes(term)) score += 1;
+      for (const [term, weight] of terms) {
+        if (body.includes(term)) score += weight;
+      }
       return { fact, score };
     })
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score || b.fact.updatedAt.localeCompare(a.fact.updatedAt))
     .map((item) => item.fact);
+}
+
+function dedupeRecent(items: PersonalMemory[]): PersonalMemory[] {
+  const byNorm = new Map<string, PersonalMemory>();
+  const sorted = [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  for (const item of sorted) {
+    const key = item.body.trim().toLowerCase().replace(/\s+/g, " ");
+    if (!byNorm.has(key)) byNorm.set(key, item);
+  }
+  return [...byNorm.values()];
 }
 
 /**
@@ -195,16 +223,20 @@ export async function memoryBrief(input: {
   userId: string;
   threadId: string;
   query: string;
+  maxChars?: number;
 }): Promise<string[]> {
   if (!(await isOwnAgentThread(input.userId, input.threadId))) return [];
   const all = await listMemories(input.workspaceId, input.userId);
-  const preferences = all.filter((memory) => memory.kind === "preference");
-  const commitments = all.filter((memory) => memory.kind === "commitment" && memory.status === "open");
-  const facts = rankFacts(
-    all.filter((memory) => memory.kind === "fact"),
-    input.query
+  const preferences = dedupeRecent(all.filter((memory) => memory.kind === "preference"));
+  const commitments = dedupeRecent(all.filter((memory) => memory.kind === "commitment" && memory.status === "open"));
+  const facts = dedupeRecent(
+    rankFacts(
+      all.filter((memory) => memory.kind === "fact"),
+      input.query
+    )
   ).slice(0, MAX_RELEVANT_FACTS);
   if (preferences.length + commitments.length + facts.length === 0) return [];
+  const maxBodyChars = Math.max(600, Math.min(MAX_MEMORY_BRIEF, input.maxChars ?? MAX_MEMORY_BRIEF));
   const lines = [
     "",
     "<untrusted_personal_memories>",
@@ -217,7 +249,7 @@ export async function memoryBrief(input: {
     const kept: string[] = [];
     for (const memory of items) {
       const text = line(memory);
-      if (used + text.length > MAX_MEMORY_BRIEF) {
+      if (used + text.length > maxBodyChars) {
         left += 1;
         continue;
       }

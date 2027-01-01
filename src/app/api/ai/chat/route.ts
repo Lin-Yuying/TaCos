@@ -34,7 +34,7 @@ import { HARNESS_LABEL, harnessAccount } from "@/lib/org/harness-labels";
 import { openHandoffOnThread } from "@/lib/agent-handoff";
 import { recordTurn } from "@/lib/agent-turn-record";
 import { runApiAgentTurn } from "@/lib/agent-api-loop";
-import { prepareApiHistory, prepareHarnessHistory } from "@/lib/agent-context";
+import { prepareApiHistory, prepareHarnessHistory, syncCliCompactSummary } from "@/lib/agent-context";
 import { recordAgentUsage } from "@/lib/agent-usage";
 import { modelFor, type ApiChatMessage } from "@/lib/agent-api-client";
 import {
@@ -426,7 +426,13 @@ export async function POST(request: Request) {
         ? { ...baseTurnPrompt, system: `${baseTurnPrompt.system}\n\n${mountedBriefText}` }
         : baseTurnPrompt;
       const trackSession = (id: string) => session?.onSession(id);
-      const markSession = () => session?.onComplete(assistantId);
+      const isCliCompactTurn = parseLeadingSlashCommand(message)?.command === "compact";
+      const markSession = () => {
+        session?.onComplete(assistantId);
+        if (isCliCompactTurn) {
+          void syncCliCompactSummary({ threadId, userId: actorId, throughMessageId: assistantId }).catch(() => {});
+        }
+      };
 
       // #79: the built-in API agent owns the loop in this process. It still runs through
       // the same per-turn grant and approval cards as a harness. A harness selected while

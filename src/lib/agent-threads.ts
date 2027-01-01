@@ -807,17 +807,52 @@ export async function loadThreadForTurn(
   const { thread, messages } = await requireThreadRow(workspaceId, userId, threadId, Math.max(1,historyLimit),undefined,false,"none");
   // H-COLLAB-09: in a chat with more than one writer, the model sees who wrote each message.
   const multi = Boolean(await getDb().select({id:agentMessages.id}).from(agentMessages).where(and(eq(agentMessages.threadId,threadId),sql`${agentMessages.authorId} IS NOT NULL AND ${agentMessages.authorId} <> ${thread.createdBy}`)).limit(1).get());
-  const history = messages
-    .filter((message) => message.content.trim())
-    .slice(-historyLimit)
-    .map((message) => ({
-      id: message.id,
-      role: message.role,
-      content:
-        multi && message.role === "user" && message.authorName
-          ? `${message.authorName}: ${message.content}`
-          : message.content,
-    }));
+  const filtered = messages.filter((message) => message.content.trim()).slice(-historyLimit);
+  // Cross-harness & cold-resume handoff: attach a compact 1-line tool-action ledger to assistant
+  // messages so the next harness knows which tools/files/commands already ran without bloating context.
+  const assistantIds = filtered.filter((m) => m.role === "assistant").map((m) => m.id);
+  const actionsByMessage = new Map<string, string>();
+  if (assistantIds.length > 0) {
+    const marks = assistantIds.map(() => "?").join(",");
+    const stepRows = getDb().$client
+      .prepare(
+        `SELECT message_id AS messageId, kind, title, status
+         FROM agent_steps
+         WHERE message_id IN (${marks}) AND kind IN ('tool', 'command', 'file')
+         ORDER BY created_at ASC`
+      )
+      .all(...assistantIds) as Array<{ messageId: string; kind: string; title: string; status: string }>;
+    const grouped = new Map<string, Array<{ label: string; count: number }>>();
+    for (const step of stepRows) {
+      const cleanTitle = (step.title || step.kind).replace(/\s+/g, " ").trim().slice(0, 64);
+      const label = step.status === "error" || step.status === "denied" ? `${cleanTitle} (${step.status})` : cleanTitle;
+      const list = grouped.get(step.messageId) ?? [];
+      const prev = list.at(-1);
+      if (prev && prev.label === label) prev.count += 1;
+      else if (list.length < 10) list.push({ label, count: 1 });
+      grouped.set(step.messageId, list);
+    }
+    for (const [msgId, list] of grouped) {
+      const summary = list.map((item) => (item.count > 1 ? `${item.label} ×${item.count}` : item.label)).join(", ");
+      if (summary) actionsByMessage.set(msgId, summary);
+    }
+  }
+  const history = filtered.map((message) => {
+    let content =
+      multi && message.role === "user" && message.authorName
+        ? `${message.authorName}: ${message.content}`
+        : message.content;
+    if (message.role === "user") {
+      const { files } = splitAttachments(message.content);
+      if (files.length > 0) {
+        content += `\n[Earlier turn attachments: ${files.map((f) => `${f.name} (id=${f.id})`).join(", ")}]`;
+      }
+    } else {
+      const ledger = actionsByMessage.get(message.id);
+      if (ledger) content += `\n[Actions taken: ${ledger}]`;
+    }
+    return { id: message.id, role: message.role, content };
+  });
   return {
     id: thread.id,
     workspaceId: thread.workspaceId,

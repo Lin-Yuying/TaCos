@@ -4,7 +4,7 @@ import { agentMessages } from "@/db/schema";
 import { getContextState, loadThreadForTurn, saveContextSummary } from "@/lib/agent-threads";
 import type { AgentApiEndpoint } from "@/lib/agent-api-config";
 import { fetchChat, modelFor, type ApiChatMessage } from "@/lib/agent-api-client";
-import { CONTEXT_COMPACT_CHARS } from "@/lib/agent-context.shared";
+import { compactionThresholdChars } from "@/lib/agent-context.shared";
 
 // #79: long API-agent threads compact instead of failing on the context limit. Older
 // messages become one stored summary; the boundary message id means a later turn only
@@ -14,10 +14,9 @@ import { CONTEXT_COMPACT_CHARS } from "@/lib/agent-context.shared";
 const RAW_LIMIT = 120;
 const KEEP_RECENT = 14;
 const COMPACT_AFTER_MESSAGES = 30;
-const COMPACT_AFTER_CHARS = CONTEXT_COMPACT_CHARS;
 const MIN_COMPACT_MESSAGES = 6;
 const MIN_COMPACT_CHARS = 12_000;
-const TRANSCRIPT_CHAR_LIMIT = 60_000;
+const TRANSCRIPT_CHAR_LIMIT = 80_000;
 
 export type ApiHistory = {
   history: { role: "user" | "assistant"; content: string }[];
@@ -62,7 +61,7 @@ async function summarize(input: {
     {
       role: "system",
       content:
-        "Summarize this TaCos agent conversation so a later turn can continue from it. Keep: the user's goal, decisions, task identifiers, files/documents touched, tool results that still matter, and open work. Drop small talk and duplicated text. Write compact prose, at most 350 words. Do not invent anything.",
+        "Summarize this TaCos agent conversation so a later turn or another harness can continue seamlessly. Organize into concise sections: Goal, Decisions, Task/Doc IDs & Files, Key Findings/Tool Results, and Open Work. Drop small talk and duplicated text. Write compact prose, at most 650 words. Do not invent anything.",
     },
     {
       role: "user",
@@ -81,7 +80,7 @@ async function summarize(input: {
         model: modelFor(endpoint, input.model),
         messages: prompt,
         stream: false,
-        maxTokens: 700,
+        maxTokens: 1_200,
         temperature: 0.2,
         signal: input.signal
           ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)])
@@ -107,7 +106,7 @@ async function summarize(input: {
                 .trim()
             : "";
       if (summary) {
-        return { summary: summary.slice(0, 8_000), through: input.messages.at(-1)!.id };
+        return { summary: summary.slice(0, 12_000), through: input.messages.at(-1)!.id };
       }
     } catch {
       /* try the next endpoint */
@@ -144,10 +143,11 @@ export async function prepareApiHistory(input: {
   let compacted = 0;
 
   const chars = context.reduce((sum, row) => sum + row.content.length, 0);
+  const compactAfterChars = compactionThresholdChars("api", input.model);
   const shouldCompact =
     Boolean(input.forceCompact) ||
     context.length > COMPACT_AFTER_MESSAGES ||
-    (chars > COMPACT_AFTER_CHARS && context.length > KEEP_RECENT + MIN_COMPACT_MESSAGES);
+    (chars > compactAfterChars && context.length > KEEP_RECENT + MIN_COMPACT_MESSAGES);
   const keepTail = input.forceCompact ? (context.length > 4 ? 2 : 0) : KEEP_RECENT;
   const candidates = shouldCompact ? context.slice(0, Math.max(0, context.length - keepTail)) : [];
   const candidateChars = candidates.reduce((sum, row) => sum + row.content.length, 0);
@@ -252,4 +252,56 @@ export async function prepareHarnessHistory<T extends { id: string }>(input: {
   }
   const history = keep(tail);
   return { history, summary, omitted: tail.length - history.length };
+}
+
+function deterministicCompactDigest(previous: string, rows: RawMessage[]): string {
+  const lines: string[] = [];
+  if (previous.trim()) lines.push(previous.trim().slice(0, 1_500));
+  lines.push("Checkpoint digest (synced after CLI /compact):");
+  for (const row of rows.slice(-16)) {
+    const speaker = row.role === "user" ? "User" : "Assistant";
+    const snippet = row.content.replace(/\s+/g, " ").trim().slice(0, 180);
+    if (snippet) lines.push(`- ${speaker}: ${snippet}`);
+  }
+  return lines.join("\n").slice(0, 4_000);
+}
+
+/**
+ * After a CLI harness completes `/compact`, sync a checkpoint summary into
+ * `agent_threads.context_summary` so switching harnesses later retains compacted context.
+ */
+export async function syncCliCompactSummary(input: {
+  threadId: string;
+  userId: string;
+  throughMessageId?: string;
+}): Promise<boolean> {
+  const raw = await rawHistory(input.threadId);
+  if (raw.length < 2) return false;
+  const cut = input.throughMessageId
+    ? raw.findIndex((row) => row.id === input.throughMessageId)
+    : raw.length - 1;
+  // Fold everything before the `/compact` command pair itself.
+  const end = cut >= 2 ? cut - 1 : raw.length - 1;
+  const state = await getContextState(input.threadId);
+  const start = state.through ? raw.findIndex((row) => row.id === state.through) + 1 : 0;
+  const candidates = raw.slice(Math.max(0, start), Math.max(0, end));
+  if (candidates.length < 2) return false;
+  const { resolveAgentApiEndpoints } = await import("@/lib/agent-api-config");
+  const endpoints = await resolveAgentApiEndpoints(input.userId).catch(() => []);
+  const folded =
+    endpoints.length > 0
+      ? await summarize({
+          endpoints,
+          model: "",
+          previous: state.summary,
+          messages: candidates,
+        }).catch(() => null)
+      : null;
+  if (folded) {
+    await saveContextSummary(input.threadId, folded.summary, folded.through);
+    return true;
+  }
+  const digest = deterministicCompactDigest(state.summary, candidates);
+  await saveContextSummary(input.threadId, digest, candidates.at(-1)!.id);
+  return true;
 }
