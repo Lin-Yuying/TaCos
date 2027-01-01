@@ -33,7 +33,6 @@ import { LIVE_EVENT } from "@/components/live-refresh";
 
 import { createContext,useContext,useCallback,memo, Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -43,23 +42,16 @@ import {
   Bot,
   Check,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Copy,
   Brain,
-  Cpu,
-  Dot,
-  ExternalLink,
   EyeOff,
   FileText,
   Folder,
   GitBranch,
   Globe,
   Info,
-  Link2,
   Loader2,
-  Lock,
-  MoreHorizontal,
   Package,
   PanelLeft,
   PanelRight,
@@ -110,16 +102,12 @@ import {
 import { uploadPageFile } from "@/lib/upload-client";
 import { rememberHarness, type AgentApprovalCard, type AgentStepFrame } from "@/lib/ai-client";
 import {
-  deleteAgentThreadAction,
   forkAgentThreadFromMessageAction,
-  renameAgentThreadAction,
   setAgentThreadApprovalAction,
   setAgentThreadEngineAction,
   setAgentThreadModelAction,
   setAgentThreadPinnedAction,
   setAgentThreadProjectAction,
-  setAgentThreadUnreadAction,
-  setAgentThreadVisibilityAction,
   startAgentThreadAction,
   getHarnessSubscriptionAction,
   previewHarnessSwitchAction,
@@ -1090,11 +1078,6 @@ function ProjectChip({
       )}
     </Menu>
   );
-}
-
-// design-final p04/06: a plain section label inside a menu.
-function MenuLabel({ children }: { children: ReactNode }) {
-  return <p className="px-2 pb-1 pt-1.5 text-small text-muted">{children}</p>;
 }
 
 function SectionLabel({ children }: { children: ReactNode }) {
@@ -2867,58 +2850,6 @@ function Composer({
   );
 }
 
-// The new-conversation visibility control sits under the card.
-function ComposerContext({ children }: { children: ReactNode }) {
-  return <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-1 px-1">{children}</div>;
-}
-
-function ThreadRenameInput({
-  threadId,
-  value,
-  onChange,
-  onCommit,
-  onCancel,
-}: {
-  threadId: string;
-  value: string;
-  onChange: (value: string) => void;
-  onCommit: () => void;
-  onCancel: () => void;
-}) {
-  const ref = useRef<HTMLInputElement | null>(null);
-  // Focus after the menu that opened this editor is gone: autoFocus would fire first and
-  // the removed menu button would then drop focus to the body, committing instantly.
-  useEffect(() => {
-    ref.current?.focus();
-    ref.current?.select();
-  }, []);
-  return (
-    <input
-      ref={ref}
-      data-thread-rename={threadId}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      onBlur={(event) => {
-        // A conversation is listed twice (its project group and Recents), so both copies
-        // render this editor. Focus passing between them must not end the edit.
-        const next = event.relatedTarget as HTMLElement | null;
-        if (next?.getAttribute("data-thread-rename") === threadId) return;
-        onCommit();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          onCommit();
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          onCancel();
-        }
-      }}
-      className="h-[24px] w-full min-w-0 rounded border border-border-strong bg-bg px-1.5 text-body outline-none"
-    />
-  );
-}
-
 // design-final p04/01, p04/05, p04/06: a new chat with My agent. The harness chip changes this
 // chat only; Temporary starts a chat that uses no memory and keeps none.
 function StartComposer({
@@ -4606,7 +4537,7 @@ function Conversation({
             </>
           )}
           <span className="inline-flex shrink-0 items-center">
-            {view?.kind === "proactive" || view?.kind === "project_track" || view?.kind === "peer_agent" || view?.kind === "briefing" ? (
+            {view?.kind === "proactive" || view?.kind === "peer_agent" ? (
               <AgentFace size={18} />
             ) : (
               <AssigneeAvatar
@@ -4619,19 +4550,9 @@ function Conversation({
           <h1 className="min-w-0 truncate text-body font-semibold text-text max-[600px]:flex-1 max-[600px]:text-lead" title={threadTitle}>
             {threadTitle}
           </h1>
-          {view?.kind === "project_track" && (
-            <span className="ml-1.5 hidden shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-meta text-muted @[540px]:inline-flex" data-testid="project-track-badge">
-              {view.roundCount ? t("Project progress · Round {n}", { n: String(view.roundCount) }) : t("Project progress")}
-            </span>
-          )}
           {view?.kind === "peer_agent" && (
             <span className="ml-1.5 hidden shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-meta text-muted @[540px]:inline-flex" data-testid="peer-agent-badge">
               {t("Between agents · Work only")}
-            </span>
-          )}
-          {view?.kind === "briefing" && (
-            <span className="ml-1.5 hidden shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-meta text-muted @[540px]:inline-flex">
-              {t("Daily briefing")}
             </span>
           )}
           {view?.kind === "task" && view.identifier && (

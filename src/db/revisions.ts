@@ -12,7 +12,7 @@ export function ensureRevisions(db: Database.Database) {
     project_board_messages: "projects", artifacts: "projects", entity_reactions: "projects", mcp_agent_presence: "tasks",
     watchers: "permissions",
     agent_threads: "threads", agent_runs: "threads", workspace_members: "permissions", workspaces: "permissions",
-    personal_entity_state: "personal", personal_task_views: "personal",
+    personal_entity_state: "personal",
     automation_rules: "automations", automation_runs: "automations", automation_audit: "automations",
   };
   const via: Record<string, [string, string]> = {

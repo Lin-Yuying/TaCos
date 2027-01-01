@@ -1036,7 +1036,6 @@ function tabMeta(
   t: Translate,
   agents: { id: string; name: string }[] = [],
   skills: { id: string; name: string }[] = [],
-  squads: { id: string; name: string }[] = [],
 ) {
   const [pathname, query = ""] = key.split("?");
   const params = new URLSearchParams(query);
@@ -1086,9 +1085,6 @@ function tabMeta(
   }
   const skillPage = pathname.match(new RegExp(`^/${workspace.id}/team/skills/([^/]+)$`));
   if (skillPage) return { label: skills.find((skill) => skill.id === skillPage[1])?.name ?? t("Skill"), icon: <BookOpen size={13} /> };
-  const squadPage = pathname.match(new RegExp(`^/${workspace.id}/team/squads/([^/]+)$`));
-  // design-final p22/01: a squad's tab carries the people glyph and its name.
-  if (squadPage) return { label: squads.find((squad) => squad.id === squadPage[1])?.name ?? t("Squad"), icon: <Users size={13} /> };
   if (pathname === `/${workspace.id}/projects`) return { label: t("Projects"), icon: <Layers size={13} /> };
   const projectPage = pathname.match(new RegExp(`^/${workspace.id}/projects/([^/]+)(?:/issues)?$`));
   if (projectPage) {
@@ -1143,7 +1139,6 @@ function TabBar({
   pages,
   agents,
   skills,
-  squads,
   user,
   rail,
   sidebarWidth,
@@ -1159,7 +1154,6 @@ function TabBar({
   pages: PageSummary[];
   agents: { id: string; name: string }[];
   skills: { id: string; name: string }[];
-  squads: { id: string; name: string }[];
   user: UserInfo;
   rail: boolean;
   sidebarWidth: number;
@@ -1503,7 +1497,7 @@ function TabBar({
 
       <div ref={stripRef} className="app-tabstrip flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden py-1">
         {shownTabs.map((key) => {
-          const { label, icon } = tabMeta(key, workspace, projects, members, pages, t, agents, skills, squads);
+          const { label, icon } = tabMeta(key, workspace, projects, members, pages, t, agents, skills);
           const isActive = sameTab(key, current);
           const shortLabel = [...label].length <= 4;
           const sizing = isActive
@@ -1550,7 +1544,7 @@ function TabBar({
         })}
       </div>
 
-      <Menu align="right" width={300} ariaLabel={t("Open tabs")} trigger={<span className="tabular-nums">{hiddenTabs.length>0?`+${hiddenTabs.length}`:<History size={16} />}</span>} triggerClassName={`${ICON_BTN} text-small`}>{close=><>{visible.length===0&&recentTabs.length===0&&<div className="px-2 py-1.5 text-small text-faint">{t("No closed tabs yet")}</div>}{visible.map(key=><MenuItem key={key} onSelect={()=>{close();router.push(tabHref(key));}}>{tabMeta(key,workspace,projects,members,pages,t,agents,skills,squads).label}</MenuItem>)}{recentTabs.length>0&&<div className="border-t border-border px-2 py-1 text-small text-faint">{t("Recently closed")}</div>}{recentTabs.map(key=><MenuItem key={key} onSelect={()=>{close();setRecentTabs(previous=>previous.filter(item=>item!==key));openAsNew.current=true;router.push(key);}}>{tabMeta(key,workspace,projects,members,pages,t,agents,skills,squads).label}</MenuItem>)}</>}</Menu>
+      <Menu align="right" width={300} ariaLabel={t("Open tabs")} trigger={<span className="tabular-nums">{hiddenTabs.length>0?`+${hiddenTabs.length}`:<History size={16} />}</span>} triggerClassName={`${ICON_BTN} text-small`}>{close=><>{visible.length===0&&recentTabs.length===0&&<div className="px-2 py-1.5 text-small text-faint">{t("No closed tabs yet")}</div>}{visible.map(key=><MenuItem key={key} onSelect={()=>{close();router.push(tabHref(key));}}>{tabMeta(key,workspace,projects,members,pages,t,agents,skills).label}</MenuItem>)}{recentTabs.length>0&&<div className="border-t border-border px-2 py-1 text-small text-faint">{t("Recently closed")}</div>}{recentTabs.map(key=><MenuItem key={key} onSelect={()=>{close();setRecentTabs(previous=>previous.filter(item=>item!==key));openAsNew.current=true;router.push(key);}}>{tabMeta(key,workspace,projects,members,pages,t,agents,skills).label}</MenuItem>)}</>}</Menu>
 
       <DesktopAppUpdateButton />
 
@@ -1768,7 +1762,6 @@ export function WorkspaceShell({
           pages={pages}
           agents={sidebar.agents}
           skills={sidebar.skills}
-          squads={sidebar.squads}
           user={user}
           rail={rail}
           sidebarWidth={sidebarWidth}

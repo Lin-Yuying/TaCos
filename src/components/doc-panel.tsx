@@ -61,7 +61,7 @@ function DocPanel({
 }) {
   const t = useT();
   const router = useRouter();
-  const { openPage, toast } = useUI();
+  const { openPage } = useUI();
   const [detail, setDetail] = useState<PageDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [failed, setFailed] = useState(false);

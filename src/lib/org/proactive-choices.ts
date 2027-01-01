@@ -6,7 +6,6 @@ export type ProactiveSettings = {
   onTasks: boolean;
   onProjects: boolean;
   onPeerMessages: boolean;
-  autonomousAdvance: boolean;
   perHour: number;
 };
 export const PROACTIVE_DEFAULTS: ProactiveSettings = {
@@ -15,7 +14,6 @@ export const PROACTIVE_DEFAULTS: ProactiveSettings = {
   onTasks: true,
   onProjects: true,
   onPeerMessages: true,
-  autonomousAdvance: false,
   perHour: 1,
 };
 export const PER_HOUR_CHOICES = [1, 2, 4, 6] as const;

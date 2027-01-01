@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { isTyping, useUI } from "@/components/ui-context";
@@ -79,56 +79,6 @@ export function useMatchingDetailSource(kind: "task" | "document") {
   return source?.url === path + (context ? `?${context}` : "") ? source : null;
 }
 
-export function DetailBreadcrumb({
-  kind,
-  fallback,
-  identifier,
-  title,
-}: {
-  kind: "task" | "document";
-  fallback?: string[];
-  identifier?: string;
-  title?: string;
-}) {
-  const t = useT();
-  const router = useRouter();
-  const path = usePathname();
-  const search = useSearchParams();
-  const { openIssueId, openPageId } = useUI();
-  const source = useCurrentDetailSource(kind);
-  const active = kind === "task" ? openIssueId : openPageId;
-  const sourceContext = new URLSearchParams(source?.url.split("?")[1] ?? "");
-  const samePage = source?.url.split("?")[0] === path && contextKey(sourceContext) === contextKey(search);
-  const labels = samePage ? source?.breadcrumb?.length ? source.breadcrumb : fallback : fallback;
-  if (!active || !labels?.length) return null;
-  const back = () => {
-    if (samePage && source) router.push(source.url, { scroll: false });
-  };
-  return (
-    <nav data-testid={`${kind}-breadcrumb`} aria-label={t("Breadcrumb")} className="flex min-w-0 items-center gap-1 text-small text-faint">
-      {labels.map((label, index) => (
-        <Fragment key={`${label}:${index}`}>
-          {index > 0 && <span aria-hidden="true">/</span>}
-          {samePage && source ? (
-            <button type="button" onClick={back} title={label} className="max-w-[180px] shrink truncate rounded hover:text-text">
-              {label}
-            </button>
-          ) : (
-            <span title={label} className="max-w-[180px] shrink truncate">{label}</span>
-          )}
-        </Fragment>
-      ))}
-      {identifier && <>
-        <span aria-hidden="true">/</span>
-        <span title={identifier} className="min-w-0 shrink truncate font-mono">{identifier}</span>
-      </>}
-      {title && <>
-        {!identifier && <span aria-hidden="true">/</span>}
-        <span aria-current="page" title={title} className="min-w-0 truncate text-muted">{title}</span>
-      </>}
-    </nav>
-  );
-}
 export function DetailNavigation({
   kind,
   id,

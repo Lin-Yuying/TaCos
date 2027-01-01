@@ -1,8 +1,5 @@
 "use client";
 
-import { SquadLimitNotice, useSquadOfTask } from "@/components/squads-view";
-import { assignSquadAction } from "@/app/squad-actions";
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link2, ListTree, OctagonAlert, Plus } from "lucide-react";
 import { Menu, MenuItem } from "@/components/menu";
@@ -119,7 +116,6 @@ function IssuePanel({
   const isFavorite = taskFavorites.some(task => task.id === id);
   // H-COLLAB-13: reload the task when another member changes something.
   const live = useLiveTick();
-  const squad = useSquadOfTask(workspaceId, id, detail?.squadId ?? null, detail?.updatedAt);
 
   async function toggleFavorite() {
     if (favoriteBusy) return;
@@ -201,15 +197,6 @@ function IssuePanel({
     });
   }
 
-  function assignSquad(squadId: string | null) {
-    void mutate(() => assignSquadAction(workspaceId, id, squadId)).then((ok) => {
-      if (ok) {
-        setDelegationRefresh((n) => n + 1);
-        setFinished((n) => n + 1);
-      }
-    });
-  }
-
   async function addSubtask(title: string) {
     if (!detail) return false;
     return mutate(async () => {
@@ -266,10 +253,8 @@ function IssuePanel({
 
   // Activity besides comments, and the run card under a comment (hooks run before the early return).
   const activity = useActivity({
-    events: detail?.events ?? [],
     runs,
     comments: detail?.comments ?? [],
-    squad,
     workspaceId,
     currentUserId,
     assigneeNames: (detail?.assignees ?? []).map((person) => person.id === currentUserId ? t("You") : person.displayName),
@@ -360,13 +345,10 @@ function IssuePanel({
         <SourceChatRow workspaceId={workspaceId} threadId={detail.sourceThreadId} />
         <PropertiesGrid
           detail={detail}
-          squad={squad}
-          reviewer={squad?.reviewer ?? null}
           members={members}
           assigneeCandidates={assigneeCandidates}
           canChangeStatus={canChangeStatus}
           onCollection={changeCollection}
-          onAssignSquad={assignSquad}
           onUpdate={update}
           recurrence={<RecurrenceRow detail={detail} onUpdate={update} />}
           more={<>
@@ -442,15 +424,6 @@ function IssuePanel({
           </section>
         )}
 
-        {squad?.limit && (
-          <div className="mt-4">
-            <SquadLimitNotice
-              squad={squad}
-              onReassign={() => void mutate(() => assignSquadAction(workspaceId, detail.id, null))}
-              onReply={() => openComment()}
-            />
-          </div>
-        )}
         {approvalState && approvalState.cards.length > 0 && (
           <div className="mt-4 space-y-2 rounded-lg border border-border-strong bg-surface p-3" data-testid="task-inline-approval">
             <div className="flex items-center gap-2 text-small font-medium text-text">
@@ -532,7 +505,6 @@ function IssuePanel({
             canModerate={detail.createdBy === currentUserId}
             members={members}
             comments={comments}
-            leaderName={squad?.leaderName ?? null}
             timeline={activity.timeline}
             afterComment={activity.afterComment}
             onReply={(item, name) => { setReplyTo({ id: item.id, name }); openComment(); }}

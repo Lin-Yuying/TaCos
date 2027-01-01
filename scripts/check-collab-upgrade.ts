@@ -53,7 +53,6 @@ async function main() {
   const { patchProjectOverview } = await import("../src/lib/project-overview-store");
   const { assertProjectNotPaused } = await import("../src/lib/project-pause-guard");
   const { executeAgentTool } = await import("../src/lib/agent-tools");
-  const { createSquad, updateSquad } = await import("../src/lib/org/squads");
   const { publishArtifact, fetchArtifact, presignS3Url } = await import("../src/lib/artifacts");
   const { listProjectResources } = await import("../src/lib/resources");
   const { createMcpServer } = await import("../mcp/create-server");
@@ -373,37 +372,6 @@ async function main() {
       "API key cannot self-approve a pending task when mcpAutoApproveIssues is enabled"
     );
     await patchProjectOverview(ws.id, core.id, alex.id, "mcpAutoApproveIssues", "0");
-
-    // Configurable Squad dailyLimit.
-    const leaderId = crypto.randomUUID();
-    const now = new Date().toISOString();
-    await db.insert(workspaceAgents).values({
-      id: leaderId,
-      workspaceId: ws.id,
-      name: "Collab Leader",
-      source: "harness",
-      engine: "codex",
-      personal: 0,
-      userId: null,
-      createdBy: alex.id,
-      managerId: alex.id,
-      createdAt: now,
-      updatedAt: now,
-    } as never);
-    const squad = createSquad(ws.id, alex.id, {
-      name: "Research Squad",
-      leaderAgentId: leaderId,
-      dailyLimit: 75,
-      members: [],
-    });
-    assert.equal(squad.dailyLimit, 75, "createSquad persists dailyLimit");
-    const updatedSquad = updateSquad(ws.id, alex.id, squad.id, {
-      name: "Research Squad",
-      leaderAgentId: leaderId,
-      dailyLimit: 120,
-      members: [],
-    });
-    assert.equal(updatedSquad.dailyLimit, 120, "updateSquad persists updated dailyLimit");
   }
 
   // 7. Dual-Mode Large Artifacts + Overview Resources + AWS SigV4 Presigner + In-Process MCP Parity.

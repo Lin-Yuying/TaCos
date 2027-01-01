@@ -96,7 +96,7 @@ net.createServer((socket) => socket.end("ok")).listen(port, "127.0.0.1");
 
   // Security triage: a key leaves with the person who made it; a reset locks the old session out.
   const { createSiteMember, setMemberPassword } = await import("../src/lib/admin");
-  const { createApiKey, createWorkspace, inviteMember, leaveWorkspace, listMembers, removeMember, setMemberRole, verifyApiKey } = await import("../src/lib/issues");
+  const { createApiKey, createWorkspace, inviteTeammates, leaveWorkspace, listMembers, removeMember, setMemberRole, verifyApiKey } = await import("../src/lib/issues");
   const { createSession } = await import("../src/lib/auth");
   const { getDb } = await import("../src/db/client");
   const { sessions } = await import("../src/db/schema");
@@ -105,13 +105,13 @@ net.createServer((socket) => socket.end("ok")).listen(port, "127.0.0.1");
   const owner = await createSiteMember({ username: "owner", displayName: "Owner", password: "password-1" });
   const member = await createSiteMember({ username: "member", displayName: "Member", password: "password-1" });
   const workspace = await createWorkspace({ name: "Team", key: "TEAM", adminUserId: owner.id });
-  await inviteMember(workspace.id, "member");
+  await inviteTeammates(workspace.id, ["member"], "member");
   const { key } = await createApiKey(workspace.id, "script", ["read", "write"], null, 90, member.id);
   assert(await verifyApiKey(key), "a member's key works");
   const teammate = await createSiteMember({ username: "teammate", displayName: "Teammate", password: "password-1" });
   const secondAdmin = await createSiteMember({ username: "second-admin", displayName: "Second Admin", password: "password-1" });
-  await inviteMember(workspace.id, teammate.username);
-  await inviteMember(workspace.id, secondAdmin.username);
+  await inviteTeammates(workspace.id, [teammate.username], "member");
+  await inviteTeammates(workspace.id, [secondAdmin.username], "member");
   await setMemberRole(workspace.id, secondAdmin.id, "admin", owner.id);
   const expectForbidden = async (action: Promise<unknown>, message: string) => {
     try { await action; } catch (error) {
@@ -129,7 +129,7 @@ net.createServer((socket) => socket.end("ok")).listen(port, "127.0.0.1");
   await expectForbidden(setMemberRole(workspace.id, teammate.id, "admin", member.id), "Only the workspace owner can change member roles");
   await expectForbidden(setMemberRole(workspace.id, teammate.id, "admin", secondAdmin.id), "Only the workspace owner can change member roles");
   const third = await createSiteMember({ username: "third-admin", displayName: "Third", password: "password-1" });
-  await inviteMember(workspace.id, third.username);
+  await inviteTeammates(workspace.id, [third.username], "member");
   await setMemberRole(workspace.id, third.id, "admin", owner.id);
   await expectForbidden(removeMember(workspace.id, third.id, secondAdmin.id), "Only the workspace owner can remove a co-admin");
   await leaveWorkspace(workspace.id, teammate.id);

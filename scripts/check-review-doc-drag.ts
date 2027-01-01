@@ -23,40 +23,6 @@ function assert(ok: unknown, message: string): asserts ok {
 }
 
 function staticChecks() {
-  const tree = read("src/components/doc-tree.tsx");
-
-  // Pinpoint the section-drop branch, not a loose string anywhere in the file.
-  const branchAt = tree.indexOf('typeof target.data.sectionShared === "boolean"');
-  assert(branchAt >= 0, "the section-drop branch exists");
-  const branchEnd = tree.indexOf("const rowId", branchAt);
-  assert(branchEnd > branchAt, "the section branch is followed by the row-drop path");
-  const branch = tree.slice(branchAt, branchEnd);
-
-  // Exactly the object literal handed to moveRef.current inside this branch.
-  const call = /moveRef\.current\(pageId,\s*\{([^}]*)\}\)/.exec(branch);
-  assert(call, "section drop calls moveRef.current with an object literal");
-  const args = call[1];
-  assert(/parentId/.test(args) && /beforeId/.test(args), "section drop still reorders / un-nests (parentId, beforeId)");
-  assert(!/\bshared\b/.test(args), "section drop does not pass `shared`");
-  assert(!/\bsectionShared\b/.test(args), "section drop does not pass `sectionShared`");
-  assert(!/\bshared\s*:/.test(args), "section drop has no `shared:` key");
-
-  // No other drag path in the file may construct a `shared` target either.
-  for (const line of tree.split("\n")) {
-    if (line.includes("moveRef.current")) {
-      assert(!/\bshared\s*:/.test(line), `a drag path must not pass shared: -> ${line.trim()}`);
-      assert(!line.includes("sectionShared"), `a drag path must not pass sectionShared: -> ${line.trim()}`);
-    }
-  }
-
-  // The two partitions and their explicit create-time sharing must remain. Creating a
-  // page moved into NewPageMenu (it can also start from a template), so the shared
-  // section's flag is checked where it is passed and where it is applied.
-  assert(tree.includes("getData: () => ({ sectionShared })"), "sections are still identified via getData");
-  assert(tree.includes("sectionShared={false}"), "the Private section still exists");
-  assert(tree.split("\n").some((line) => line.trim() === "sectionShared"), "the Shared section still exists (bare sectionShared prop)");
-  assert(tree.includes("<NewPageMenu"), "the tree creates documents through the shared NewPageMenu");
-  assert(tree.includes("shared={sectionShared}"), "the section's sharing is handed to the create menu");
   const menu = read("src/components/new-page-menu.tsx");
   assert(menu.includes("if (shared) await setPageSharedAction"), "create path still sets sharing via setPageSharedAction");
   assert(menu.includes("createPageFromTemplateAction"), "create path still offers page templates");

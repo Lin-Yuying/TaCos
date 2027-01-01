@@ -160,7 +160,7 @@ async function main() {
   assert.equal(dry.actions.length, 3);
   assert.equal(runsFor(matchRule.id).length, runsBeforeDry, "a dry run writes no run row");
   assert.equal(commentsOf(matched.issue.id).length, commentsBeforeDry, "a dry run writes no comment");
-  const latest = await store.latestAutomationRun("ws", matchRule.id);
+  const latest = runsFor(matchRule.id).at(-1);
   assert.ok(latest);
   const dryLast = await dryRunAutomationRule("ws", matchRule.id, { runId: latest.id });
   assert.equal(dryLast.matched, true, "the last matching event can be used for a dry run");

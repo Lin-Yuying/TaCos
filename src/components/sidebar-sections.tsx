@@ -28,8 +28,6 @@ export type SidebarData = {
   agents: { id: string; name: string }[];
   /** Workspace skills, for a skill page's tab (p23/06). */
   skills: { id: string; name: string }[];
-  /** Squads, for a squad page's tab (p22/01). */
-  squads: { id: string; name: string }[];
 };
 
 const ROW = "group/row relative flex h-[30px] items-center gap-[9px] rounded-[7px] pl-3.5 pr-2 text-small transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30";

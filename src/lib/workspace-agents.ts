@@ -11,7 +11,6 @@ import { isServerMode } from "@/lib/server-mode";
 import { TacosError } from "@/lib/tacos-error";
 import { assertCanManageAgent, canManageAgent } from "@/lib/org/managers";
 import { dropAgentSkills } from "@/lib/org/skills";
-import { dropFromSquads, squadLedBy } from "@/lib/org/squads";
 import { instructionsChange, recordAgentHistory } from "@/lib/org/agent-history";
 import { normalizeSandboxReadonlyPaths, parseSandboxReadonlyPaths } from "@/lib/harness/sandbox";
 
@@ -67,8 +66,6 @@ export type AgentOption = {
   hint: string | null;
 };
 
-const SOURCES: AgentSource[] = ["harness", "api"];
-const APPROVALS: AgentApproval[] = ["ask", "auto", "full"];
 const DEFAULT_PERSONAL_NAME = "My agent";
 const PAUSED_HINT = "This agent is paused until the workspace owner or a co-admin picks a new manager.";
 
@@ -420,8 +417,6 @@ export async function deleteAgent(workspaceId: string, userId: string, agentId: 
   if (!current) throw new TacosError("Agent not found", 404);
   if (current.personal && !current.mine) throw new TacosError("Not your agent", 403);
   assertCanManageAgent(workspaceId, userId, agentId);
-  const leads = squadLedBy(workspaceId, agentId);
-  if (leads) throw new TacosError(`${current.name} leads ${leads}. Pick another leader first.`, 409);
   const db = getDb();
   const [row] = await db
     .select({ userId: workspaceAgents.userId })
@@ -438,7 +433,6 @@ export async function deleteAgent(workspaceId: string, userId: string, agentId: 
     .delete(workspaceAgents)
     .where(and(eq(workspaceAgents.workspaceId, workspaceId), eq(workspaceAgents.id, agentId)));
   dropAgentSkills(agentId);
-  if (row?.userId) dropFromSquads(db.$client, workspaceId, row.userId);
   // The users row stays so earlier history still names the agent; membership ends.
   if (row?.userId) {
     await db
@@ -497,6 +491,3 @@ export async function resolveDelegationAgent(input: {
 export function agentCoversProject(agent: Pick<AgentView, "personal" | "projectIds">, projectId: string): boolean {
   return agent.personal || agent.projectIds.length === 0 || agent.projectIds.includes(projectId);
 }
-
-export const AGENT_SOURCES = SOURCES;
-export const AGENT_APPROVALS = APPROVALS;

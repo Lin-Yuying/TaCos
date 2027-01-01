@@ -27,7 +27,6 @@ import {
   X,
   ArrowLeft,
   ChevronRight,
-  Lock,
   MessageSquare,
 } from "lucide-react";
 import { Menu, MenuItem } from "@/components/menu";

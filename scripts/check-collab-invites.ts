@@ -17,22 +17,17 @@ async function main() {
   assert(dialog.includes("/join/"), "the invite dialog must show the invite link");
   assert(dialog.includes("inviteTeammatesAction"), "the invite dialog must invite by email or user name");
   const actions = fs.readFileSync(path.join(root, "src/app/auth-actions.ts"), "utf8");
-  assert(/inviteMemberAction[\s\S]{0,400}requireAdmin/.test(actions), "only an admin may invite directly");
   assert(/inviteTeammatesAction[\s\S]{0,300}requireAdmin/.test(actions), "only an admin may invite by email");
 
   const { getDb } = await import("../src/db/client");
   const { users, workspaceMembers, workspaces } = await import("../src/db/schema");
   const { and, eq } = await import("drizzle-orm");
-  const lib = (await import("../src/lib/issues")) as Record<string, unknown>;
-  const describe = lib.describeInvite as ((code: string) => Promise<{ name: string } | null>) | undefined;
-  const invite = lib.inviteMember as ((ws: string, who: string) => Promise<{ username: string }>) | undefined;
-  assert(typeof describe === "function" && typeof invite === "function", "describeInvite and inviteMember must exist");
-  const { getJoinCode, joinWorkspace, rotateJoinCode } = await import("../src/lib/issues");
+  const { describeInvite, getJoinCode, inviteTeammates, joinWorkspace, rotateJoinCode } = await import("../src/lib/issues");
   const db = getDb();
   const [ws] = await db.select().from(workspaces).limit(1);
   const code = (await getJoinCode(ws.id))!;
-  assert((await describe(code))?.name === ws.name, "describeInvite must name the workspace");
-  assert((await describe("TACOS-NOPE")) === null, "an unknown code must give null");
+  assert((await describeInvite(code))?.name === ws.name, "describeInvite must name the workspace");
+  assert((await describeInvite("TACOS-NOPE")) === null, "an unknown code must give null");
 
   const now = new Date().toISOString();
   const mk = async (username: string) => {
@@ -47,17 +42,15 @@ async function main() {
   assert(await isMember(newcomer), "a new user joins through the invite link code");
 
   const existing = await mk("existing.user");
-  const added = await invite(ws.id, "@Existing.User");
-  assert(added.username === "existing.user" && (await isMember(existing)), "an admin adds an existing user by user name");
-  let threw = false;
-  try { await invite(ws.id, "existing.user"); } catch { threw = true; }
-  assert(threw, "inviting a member twice must fail");
-  threw = false;
-  try { await invite(ws.id, "ghost"); } catch { threw = true; }
-  assert(threw, "an unknown user name must fail");
+  const added = await inviteTeammates(ws.id, ["@Existing.User"], "member");
+  assert(added.added.length === 1 && (await isMember(existing)), "an admin adds an existing user by user name");
+  const twice = await inviteTeammates(ws.id, ["existing.user"], "member");
+  assert(twice.already.length === 1 && twice.added.length === 0, "inviting a member twice reports already");
+  const ghost = await inviteTeammates(ws.id, ["ghost"], "member");
+  assert(ghost.noAccount.includes("ghost") && ghost.added.length === 0, "an unknown user name reports noAccount");
 
   const fresh = await rotateJoinCode(ws.id, existing);
-  assert((await describe(code)) === null && (await describe(fresh)) !== null, "rotating the code must kill the old link");
+  assert((await describeInvite(code)) === null && (await describeInvite(fresh)) !== null, "rotating the code must kill the old link");
   console.log("check-collab-invites: pass");
 }
 

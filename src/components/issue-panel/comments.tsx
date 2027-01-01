@@ -38,7 +38,6 @@ export function CommentsSection({
   onReply,
   timeline = [],
   afterComment,
-  leaderName,
   onDetail,
 }: {
   workspaceId: string;
@@ -51,8 +50,6 @@ export function CommentsSection({
   timeline?: TimelineEntry[];
   /** What follows a comment, such as the run it started. */
   afterComment?: (item: Comment) => ReactNode;
-  /** The squad leader's name: its comments read "Triage leader commented". */
-  leaderName?: string | null;
   onDetail: (detail: IssueDetail) => void;
 }) {
   const t = useT();
@@ -134,7 +131,6 @@ export function CommentsSection({
         <div className="min-w-0">
         <div className={`flex items-center gap-2 text-small ${isReply ? "h-5" : "h-7"}`}>
           <span className="truncate"><b className="font-semibold">{authorName(item)}</b>
-            {leaderName && !item.author && item.agentAuthor === leaderName && <span className="text-meta text-faint"> {t("leader")}</span>}
             {" "}{isReply ? t("replied") : t("commented")}</span>
           <span suppressHydrationWarning className="ml-0.5 shrink-0 text-meta tabular-nums text-faint" title={item.createdAt}>
             {activityTime(item.createdAt, locale)}

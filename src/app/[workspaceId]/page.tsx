@@ -12,8 +12,6 @@ import { queryTaskView,type TaskQuery } from "@/lib/task-query";
 import { defaultTaskView, getTaskView, type TaskViewSummary } from "@/lib/task-views";
 import { EMPTY_VIEW } from "@/lib/task-view";
 
-type View = "all" | "active" | "open" | "my" | "unassigned" | "agent" | "delegated" | Status;
-
 export default async function WorkspaceIssuesPage({
   params,
   searchParams,
@@ -130,7 +128,7 @@ async function IssuesView({
         }}
         toolbarEnd={<TasksActions q={q} />}
         listVariant={tab === "assigned" ? "mine" : tab === "unassigned" ? "claim" : "all"}
-        listNote={tab === "unassigned" ? "Unassigned tasks in projects you belong to. Claim one to make it yours, or assign it to an agent or a squad. Agents don’t pick tasks up on their own." : undefined}
+        listNote={tab === "unassigned" ? "Unassigned tasks in projects you belong to. Claim one to make it yours, or assign it to an agent. Agents don’t pick tasks up on their own." : undefined}
         needsYou={needsYou}
         asks={asks}
         inlineViewTools

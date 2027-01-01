@@ -39,9 +39,7 @@ export type MyAgentRowState =
       error: string | null;
     }
   | { kind: "proactive"; suggestions: number }
-  | { kind: "project_track"; roundCount: number; running: boolean }
   | { kind: "peer_agent"; autoRounds: number }
-  | { kind: "briefing" }
   | { kind: "chat" };
 
 const DEVICE: Record<string, string> = { darwin: "Mac", win32: "PC", linux: "Linux computer" };
@@ -81,20 +79,11 @@ export function myAgentRowStates(threadIds: string[]): Record<string, MyAgentRow
       proactive IS NOT NULL AS proactive
     FROM agent_runs WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`);
   const open = sqlite.prepare("SELECT count(*) AS n FROM agent_suggestions WHERE thread_id = ? AND status = 'open'");
-  const rounds = sqlite.prepare("SELECT count(*) AS n FROM project_trajectory_rounds WHERE thread_id = ?");
   const out: Record<string, MyAgentRowState> = {};
   for (const thread of threads) {
     const run = latest.get(thread.id) as { status: string; review_status: string | null; error: string | null; created_at: string; proactive: number | null } | undefined;
-    if (thread.threadKind === "project_track") {
-      out[thread.id] = {
-        kind: "project_track",
-        roundCount: Number((rounds.get(thread.id) as { n: number } | undefined)?.n ?? 0),
-        running: run?.status === "running" || run?.status === "queued",
-      };
-    } else if (thread.threadKind === "peer_agent") {
+    if (thread.threadKind === "peer_agent") {
       out[thread.id] = { kind: "peer_agent", autoRounds: Number(thread.peerAutoRounds ?? 0) };
-    } else if (thread.threadKind === "briefing") {
-      out[thread.id] = { kind: "briefing" };
     } else if (run?.proactive === 1) {
       out[thread.id] = { kind: "proactive", suggestions: (open.get(thread.id) as { n: number }).n };
     } else if (thread.identifier) {
@@ -115,13 +104,12 @@ export function myAgentRowStates(threadIds: string[]): Record<string, MyAgentRow
  * run (Stop, add an instruction); for a proactive check, what woke it and its suggestions.
  */
 export type MyAgentThreadView = {
-  kind: "task" | "proactive" | "project_track" | "peer_agent" | "briefing" | "chat";
+  kind: "task" | "proactive" | "peer_agent" | "chat";
   identifier: string | null;
   taskTitle: string | null;
   taskStatus: string | null;
   run: { id: string; status: string; startedAt: string; review: string | null } | null;
   suggestions: Suggestion[];
-  roundCount?: number;
   peerName?: string | null;
   peerAutoRounds?: number;
 };
@@ -176,28 +164,6 @@ export function myAgentThreadView(workspaceId: string, userId: string, threadId:
       suggestions: [],
       peerName: other?.display_name ?? null,
       peerAutoRounds: Number(thread.peerAutoRounds ?? 0),
-    };
-  }
-  if (thread.threadKind === "project_track") {
-    const rc = sqlite.prepare("SELECT count(*) AS n FROM project_trajectory_rounds WHERE thread_id = ?").get(threadId) as { n: number } | undefined;
-    return {
-      kind: "project_track",
-      identifier: null,
-      taskTitle: null,
-      taskStatus: null,
-      run: run ? { id: run.id, status: run.status, startedAt: run.created_at, review: run.review_status } : null,
-      suggestions: [],
-      roundCount: Number(rc?.n ?? 0),
-    };
-  }
-  if (thread.threadKind === "briefing") {
-    return {
-      kind: "briefing",
-      identifier: null,
-      taskTitle: null,
-      taskStatus: null,
-      run: run ? { id: run.id, status: run.status, startedAt: run.created_at, review: run.review_status } : null,
-      suggestions: [],
     };
   }
   const kind = run?.proactive === 1 ? "proactive" : task ? "task" : "chat";

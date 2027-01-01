@@ -46,10 +46,6 @@ export function serializeAutomationTrigger(spec: AutomationTriggerSpec): string 
   return spec.type === "task.due_soon" ? `task.due_soon:${spec.days ?? 2}` : spec.type;
 }
 
-export function automationTriggerType(spec: AutomationTriggerSpec): AutomationTriggerType {
-  return spec.type;
-}
-
 export type AutomationCondition =
   | { kind: "project"; projectId: string }
   | { kind: "label"; label: string }

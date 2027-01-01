@@ -44,7 +44,6 @@ function parse(text: string | null | undefined): ProactiveSettings {
       onTasks: value.onTasks !== false,
       onProjects: value.onProjects !== false,
       onPeerMessages: value.onPeerMessages !== false,
-      autonomousAdvance: value.autonomousAdvance === true,
       perHour: (PER_HOUR_CHOICES as readonly number[]).includes(Number(value.perHour)) ? Number(value.perHour) : PROACTIVE_DEFAULTS.perHour,
     };
   } catch {
@@ -77,7 +76,6 @@ export async function setProactiveSettings(workspaceId: string, userId: string, 
     onTasks: patch.onTasks ?? current.onTasks,
     onProjects: patch.onProjects ?? current.onProjects,
     onPeerMessages: patch.onPeerMessages ?? current.onPeerMessages,
-    autonomousAdvance: patch.autonomousAdvance ?? current.autonomousAdvance,
     perHour: patch.perHour ?? current.perHour,
   };
   sqlite().prepare("UPDATE workspace_agents SET proactive = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(next), new Date().toISOString(), agent.id);
@@ -287,17 +285,12 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
       reason?: WakeReason;
       automation?: string;
       peerReply?: boolean;
-      projectTrack?: boolean;
-      roundNum?: number;
-      focusPrompt?: string;
       senderName?: string;
       projectId?: string;
     };
     const { loadThreadForTurn, appendAgentMessage } = await import("@/lib/agent-threads");
     const { agentContext, agentMessages, agentRuntime, flattenMessages } = await import("@/lib/ai");
     const { AGENT_TOOLS } = await import("@/lib/agent-tools");
-    const { skillsForRun } = await import("@/lib/org/skills");
-    const { skillsBrief } = await import("@/lib/harness/run-skills");
     const db = getDb().$client;
     const active = db.prepare(
       `SELECT 1 FROM workspace_members m
@@ -313,33 +306,13 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
     const user = db.prepare("SELECT display_name FROM users WHERE id = ?").get(row.userId) as { display_name: string };
     const thread = await loadThreadForTurn(row.workspaceId, row.userId, row.threadId!);
 
-    let effectiveMessage = queued.message;
-    let extraBrief = queued.peerReply
+    const effectiveMessage = queued.message;
+    const extraBrief = queued.peerReply
       ? PEER_REPLY_BRIEF
       : queued.automation
         ? AUTOMATION_BRIEF
         : PROACTIVE_BRIEF;
     const projectId = queued.projectId || thread.projectId || "";
-    const mountedSkills = queued.projectTrack ? skillsForRun(row.agentId) : [];
-
-    if (queued.projectTrack && projectId) {
-      const { buildProjectTrackRoundPrompt } = await import("@/lib/org/project-trajectory");
-      const built = await buildProjectTrackRoundPrompt({
-        workspaceId: row.workspaceId,
-        userId: row.userId,
-        projectId,
-        roundNum: queued.roundNum || 1,
-        focusPrompt: queued.focusPrompt,
-      });
-      effectiveMessage = built.userMessage;
-      extraBrief = [built.systemAddendum, skillsBrief(mountedSkills)].filter(Boolean).join("\n\n");
-      await appendAgentMessage({
-        threadId: thread.id,
-        role: "user",
-        content: effectiveMessage,
-        authorId: row.userId,
-      });
-    }
 
     // Peer-agent replies are strictly public-to-public: restrict context and tool grants to
     // the intersection of projects visible to BOTH participants, with zero private docs and
@@ -397,23 +370,21 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
     });
     const { system, body } = flattenMessages(messages);
     const runtime = await agentRuntime(row.workspaceId);
-    const isAutonomousTrack = Boolean(queued.projectTrack);
     const payload: TurnPayload & { proactive: 1 } = {
       kind: "turn",
       harness: queued.harness,
       threadId: thread.id,
       projectId: effectiveProjectId,
       prompt: { system: `${system}\n\n${extraBrief}`, body },
-      ...(mountedSkills.length ? { mountedSkills } : {}),
       message: effectiveMessage,
       model: thread.model,
       effort: thread.effort,
-      approval: isAutonomousTrack ? (thread.approval || "auto") : "ask",
+      approval: "ask",
       autoApproveTools: AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name),
       neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
       proxy: runtime.proxy,
       watchdog: true,
-      readOnly: !isAutonomousTrack,
+      readOnly: true,
       proactive: 1,
       ...(queued.peerReply
         ? {
@@ -424,12 +395,11 @@ export async function beginProactive(row: RunRow): Promise<TurnPayload | null> {
           }
         : {}),
       ...(queued.automation ? { automation: queued.automation } : {}),
-      // Anti-rot: every proactive / project-track round starts a brand-new clean session!
       nativeSessionId: null,
     };
     db.prepare("UPDATE agent_runs SET payload = ? WHERE id = ?").run(JSON.stringify(payload), row.id);
     const events = followRun(row.id, { threadId: thread.id });
-    void recordProactive(row, queued.harness, assistantId, events, isAutonomousTrack ? { projectId, roundNum: queued.roundNum || 1 } : undefined);
+    void recordProactive(row, queued.harness, assistantId, events);
     return payload;
   } catch (error) {
     await finishRun(row.id, "failed", error instanceof Error ? error.message : "The proactive run could not start");
@@ -442,7 +412,6 @@ async function recordProactive(
   harness: string,
   messageId: string,
   events: AsyncGenerator<TurnEvent>,
-  trackMeta?: { projectId: string; roundNum: number }
 ): Promise<void> {
   const { recordTurn } = await import("@/lib/agent-turn-record");
   const { turnEventsToSse } = await import("@/lib/harness");
@@ -459,23 +428,6 @@ async function recordProactive(
     onSession: (sessionId) => { void saveHarnessSession(row.threadId!, harness, sessionId); },
   }).getReader();
   while (!(await reader.read()).done) { /* recorded as it passes */ }
-  if (trackMeta && row.threadId) {
-    try {
-      const msg = sqlite().prepare("SELECT content FROM agent_messages WHERE id = ?").get(messageId) as { content: string } | undefined;
-      const { recordTrajectoryRound } = await import("@/lib/org/project-trajectory");
-      recordTrajectoryRound({
-        workspaceId: row.workspaceId,
-        projectId: trackMeta.projectId,
-        threadId: row.threadId,
-        userId: row.userId,
-        roundNum: trackMeta.roundNum,
-        runId: row.id,
-        summary: (msg?.content ?? "").trim().slice(0, 600) || `Completed round #${trackMeta.roundNum}.`,
-      });
-    } catch {
-      // Never crash background recording.
-    }
-  }
 }
 
 // --- suggestions -----------------------------------------------------------

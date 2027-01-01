@@ -3,13 +3,6 @@
 import { revalidatePath } from "next/cache";
 import { requireWorkspace } from "@/lib/auth";
 import {
-  answerHandoff,
-  cancelHandoff,
-  handoffPanel,
-  handTaskToAgent,
-  type HandoffPanel,
-} from "@/lib/agent-handoff";
-import {
   deleteAgentThread,
   forkAgentThreadFromMessage,
   renameAgentThread,
@@ -43,8 +36,6 @@ import {
 import {
   createAgent,
   deleteAgent,
-  ensurePersonalAgent,
-  listAgents,
   getAgentView,
   updateAgent,
   type AgentView,
@@ -272,53 +263,6 @@ export async function startTaskChatAction(
   });
 }
 
-// Hands a task to this person's own Agent, which runs on their computer whenever it is on.
-export async function getHandoffAction(workspaceId: string, issueId: string): Promise<ActionResult<HandoffPanel>> {
-  return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    return handoffPanel(workspaceId, issueId, user.id);
-  });
-}
-
-export async function handTaskToAgentAction(
-  workspaceId: string,
-  issueId: string,
-  input: { harness: string; approval: string; note: string }
-): Promise<ActionResult<HandoffPanel>> {
-  return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    await handTaskToAgent(workspaceId, issueId, user.id, input);
-    refresh(workspaceId);
-    return handoffPanel(workspaceId, issueId, user.id);
-  });
-}
-
-export async function answerHandoffAction(
-  workspaceId: string,
-  issueId: string,
-  runId: string,
-  requestId: string,
-  allow: boolean
-): Promise<ActionResult<HandoffPanel>> {
-  return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    await answerHandoff(runId, requestId, user.id, allow);
-    return handoffPanel(workspaceId, issueId, user.id);
-  });
-}
-
-export async function cancelHandoffAction(
-  workspaceId: string,
-  issueId: string,
-  runId: string
-): Promise<ActionResult<HandoffPanel>> {
-  return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    await cancelHandoff(runId, user.id);
-    return handoffPanel(workspaceId, issueId, user.id);
-  });
-}
-
 export async function searchAgentThreadsAction(ws:string,query:string,offset=0){return run(async()=>{const {user}=await requireWorkspace(ws);const {searchAgentThreads}=await import("@/lib/agent-threads");return searchAgentThreads(ws,user.id,query,offset);});}
 
 export async function loadAgentHistoryAction(ws:string,threadId:string,before:{createdAt:string;id:string}){return run(async()=>{const {user}=await requireWorkspace(ws);const {getAgentThreadPage}=await import("@/lib/agent-threads");return getAgentThreadPage(ws,user.id,threadId,before);});}
@@ -386,20 +330,6 @@ export async function cancelDelegationAction(
 }
 
 // --- #79 agent identity and subscription -----------------------------------
-
-export async function listAgentsAction(workspaceId: string): Promise<ActionResult<AgentView[]>> {
-  return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    return listAgents(workspaceId, user.id);
-  });
-}
-
-export async function ensurePersonalAgentAction(workspaceId: string): Promise<ActionResult<AgentView>> {
-  return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    return ensurePersonalAgent(workspaceId, user.id);
-  });
-}
 
 export async function createAgentAction(
   workspaceId: string,

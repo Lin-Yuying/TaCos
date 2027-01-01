@@ -36,7 +36,6 @@ export type AppUpdateApi = {
   cancel?: () => Promise<{ ok: boolean }>;
   getStatus: () => Promise<AppUpdateStatus>;
   check: () => Promise<{ ok: boolean; error?: string; status?: AppUpdateStatus }>;
-  download: () => Promise<{ ok: boolean; error?: string; status?: AppUpdateStatus }>;
   install: () => Promise<{ ok: boolean; error?: string; status?: AppUpdateStatus }>;
   // The in-app pill confirms by itself; this path skips the native install dialog.
   restart?: () => Promise<{ ok: boolean; error?: string; degraded?: boolean; busy?: boolean; status?: AppUpdateStatus }>;

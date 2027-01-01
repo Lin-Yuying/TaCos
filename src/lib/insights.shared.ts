@@ -261,13 +261,6 @@ export const INSIGHT_TABS: { id: InsightTab; label: string }[] = [
 export const INSIGHT_STATUS_FILTERS = ["all", "active", "done", "canceled"] as const;
 export type InsightStatusFilter = (typeof INSIGHT_STATUS_FILTERS)[number];
 
-export const INSIGHT_STATUS_LABELS: Record<InsightStatusFilter, string> = {
-  all: "All statuses",
-  active: "Active",
-  done: "Completed",
-  canceled: "Canceled",
-};
-
 /** The default window is eight weeks: long enough for cycle and throughput trends. */
 export const INSIGHT_DEFAULT_DAYS = 56;
 /** On-demand aggregation scans at most one year, so a wide range cannot page forever. */
@@ -396,21 +389,9 @@ export function formatInsightDays(days: number | null): string {
   return days < 10 ? `${days.toFixed(1)}d` : `${Math.round(days)}d`;
 }
 
-/** Review latency is often under a day, so it reads in hours. */
-export function formatInsightHours(hours: number | null): string {
-  if (hours === null || !Number.isFinite(hours)) return "—";
-  if (hours < 1) return `${Math.max(0, Math.round(hours * 60))}m`;
-  if (hours < 48) return `${hours.toFixed(1)}h`;
-  return `${(hours / 24).toFixed(1)}d`;
-}
-
 export function formatInsightPercent(ratio: number | null): string {
   if (ratio === null || !Number.isFinite(ratio)) return "—";
   return `${Math.round(ratio * 100)}%`;
-}
-
-export function formatInsightCount(value: number): string {
-  return Number.isFinite(value) ? String(Math.round(value)) : "0";
 }
 
 /** The Monday that starts the calendar week containing `day`. */

@@ -617,18 +617,6 @@ export async function touchAutomationRuleLastRun(ruleId: string): Promise<void> 
     .where(eq(automationRules.id, ruleId));
 }
 
-/** The newest run of one rule, for the dry-run's "use the last event" path. */
-export async function latestAutomationRun(workspaceId: string, ruleId: string): Promise<AutomationRunView | null> {
-  const [row] = await getDb()
-    .select()
-    .from(automationRuns)
-    .where(and(eq(automationRuns.workspaceId, workspaceId), eq(automationRuns.ruleId, ruleId)))
-    .orderBy(desc(automationRuns.createdAt))
-    .limit(1);
-  if (!row) return null;
-  return toRunView(row, await memberNames(workspaceId));
-}
-
 /**
  * The event of a rule's newest run, or of one named run. Settings › Automations uses it
  * for "dry-run the last matching event" without re-reading the task history.

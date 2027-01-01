@@ -10,7 +10,6 @@ import {
   postBoardMessage,
   toggleBoardMessageReaction,
   togglePinBoardMessage,
-  toggleResolveBoardMessage,
   type BoardAttachment,
   type BoardMessageKind,
   type ProjectBoardView,
@@ -104,18 +103,6 @@ export async function togglePinBoardMessageAction(
     const { user } = await requireWorkspace(workspaceId);
     await assertSeesProject(workspaceId, projectId, user.id);
     return togglePinBoardMessage(workspaceId, projectId, messageId, user.id);
-  });
-}
-
-export async function toggleResolveBoardMessageAction(
-  workspaceId: string,
-  projectId: string,
-  messageId: string
-): Promise<ActionResult<ProjectBoardView>> {
-  return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    await assertSeesProject(workspaceId, projectId, user.id);
-    return toggleResolveBoardMessage(workspaceId, projectId, messageId, user.displayName, undefined, user.id);
   });
 }
 

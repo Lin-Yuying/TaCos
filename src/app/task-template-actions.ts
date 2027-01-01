@@ -5,7 +5,6 @@ import {
   createTaskTemplate,
   deleteTaskTemplate,
   listTaskTemplates,
-  updateTaskTemplate,
   type TaskTemplateInput,
 } from "@/lib/task-templates";
 import type { ActionResult } from "./actions";
@@ -32,13 +31,6 @@ export async function createTaskTemplateAction(ws: string, input: TaskTemplateIn
   return run(async () => {
     const { user } = await requireWorkspace(ws);
     return createTaskTemplate(ws, user.id, input);
-  });
-}
-
-export async function updateTaskTemplateAction(ws: string, id: string, input: TaskTemplateInput) {
-  return run(async () => {
-    const { user } = await requireWorkspace(ws);
-    return updateTaskTemplate(ws, user.id, id, input);
   });
 }
 

@@ -34,7 +34,6 @@ function main() {
   assert(updater.includes("autoDownload = false"), "updater must leave autoDownload off in this id");
   assert(updater.includes("tacos:app-update:status"), "updater must register status IPC");
   assert(updater.includes("tacos:app-update:check"), "updater must register check IPC");
-  assert(updater.includes("tacos:app-update:download"), "updater must register download IPC");
   assert(updater.includes("tacos:app-update:install"), "updater must register install IPC");
   assert(updater.includes("tacos:app-update:status-changed"), "updater must broadcast status events");
   assert(

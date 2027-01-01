@@ -16,14 +16,11 @@ import { useUI } from "@/components/ui-context";
 import { HARNESS_LABEL } from "@/lib/org/harness-labels";
 import { SkillsTab } from "@/components/skills-view";
 import type { SkillsList } from "@/lib/org/skill-page";
-import { SquadFace, SquadsTab } from "@/components/squads-view";
-import type { SquadCandidate } from "@/lib/org/squad-page";
 
 /**
  * Team (Plan A minimalist 4-tab layout): Members (default), Shared agents, Skills, Activity.
- * Squads only appears in the tab bar if the workspace already has squads or is viewing the squads tab.
  */
-export type TeamTab = "members" | "agents" | "squads" | "skills" | "activity";
+export type TeamTab = "members" | "agents" | "skills" | "activity";
 
 /** The Team page tabs, shared by the lists and Activity. No noisy static counts. */
 export function teamTabs(workspaceId: string, _team: TeamOverview, tab: TeamTab, t: ReturnType<typeof useT>): PageTab[] {
@@ -80,15 +77,13 @@ function personLastActive(person: TeamPerson, now: Date, t: ReturnType<typeof us
   return minutes < 60 ? t("{n}m ago", { n: minutes }) : t("{n}h ago", { n: Math.floor(minutes / 60) });
 }
 
-// Team › Shared agents: face, name over how it runs, manager, optional squad, status, quick copy + menu.
-const AGENT_GRID_WITH_SQUAD = "grid grid-cols-[28px_minmax(0,1fr)_160px_180px_120px_auto] items-center gap-3 rounded-lg px-3 max-[600px]:grid-cols-[28px_minmax(0,1fr)_auto] max-[600px]:gap-2.5 max-[600px]:px-2";
-const AGENT_GRID_CLEAN = "grid grid-cols-[28px_minmax(0,1fr)_160px_130px_auto] items-center gap-3 rounded-lg px-3 max-[600px]:grid-cols-[28px_minmax(0,1fr)_auto] max-[600px]:gap-2.5 max-[600px]:px-2";
+// Team › Shared agents: face, name over how it runs, manager, status, quick copy + menu.
+const AGENT_GRID = "grid grid-cols-[28px_minmax(0,1fr)_160px_130px_auto] items-center gap-3 rounded-lg px-3 max-[600px]:grid-cols-[28px_minmax(0,1fr)_auto] max-[600px]:gap-2.5 max-[600px]:px-2";
 
 /** "Codex · on Alex’s Mac · 3 skills", "Built-in API agent · runs on the server · 2 skills". */
 function agentLine(agent: TeamAgent, viewerId: string, serverMode: boolean, t: ReturnType<typeof useT>): string {
   const parts: string[] = [t(HARNESS_LABEL[agent.source === "api" ? "api" : agent.engine] ?? agent.engine)];
-  if (agent.squad?.leader) parts.push(t("leads {squad}", { squad: agent.squad.name }));
-  else if (agent.source === "api") parts.push(t("runs on the server"));
+  if (agent.source === "api") parts.push(t("runs on the server"));
   else if (!serverMode) parts.push(t("on this computer"));
   else if (agent.managerId) {
     const device = agent.device ?? t("computer");
@@ -115,7 +110,7 @@ function RowMenu({ label, children }: { label: string; children: (close: () => v
   );
 }
 
-export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, serverMode = false, skills, squadSetup }: {
+export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, serverMode = false, skills }: {
   workspaceId: string;
   viewerId: string;
   team: TeamOverview;
@@ -127,8 +122,6 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
   serverMode?: boolean;
   /** Team › Skills: the library, this computer's skills and the agents to mount on. */
   skills?: SkillsList;
-  /** Team › Squads: who New squad can lead with and add. */
-  squadSetup?: { candidates: SquadCandidate[]; leaders: { agentId: string; name: string }[]; canCreate: boolean };
 }) {
   const t = useT();
   const { toast } = useUI();
@@ -143,8 +136,6 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
   const needle = query.trim().toLowerCase();
   const people = team.people.filter((person) => !needle || person.displayName.toLowerCase().includes(needle) || (person.email ?? "").toLowerCase().includes(needle));
   const agents = team.agents.filter((agent) => !needle || agent.name.toLowerCase().includes(needle) || agent.description.toLowerCase().includes(needle));
-  const anyAgentHasSquad = team.agents.some((agent) => Boolean(agent.squad));
-  const agentGrid = anyAgentHasSquad ? AGENT_GRID_WITH_SQUAD : AGENT_GRID_CLEAN;
 
   const personRow = (person: TeamPerson) => (
     <div key={person.id} className={`${ROW} cursor-pointer hover:bg-active`} data-team-row="person"
@@ -177,7 +168,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
   );
 
   const sharedRow = (agent: TeamAgent) => (
-    <div key={agent.id} className={`group ${agentGrid} min-h-[60px] cursor-pointer text-body hover:bg-surface`} data-team-row="agent"
+    <div key={agent.id} className={`group ${AGENT_GRID} min-h-[60px] cursor-pointer text-body hover:bg-surface`} data-team-row="agent"
       onClick={(event) => { if (!(event.target as HTMLElement).closest("button,[role=menu]")) router.push(`/${workspaceId}/team/agents/${agent.id}`); }}>
       <AgentFace size={28} />
       <span className="min-w-0">
@@ -190,11 +181,6 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
           ? <><AssigneeAvatar displayName={agent.managerName ?? ""} avatar={agent.managerAvatar} size={20} /><span className="truncate">{agent.managerId === viewerId ? t("You") : agent.managerName}</span></>
           : <span className="text-faint">{t("No manager")}</span>}
       </span>
-      {anyAgentHasSquad && (
-        agent.squad
-          ? <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[600px]:hidden"><SquadFace size={20} /><span className="truncate">{agent.squad.leader ? t("{squad} · leader", { squad: agent.squad.name }) : agent.squad.name}</span></span>
-          : <span className="truncate text-small text-faint max-[600px]:hidden">—</span>
-      )}
       <span className="max-[600px]:hidden"><AgentStatus agent={agent} t={t} /></span>
       <span className="flex items-center justify-end gap-1">
         <button
@@ -241,9 +227,6 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
     </div>
   );
 
-  if (tab === "squads" && squadSetup) {
-    return <SquadsTab workspaceId={workspaceId} tabs={tabs} squads={team.squads} candidates={squadSetup.candidates} leaders={squadSetup.leaders} canCreate={squadSetup.canCreate} />;
-  }
   if (tab === "skills" && skills) return <SkillsTab workspaceId={workspaceId} viewerId={viewerId} tabs={tabs} data={skills} />;
 
   if (tab === "agents") {
@@ -276,8 +259,8 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
         <div className="min-h-0 flex-1 overflow-y-auto pb-6">
           <div className="max-w-[1160px] px-2 pt-2">
             {agents.length > 0 && (
-              <div className={`${agentGrid} min-h-9 text-meta font-medium text-faint max-[600px]:hidden`} aria-hidden>
-                <span /><span>{t("Shared agent")}</span><span>{t("Host")}</span>{anyAgentHasSquad && <span>{t("Squad")}</span>}<span>{t("Status")}</span><span />
+              <div className={`${AGENT_GRID} min-h-9 text-meta font-medium text-faint max-[600px]:hidden`} aria-hidden>
+                <span /><span>{t("Shared agent")}</span><span>{t("Host")}</span><span>{t("Status")}</span><span />
               </div>
             )}
             {agents.map(sharedRow)}

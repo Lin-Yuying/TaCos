@@ -375,16 +375,6 @@ export function landingWorkspaceId(
   return (own ?? workspaces[0])?.id ?? null;
 }
 
-export async function resolveLandingWorkspace(userId: string): Promise<string | null> {
-  const [row] = await getDb()
-    .select({ lastWorkspaceId: users.lastWorkspaceId })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  const workspaces = await listUserWorkspaces(userId);
-  return landingWorkspaceId(userId, workspaces, row?.lastWorkspaceId ?? null);
-}
-
 export async function setLastWorkspace(userId: string, workspaceId: string) {
   await getDb().update(users).set({ lastWorkspaceId: workspaceId }).where(eq(users.id, userId));
 }

@@ -75,9 +75,9 @@ async function main() {
   const route = fs.readFileSync(new URL("../src/app/api/ai/chat/route.ts", import.meta.url), "utf8");
   assert((route.match(/await noteSwitch\(/g) ?? []).length === 3, "API, server and local turns each write the divider");
   assert(route.includes('engine: answering') && route.includes("lastReplyEngine(threadId)"), "the reply records who answered, compared with the last reply");
-  for (const file of ["src/lib/agent-delegation.ts", "src/lib/agent-handoff.ts", "src/lib/org/proactive.ts"]) {
+  for (const file of ["src/lib/agent-delegation.ts", "src/lib/org/proactive.ts"]) {
     const src = fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
-    assert(/role: "assistant", content: "", engine: /.test(src), `${file} records the harness on its replies`);
+    assert(/role:\s*"assistant",\s*content:\s*"",\s*engine:\s*/.test(src), `${file} records the harness on its replies`);
   }
 
   console.log("check-harness-divider: pass (replies record their harness, divider on the switched turn, resume preview, account rule, three route branches)");

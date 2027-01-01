@@ -19,9 +19,6 @@ async function main() {
   assert(advance.includes("openingMessage"), "advance button reads openingMessage from the action");
   assert(advance.includes("tacos:agent:pending:"), "advance button queues the opening turn for the chat view");
 
-  const handoff = fs.readFileSync("src/components/issue-panel/handoff-row.tsx", "utf8");
-  assert(handoff.includes('t("Hand to Agent in background")'), "handoff button uses the new label");
-
   const { getDb } = await import("../src/db/client");
   const { projects, users, workspaceMembers } = await import("../src/db/schema");
   const { createIssue } = await import("../src/lib/issues");

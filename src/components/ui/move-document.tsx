@@ -7,12 +7,6 @@ import { listMoveTargetsAction,movePageAction,previewPageMoveAction } from "@/ap
 import { useUI } from "@/components/ui-context";
 import { useT } from "@/components/i18n-context";
 import { documentIndex } from "@/lib/ui/document-index";
-import type { PageSummary } from "@/lib/pages";
-export function documentPath(id:string,pages:Pick<PageSummary,"id"|"title"|"parentId">[]):string {
- const byId=new Map(pages.map(page=>[page.id,page])),out:string[]=[],seen=new Set<string>();let current=byId.get(id);
- while(current&&!seen.has(current.id)){seen.add(current.id);out.unshift(current.title);current=current.parentId?byId.get(current.parentId):undefined;}
- return out.join(" / ");
-}
 export function MoveDocument({workspaceId,id,onClose}:{workspaceId:string;id:string;onClose:()=>void}) {
  const t=useT(),router=useRouter(),{confirm}=useUI();const [targets,setTargets]=useState<Awaited<ReturnType<typeof listMoveTargetsAction>>|null>(null),[query,setQuery]=useState(""),[project,setProject]=useState(""),[error,setError]=useState<string|null>(null),[busy,setBusy]=useState(false);const running=useRef(false);
  const [parent,setParent]=useState<string|null>(null),[impact,setImpact]=useState<{descendantCount:number;requiresConfirmation:boolean}|null>(null);

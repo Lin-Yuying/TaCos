@@ -5,22 +5,17 @@ import { requireAdmin, requireWorkspace } from "@/lib/auth";
 import {
   assertProjectAccess,
   assertSeesIssue,
-  assertSeesProject,
   TacosError,
-  updateIssue,
 } from "@/lib/issues";
 import {
   assignIssuesToCycle,
   completeCycle,
-  createCycle,
   saveCycleSettings,
-  syncCycleLifecycle,
   type CycleSettingsInput,
 } from "@/lib/planning/cycles";
 import {
   createMilestone,
   deleteMilestone,
-  moveMilestone,
   updateMilestone,
   type MilestoneInput,
 } from "@/lib/planning/milestones";
@@ -46,7 +41,6 @@ function refresh(workspaceId: string, projectId?: string) {
   revalidatePath(`/${workspaceId}/planning`);
   if (projectId) {
     revalidatePath(`/${workspaceId}/projects/${projectId}`);
-    revalidatePath(`/${workspaceId}/projects/${projectId}/issues`);
   }
   revalidatePath(`/${workspaceId}`);
 }
@@ -80,18 +74,6 @@ export async function completeCycleAction(
   });
 }
 
-export async function createCycleAction(
-  workspaceId: string,
-  input: { startsAt: string; endsAt: string; name?: string }
-): Promise<ActionResult<{ id: string }>> {
-  return run(async () => {
-    const { user } = await requireAdmin(workspaceId);
-    const cycle = await createCycle(workspaceId, input, user.id);
-    refresh(workspaceId);
-    return { id: cycle.id };
-  });
-}
-
 /**
  * Add tasks to a cycle (or take them out with `cycleId: null`). Each task keeps its own
  * visibility check, and the result reports skipped tasks instead of failing the batch.
@@ -105,16 +87,6 @@ export async function planIssuesAction(
     const { user } = await requireWorkspace(workspaceId);
     for (const issueId of issueIds) await assertSeesIssue(workspaceId, issueId, user.id);
     const result = await assignIssuesToCycle(workspaceId, cycleId, issueIds, userActor(user));
-    refresh(workspaceId);
-    return result;
-  });
-}
-
-/** Run the lazy sweep on demand, e.g. after an admin changes the dates. */
-export async function syncCyclesAction(workspaceId: string): Promise<ActionResult<Awaited<ReturnType<typeof syncCycleLifecycle>>>> {
-  return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    const result = await syncCycleLifecycle(workspaceId, { actorId: user.id });
     refresh(workspaceId);
     return result;
   });
@@ -162,35 +134,6 @@ export async function deleteMilestoneAction(
     const result = await deleteMilestone(workspaceId, access.projectId!, milestoneId, userActor(user));
     refresh(workspaceId, access.projectId!);
     return result;
-  });
-}
-
-export async function moveMilestoneAction(
-  workspaceId: string,
-  projectId: string,
-  milestoneId: string,
-  direction: "up" | "down"
-): Promise<ActionResult<Awaited<ReturnType<typeof moveMilestone>>>> {
-  return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    const access = await assertProjectAccess(workspaceId, projectId, user.id, "edit");
-    const milestones = await moveMilestone(workspaceId, access.projectId!, milestoneId, direction);
-    refresh(workspaceId, access.projectId!);
-    return milestones;
-  });
-}
-
-export async function setIssueMilestoneAction(
-  workspaceId: string,
-  issueId: string,
-  milestoneId: string | null
-): Promise<ActionResult<{ id: string }>> {
-  return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    await assertSeesIssue(workspaceId, issueId, user.id);
-    const detail = await updateIssue(workspaceId, issueId, { milestoneId }, userActor(user));
-    refresh(workspaceId, detail.issue.projectId);
-    return { id: detail.issue.id };
   });
 }
 

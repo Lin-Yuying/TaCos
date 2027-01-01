@@ -14,7 +14,6 @@ import type { AssigneeCandidates, Candidate } from "@/lib/org/assignees";
 import { translateCandidateName, translateCandidateNote } from "@/lib/org/candidate-i18n";
 import type { FlatDetail, IssueUpdate } from "./types";
 import { useLocale, useT } from "@/components/i18n-context";
-import { SquadFace } from "@/components/squads-view";
 
 /** A value you can click; the cell is pulled left so the text lines up with the column and the hover box reaches past it. */
 const VALUE = "flex min-h-7 min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-body text-text transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
@@ -34,7 +33,7 @@ function dueText(date: string, locale: string): string {
 
 /**
  * The task's properties as two columns of name and value (design-final p02/01, p02/03):
- * Status, Priority, Assignee, Reviewer (a squad task: who gave it to the squad), Due, Labels.
+ * Status, Priority, Assignee, Due, Labels.
  */
 export function PropertiesGrid({
   detail,
@@ -43,9 +42,6 @@ export function PropertiesGrid({
   canChangeStatus,
   onUpdate,
   onCollection,
-  onAssignSquad,
-  squad,
-  reviewer,
   more,
   recurrence,
 }: {
@@ -55,11 +51,6 @@ export function PropertiesGrid({
   canChangeStatus: boolean;
   onUpdate: IssueUpdate;
   onCollection: (change: {kind: "assignee" | "label"; value: string; selected: boolean}) => void;
-  onAssignSquad?: (squadId: string | null) => void;
-  /** The squad the task is given to: the assignee line when no one else is on it (p22/02). */
-  squad?: { id?: string; name: string; leaderName: string } | null;
-  /** Who reviews the result of a squad task. */
-  reviewer?: { name: string; avatar: string | null } | null;
   /** The 3.0 controls the design does not draw (labels, claim, recurrence); shown on hover. */
   more?: ReactNode;
   /** A repeating task shows its cadence as a field. */
@@ -81,9 +72,7 @@ export function PropertiesGrid({
   );
   const status = <><StatusIcon status={detail.status} size={14} />{t(STATUS_META[detail.status].label)}</>;
   const assignee = detail.assignees.length === 0
-    ? squad
-      ? <><SquadFace size={20} /><span className="truncate">{squad.name}</span><span className="text-faint">{t("· leader {name}", { name: squad.leaderName })}</span></>
-      : <span className="text-faint">{t("Unassigned")}</span>
+    ? <span className="text-faint">{t("Unassigned")}</span>
     : <>
         {detail.assignees.length === 1
           ? isAgentAssignee(detail.assignees[0])
@@ -98,7 +87,6 @@ export function PropertiesGrid({
     ? [
         { title: t("People"), picks: assigneeCandidates.people.filter(fitsCandidate) },
         { title: t("Shared agents"), picks: assigneeCandidates.sharedAgents.filter(fitsCandidate) },
-        { title: t("Squads"), picks: onAssignSquad ? assigneeCandidates.squads.filter(fitsCandidate) : [] },
         { title: t("Only you see this"), picks: assigneeCandidates.mine && fitsCandidate(assigneeCandidates.mine) ? [assigneeCandidates.mine] : [] },
       ].filter((group) => group.picks.length > 0)
     : [];
@@ -137,10 +125,9 @@ export function PropertiesGrid({
           <Menu width={300} className="min-w-0 max-w-full" triggerClassName={VALUE} trigger={assignee}>
             {(close) => (
               <>
-                <MenuItem active={detail.assignees.length === 0 && !detail.squadId} onSelect={() => {
+                <MenuItem active={detail.assignees.length === 0} onSelect={() => {
                   close();
                   for (const one of detail.assignees) onCollection({ kind: "assignee", value: one.id, selected: false });
-                  if (detail.squadId && onAssignSquad) onAssignSquad(null);
                 }}>
                   <span className="text-faint">—</span> {t("Unassigned")}
                 </MenuItem>
@@ -151,34 +138,23 @@ export function PropertiesGrid({
                   <Users size={14} className="text-muted" /> {t("Everyone")}
                 </MenuItem>
                 <div className="my-1 border-t border-border" />
-                <OptionSearch value={memberQuery} onChange={setMemberQuery} selected={detail.assignees.length + (detail.squadId ? 1 : 0)}/>
+                <OptionSearch value={memberQuery} onChange={setMemberQuery} selected={detail.assignees.length}/>
                 {assigneeCandidates ? (
                   candidateGroups.map((group, index) => (
                     <Fragment key={group.title}>
                       {index > 0 && <div className="my-1 border-t border-border-soft" />}
                       <div className="px-2 pt-1.5 pb-1 text-meta font-medium text-faint">{group.title}</div>
                       {group.picks.map((candidate) => {
-                        const on = candidate.kind === "squad"
-                          ? detail.squadId === candidate.id
-                          : detail.assignees.some((one) => one.id === candidate.id);
+                        const on = detail.assignees.some((one) => one.id === candidate.id);
                         return (
                           <MenuItem
                             key={`${candidate.kind}:${candidate.id}`}
                             active={on}
-                            onSelect={() => {
-                              if (candidate.kind === "squad") {
-                                close();
-                                onAssignSquad?.(on ? null : candidate.id);
-                              } else {
-                                onCollection({ kind: "assignee", value: candidate.id, selected: !on });
-                              }
-                            }}
+                            onSelect={() => onCollection({ kind: "assignee", value: candidate.id, selected: !on })}
                           >
-                            {candidate.kind === "squad"
-                              ? <SquadFace size={18} />
-                              : candidate.kind === "agent"
-                                ? <AgentFace size={18} />
-                                : <AssigneeAvatar displayName={candidate.name} avatar={candidate.avatar} size={18} />}
+                            {candidate.kind === "agent"
+                              ? <AgentFace size={18} />
+                              : <AssigneeAvatar displayName={candidate.name} avatar={candidate.avatar} size={18} />}
                             <span title={translateCandidateName(candidate, t)} className="min-w-0 flex-1 truncate text-left">
                               {translateCandidateName(candidate, t)}
                             </span>
@@ -208,14 +184,6 @@ export function PropertiesGrid({
           </Menu>
         )}
       </Field>
-
-      {reviewer && (
-        <Field name={t("Reviewer")}>
-          <span className={VALUE.replace(" hover:bg-elevated", "")} data-testid="task-reviewer">
-            <AssigneeAvatar displayName={reviewer.name} avatar={reviewer.avatar} size={20} />{reviewer.name}
-          </span>
-        </Field>
-      )}
 
       <Field name={t("Due")}>
         <DuePicker value={detail.dueDate} reminder={detail.reminder} onSave={(dueDate, reminder) => onUpdate({ dueDate, reminder })} triggerClassName={VALUE}

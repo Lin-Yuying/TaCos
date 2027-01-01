@@ -29,9 +29,7 @@ import { TacosError } from "../tacos-error";
 import {
   addDays,
   compareDays,
-  daysBetween,
   eachDay,
-  isDay,
   isoWeekday,
   onOrAfterWeekday,
   todayDay,
@@ -792,41 +790,6 @@ async function memberLoad(workspaceId: string, tasks: IssueWithLabels[], viewerI
   return [...people.values()].sort((a, b) => b.count - a.count || a.displayName.localeCompare(b.displayName));
 }
 
-/** Create a cycle by hand (tests and imports); the UI uses the scheduled lifecycle. */
-export async function createCycle(
-  workspaceId: string,
-  input: { startsAt: string; endsAt: string; name?: string; status?: CycleStatus },
-  createdBy: string | null
-): Promise<CycleSummary> {
-  const startsAt = String(input.startsAt);
-  const endsAt = String(input.endsAt);
-  if (!isDay(startsAt) || !isDay(endsAt)) {
-    throw new TacosError("Cycle dates must be valid calendar dates (YYYY-MM-DD)");
-  }
-  if (endsAt < startsAt) throw new TacosError("A cycle must end on or after it starts");
-  const days = daysBetween(startsAt, endsAt) + 1;
-  if (days > 7 * CYCLE_WEEK_RANGE.max) throw new TacosError("A cycle can be at most 8 weeks");
-  const cleanName = input.name === undefined
-    ? undefined
-    : String(input.name).replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120);
-  const today = todayDay();
-  const added = await insertCycle(
-    workspaceId,
-    startsAt,
-    endsAt,
-    input.status ?? statusFor(startsAt, endsAt, today),
-    createdBy
-  );
-  if (added === 0) throw new TacosError("A cycle already starts on that day", 409);
-  const created = (await listCycles(workspaceId)).find((cycle) => cycle.startsAt === startsAt);
-  if (!created) throw new TacosError("Cycle was not created", 500);
-  if (cleanName) {
-    await getDb().update(cycles).set({ name: cleanName }).where(eq(cycles.id, created.id));
-    created.name = cleanName;
-  }
-  return created;
-}
-
 /**
  * Mark a cycle complete now (the "Complete cycle" action). Completing through the
  * calendar dates goes through `syncCycleLifecycle` instead.
@@ -933,26 +896,6 @@ export function cycleCalendar(cycle: {
     "END:VCALENDAR",
     "",
   ].join("\r\n");
-}
-
-/** The cycle that covers today, else the next one (used by the planning header). */
-export async function currentCycle(workspaceId: string): Promise<CycleSummary | null> {
-  const today = todayDay();
-  const all = await listCycles(workspaceId);
-  return (
-    all.find((cycle) => cycle.startsAt <= today && cycle.endsAt >= today) ??
-    all.find((cycle) => cycle.startsAt > today) ??
-    all.at(-1) ??
-    null
-  );
-}
-
-export function cycleLengthWeeks(cycle: { startsAt: string; endsAt: string }): number {
-  return Math.max(1, Math.round((daysBetween(cycle.startsAt, cycle.endsAt) + 1) / 7));
-}
-
-export function weekdayLabel(day: number): string {
-  return ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][day - 1] ?? "Monday";
 }
 
 export { isoWeekday };

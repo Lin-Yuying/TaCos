@@ -1,6 +1,4 @@
-import os from "node:os";
-import path from "node:path";
-import { findHarnessBinary, readHarnessVersion, readJsonFile } from "../detect-bin";
+import { findHarnessBinary, readHarnessVersion } from "../detect-bin";
 import type { DetectResult, HarnessAdapter, ModelOption, TurnInput } from "../types";
 import { openCodebuddyTurn } from "./codebuddy-turn";
 import { loggedTurn } from "../turn-log";

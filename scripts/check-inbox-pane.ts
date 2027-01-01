@@ -72,22 +72,7 @@ async function main() {
   sqlite.prepare("UPDATE agent_runs SET review_status = 'approved' WHERE id = 'r-newer'").run();
   assert((await inboxReviews(ws, sam.id)).filter((row) => row.kind === "run").length === 0, "an older run left pending does not bring the task back");
 
-  // 4. Handoff limit: the leader's manager gets the card with both members and the rounds.
-  sqlite.prepare("INSERT INTO squads (id, workspace_id, name, description, leader_agent_id, instructions, created_by, created_at, updated_at) VALUES ('sq', ?, 'Core Squad', '', ?, '', ?, ?, ?)")
-    .run(ws, helper.id, alex.id, ago(1000), ago(1000));
-  comment(tasks[2].id, "@Builder rename the tokens. @[Literature Scout] check the names.", 40, "Helper");
-  comment(tasks[2].id, "Two names still disagree with the notes.", 5, "Literature Scout");
-  sqlite.prepare("INSERT INTO events (id, issue_id, type, data, created_at, workspace_id) VALUES ('ev-limit', ?, 'squad_handoff_limit', ?, ?, ?)")
-    .run(tasks[2].id, JSON.stringify({ squadId: "sq", leader: "Helper", kind: "rounds", a: "Builder", b: "Literature Scout", rounds: 3 }), ago(4), ws);
-  sqlite.prepare("INSERT INTO notifications (id, workspace_id, user_id, issue_id, type, body, data, state, created_at) VALUES ('n-limit', ?, ?, ?, 'squad_handoff_limit', '', ?, 'unread', ?)")
-    .run(ws, alex.id, tasks[2].id, JSON.stringify({ actorName: "Helper" }), ago(4));
-  const limit = await inboxPane(ws, alex.id, { notificationId: "n-limit" });
-  assert(limit?.card?.kind === "limit" && limit.card.a === "Builder" && limit.card.b === "Literature Scout" && limit.card.youManage, "limit card for the manager");
-  assert(limit.events.length === 2 && limit.events[0].kind === "comment" && limit.events[0].leader, "the leader's comment, then the member's");
-  assert(limit.composer.placeholder === "Tell Helper what to do next", limit.composer.placeholder);
-  assert(!(await inboxPane(ws, sam.id, { notificationId: "n-limit" })), "someone else's notice has no pane");
-
-  // 5. A mention of My agent: the comment, and the note that no run started.
+  // 4. A mention of My agent: the comment, and the note that no run started.
   comment(tasks[3].id, "Can your agent bisect this?", 30, null, sam.id);
   const mentionComment = (sqlite.prepare("SELECT id FROM comments WHERE issue_id = ? ORDER BY created_at DESC LIMIT 1").get(tasks[3].id) as { id: string }).id;
   sqlite.prepare("INSERT INTO notifications (id, workspace_id, user_id, issue_id, type, body, data, state, created_at) VALUES ('n-mention', ?, ?, ?, 'mentioned', '', ?, 'unread', ?)")
@@ -95,12 +80,11 @@ async function main() {
   const mention = await inboxPane(ws, alex.id, { notificationId: "n-mention" });
   assert(mention?.events[0]?.kind === "comment" && mention.events[0].verb === "mentioned My agent", "the mentioning comment");
   assert(mention.card?.kind === "note" && mention.composer.placeholder === "Reply to Sam, or hand this to My agent", "note and reply placeholder");
+  assert(!(await inboxPane(ws, sam.id, { notificationId: "n-mention" })), "someone else's notice has no pane");
 
-  // 6. Show: narrows the list to one kind.
+  // 5. Show: narrows the list to one kind.
   const mentions = await listNotificationPage(ws, alex.id, { tab: "all", show: "mentions" });
   assert(mentions.rows.length > 0 && mentions.rows.every((row) => row.type === "mentioned" || row.type === "doc_mentioned"), "Show › Mentions");
-  const decisions = await listNotificationPage(ws, alex.id, { tab: "all", show: "decision" });
-  assert(decisions.rows.some((row) => row.id === "n-limit") && !decisions.rows.some((row) => row.id === "n-mention"), "Show › Needs your decision");
 
   closeDb();
   console.log("check-inbox-pane: pass");

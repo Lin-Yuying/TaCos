@@ -38,9 +38,7 @@ export type { PersonalHarnessPref, PersonalHarnessPrefs } from "./prefs";
 export {
   FIRST_CLASS_HARNESS_IDS,
   getHarnessAdapter,
-  listHarnessAdapters,
   listHarnessDetect,
-  requireHarnessAdapter,
 } from "./registry";
 
 export { harnessGate } from "./gate";

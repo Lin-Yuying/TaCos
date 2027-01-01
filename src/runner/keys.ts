@@ -231,15 +231,3 @@ export function setRunnerConcurrency(slots: number): number {
 export function getProjectMount(projectId: string): { localPath: string; useGitWorktree?: boolean } | null {
   return readConfig().projectMounts?.[projectId] ?? null;
 }
-
-export function setProjectMount(projectId: string, mount: { localPath: string; useGitWorktree?: boolean } | null): void {
-  const config = readConfig();
-  const next = { ...(config.projectMounts ?? {}) };
-  if (!mount || !mount.localPath.trim()) {
-    delete next[projectId];
-  } else {
-    next[projectId] = { localPath: mount.localPath.trim(), useGitWorktree: Boolean(mount.useGitWorktree) };
-  }
-  config.projectMounts = next;
-  writeConfig(config);
-}

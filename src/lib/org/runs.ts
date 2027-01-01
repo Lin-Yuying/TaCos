@@ -78,11 +78,4 @@ export async function runMentionedAgents(input: { workspaceId: string; issueId: 
     if (await hasOpenRun(input.issueId, agent.agentId)) continue;
     await startAssignedRun({ workspaceId: input.workspaceId, issueId: input.issueId, userId: input.actorUserId, agentId: agent.agentId, assign: false });
   }
-  // @ a squad: its leader wakes to route the comment (design-final p02/02 "wakes the leader").
-  for (const squad of targets.squads) {
-    if (shared.some((agent) => agent.agentId === squad.leaderAgentId)) continue;
-    if (await hasOpenRun(input.issueId, squad.leaderAgentId)) continue;
-    await startAssignedRun({ workspaceId: input.workspaceId, issueId: input.issueId, userId: input.actorUserId, agentId: squad.leaderAgentId, assign: false,
-      note: `You were mentioned as the leader of ${squad.name}. Read the latest comment and hand the work to the right member.` });
-  }
 }

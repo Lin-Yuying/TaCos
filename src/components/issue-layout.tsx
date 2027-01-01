@@ -2,11 +2,11 @@
 
 import { useDetailSource } from "@/components/detail-navigation";
 import { TaskBulkBar } from "@/components/task-bulk-bar";
-import { BTN_PRIMARY, CHIP, SEGMENTED, PAGE_INSET, segment } from "@/lib/page-chrome";
+import { BTN_PRIMARY, CHIP, SEGMENTED, PAGE_INSET } from "@/lib/page-chrome";
 import { DisplayOptions } from "@/components/display-menu";
 import { BatchSelection } from "@/components/ui/batch-selection";
 import dynamic from "next/dynamic";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { taskViewPageAction,taskViewCandidatesAction,taskViewExportAction,taskViewChoicesAction } from "@/app/task-query-actions";
 import {
   resetTaskViewOverrideAction,
@@ -42,12 +42,6 @@ import { useStoredJson } from "@/lib/use-stored-json";
 import { interpolate, useT } from "@/components/i18n-context";
 import { EmptyState } from "@/components/ui/empty-state";
 import type { TaskViewDefinition, TaskViewSummary, ViewScope } from "@/lib/task-views";
-
-const TaskResultCount = createContext<number | null>(null);
-
-export function useTaskResultCount(fallback: number): number {
-  return useContext(TaskResultCount) ?? fallback;
-}
 
 const TaskCalendar = dynamic(() => import("@/components/task-calendar"), {
   ssr: false,
@@ -422,9 +416,7 @@ export function IssueLayout({
       ) : null}
       <TaskViewBar
         phoneCollapsed={phoneToolsCollapsed}
-        headerStart={toolbarStart ? <TaskResultCount.Provider value={serverQuery
-          ? remote?.total ?? initialPage?.total ?? shown.length
-          : shown.length}>{toolbarStart}</TaskResultCount.Provider> : undefined}
+        headerStart={toolbarStart}
         projectInset={scope === "project"}
         headerEnd={toolbarEnd}
         inlineViewTools={inlineViewTools}

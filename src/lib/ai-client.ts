@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  AGENT_HARNESS_IDS,
   ENGINE_COOKIE,
   type AgentHarnessId,
   type AiChatAction,
@@ -24,14 +23,6 @@ export function readEngineCookie(): AiEngine | null {
 
 export function rememberEngine(engine: AiEngine) {
   document.cookie = `${ENGINE_COOKIE}=${engine}; path=/; max-age=31536000; samesite=lax`;
-}
-
-// Agent composer harness preference (H-P3-17).
-export function readHarnessCookie(): AgentHarnessId | null {
-  const value = readRawEngineCookie();
-  return (AGENT_HARNESS_IDS as readonly string[]).includes(value ?? "")
-    ? (value as AgentHarnessId)
-    : null;
 }
 
 export function rememberHarness(engine: AgentHarnessId | string) {

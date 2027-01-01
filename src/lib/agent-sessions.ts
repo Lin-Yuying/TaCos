@@ -201,10 +201,6 @@ export function newApprovalRequestId(): string {
   return `approval-${crypto.randomBytes(16).toString("hex")}`;
 }
 
-export function requestIdFor(_toolCallId?: string): string {
-  return newApprovalRequestId();
-}
-
 function ownerMatches(stored: ApprovalOwner | undefined, caller: ApprovalOwner | undefined): boolean {
   if (!caller) return true;
   if (!stored) return false;

@@ -5,7 +5,6 @@ import {
   addComment,
   addDependency,
   assertSeesIssue,
-  assertSeesProject,
   claimIssue,
   countIssuesByStatus,
   createIssue,

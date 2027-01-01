@@ -10,7 +10,6 @@ import type { ActionResult } from "./actions";
 
 function refresh(workspaceId: string, projectId: string) {
   invalidatePath(`/${workspaceId}/projects/${projectId}`);
-  invalidatePath(`/${workspaceId}/projects/${projectId}/issues`);
 }
 
 export async function saveProjectOverviewProperty(workspaceId: string, projectId: string, property: keyof ProjectProperties, value: string | null): Promise<ActionResult<string | null>> {

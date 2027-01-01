@@ -44,17 +44,10 @@ const APPROVAL_MS_HEADER = "x-tacos-approval-ms";
 export async function GET(request: Request) {
   const grant = grantFor(request);
   if (!grant) return unauthorized();
-  const full = new URL(request.url).searchParams.get("full") === "1";
-  const tools = full
-    ? AGENT_TOOLS.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: tool.inputSchema,
-      }))
-    : listProgressiveAgentTools({
-        hasProject: Boolean(grant.projectId),
-        readOnly: Boolean(grant.readOnly),
-      });
+  const tools = listProgressiveAgentTools({
+    hasProject: Boolean(grant.projectId),
+    readOnly: Boolean(grant.readOnly),
+  });
   return Response.json({ tools });
 }
 

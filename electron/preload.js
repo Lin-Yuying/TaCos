@@ -64,7 +64,6 @@ contextBridge.exposeInMainWorld("tacosDesktop", {
   appUpdate: {
     getStatus: () => ipcRenderer.invoke("tacos:app-update:status"),
     check: () => ipcRenderer.invoke("tacos:app-update:check"),
-    download: () => ipcRenderer.invoke("tacos:app-update:download"),
     install: () => ipcRenderer.invoke("tacos:app-update:install"),
     restart: () => ipcRenderer.invoke("tacos:app-update:restart"),
     cancel: () => ipcRenderer.invoke("tacos:app-update:cancel"),

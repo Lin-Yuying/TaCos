@@ -55,34 +55,6 @@ export const RULE_GROUPS: { id: RuleGroupId; tools: string[]; fallback: ToolRule
   },
 ];
 
-/** The groups the person cannot change: shown as "Always allowed", "Never asks", "Always asks". */
-export const FIXED_GROUPS = {
-  read: [
-    "get_task",
-    "search_workspace",
-    "list_tasks",
-    "list_projects",
-    "list_workspaces",
-    "list_members",
-    "list_skills",
-    "list_inbox",
-    "list_project_notes",
-    "list_peer_threads",
-    "get_project_brief",
-    "get_overview",
-    "list_project_updates",
-    "list_overview_comments",
-    "list_docs",
-    "get_doc",
-    "list_board_messages",
-    "list_artifacts",
-    "fetch_artifact",
-    "list_memories",
-  ],
-  memory: ["remember"],
-  delete: ["delete_task", "forget_memory"],
-} as const;
-
 const sqlite = () => getDb().$client;
 
 function parse(text: string | null | undefined): Partial<Record<RuleGroupId, ToolRule>> {

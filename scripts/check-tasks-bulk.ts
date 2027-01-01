@@ -165,17 +165,6 @@ async function main() {
     () => templates.createTaskTemplate("ws", member, { name: "Nope", title: "Nope" }),
     /Only the workspace owner or an admin/
   );
-  const updated = templates.updateTaskTemplate("ws", owner.userId, template.id, {
-    name: "Bug report v2",
-    title: "Report a bug",
-    priority: 4,
-  });
-  assert.equal(updated.name, "Bug report v2");
-  assert.equal(updated.priority, 4);
-  assert.throws(
-    () => templates.updateTaskTemplate("ws", member, template.id, { name: "x", title: "x" }),
-    /Only the workspace owner or an admin/
-  );
   templates.deleteTaskTemplate("ws", owner.userId, template.id);
   assert.equal(templates.listTaskTemplates("ws").length, 0);
   assert.throws(

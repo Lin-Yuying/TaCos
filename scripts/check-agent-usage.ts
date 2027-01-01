@@ -17,7 +17,7 @@ function assert(ok: unknown, message: string): asserts ok {
 async function main() {
   const { getDb } = await import("../src/db/client");
   const { agentUsage, users, workspaceAgents, workspaces } = await import("../src/db/schema");
-  const { recordAgentUsage, usageForRun, usageForThread, usageForIssue, agentUsageSummary } =
+  const { recordAgentUsage, usageForRun, agentUsageSummary } =
     await import("../src/lib/agent-usage");
   const { formatTokens } = await import("../src/lib/agent-usage.shared");
 
@@ -87,8 +87,6 @@ async function main() {
   const run = await usageForRun("r1");
   assert(run.inputTokens === 100 && run.outputTokens === 40 && run.totalTokens === 140, "run totals");
   assert(run.cachedTokens === 20 && run.reasoningTokens === 10, "cached and reasoning tokens");
-  assert((await usageForThread("t1")).totalTokens === 140, "thread totals");
-  assert((await usageForIssue("i1")).inputTokens === 100, "task totals");
 
   const summary = await agentUsageSummary("w1");
   assert(summary.totals.totalTokens === 215, `workspace total ${summary.totals.totalTokens}`);

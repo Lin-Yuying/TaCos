@@ -1,5 +1,4 @@
 import { getDb } from "@/db/client";
-import { agentSquads } from "@/lib/org/squad-page";
 import { listIssues } from "@/lib/issues";
 import { runnerViewFor } from "@/lib/runner/hub";
 import type { RunnerCapabilities } from "@/lib/runner/protocol";
@@ -114,8 +113,6 @@ export type AgentSetup = {
   /** Runs waiting for a manager. */
   waiting: number;
   isAdmin: boolean;
-  /** The squad it leads or is in (p23/02 side card). */
-  squad: { id: string; name: string; leader: boolean } | null;
   /** Harness ids whose CLI is installed and healthy on the target computer. */
   installedHarnesses: string[];
 };
@@ -184,7 +181,6 @@ export async function agentSetup(workspaceId: string, viewerId: string, agentId:
     people,
     models,
     waiting,
-    squad: agentId ? agentSquads(workspaceId).get(agentId) ?? null : null,
     isAdmin: ws ? isWorkspaceAdmin(workspaceRole(viewerId, ws.role, ws.created_by)) : false,
     installedHarnesses,
   };

@@ -13,10 +13,10 @@ async function main() {
   const { eq } = await import("drizzle-orm");
   const {
     addOverviewComment, addNotificationMute, removeNotificationMute, listNotificationPage,
-    notificationCounts, removeOverviewGrant, saveNotificationPrefs,
+    notificationCounts, saveNotificationPrefs,
     setMembersSeeAllTasks, setProjectCollaborator,
   } = await import("../src/lib/issues");
-  const { followScope, setWatchMuted, unfollowScope } = await import("../src/lib/watchers");
+  const { followScope, unfollowScope } = await import("../src/lib/watchers");
   const db = getDb();
   const project = db.select().from(projects).where(eq(projects.name, "Core")).get()!;
   const alex = db.select().from(users).where(eq(users.username, "alex")).get()!;
@@ -47,21 +47,18 @@ async function main() {
   assert.equal((await rows(alex.id)).length, 2, "new post respects Unfollow even with the same quote");
 
   await followScope(ws, alex.id, "project", project.id);
-  await setWatchMuted(ws, alex.id, "project", project.id, true);
-  await addOverviewComment(ws, project.id, sam.id, "Muted follow", anchor, true);
-  await setWatchMuted(ws, alex.id, "project", project.id, false);
   await addNotificationMute(ws, alex.id, "project", project.id, project.name);
   await addOverviewComment(ws, project.id, sam.id, "Muted in Inbox", anchor, true);
   await removeNotificationMute(ws, alex.id, "project", project.id);
   await saveNotificationPrefs(ws, alex.id, { comments: false });
   await addOverviewComment(ws, project.id, sam.id, "Comments off", anchor, true);
-  assert.equal((await rows(alex.id)).length, 2, "all three mute controls work");
+  assert.equal((await rows(alex.id)).length, 2, "mute controls work");
 
   await addOverviewComment(ws, project.id, alex.id, "General Overview comment");
   assert.equal((await rows(sam.id)).length, 1, "general Overview comment reaches a follower");
   await setMembersSeeAllTasks(ws, false);
   assert.equal((await rows(sam.id)).length, 1, "roster and grant preserve visibility");
-  await removeOverviewGrant(ws, project.id, alex.id, sam.id);
+  await setProjectCollaborator(ws, project.id, alex.id, sam.id, null);
   await addOverviewComment(ws, project.id, alex.id, "Now private");
   assert.equal((await rows(sam.id)).length, 0);
   assert.equal((await notificationCounts(ws, sam.id)).unread, 0);

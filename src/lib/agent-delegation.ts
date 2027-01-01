@@ -28,7 +28,6 @@ import {
 import { AGENT_TOOLS } from "@/lib/agent-tools";
 import { recordTurn } from "@/lib/agent-turn-record";
 import { recordAgentUsage, usageForRun, type UsageTotals } from "@/lib/agent-usage";
-import { formatTokens } from "@/lib/agent-usage.shared";
 import { turnEventsToSse } from "@/lib/harness";
 import type { HarnessId, SubscriptionInfo, TurnEvent } from "@/lib/harness/types";
 import { addComment, assertProjectAccess, getIssueDetail, getProjectAccess, notify, recordEvent, TacosError, updateIssue } from "@/lib/issues";
@@ -45,7 +44,6 @@ import {
 } from "@/lib/runner/hub";
 import type { TurnPayload } from "@/lib/runner/protocol";
 import { skillsForRun } from "@/lib/org/skills";
-import { afterSquadRun, squadBrief } from "@/lib/org/squads";
 import { skillsBrief, skillsInline } from "@/lib/harness/run-skills";
 import { parseSandboxReadonlyPaths } from "@/lib/harness/sandbox";
 import { isServerMode } from "@/lib/server-mode";
@@ -859,7 +857,7 @@ export async function beginDelegation(row: RunRow): Promise<TurnPayload | null> 
     // The skills this run starts with; edits after this point apply to the next run.
     const mountedSkills = skillsForRun(queued.agentId);
     const prompt = session.prompt(flatten(messages));
-    const skillsText = [squadBrief(row.issueId, queued.agentId), agentInstructions(queued.agentId), skillsBrief(mountedSkills)].filter(Boolean).join("\n\n");
+    const skillsText = [agentInstructions(queued.agentId), skillsBrief(mountedSkills)].filter(Boolean).join("\n\n");
     const payload: TurnPayload = {
       kind: "turn",
       harness: queued.harness,
@@ -1036,7 +1034,7 @@ async function runApiDelegation(runId: string): Promise<void> {
       model: thread.model,
       signal: abort.signal,
     });
-    const skillsText = [squadBrief(row.issueId, payload.agentId), agentInstructions(payload.agentId), skillsInline(skillsForRun(payload.agentId))].filter(Boolean).join("\n\n");
+    const skillsText = [agentInstructions(payload.agentId), skillsInline(skillsForRun(payload.agentId))].filter(Boolean).join("\n\n");
     const base = agentMessages({ message: "placeholder", context })[0]?.content ?? "";
     const system = skillsText ? `${base}\n\n${skillsText}` : base;
     const messages: {
@@ -1181,13 +1179,6 @@ async function completeDelegation(row: RunRow, agentName: string, identifier: st
       exceptUser: row.userId,
     });
   }
-  // On a squad task only the leader's closing reply asks for review; the others hand work on.
-  const squad = await afterSquadRun({ id: row.id, workspaceId: row.workspaceId, issueId: row.issueId!, userId: row.userId, agentId: row.agentId, createdAt: row.createdAt }, text);
-  if (!squad.review) {
-    await touchIssue(row.issueId!);
-    await emitRunFinished(row, agentName, identifier);
-    return;
-  }
   await getDb()
     .update(agentRuns)
     .set({ reviewStatus: "pending" })
@@ -1251,11 +1242,6 @@ async function failDelegation(runId: string, message: string): Promise<void> {
       await emit();
     }
   }
-}
-
-// Compact token label for the task panel.
-export function tokensLabel(usage: UsageTotals): string {
-  return formatTokens(usage.totalTokens);
 }
 
 /** A delegated run that died with the server: mark the task, tell the humans, keep tokens. */

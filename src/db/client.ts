@@ -1185,18 +1185,6 @@ export function hashPassword(password: string): string {
   return `scrypt:${salt}:${hash}`;
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
-  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) return false;
-  const parts = stored.split(":");
-  if (parts.length !== 3) return false;
-  const [scheme, salt, hash] = parts;
-  if (scheme !== "scrypt" || !salt || !hash || !/^[0-9a-f]{128}$/i.test(hash)) return false;
-  const candidate = crypto.scryptSync(password, salt, 64);
-  const expected = Buffer.from(hash, "hex");
-  if (candidate.length !== expected.length) return false;
-  return crypto.timingSafeEqual(candidate, expected);
-}
-
 export async function verifyPasswordAsync(password: string, stored: string): Promise<boolean> {
   if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) return false;
   const parts = stored.split(":");

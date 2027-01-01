@@ -20,7 +20,6 @@ import {
   restoreComment,
   setCommentResolved,
   toggleCommentReaction,
-  addProjectMember,
   claimIssue,
   getIssueDetail,
   transferClaim,
@@ -37,12 +36,10 @@ import {
   editOverviewComment,
   removeOverviewComment,
   toggleOverviewCommentReaction,
-  removeOverviewGrant,
   releaseIssue,
   reportBlocker,
   addDependency,
   removeDependency,
-  removeProjectMember,
   restoreIssue,
   reviewIssue,
   restoreOverviewDocEdit,
@@ -50,7 +47,6 @@ import {
   revokeApiKey,
   rotateApiKey,
   setMembersSeeAllTasks,
-  setOverviewGrant,
   setProjectCollaborator,
   setWorkspaceIcon,
   setWorkspaceName,
@@ -83,7 +79,6 @@ import {
 } from "@/lib/resources";
 import {
   followScope,
-  setWatchMuted,
   unfollowScope,
   watchState,
   type WatchState,
@@ -95,8 +90,8 @@ function refresh(workspaceId:string,domain:"tasks"|"projects"|"layout"|"settings
  if(domain==="layout"){revalidatePath(`/${workspaceId}`,"layout");return;}
  if(domain==="settings"){revalidatePath(`/${workspaceId}/settings`,"layout");return;}
  revalidatePath(`/${workspaceId}`);
- if(projectId){revalidatePath(`/${workspaceId}/projects/${projectId}`);revalidatePath(`/${workspaceId}/projects/${projectId}/issues`);}
- else{revalidatePath("/[workspaceId]/projects/[projectId]","page");revalidatePath("/[workspaceId]/projects/[projectId]/issues","page");}
+ if(projectId){revalidatePath(`/${workspaceId}/projects/${projectId}`);}
+ else{revalidatePath("/[workspaceId]/projects/[projectId]","page");}
  revalidatePath(`/${workspaceId}/notifications`);
 }
 
@@ -426,20 +421,6 @@ export async function setWatchAction(
   });
 }
 
-export async function setWatchMutedAction(
-  workspaceId: string,
-  scopeType: WatchScopeType,
-  scopeId: string,
-  muted: boolean
-) {
-  return run<WatchState>(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    await assertWatchScope(workspaceId, user.id, scopeType, scopeId);
-    await setWatchMuted(workspaceId, user.id, scopeType, scopeId, muted);
-    return watchState(workspaceId, user.id, scopeType, scopeId);
-  });
-}
-
 export async function createProjectAction(
   workspaceId: string,
   input: {
@@ -512,33 +493,6 @@ export async function setProjectCollaboratorAction(
     await setProjectCollaborator(workspaceId, projectId, user.id, userId, role);
     refresh(workspaceId, "projects", projectId);
     refresh(workspaceId, "layout");
-  });
-}
-
-export async function setOverviewGrantAction(
-  workspaceId: string,
-  projectId: string,
-  userId: string,
-  role: OverviewRole
-) {
-  return run<void>(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    await assertSeesProject(workspaceId, projectId, user.id);
-    await setOverviewGrant(workspaceId, projectId, user.id, userId, role);
-    refresh(workspaceId,"projects",projectId);
-  });
-}
-
-export async function removeOverviewGrantAction(
-  workspaceId: string,
-  projectId: string,
-  userId: string
-) {
-  return run<void>(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    await assertSeesProject(workspaceId, projectId, user.id);
-    await removeOverviewGrant(workspaceId, projectId, user.id, userId);
-    refresh(workspaceId,"projects",projectId);
   });
 }
 
@@ -626,28 +580,6 @@ export async function setMembersSeeAllTasksAction(workspaceId: string, enabled: 
   return run<void>(async () => {
     await requireAdmin(workspaceId);
     await setMembersSeeAllTasks(workspaceId, enabled);
-    refresh(workspaceId,"layout");
-  });
-}
-
-export async function addProjectMemberAction(workspaceId: string, projectId: string, userId: string) {
-  return run<void>(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    await assertSeesProject(workspaceId, projectId, user.id);
-    await addProjectMember(workspaceId, projectId, userId, user.id);
-    refresh(workspaceId,"layout");
-  });
-}
-
-export async function removeProjectMemberAction(
-  workspaceId: string,
-  projectId: string,
-  userId: string
-) {
-  return run<void>(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    await assertSeesProject(workspaceId, projectId, user.id);
-    await removeProjectMember(workspaceId, projectId, userId, user.id);
     refresh(workspaceId,"layout");
   });
 }

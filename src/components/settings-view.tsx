@@ -43,7 +43,7 @@ import {
 } from "@/app/ai-actions";
 import type { AiSettingsView, ModelKeysView } from "@/lib/ai-constants";
 import { SettingsPanel, useSettingsPage } from "@/components/settings-shell";
-import { Segmented, SettingsField, SettingsGroup, SettingsRow, SETTINGS_GHOST_BTN, SETTINGS_INPUT, SETTINGS_PRIMARY_BTN, SETTINGS_SELECT } from "@/components/settings-parts";
+import { Segmented, SettingsField, SettingsGroup, SettingsRow, SETTINGS_GHOST_BTN, SETTINGS_INPUT, SETTINGS_PRIMARY_BTN } from "@/components/settings-parts";
 import { Modal } from "@/components/ui/modal";
 import { Menu, MenuItem } from "@/components/menu";
 import { useUI } from "@/components/ui-context";

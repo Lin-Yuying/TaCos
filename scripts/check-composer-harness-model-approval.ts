@@ -33,6 +33,5 @@ assert(chat.includes("rememberHarness"), "composer must persist harness cookie")
 
 const client = read("src/lib/ai-client.ts");
 assert(client.includes("rememberHarness"), "missing rememberHarness");
-assert(client.includes("readHarnessCookie"), "missing readHarnessCookie");
 
 console.log("check-composer-harness-model-approval: pass");

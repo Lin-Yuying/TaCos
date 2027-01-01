@@ -4,7 +4,7 @@ import { getDb } from "@/db/client";
 import { splitAttachments } from "./agent-attachments.shared";
 import { estimateTextTokens } from "./agent-context.shared";
 import { extractStepPreview } from "./agent-step-format";
-import { agentHarnessSessions, agentMessages, agentSteps, agentThreadFlags, agentThreads, issues, projects, users } from "@/db/schema";
+import { agentHarnessSessions, agentMessages, agentSteps, agentThreadFlags, agentThreads, projects, users } from "@/db/schema";
 import { claimIssue, findVisibleIssueRow, getProject, listIssues, TacosError, type Status } from "./issues";
 
 // Agent conversations are TaCos records, not browser state: a thread is bound to a
@@ -49,8 +49,8 @@ export type AgentThread = {
   temporary: boolean;
   /** The agent the chat is with: the person's own agent for a chat they start on My agent. */
   agentId: string | null;
-  /** chat | project_track | peer_agent | briefing */
-  threadKind: "chat" | "project_track" | "peer_agent" | "briefing";
+  /** chat | peer_agent */
+  threadKind: "chat" | "peer_agent";
   /** For peer_agent threads: the other human participant. */
   peerUserId: string | null;
   /** Display name of the other human participant in peer_agent threads. */
@@ -148,7 +148,7 @@ function previewFromMessage(content: string): string {
 }
 
 function asThreadKind(value: unknown): AgentThread["threadKind"] {
-  if (value === "project_track" || value === "peer_agent" || value === "briefing") return value;
+  if (value === "peer_agent") return value;
   return "chat";
 }
 

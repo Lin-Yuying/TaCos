@@ -1,6 +1,5 @@
 import { getDb } from "@/db/client";
 import { publicEntityOrigin } from "@/lib/public-entity-origin";
-import { Suspense } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import {
@@ -19,7 +18,6 @@ import {
 import { sidebarSections } from "@/lib/org/sidebar-rows";
 import { sharedAgentNames } from "@/lib/org/team";
 import { skillNames } from "@/lib/org/skill-page";
-import { squadNames } from "@/lib/org/squad-page";
 import { pluginState } from "@/lib/plugins";
 import { markSeen, onlineMembers } from "@/lib/org/presence";
 import { listPersonalTaskFavorites } from "@/lib/personal-entities";
@@ -105,7 +103,7 @@ export default async function WorkspaceLayout({
     sidebarSections(workspaceId, user.id),
   ]);
   markSeen(workspaceId, user.id);
-  const sidebar = { ...sidebarRows, plugins: pluginState(workspaceId, user.id), online: onlineMembers(workspaceId), agents: sharedAgentNames(workspaceId), skills: skillNames(workspaceId), squads: squadNames(workspaceId) };
+  const sidebar = { ...sidebarRows, plugins: pluginState(workspaceId, user.id), online: onlineMembers(workspaceId), agents: sharedAgentNames(workspaceId), skills: skillNames(workspaceId) };
 
   const wsRow = getDb().$client
     .prepare("SELECT members_see_all_tasks AS seeAll FROM workspaces WHERE id = ?")

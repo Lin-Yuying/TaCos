@@ -1,5 +1,4 @@
 import { Boxes } from "lucide-react";
-import { useT } from "@/components/i18n-context";
 import { PRIORITY_META, STATUS_META, type Priority, type Status } from "@/lib/constants";
 
 import { priorityGlyphParts } from "@/lib/ui/task-chip";
@@ -120,25 +119,6 @@ export function LabelPill({
       }}
     >
       {maxWidth ? <span className="min-w-0 truncate">{name}</span> : name}
-    </span>
-  );
-}
-
-export function ViaBadge({ via }: { via: "web" | "api" | "mcp" }) {
-  const t = useT();
-  if (via === "web") return null;
-  const color = via === "mcp" ? "#7c3aed" : "#4f46e5";
-  const label = via === "mcp" ? t("Created by MCP agent") : t("Created via API agent");
-  return (
-    <span
-      title={label}
-      className="inline-flex h-4 w-4 shrink-0 items-center justify-center"
-      aria-label={label}
-    >
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.4" aria-hidden>
-        <path d="M12 2 4 7v10l8 5 8-5V7l-8-5z" strokeLinejoin="round" />
-        <path d="M12 8.5 8.5 10.5v4L12 16.5l3.5-2v-4L12 8.5z" strokeLinejoin="round" />
-      </svg>
     </span>
   );
 }

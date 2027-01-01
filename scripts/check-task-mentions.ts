@@ -18,7 +18,6 @@ async function main() {
   const agents = await import("../src/lib/workspace-agents");
   const lib = await import("../src/lib/issues");
   const hub = await import("../src/lib/runner/hub");
-  const squads = await import("../src/lib/org/squads");
   const { mentionCandidates } = await import("../src/lib/org/assignees");
   const { taskRuns } = await import("../src/lib/org/task-runs");
   const { mentionText } = await import("../src/lib/mentions");
@@ -47,12 +46,11 @@ async function main() {
   const triage = await agents.createAgent({ workspaceId: "ws", userId: "owner", name: "Triage", source: "harness", engine: "codex" });
   await agents.ensurePersonalAgent("ws", "owner");
   await agents.ensurePersonalAgent("ws", "sam");
-  squads.createSquad("ws", "owner", { name: "Core Squad", leaderAgentId: triage.id, members: [{ userId: agentUser(builder.id) }, { userId: agentUser(scout.id) }] });
+  void [triage, agentUser];
 
-  // 1. The @ menu: shared agents with their manager, the squad with its leader, people, teammates' agents.
+  // 1. The @ menu: shared agents with their manager, people, teammates' agents.
   const menu = mentionCandidates("ws", "owner");
   assert.deepEqual(menu.sharedAgents.map((a) => `${a.name}: ${a.note}`), ["Builder: Managed by Alex Chen", "Literature Scout: Managed by Sam Rivera", "Triage: Managed by you"]);
-  assert.deepEqual(menu.squads.map((s) => `${s.name}: ${s.note}`), ["Core Squad: Leader Triage"]);
   assert.deepEqual(menu.people.map((p) => p.name), ["Sam Rivera", "Alex Chen"], "people, without you");
   assert.deepEqual(menu.personalAgents.map((a) => `${a.name}: ${a.note}`), ["Sam’s agent: Notifies Sam, no run"]);
   assert.equal(mentionText("Literature Scout"), "@[Literature Scout]", "a name with a space is written in brackets");
@@ -80,16 +78,8 @@ async function main() {
   const notice = db.prepare("SELECT data FROM notifications WHERE user_id='sam' AND type='mentioned'").get() as { data: string } | undefined;
   assert.ok(notice && JSON.parse(notice.data).agentName, "Sam hears that someone mentioned his agent");
 
-  // 5. "@[Core Squad]": the leader wakes, once, without joining the assignees.
-  const { issue: other } = await lib.createIssue("ws", { title: "Route the release checklist", project: project.key, assigneeIds: ["owner"] }, you);
-  await lib.addComment("ws", other.id, "@[Core Squad] who can take this?", you);
-  assert.deepEqual(runs(other.id).map((r) => r.agent_id), [triage.id], "the leader runs");
-  assert.ok(!assignees(other.id).includes(agentUser(triage.id)), "the leader is not assigned");
-  await lib.addComment("ws", other.id, "@[Core Squad] again", you);
-  assert.equal(runs(other.id).length, 1, "not twice while it works");
-
   closeDb();
-  console.log("check-task-mentions: pass (@ menu groups and notes, @Builder by name runs once without assigning, @[Literature Scout], runs for Activity, @[Sam’s agent] notifies only, @[Core Squad] wakes the leader)");
+  console.log("check-task-mentions: pass");
 }
 
 main().catch((error) => {

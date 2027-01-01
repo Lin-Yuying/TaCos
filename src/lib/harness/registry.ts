@@ -24,21 +24,9 @@ const ADAPTERS: HarnessAdapter[] = [
 const EXTRA_ADAPTERS: HarnessAdapter[] = [acpAdapter];
 const BY_ID = new Map<HarnessId, HarnessAdapter>([...ADAPTERS, ...EXTRA_ADAPTERS].map((a) => [a.id, a]));
 
-export function listHarnessAdapters(): HarnessAdapter[] {
-  return [...ADAPTERS];
-}
-
 export function getHarnessAdapter(id: HarnessId): HarnessAdapter | null {
   if (isServerMode()) return null;
   return BY_ID.get(id) ?? null;
-}
-
-export function requireHarnessAdapter(id: HarnessId): HarnessAdapter {
-  const adapter = BY_ID.get(id);
-  if (!adapter) {
-    throw new Error(`Unknown harness id: ${id}`);
-  }
-  return adapter;
 }
 
 export function listHarnessDetect(): DetectResult[] {

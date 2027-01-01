@@ -381,26 +381,6 @@ export const pageAccess = sqliteTable(
   (t) => [primaryKey({ columns: [t.pageId, t.userId] })]
 );
 
-// Who opened or read a page (both human members and agents), with latest read time.
-export const pageReads = sqliteTable(
-  "page_reads",
-  {
-    pageId: text("page_id").notNull(),
-    viewerId: text("viewer_id").notNull(),
-    viewerKind: text("viewer_kind").notNull().default("person"),
-    viewerName: text("viewer_name").notNull().default(""),
-    viewerAvatar: text("viewer_avatar"),
-    ownerName: text("owner_name"),
-    firstReadAt: text("first_read_at").notNull(),
-    lastReadAt: text("last_read_at").notNull(),
-    readCount: integer("read_count").notNull().default(1),
-  },
-  (t) => [
-    primaryKey({ columns: [t.pageId, t.viewerId, t.viewerKind] }),
-    index("page_reads_page_last_idx").on(t.pageId, t.lastReadAt),
-  ]
-);
-
 export const pageComments = sqliteTable(
   "page_comments",
   {
@@ -482,8 +462,6 @@ export const issues = sqliteTable(
     reviewStatus: text("review_status").notNull().default("approved"),
     reviewedBy: text("reviewed_by"),
     reviewedAt: text("reviewed_at"),
-    /** A squad the task is assigned to (agent org decision 6); not an assignee. */
-    squadId: text("squad_id"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -1096,12 +1074,6 @@ export const personalEntityState = sqliteTable("personal_entity_state", {
   pinnedAt: text("pinned_at"), position: integer("position").notNull().default(0),
 }, (t) => [primaryKey({ columns: [t.userId, t.workspaceId, t.entityType, t.entityId] })]);
 
-// One-time schema work (data migrations) recorded by name, so it never runs twice.
-export const schemaMigrations = sqliteTable("schema_migrations", {
-  name: text("name").primaryKey(),
-  appliedAt: text("applied_at").notNull(),
-});
-
 // Saved task list definitions. Personal views (shared=0) belong to one member;
 // shared views (shared=1) are visible to everyone in the workspace, or to one
 // project when scope='project'. `definition` is JSON TaskViewDefinition.
@@ -1172,25 +1144,6 @@ export const taskTemplates = sqliteTable(
 // A member watching a shared view. Delivery is the Inbox only; there is no
 // Slack/email channel. Row absence means "not subscribed", so the feature is off
 // until someone opts in.
-export const taskViewSubscriptions = sqliteTable(
-  "task_view_subscriptions",
-  {
-    workspaceId: text("workspace_id").notNull(),
-    userId: text("user_id").notNull(),
-    viewId: text("view_id").notNull(),
-    // JSON array of "added" | "completed"; both are on unless the member changes it.
-    events: text("events").notNull().default('["added","completed"]'),
-    muted: integer("muted").notNull().default(0),
-    createdAt: text("created_at").notNull(),
-    updatedAt: text("updated_at").notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.workspaceId, t.userId, t.viewId] })]
-);
-
-// Kept for the legacy personal views that were migrated into task_views. Reads and
-// writes go through task_views now; the rows stay so the migration can be audited.
-export const personalTaskViews=sqliteTable("personal_task_views",{workspaceId:text("workspace_id").notNull(),userId:text("user_id").notNull(),scope:text("scope").notNull(),name:text("name").notNull(),value:text("value").notNull()},t=>[primaryKey({columns:[t.workspaceId,t.userId,t.scope,t.name]})]);
-
 // #80: internal automations. A rule is trigger + conditions + actions; no external
 // delivery surface exists. `trigger` is text because a due trigger carries its lead
 // time (`task.due_soon:2`); everything else is one of the fixed trigger names.
@@ -1418,36 +1371,6 @@ export const transferJobs = sqliteTable(
   ]
 );
 
-// U-12: one row per verified backup attempt. Paths point at directories under the backup
-// root; the manifest in each directory is what restore trusts.
-export const backupRuns = sqliteTable(
-  "backup_runs",
-  {
-    id: text("id").primaryKey(),
-    // manual | scheduled | pre_upgrade | safety | restore
-    kind: text("kind").notNull(),
-    // running | completed | failed
-    status: text("status").notNull(),
-    path: text("path").notNull().default(""),
-    version: text("version").notNull().default(""),
-    integrity: text("integrity").notNull().default(""),
-    dbBytes: integer("db_bytes").notNull().default(0),
-    uploadsBytes: integer("uploads_bytes").notNull().default(0),
-    sha256: text("sha256"),
-    error: text("error"),
-    startedAt: text("started_at").notNull(),
-    finishedAt: text("finished_at"),
-  },
-  (t) => [index("backup_runs_started_idx").on(t.startedAt)]
-);
-
-// Instance-wide operations settings that must survive a restart, e.g. backup retention.
-export const opsSettings = sqliteTable("ops_settings", {
-  key: text("key").primaryKey(),
-  value: text("value").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
-
 // Agent org decision 15: what a personal agent keeps about its person, per workspace.
 export const personalMemories = sqliteTable(
   "personal_memories",
@@ -1575,26 +1498,4 @@ export const projectExcludedNotes = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("project_excluded_notes_proj_idx").on(t.projectId, t.createdAt)]
-);
-
-// Structured per-round closures inside a single merged project trajectory thread.
-export const projectTrajectoryRounds = sqliteTable(
-  "project_trajectory_rounds",
-  {
-    id: text("id").primaryKey(),
-    workspaceId: text("workspace_id").notNull(),
-    projectId: text("project_id").notNull(),
-    threadId: text("thread_id").notNull(),
-    userId: text("user_id").notNull(),
-    roundNum: integer("round_num").notNull(),
-    runId: text("run_id"),
-    summary: text("summary").notNull(),
-    nextStep: text("next_step").notNull().default(""),
-    touchedJson: text("touched_json").notNull().default("[]"),
-    createdAt: text("created_at").notNull(),
-  },
-  (t) => [
-    index("project_trajectory_rounds_thread_idx").on(t.threadId, t.roundNum),
-    index("project_trajectory_rounds_proj_idx").on(t.workspaceId, t.projectId, t.userId),
-  ]
 );

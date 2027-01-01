@@ -1,9 +1,8 @@
-import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import fs from "node:fs";
 import path from "node:path";
 import { attachments } from "../db/schema";
 import { getDb } from "../db/client";
-import { AGENT_DRAFT_PAGE } from "./agent-attachments.shared";
 import { DATA_DIR } from "./data-dir";
 import { sniffImage } from "./image-sniff";
 
@@ -34,14 +33,6 @@ export async function usedBytes(workspaceId: string): Promise<number> {
   return row?.total ?? 0;
 }
 
-function removeFiles(ids: string[]) {
-  for (const id of ids) {
-    fs.rmSync(path.join(UPLOAD_DIR, id), { force: true });
-    fs.rmSync(path.join(UPLOAD_DIR, `${id}.json`), { force: true });
-    fs.rmSync(path.join(UPLOAD_DIR, `${id}.preview.webp`), { force: true });
-  }
-}
-
 /** An upload nobody finished, or a draft nobody sent, in a day is not coming back; its space is counted until then. */
 export async function removeStaleUploads(now = Date.now(), workspaceId?:string): Promise<void> {
   const db = getDb();
@@ -54,27 +45,6 @@ export async function removeStaleUploads(now = Date.now(), workspaceId?:string):
   const ids = stale.map((row) => row.id);
   for(const id of ids)await Promise.all([fs.promises.rm(path.join(UPLOAD_DIR,id),{force:true}),fs.promises.rm(path.join(UPLOAD_DIR,`${id}.json`),{force:true})]);
   await db.delete(attachments).where(inArray(attachments.id, ids));
-}
-
-export async function removePageAttachments(pageIds: string[]): Promise<void> {
-  if (!pageIds.length) return;
-  const db = getDb();
-  const rows = await db
-    .select({ id: attachments.id })
-    .from(attachments)
-    .where(inArray(attachments.pageId, pageIds));
-  removeFiles(rows.map((row) => row.id));
-  await db.delete(attachments).where(inArray(attachments.pageId, pageIds));
-}
-
-export async function removeWorkspaceAttachments(workspaceId: string): Promise<void> {
-  const db = getDb();
-  const rows = await db
-    .select({ id: attachments.id })
-    .from(attachments)
-    .where(eq(attachments.workspaceId, workspaceId));
-  removeFiles(rows.map((row) => row.id));
-  await db.delete(attachments).where(eq(attachments.workspaceId, workspaceId));
 }
 
 export { sniffImage };
@@ -91,4 +61,3 @@ export function attachmentImageType(id: string): string | null {
     fs.closeSync(handle);
   }
 }
-

@@ -3,13 +3,12 @@ import { normalizeUsername } from "@/lib/mentions";
 
 /**
  * Who an @ in a comment reaches besides people (design-final p02/02): a shared agent starts a
- * run, a squad wakes its leader, a teammate's personal agent only notifies its person.
- * The @ menu writes agents and squads by name ("@Builder", "@[Core Squad]", "@[Sam’s agent]"), so
+ * run, and a teammate's personal agent only notifies its person.
+ * The @ menu writes agents by name ("@Builder", "@[Sam’s agent]"), so
  * the timeline reads like the design; the older handle "@agent.<id>" still works.
  */
-export type MentionTargets = {
+type MentionTargets = {
   sharedAgents: { agentId: string; userId: string; name: string }[];
-  squads: { id: string; name: string; leaderAgentId: string }[];
   personalAgents: { agentId: string; ownerId: string; agentName: string }[];
 };
 
@@ -21,7 +20,7 @@ export function personalAgentMentionName(ownerName: string | null): string {
 }
 
 export function mentionTargets(workspaceId: string, names: string[]): MentionTargets {
-  const empty: MentionTargets = { sharedAgents: [], squads: [], personalAgents: [] };
+  const empty: MentionTargets = { sharedAgents: [], personalAgents: [] };
   if (!names.length) return empty;
   const wanted = new Set(names.map(normalizeUsername));
   const db = getDb().$client;
@@ -37,10 +36,6 @@ export function mentionTargets(workspaceId: string, names: string[]): MentionTar
     } else if (byHandle(row) || wanted.has(normalizeUsername(row.name))) {
       empty.sharedAgents.push({ agentId: row.agent_id, userId: row.user_id, name: row.name });
     }
-  }
-  const squads = db.prepare("SELECT id, name, leader_agent_id FROM squads WHERE workspace_id = ?").all(workspaceId) as { id: string; name: string; leader_agent_id: string }[];
-  for (const squad of squads) {
-    if (wanted.has(normalizeUsername(squad.name))) empty.squads.push({ id: squad.id, name: squad.name, leaderAgentId: squad.leader_agent_id });
   }
   return empty;
 }

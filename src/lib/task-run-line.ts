@@ -5,7 +5,7 @@ import type { Issue } from "@/lib/issues";
  * doing, in a few words. Supports:
  * - viewer's own personal agent (running / idle / asks / review)
  * - teammate's personal agent (read-only status visibility on project cards, private memory/chat)
- * - shared agents & Squad routing
+ * - shared agents
  * - external MCP agent active claims
  */
 export function taskRunLine(
@@ -18,7 +18,6 @@ export function taskRunLine(
     | "delegatedBy"
     | "delegationStatus"
     | "delegationIdle"
-    | "squadLeaderId"
     | "claimedBy"
     | "claimedAgentName"
   >,
@@ -39,7 +38,6 @@ export function taskRunLine(
     if (asks && active) return isViewerPersonal ? "My agent · asks" : `${isPersonal ? personalLabel : (issue.delegatedAgentName ?? "Agent")} · asks`;
     if (status === "review") return isViewerPersonal ? "My agent · review" : "Needs review";
     if (active) {
-      if (issue.squadLeaderId && issue.squadLeaderId === issue.delegatedAgentId) return "Leader routing";
       if (status === "running" && issue.delegationIdle) {
         return isPersonal ? `${personalLabel} · idle` : `${issue.delegatedAgentName ?? "Agent"} · idle`;
       }

@@ -19,9 +19,32 @@ async function main() {
   const issues = await import("../src/lib/issues");
   const planning = await import("../src/lib/planning/cycles");
   const { and, eq } = await import("drizzle-orm");
+  const crypto = await import("node:crypto");
 
   const db = getDb();
   const now = new Date().toISOString();
+  const cycleNumbers = new Map<string, number>();
+  const insertCycle = (
+    workspaceId: string,
+    input: { startsAt: string; endsAt: string; status?: "upcoming" | "active" | "completed" }
+  ) => {
+    const number = (cycleNumbers.get(workspaceId) ?? 0) + 1;
+    cycleNumbers.set(workspaceId, number);
+    const id = crypto.randomUUID();
+    db.insert(schema.cycles)
+      .values({
+        id,
+        workspaceId,
+        number,
+        name: `Cycle ${number}`,
+        startsAt: input.startsAt,
+        endsAt: input.endsAt,
+        status: input.status ?? "upcoming",
+        createdAt: now,
+      })
+      .run();
+    return { id, workspaceId, number, startsAt: input.startsAt, endsAt: input.endsAt };
+  };
   db.insert(schema.users)
     .values([
       { id: "owner", username: "owner", displayName: "Owner", passwordHash: "x", role: "member", createdAt: now },
@@ -67,11 +90,7 @@ async function main() {
   db.delete(schema.cycles).run();
 
   // A current two-week cycle from Monday 2026-03-02, then the lazy sweep fills 2 upcoming.
-  const current = await planning.createCycle(
-    "ws",
-    { startsAt: "2026-03-02", endsAt: "2026-03-15", status: "active" },
-    "owner"
-  );
+  const current = insertCycle("ws", { startsAt: "2026-03-02", endsAt: "2026-03-15", status: "active" });
   const first = await planning.syncCycleLifecycle("ws", { today: "2026-03-04", actorId: "owner" });
   assert.equal(first.created, 2, "the first sweep creates the two configured upcoming cycles");
   const all = await planning.listCycles("ws");
@@ -161,8 +180,8 @@ async function main() {
     await issues.updateIssue("ws2", issue.id, { status: "done" }, owner);
     return issue;
   };
-  const c1 = await planning.createCycle("ws2", { startsAt: "2026-01-05", endsAt: "2026-01-18", status: "completed" }, "owner");
-  const c2 = await planning.createCycle("ws2", { startsAt: "2026-01-19", endsAt: "2026-02-01", status: "completed" }, "owner");
+  const c1 = insertCycle("ws2", { startsAt: "2026-01-05", endsAt: "2026-01-18", status: "completed" });
+  const c2 = insertCycle("ws2", { startsAt: "2026-01-19", endsAt: "2026-02-01", status: "completed" });
   const a = await doneIssue("A", 2);
   const b = await doneIssue("B", 4);
   const c = await doneIssue("C", 3);
@@ -206,11 +225,7 @@ async function main() {
   assert.equal(onAgain.autoAdded, 0, "a second tick adds nothing");
 
   // --- 5. burndown + detail -------------------------------------------------------
-  const burnCycle = await planning.createCycle(
-    "ws2",
-    { startsAt: "2026-03-02", endsAt: "2026-03-15" },
-    "owner"
-  );
+  const burnCycle = insertCycle("ws2", { startsAt: "2026-03-02", endsAt: "2026-03-15" });
   const burnIssue = await capacityIssue("Burn", 1);
   db.update(schema.issues)
     .set({ createdAt: "2026-03-02T10:00:00.000Z" })

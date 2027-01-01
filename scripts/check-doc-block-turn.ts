@@ -9,7 +9,7 @@ import path from "node:path";
 import { Editor } from "@tiptap/core";
 import { documentExtensions } from "../src/lib/editor/extensions";
 import { documentMarkdown, markdownToDocument } from "../src/lib/editor/document-markdown";
-import { moveTopLevelBlock, turnBlock } from "../src/lib/editor/block-turn";
+import { turnBlock } from "../src/lib/editor/block-turn";
 import { parseBlocks } from "../src/lib/markdown";
 
 function assert(ok: unknown, message: string): asserts ok {
@@ -25,11 +25,8 @@ function main() {
     extensions: documentExtensions(),
     content: markdownToDocument(manager, "Alpha **bold**\n\nBeta\n\nGamma\n"),
   });
-  const moved = moveTopLevelBlock(editor.state, 2, 0);
-  assert(moved, "a block can move to another index");
-  let state = moved;
+  let state = editor.state;
   const markdown = () => manager.serialize(state.doc.toJSON());
-  assert(markdown().startsWith("Gamma"), "dragging the last block to the top lands it first");
 
   const posOf = (text: string) => {
     let found = -1;

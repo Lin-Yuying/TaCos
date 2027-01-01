@@ -63,9 +63,8 @@ async function main() {
     console.error("check-agent-acp: timed out");
     process.exit(1);
   }, 20_000).unref();
-  const { getHarnessAdapter, listHarnessAdapters } = await import("../src/lib/harness");
-  const adapters = listHarnessAdapters();
-  assert(adapters.length === 7, "the seven built-in harnesses stay first-class");
+  const { getHarnessAdapter, FIRST_CLASS_HARNESS_IDS } = await import("../src/lib/harness");
+  assert(FIRST_CLASS_HARNESS_IDS.length === 7, "the seven built-in harnesses stay first-class");
   const adapter = getHarnessAdapter("acp");
   assert(adapter, "getHarnessAdapter('acp') is available");
   const detect = adapter!.detect();

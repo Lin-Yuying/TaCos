@@ -168,38 +168,6 @@ export function createTaskTemplate(
   return listTaskTemplates(workspaceId).find((template) => template.id === id)!;
 }
 
-export function updateTaskTemplate(
-  workspaceId: string,
-  userId: string,
-  id: string,
-  input: TaskTemplateInput
-): TaskTemplate {
-  if (!managerOf(workspaceId, userId)) {
-    throw new TacosError("Only the workspace owner or an admin can manage templates", 403);
-  }
-  const existing = getDb()
-    .select()
-    .from(taskTemplates)
-    .where(and(eq(taskTemplates.id, id), eq(taskTemplates.workspaceId, workspaceId)))
-    .get();
-  if (!existing) throw new TacosError("Template not found", 404);
-  const clean = cleanInput(workspaceId, input);
-  getDb()
-    .update(taskTemplates)
-    .set({
-      name: clean.name,
-      title: clean.title,
-      description: clean.description,
-      priority: clean.priority,
-      labelNames: JSON.stringify(clean.labelNames),
-      fieldValues: JSON.stringify(clean.fieldValues),
-      updatedAt: new Date().toISOString(),
-    })
-    .where(eq(taskTemplates.id, id))
-    .run();
-  return listTaskTemplates(workspaceId).find((template) => template.id === id)!;
-}
-
 export function deleteTaskTemplate(workspaceId: string, userId: string, id: string) {
   if (!managerOf(workspaceId, userId)) {
     throw new TacosError("Only the workspace owner or an admin can manage templates", 403);

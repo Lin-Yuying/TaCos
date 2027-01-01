@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "../db/client";
-import { issueAssignees, issues, pages, projects, users, watchers, workspaceMembers } from "../db/schema";
+import { issues, pages, projects, users, watchers, workspaceMembers } from "../db/schema";
 import type { WatchScopeType } from "./constants";
 import { TacosError } from "./tacos-error";
 
@@ -133,26 +133,6 @@ export async function unfollowScope(
     );
 }
 
-export async function setWatchMuted(
-  workspaceId: string,
-  userId: string,
-  scopeType: WatchScopeType,
-  scopeId: string,
-  muted: boolean
-): Promise<void> {
-  await getDb()
-    .update(watchers)
-    .set({ muted: muted ? 1 : 0 })
-    .where(
-      and(
-        eq(watchers.workspaceId, workspaceId),
-        eq(watchers.userId, userId),
-        eq(watchers.scopeType, scopeType),
-        eq(watchers.scopeId, scopeId)
-      )
-    );
-}
-
 export async function listWatchers(
   workspaceId: string,
   scopeType: WatchScopeType,
@@ -246,24 +226,6 @@ export async function watcherIds(
   return rows.map((row) => row.userId);
 }
 
-export async function followedIds(
-  workspaceId: string,
-  userId: string,
-  scopeType: WatchScopeType
-): Promise<string[]> {
-  const rows = await getDb()
-    .select({ scopeId: watchers.scopeId })
-    .from(watchers)
-    .where(
-      and(
-        eq(watchers.workspaceId, workspaceId),
-        eq(watchers.userId, userId),
-        eq(watchers.scopeType, scopeType)
-      )
-    );
-  return rows.map((row) => row.scopeId);
-}
-
 /** Create/assign auto-follow. A task's creator is its first watcher. */
 export async function followIssueCreator(
   workspaceId: string,
@@ -272,20 +234,6 @@ export async function followIssueCreator(
 ): Promise<void> {
   if (!userId) return;
   await autoFollow(workspaceId, userId, "issue", issueId, "creator");
-}
-
-export async function followIssueAssignees(
-  workspaceId: string,
-  issueId: string
-): Promise<void> {
-  const rows = await getDb()
-    .select({ userId: issueAssignees.userId })
-    .from(issueAssignees)
-    .innerJoin(issues, eq(issues.id, issueAssignees.issueId))
-    .where(and(eq(issueAssignees.issueId, issueId), eq(issues.workspaceId, workspaceId)));
-  for (const row of rows) {
-    await autoFollow(workspaceId, row.userId, "issue", issueId, "assignee");
-  }
 }
 
 export async function followIssueAssigneesByIds(
@@ -310,12 +258,4 @@ export async function followObjectCreator(
 ): Promise<void> {
   if (!userId) return;
   await autoFollow(workspaceId, userId, scopeType, scopeId, "creator");
-}
-
-/** Used by checks and cleanup: an object's watcher rows disappear with the object. */
-export async function removeWatchers(scopeType: WatchScopeType, scopeIds: string[]): Promise<void> {
-  if (scopeIds.length === 0) return;
-  await getDb()
-    .delete(watchers)
-    .where(and(eq(watchers.scopeType, scopeType), inArray(watchers.scopeId, scopeIds)));
 }

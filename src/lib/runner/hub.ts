@@ -319,11 +319,6 @@ export async function claimRun(userId: string, signal: AbortSignal, slots=4): Pr
           const started = await beginProactive(row);
           if (!started) continue;
           payload = started;
-        } else if (row.issueId && !hub().live.has(row.id)) {
-          const { beginHandoff } = await import("@/lib/agent-handoff");
-          const started = await beginHandoff(row);
-          if (!started) continue;
-          payload = started;
         }
         const toolToken = await grantFor(row, payload);
         const live = hub().live.get(row.id);
@@ -433,20 +428,6 @@ export async function queueDelegationRun(input: {
     createdAt: new Date().toISOString(),
   });
   wake(input.runsOn ?? input.userId);
-  return id;
-}
-
-/** A task handed to the Agent waits here, with nobody following it, until this person's computer asks. */
-export async function queueHandoffRun(input: {
-  userId: string;
-  workspaceId: string;
-  threadId: string;
-  issueId: string;
-  payload: string;
-}): Promise<string> {
-  const id = crypto.randomUUID();
-  await getDb().insert(agentRuns).values({ id, ...input, status: "queued", createdAt: new Date().toISOString() });
-  wake(input.userId);
   return id;
 }
 
@@ -633,10 +614,6 @@ export function cancelLiveRun(runId: string): boolean {
  */
 export async function failInterruptedRuns(): Promise<void> {
   const db = getDb();
-  const handoffs = await db
-    .select()
-    .from(agentRuns)
-    .where(and(eq(agentRuns.status, "running"), isNotNull(agentRuns.issueId), isNull(agentRuns.agentId)));
   const delegations = await db
     .select()
     .from(agentRuns)
@@ -645,15 +622,9 @@ export async function failInterruptedRuns(): Promise<void> {
     .update(agentRuns)
     .set({ status: "failed", error: "The server restarted during this run", finishedAt: new Date().toISOString() })
     .where(or(eq(agentRuns.status, "running"), and(eq(agentRuns.status, "queued"), isNull(agentRuns.issueId))));
-  if (handoffs.length === 0 && delegations.length === 0) return;
-  if (handoffs.length) {
-    const { noticeHandoffFailed } = await import("@/lib/agent-handoff");
-    for (const row of handoffs) await noticeHandoffFailed(row);
-  }
-  if (delegations.length) {
-    const { noticeInterruptedDelegation } = await import("@/lib/agent-delegation");
-    for (const row of delegations) await noticeInterruptedDelegation(row);
-  }
+  if (delegations.length === 0) return;
+  const { noticeInterruptedDelegation } = await import("@/lib/agent-delegation");
+  for (const row of delegations) await noticeInterruptedDelegation(row);
 }
 
 export async function readRunPayload(userId:string,runId:string):Promise<unknown>{const row=await getDb().select().from(agentRuns).where(and(eq(agentRuns.id,runId),or(eq(agentRuns.userId,userId),heldBy(userId)))).get();if(!row)throw new TacosError("Run not found",404);return JSON.parse(await unpackText(row.payload,row.payloadCompressed));}

@@ -1,6 +1,6 @@
 "use client";
 import { MoveDocument } from "./move-document";
-import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import { useRouter, useParams } from "next/navigation";
 import * as Context from "@radix-ui/react-context-menu";
 import { MoreHorizontal } from "lucide-react";
@@ -146,9 +146,4 @@ export function EntityRow({ kind, id, title, children, placement = "reserve", in
       {actions.map((action) => <Fragment key={action.label}>{action.danger&&<Context.Separator className="-mx-1.5 my-1.5 h-px bg-border-soft"/>}<Context.Item disabled={action.disabled} onSelect={() => void action.run()} className={`cursor-default rounded-[6px] px-2 py-1.5 text-body outline-none data-[highlighted]:bg-active data-[disabled]:text-faint ${action.danger ? "text-danger" : "text-text"}`}>{action.label}</Context.Item></Fragment>)}
     </Context.Content></Context.Portal>
   </Context.Root></>;
-}
-
-export function usePinned<T extends {id: string}>(items: T[], kind: EntityKind): T[] {
-  const { pins } = usePins(); const order = useMemo(()=>new Map(pins.filter((pin) => pin.kind === kind).map((pin,index) => [pin.id,index])),[pins,kind]);
-  return useMemo(() => [...items].sort((a,b) => (order.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.id) ?? Number.MAX_SAFE_INTEGER)), [items, order]);
 }

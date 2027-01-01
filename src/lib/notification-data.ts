@@ -77,7 +77,6 @@ export function parseLegacyNotificationBody(type: string, body: string): Notific
     case "delegation_review":
     case "delegation_failed":
     case "delegation_changes_requested":
-    case "squad_handoff_limit":
       return body ? { task: body } : null;
     default:
       return null;

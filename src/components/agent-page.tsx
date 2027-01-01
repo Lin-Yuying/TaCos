@@ -2,8 +2,6 @@
 
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
-import { SquadFace } from "@/components/squads-view";
 import {
   BookOpen, ChevronDown, CircleCheck, CirclePause, CircleSlash, CircleX, Clock, Copy, Eye, ListFilter, LoaderCircle, Play, Plus, RotateCcw, Settings, User, X,
 } from "lucide-react";
@@ -306,15 +304,6 @@ function SideCard({ workspaceId, setup, viewerId, serverMode }: { workspaceId: s
               {agent.sandboxReadonlyPaths.length > 0
                 ? t("{n} read-only folders", { n: agent.sandboxReadonlyPaths.length })
                 : t("Isolated folder only")}
-            </dd>
-          </>
-        )}
-        {setup.squad && (
-          <>
-            <dt className="text-muted">{t("Squad")}</dt>
-            <dd className="m-0 flex min-w-0 items-center gap-2">
-              <SquadFace size={20} />
-              <Link href={`/${workspaceId}/team/squads/${setup.squad.id}`} className="truncate hover:underline">{setup.squad.leader ? t("{squad} · leader", { squad: setup.squad.name }) : setup.squad.name}</Link>
             </dd>
           </>
         )}
@@ -640,7 +629,7 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
           <textarea value={instructions} onChange={(event) => setInstructions(event.target.value)} rows={2} aria-label={t("Instructions")}
             placeholder={t("What it should always do or never do")}
             className={`${FIELD} h-auto min-h-16 resize-none items-start py-2 leading-[1.6] placeholder:text-faint`} />
-          <span className={HINT}>{t("Written into the harness’s own instruction file for each run, after the squad instructions.")}</span>
+          <span className={HINT}>{t("Written into the harness’s own instruction file for each run.")}</span>
         </label>
         {source !== "api" && (
           <label className="flex flex-col gap-1.5"><span className={LABEL}>{t("Read-only local folders (optional)")}</span>

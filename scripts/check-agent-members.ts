@@ -100,7 +100,6 @@ async function main() {
   for (const call of [
     () => lib.setMemberRole(ws, renamed.id, "admin", owner.id),
     () => lib.removeMember(ws, renamed.id, owner.id),
-    () => lib.inviteMember(ws, renamed.username),
   ]) {
     let failed = false;
     try {
@@ -108,8 +107,10 @@ async function main() {
     } catch {
       failed = true;
     }
-    assert(failed, "role change, removal and invite must refuse agent members");
+    assert(failed, "role change and removal must refuse agent members");
   }
+  const inviteRes = await lib.inviteTeammates(ws, [renamed.username], "member");
+  assert(inviteRes.added.length === 0, "invite must refuse agent members");
   const { listSiteMembers } = await import("../src/lib/admin");
   assert(!(await listSiteMembers()).some((m) => agentIds.has(m.id)), "site member list must not return agents");
   const { searchWorkspace } = await import("../src/lib/search");

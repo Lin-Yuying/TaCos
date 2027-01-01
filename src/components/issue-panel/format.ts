@@ -27,28 +27,6 @@ export function commentAuthorName(comment: Comment, t: Translate): string {
   return actorName({ actor: comment.author, agentActor: comment.agentAuthor, agentOwner: comment.agentOwner }, t);
 }
 
-export function fullTimestamp(iso: string, locale: Locale): string {
-  return new Date(iso).toLocaleString(DATE_LOCALE[locale], {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
-// The metadata row has to hold properties and two timestamps on one line, so the year
-// is dropped while it is the current one; the full value stays in the hover title.
-export function shortDate(iso: string, locale: Locale): string {
-  const date = new Date(iso);
-  const currentYear = new Date().getFullYear();
-  return date.toLocaleDateString(DATE_LOCALE[locale], {
-    month: "short",
-    day: "numeric",
-    ...(date.getFullYear() === currentYear ? {} : { year: "numeric" }),
-  });
-}
-
 // Due dates are stored as plain calendar days, so they are parsed at local midnight —
 // passing the bare string to Date would read it as UTC and shift a day westward.
 export function dueDateLabel(value: string, locale: Locale): string {
@@ -99,25 +77,6 @@ export function eventText(event: ActivityEvent, t: Translate, locale: Locale): s
       return t("asked the agent for changes");
     case "agent_undelegated":
       return t("removed the agent from this task");
-    // Squads (design-final p22): the leader routes, members do their parts.
-    case "squad_assigned":
-      return t("assigned this to {squad}", { squad: String(event.data.squad ?? "") });
-    case "squad_unassigned":
-      return t("took this off its squad");
-    case "squad_dispatched": {
-      const members = Array.isArray(event.data.members) ? (event.data.members as string[]) : [];
-      return t("@mentioned {names}", { names: members.join(members.length > 2 ? ", " : " and ") });
-    }
-    case "squad_part_done":
-      return event.data.summary ? t("finished: {summary}", { summary: String(event.data.summary) }) : t("finished its part");
-    case "squad_leader_woke":
-      return t("woke up: {note}", { note: String(event.data.note ?? "") });
-    case "squad_to_review":
-      return t("moved this to review");
-    case "squad_handoff_limit":
-      return t("hit the handoff limit: {detail}", { detail: String(event.data.detail ?? "") });
-    case "squad_reply":
-      return null;
     case "claimed":
       return t("claimed the task");
     case "released":

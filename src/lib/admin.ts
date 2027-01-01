@@ -21,7 +21,6 @@ import {
   runnerStatus,
   runnerTokens,
   sessions,
-  taskViewSubscriptions,
   userModelKeys,
   users,
   watchers,
@@ -253,9 +252,7 @@ export async function deleteSiteMember(actorId: string, userId: string) {
     tx.delete(notifications).where(eq(notifications.userId, userId)).run();
     tx.delete(notificationPrefs).where(eq(notificationPrefs.userId, userId)).run();
     tx.delete(notificationMutes).where(eq(notificationMutes.userId, userId)).run();
-    tx.delete(taskViewSubscriptions).where(eq(taskViewSubscriptions.userId, userId)).run();
     tx.delete(automationRules).where(eq(automationRules.ownerUserId, userId)).run();
-    db.$client.prepare("DELETE FROM squad_members WHERE user_id = ?").run(userId);
     tx.delete(apiKeys).where(eq(apiKeys.createdBy, userId)).run();
     tx.delete(workspaceMembers).where(eq(workspaceMembers.userId, userId)).run();
     // Before the users row goes, so the banner can still name who left.

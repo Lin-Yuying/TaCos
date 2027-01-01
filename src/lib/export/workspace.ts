@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
@@ -848,8 +847,4 @@ export async function writeWorkspaceExport(
 
 export function exportOutputPath(jobId: string): string {
   return path.join(DATA_DIR, "exports", `${jobId}.zip`);
-}
-
-export function newExportJobId(): string {
-  return crypto.randomUUID();
 }

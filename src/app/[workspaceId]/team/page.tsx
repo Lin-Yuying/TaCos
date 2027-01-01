@@ -10,12 +10,9 @@ import { getJoinInvite } from "@/lib/issues";
 import { isWorkspaceAdmin, workspaceRole } from "@/lib/org/roles";
 import { isServerMode } from "@/lib/server-mode";
 import { skillsList } from "@/lib/org/skill-page";
-import { squadCandidates } from "@/lib/org/squad-page";
-import { getDb } from "@/db/client";
 
-const TABS: TeamTab[] = ["members", "agents", "squads", "skills", "activity"];
+const TABS: TeamTab[] = ["members", "agents", "skills", "activity"];
 
-// Team holds the members, shared agents, skills and activity (Plan A 4-tab layout; squads appear if present).
 export default async function TeamPage({
   params,
   searchParams,
@@ -49,11 +46,5 @@ async function View({
   if (tab === "activity") return <TeamActivity workspaceId={workspaceId} viewerId={user.id} query={query} team={teamOverview(workspaceId, undefined, user.id)} />;
   const admin = isWorkspaceAdmin(workspaceRole(user.id, ctx.role, ctx.workspace.createdBy));
   return <TeamView workspaceId={workspaceId} viewerId={user.id} team={teamOverview(workspaceId, undefined, user.id)} tab={tab} invite={admin ? await getJoinInvite(workspaceId) : null} isAdmin={admin} serverMode={isServerMode()}
-    skills={tab === "skills" ? await skillsList(workspaceId, user.id) : undefined}
-    squadSetup={tab === "squads" ? { ...squadCandidates(workspaceId, user.id), canCreate: admin || managesAnAgent(workspaceId, user.id) } : undefined} />;
-}
-
-/** New squad needs a shared agent to lead it that the viewer manages (or an admin). */
-function managesAnAgent(workspaceId: string, userId: string): boolean {
-  return Boolean(getDb().$client.prepare("SELECT 1 FROM workspace_agents WHERE workspace_id = ? AND personal = 0 AND manager_id = ? LIMIT 1").get(workspaceId, userId));
+    skills={tab === "skills" ? await skillsList(workspaceId, user.id) : undefined} />;
 }

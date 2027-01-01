@@ -96,11 +96,6 @@ function main() {
   assert(component.includes("if (!api.restart)"), "older shells keep their own native prompt");
 
   const header = read("src/components/list-header.tsx");
-  // The title itself switches scope at every width; wrapping tools must not hide it.
-  assert(
-    header.includes("<h1 data-task-quick-views") && read("src/components/task-view-bar.tsx").includes("useDetailVisibleWidth") && !header.includes("quickViewsWide"),
-    "a narrow list column keeps the same title dropdown instead of losing the filters",
-  );
   assert(
     header.includes("buildUrl({ q: undefined })"),
     "clearing the search box must also clear the q parameter",

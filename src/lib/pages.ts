@@ -3,12 +3,11 @@ import { mentionedPersonalAgents } from "@/lib/org/personal-agents";
 import crypto from "node:crypto";
 import { and, sql, getTableColumns, desc, eq, gte, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "../db/client";
-import { events, pageAccess, pageCollab, pageComments, pageFavorites, pageVersions, pages, users, workspaceMembers } from "../db/schema";
-import { attachmentImageType, getAttachment, removePageAttachments } from "./attachments";
+import { events, pageAccess, pageFavorites, pageVersions, pages, users, workspaceMembers } from "../db/schema";
+import { attachmentImageType, getAttachment } from "./attachments";
 import { collabDocWritten, withStoredCollabPage, collabAccessChanged } from "./collab/live";
 import { isPageLevel, levelAllows, type PageLevel } from "./page-level";
 import { TacosError, assertProjectAccess, getProject, getProjectAccess, listMembers, notify, nowIso } from "./issues";
-import { assertProjectNotPaused } from "./project-pause-guard";
 import { DOC_UPDATE_MERGE_MS } from "./doc-update-groups";
 import { parseDocMentions } from "./mentions";
 import { pageLinkTargets, replacePageLinks } from "./page-links";
@@ -234,28 +233,6 @@ export async function listPages(workspaceId: string, viewerId: string): Promise<
   return rows.filter((row) => pageAllowedByProject(allowedProjects, row, viewerId)).map(toPage);
 }
 
-/** Do not reveal private documents even through a project-level count. */
-export async function countVisibleDocumentsByProject(workspaceId: string, viewerId: string) {
-  const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
-  const rows = await getDb()
-    .select({ projectId: pages.projectId, count: sql<number>`COUNT(*)` })
-    .from(pages)
-    .where(and(
-      eq(pages.workspaceId, workspaceId),
-      isNull(pages.deletedAt),
-      isNotNull(pages.projectId),
-      or(eq(pages.shared, 1), eq(pages.createdBy, viewerId))
-    ))
-    .groupBy(pages.projectId);
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    if (row.projectId !== null && (allowedProjects === null || allowedProjects.has(row.projectId))) {
-      counts.set(row.projectId, Number(row.count));
-    }
-  }
-  return counts;
-}
-
 const { doc: _bodyColumn, ...metadataColumns } = getTableColumns(pages);
 export async function listPageMetadata(workspaceId: string, viewerId: string, filter: {parentId?: string;projectId?: string;id?: string} = {}): Promise<PageMetadata[]> {
   const allowedProjects = restrictedVisibleProjectIds(workspaceId, viewerId);
@@ -400,18 +377,6 @@ export async function pageAuthor(userId: string): Promise<PageAuthor | null> {
     .where(eq(users.id, userId))
     .limit(1);
   return row ?? null;
-}
-
-// Only resolve owner IDs from documents the viewer is already allowed to read.
-export async function pageOwnerProfiles(visiblePages: readonly Pick<PageMetadata, "createdBy">[]) {
-  const ids = [...new Set(visiblePages.map((page) => page.createdBy))];
-  const profiles: [string, Pick<PageAuthor, "displayName" | "avatar">][] = [];
-  for (let start = 0; start < ids.length; start += 500) {
-    const rows = await getDb().select({ id: users.id, displayName: users.displayName, avatar: users.avatar }).from(users)
-      .where(inArray(users.id, ids.slice(start, start + 500)));
-    for (const { id, ...profile } of rows) profiles.push([id, profile]);
-  }
-  return Object.fromEntries(profiles);
 }
 
 export async function listChildPages(

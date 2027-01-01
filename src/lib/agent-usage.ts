@@ -92,11 +92,6 @@ export async function usageForRun(runId: string): Promise<UsageTotals> {
   return totalsOf(rows);
 }
 
-export async function usageForThread(threadId: string): Promise<UsageTotals> {
-  const rows = await getDb().select().from(agentUsage).where(eq(agentUsage.threadId, threadId));
-  return totalsOf(rows);
-}
-
 export type LatestThreadUsage = {
   /** Cumulative input tokens billed across all LLM calls in the latest turn. */
   inputTokens: number;
@@ -177,11 +172,6 @@ export async function latestUsageForThread(threadId: string): Promise<LatestThre
     model: row.model,
     createdAt: row.createdAt,
   };
-}
-
-export async function usageForIssue(issueId: string): Promise<UsageTotals> {
-  const rows = await getDb().select().from(agentUsage).where(eq(agentUsage.issueId, issueId));
-  return totalsOf(rows);
 }
 
 export type AgentUsageSummary = {

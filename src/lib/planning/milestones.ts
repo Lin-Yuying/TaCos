@@ -1,9 +1,9 @@
-import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
 import crypto from "node:crypto";
 import { getDb } from "../../db/client";
 import { issues, projectMilestones, projects, users } from "../../db/schema";
 import { recordActivity } from "../activity";
-import { listIssues, updateIssue, type IssueWithLabels, type MutationActor } from "../issues";
+import { listIssues, updateIssue, type MutationActor } from "../issues";
 import { TacosError } from "../tacos-error";
 import { normalizeDay } from "./dates";
 
@@ -41,11 +41,6 @@ export type MilestoneInput = {
   name: string;
   description?: string;
   targetDate?: string | null;
-};
-
-export type ProjectTimeline = {
-  milestones: Milestone[];
-  issues: IssueWithLabels[];
 };
 
 function emptyProgress(): MilestoneProgress {
@@ -288,78 +283,4 @@ export async function deleteMilestone(
   await getDb().update(issues).set({ milestoneId: null }).where(and(eq(issues.workspaceId, workspaceId), eq(issues.milestoneId, milestoneId)));
   await getDb().delete(projectMilestones).where(eq(projectMilestones.id, milestoneId));
   return { detached };
-}
-
-/** Reorder the plan. Positions are swapped so the list stays contiguous. */
-export async function moveMilestone(
-  workspaceId: string,
-  projectId: string,
-  milestoneId: string,
-  direction: "up" | "down"
-): Promise<Milestone[]> {
-  const db = getDb();
-  const rows = db
-    .select({ id: projectMilestones.id, position: projectMilestones.position })
-    .from(projectMilestones)
-    .where(
-      and(eq(projectMilestones.workspaceId, workspaceId), eq(projectMilestones.projectId, projectId))
-    )
-    .orderBy(asc(projectMilestones.position), asc(projectMilestones.createdAt))
-    .all();
-  const index = rows.findIndex((row) => row.id === milestoneId);
-  if (index < 0) throw new TacosError("Milestone not found", 404);
-  const target = direction === "up" ? index - 1 : index + 1;
-  if (target >= 0 && target < rows.length) {
-    db.transaction((tx) => {
-      // Normalize first so two milestones created before ordering existed always differ.
-      rows.forEach((row, at) => {
-        tx.update(projectMilestones)
-          .set({ position: at + 1 })
-          .where(eq(projectMilestones.id, row.id))
-          .run();
-      });
-      tx.update(projectMilestones)
-        .set({ position: target + 1 })
-        .where(eq(projectMilestones.id, rows[index].id))
-        .run();
-      tx.update(projectMilestones)
-        .set({ position: index + 1 })
-        .where(eq(projectMilestones.id, rows[target].id))
-        .run();
-    });
-  }
-  return listProjectMilestones(workspaceId, projectId);
-}
-
-/** Load the project's milestones and its tasks for the Timeline tab. */
-export async function projectTimeline(
-  workspaceId: string,
-  projectId: string,
-  viewerId?: string
-): Promise<ProjectTimeline> {
-  const [milestones, tasks] = await Promise.all([
-    listProjectMilestones(workspaceId, projectId),
-    listIssues(workspaceId, { projectId, status: "all", viewerId, summary: true, limit: 500 }),
-  ]);
-  return { milestones, issues: tasks };
-}
-
-/** The milestone options for a task's project, ordered like the project timeline. */
-export async function milestoneChoices(
-  workspaceId: string,
-  projectId: string
-): Promise<Array<{ id: string; name: string; targetDate: string | null }>> {
-  const rows = await getDb()
-    .select({
-      id: projectMilestones.id,
-      name: projectMilestones.name,
-      targetDate: projectMilestones.targetDate,
-    })
-    .from(projectMilestones)
-    .where(
-      and(eq(projectMilestones.workspaceId, workspaceId), eq(projectMilestones.projectId, projectId))
-    )
-    .orderBy(asc(projectMilestones.position), desc(projectMilestones.createdAt))
-    .all();
-  return rows;
 }

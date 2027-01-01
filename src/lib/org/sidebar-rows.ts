@@ -1,4 +1,4 @@
-import { and, eq, like } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { favorites, pageFavorites, personalEntityState } from "@/db/schema";
 import { TacosError } from "@/lib/tacos-error";
@@ -112,15 +112,6 @@ export function setSidebarHidden(ws: string, user: string, kind: SidebarKind, id
     setHiddenRow(ws, user, kind, id, hidden);
     if (hidden) setFavoriteRow(user, kind, id, false);
   });
-}
-
-/** Everything hidden by this member, for the "All …" pages to offer "Show in sidebar". */
-export function listSidebarHidden(ws: string, user: string) {
-  return getDb()
-    .select({ type: personalEntityState.entityType, id: personalEntityState.entityId })
-    .from(personalEntityState)
-    .where(and(eq(personalEntityState.workspaceId, ws), eq(personalEntityState.userId, user), like(personalEntityState.entityType, "sidebar-hidden:%")))
-    .all();
 }
 
 /** Projects and Docs sections for one member, as the sidebar draws them. */

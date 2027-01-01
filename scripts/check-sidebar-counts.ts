@@ -15,7 +15,6 @@ async function main() {
   const { getDb, closeDb } = await import("../src/db/client");
   const { agentRuns, issues, notifications, users, workspaceMembers } = await import("../src/db/schema");
   const { eq, and } = await import("drizzle-orm");
-  const { countPendingReview } = await import("../src/lib/issues");
   const { createAgent, ensurePersonalAgent } = await import("../src/lib/workspace-agents");
   const { reviewRequestCount, inboxBadgeCounts, myAgentState } = await import("../src/lib/org/sidebar-counts");
   const { publishToolApproval, answerAgentApproval } = await import("../src/lib/agent-sessions");
@@ -27,7 +26,7 @@ async function main() {
     .where(and(eq(workspaceMembers.userId, alex.id), eq(workspaceMembers.role, "admin")));
   const ws = membership.workspaceId;
   const tasks = await db.select().from(issues).where(eq(issues.workspaceId, ws)).limit(4);
-  const published = await countPendingReview(ws);
+  const published = await reviewRequestCount(ws, sam.id);
 
   // Alex manages a shared agent; Sam has a personal agent.
   const helper = await createAgent({ workspaceId: ws, userId: alex.id, name: "Helper", source: "api" });

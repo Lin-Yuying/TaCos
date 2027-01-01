@@ -78,20 +78,7 @@ async function main() {
   await lib.addComment(ws, issueId, "Alex writes again", actor);
   assert((await notices(sam.id)).length === beforeFollow + 1, "following delivers the comment notice");
 
-  // 4. Mute stops watcher notices; an explicit mention still arrives.
-  await watch.setWatchMuted(ws, sam.id, "issue", issueId, true);
-  const beforeMute = (await notices(sam.id)).length;
-  await lib.addComment(ws, issueId, "Quiet please", actor);
-  assert((await notices(sam.id)).length === beforeMute, "mute stops comment notices");
-  await lib.addComment(ws, issueId, "@sam direct mention", actor);
-  assert((await notices(sam.id)).length === beforeMute + 1, "a direct mention still arrives while muted");
-  assert(
-    ((await watch.watchState(ws, sam.id, "issue", issueId)) as { muted: boolean }).muted,
-    "mute is visible on the watcher row"
-  );
-  await watch.setWatchMuted(ws, sam.id, "issue", issueId, false);
-
-  // 5. Mention and comment auto-follow, and the watcher list names the reason.
+  // 4. Mention and comment auto-follow, and the watcher list names the reason.
   await watch.unfollowScope(ws, sam.id, "issue", issueId);
   await lib.addComment(ws, issueId, "@sam join us", actor);
   assert(

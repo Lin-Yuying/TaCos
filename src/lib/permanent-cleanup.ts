@@ -61,8 +61,6 @@ function deleteProjects(ids:string[]){if(!ids.length)return;const db=getDb().$cl
  db.prepare(`UPDATE pages SET project_id=NULL WHERE project_id IN (${q})`).run(...ids);
  db.prepare(`UPDATE agent_threads SET project_id='' WHERE project_id IN (${q})`).run(...ids);
  db.prepare(`DELETE FROM personal_entity_state WHERE entity_type='project' AND entity_id IN (${q})`).run(...ids);
- for(const id of ids){const row=db.prepare("SELECT workspace_id AS workspaceId FROM projects WHERE id=?").get(id) as {workspaceId:string}|undefined;if(!row)continue;for(const route of [`/${row.workspaceId}/projects/${id}`,`/${row.workspaceId}/projects/${id}/issues`])db.prepare("DELETE FROM personal_task_views WHERE workspace_id=? AND (scope=? OR substr(scope,1,length(?)+1)=?||'?')").run(row.workspaceId,route,route,route);}
-
  db.prepare(`DELETE FROM projects WHERE id IN (${q})`).run(...ids);
 }
 /** Every batch commits independently; the remaining source rows are the recovery cursor. */

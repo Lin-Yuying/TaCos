@@ -7,7 +7,6 @@ import {
   initiatives,
   issues,
   labels,
-  projectMilestones,
   projects,
   users,
   workspaceMembers,
@@ -81,23 +80,6 @@ export type InitiativeFilters = {
   status?: InitiativeStatus | "all";
   ownerId?: string;
   q?: string;
-};
-
-export type RoadmapMilestone = {
-  id: string;
-  projectId: string;
-  name: string;
-  targetDate: string | null;
-  done: number;
-  total: number;
-};
-
-export type RoadmapProject = InitiativeProjectView & { milestones: RoadmapMilestone[] };
-
-export type RoadmapGroup = {
-  // null is the "No initiative" group: visible projects not on any initiative.
-  initiative: Initiative | null;
-  projects: RoadmapProject[];
 };
 
 const STATUS_RANK: Record<InitiativeStatus, number> = {
@@ -517,125 +499,6 @@ export async function setInitiativeProjects(
       tx.insert(initiativeProjects).values({ initiativeId, projectId }).run();
     }
   });
-}
-
-/** Milestone markers for the roadmap, with their computed task counts. */
-export async function listWorkspaceMilestones(
-  workspaceId: string,
-  projectIds?: string[]
-): Promise<Array<RoadmapMilestone & { projectName: string; projectColor: string }>> {
-  const db = getDb();
-  const visible = projectIds ? new Set(projectIds) : null;
-  const rows = db
-    .select({
-      id: projectMilestones.id,
-      projectId: projectMilestones.projectId,
-      name: projectMilestones.name,
-      targetDate: projectMilestones.targetDate,
-      position: projectMilestones.position,
-      projectName: projects.name,
-      projectColor: projects.color,
-    })
-    .from(projectMilestones)
-    .innerJoin(projects, eq(projects.id, projectMilestones.projectId))
-    .where(
-      and(eq(projectMilestones.workspaceId, workspaceId), isNull(projects.deletedAt))
-    )
-    .orderBy(asc(projectMilestones.position), asc(projectMilestones.targetDate))
-    .all();
-  const filtered = visible ? rows.filter((row) => visible.has(row.projectId)) : rows;
-  if (filtered.length === 0) return [];
-  const taskRows = db
-    .select({ milestoneId: issues.milestoneId, status: issues.status })
-    .from(issues)
-    .where(
-      and(
-        eq(issues.workspaceId, workspaceId),
-        isNull(issues.deletedAt),
-        ne(issues.reviewStatus, "rejected"),
-        sql`${issues.milestoneId} IS NOT NULL`
-      )
-    )
-    .all();
-  const grouped = new Map<string, Array<{ status: string }>>();
-  for (const row of taskRows) {
-    if (!row.milestoneId) continue;
-    const list = grouped.get(row.milestoneId) ?? [];
-    list.push({ status: row.status });
-    grouped.set(row.milestoneId, list);
-  }
-  return filtered.map((row) => {
-    const progress = emptyProgress();
-    addProgress(progress, grouped.get(row.id) ?? []);
-    return {
-      id: row.id,
-      projectId: row.projectId,
-      name: row.name,
-      targetDate: row.targetDate ?? null,
-      done: progress.done,
-      total: progress.total,
-      projectName: row.projectName,
-      projectColor: row.projectColor,
-    };
-  });
-}
-
-/**
- * Compose the roadmap. Groups are initiatives in list order; visible projects without an
- * initiative land in one trailing group instead of disappearing from the plan.
- */
-export function buildRoadmap(
-  initiatives: Initiative[],
-  projectViews: InitiativeProjectView[],
-  milestones: Array<RoadmapMilestone & { projectName?: string; projectColor?: string }>
-): RoadmapGroup[] {
-  const milestonesByProject = new Map<string, RoadmapMilestone[]>();
-  for (const milestone of milestones) {
-    const list = milestonesByProject.get(milestone.projectId) ?? [];
-    list.push({
-      id: milestone.id,
-      projectId: milestone.projectId,
-      name: milestone.name,
-      targetDate: milestone.targetDate,
-      done: milestone.done,
-      total: milestone.total,
-    });
-    milestonesByProject.set(milestone.projectId, list);
-  }
-  const withMilestones = (project: InitiativeProjectView): RoadmapProject => ({
-    ...project,
-    milestones: milestonesByProject.get(project.id) ?? [],
-  });
-  const linked = new Set<string>();
-  const groups: RoadmapGroup[] = initiatives.map((initiative) => {
-    for (const project of initiative.projects) linked.add(project.id);
-    return {
-      initiative,
-      projects: initiative.projects.map(withMilestones),
-    };
-  });
-  const unlinked = projectViews.filter((project) => !linked.has(project.id));
-  if (unlinked.length > 0) {
-    groups.push({ initiative: null, projects: unlinked.map(withMilestones) });
-  }
-  return groups;
-}
-
-/** Projects and their progress for the roadmap (visible to the viewer). */
-export async function projectViewsForRoadmap(
-  workspaceId: string,
-  viewerId?: string
-): Promise<InitiativeProjectView[]> {
-  const visible = await listProjects(workspaceId, viewerId);
-  const progress = await projectProgress(workspaceId, visible.map((project) => project.id));
-  return visible.map((project) => ({
-    id: project.id,
-    name: project.name,
-    key: project.key,
-    color: project.color,
-    icon: project.icon,
-    progress: progress.get(project.id) ?? emptyProgress(),
-  }));
 }
 
 /** design-final p12/02: one roadmap row, a bar from the project's start to its target date. */

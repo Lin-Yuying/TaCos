@@ -1,7 +1,7 @@
 {
   "name": "tacos",
   "productName": "TaCos",
-  "version": "3.1.25",
+  "version": "3.1.26",
   "private": true,
   "description": "TaCos — self-hosted issue tracker for teams and their agents",
   "license": "MIT",
@@ -31,8 +31,6 @@
     "import": "tsx scripts/import.ts"
   },
   "dependencies": {
-    "@atlaskit/pragmatic-drag-and-drop": "^4.0.0",
-    "@atlaskit/pragmatic-drag-and-drop-hitbox": "^3.0.0",
     "@floating-ui/dom": "^1.8.0",
     "@fullcalendar/react": "^7.1.4",
     "@hocuspocus/provider": "^4.8.0",
@@ -56,11 +54,6 @@
     "@tiptap/extension-node-range": "^3.32.2",
     "@tiptap/extension-placeholder": "^3.32.2",
     "@tiptap/extension-table": "^3.32.2",
-    "@tiptap/extension-table-cell": "^3.32.2",
-    "@tiptap/extension-table-header": "^3.32.2",
-    "@tiptap/extension-table-row": "^3.32.2",
-    "@tiptap/extension-task-item": "^3.32.2",
-    "@tiptap/extension-task-list": "^3.32.2",
     "@tiptap/extension-text-style": "^3.32.2",
     "@tiptap/markdown": "^3.32.2",
     "@tiptap/pm": "^3.32.2",

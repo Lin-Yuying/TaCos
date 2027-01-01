@@ -66,12 +66,11 @@ export function AgentSettingsSection({ workspaceId, viewerId, agents: initial, t
   const live = new Map(team.map((agent) => [agent.id, agent]));
   const projectName = new Map(projects.map((project) => [project.id, project.name]));
 
-  /** "Codex · on Alex’s Mac · Core, Runner", "Codex · leads Core Squad". */
+  /** "Codex · on Alex’s Mac · Core, Runner". */
   function line(agent: AgentView) {
     const info = live.get(agent.id);
     const parts: string[] = [t(HARNESS_LABEL[agent.source === "api" ? "api" : agent.engine] ?? agent.engine)];
-    if (info?.squad?.leader) parts.push(t("leads {squad}", { squad: info.squad.name }));
-    else if (agent.source === "api") parts.push(t("runs on the server"));
+    if (agent.source === "api") parts.push(t("runs on the server"));
     else if (!serverMode) parts.push(t("on this computer"));
     else if (agent.managerId) {
       const device = info?.device ?? t("computer");

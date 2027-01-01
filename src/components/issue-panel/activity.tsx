@@ -2,13 +2,10 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { Info, LoaderCircle, Repeat } from "lucide-react";
+import { Info, LoaderCircle } from "lucide-react";
 import { AgentFace } from "@/components/team-view";
-import { AssigneeAvatar } from "@/components/issue-table";
-import { useLocale, useT } from "@/components/i18n-context";
-import { activityTime } from "@/lib/format";
-import type { ActivityEvent, Comment } from "@/lib/issues";
-import type { SquadOfTask } from "@/lib/org/squad-page";
+import { useT } from "@/components/i18n-context";
+import type { Comment } from "@/lib/issues";
 import type { TaskRun } from "@/lib/org/task-runs";
 import { normalizeUsername, parseMentions } from "@/lib/mentions";
 import type { TimelineEntry } from "./comments";
@@ -43,43 +40,25 @@ export function runFromComment(comment: Comment, runs: TaskRun[]): TaskRun | nul
 }
 
 /**
- * Activity besides comments (design-final p02/01, p02/03): assigned to a squad, what each run is
- * doing, and the squad's handoff count; the card under a comment that started a run.
+ * Activity besides comments (design-final p02/01, p02/03): what each run is doing,
+ * and the card under a comment that started a run.
  */
-export function useActivity({ events, runs, comments, squad, workspaceId, currentUserId, assigneeNames }: {
-  events: ActivityEvent[];
+export function useActivity({ runs, comments, workspaceId, currentUserId, assigneeNames }: {
   runs: TaskRun[];
   comments: Comment[];
-  squad: SquadOfTask | null;
   workspaceId: string;
   currentUserId: string;
   assigneeNames: string[];
 }) {
   const t = useT();
-  const locale = useLocale();
   const fromComment = new Map<string, TaskRun>();
   for (const comment of comments) {
     const run = runFromComment(comment, runs);
     if (run) fromComment.set(comment.id, run);
   }
   const shown = new Set([...fromComment.values()].map((run) => run.id));
-  const who = (event: ActivityEvent) => event.actor?.id === currentUserId ? t("You") : event.actor?.displayName ?? event.agentActor ?? t("Someone");
-  const face = (event: ActivityEvent) => event.actor
-    ? <AssigneeAvatar displayName={event.actor.displayName} avatar={event.actor.avatar} size={28} />
-    : <AgentFace size={28} />;
 
   const timeline: TimelineEntry[] = [];
-  for (const event of events) {
-    const data = (event.data ?? {}) as Record<string, string | undefined>;
-    const at = activityTime(event.createdAt, locale);
-    let node: ReactNode = null;
-    if (event.type === "squad_assigned") node = <Line face={face(event)} at={at}><b>{who(event)}</b> {t("assigned this to")} <b>{data.squad}</b></Line>;
-    else if (event.type === "squad_part_done") node = <Line face={<AgentFace size={28} />} at={at}><b>{data.member}</b> {t("finished")}{data.summary ? ` · ${data.summary}` : ""}</Line>;
-    else if (event.type === "squad_leader_woke") node = <Line face={<AgentFace size={28} />} at={at}><b>{data.leader}</b> {t("woke up")}{data.note ? `: ${data.note}` : ""}</Line>;
-    else if (event.type === "squad_to_review") node = <Line face={<AgentFace size={28} />} at={at}><b>{data.leader}</b> {t("sent it for review to {name}", { name: data.reviewerId === currentUserId ? t("you") : data.reviewerName ?? "" })}</Line>;
-    else if (event.type === "squad_handoff_limit") node = <Line face={<AgentFace size={28} />} at={at}><b>{data.leader}</b> {t("stopped the handoffs: limit reached")}</Line>;
-    if (node) timeline.push({ key: `event-${event.id}`, at: event.createdAt, node });
-  }
   for (const run of runs) {
     if (!LIVE.has(run.status) || shown.has(run.id)) continue;
     timeline.push({
@@ -90,18 +69,6 @@ export function useActivity({ events, runs, comments, squad, workspaceId, curren
         <LoaderCircle size={14} aria-hidden className="mr-1 inline-block align-[-2px]" style={{ color: RUNNING }} />
         <b>{run.agentName}</b> {t(run.status === "queued" ? "is waiting to run" : "is running")}
       </Line>,
-    });
-  }
-  if (squad) {
-    const pair = squad.handoffs.pair;
-    timeline.push({
-      key: "squad-handoffs",
-      at: "9999",  // always last: the count under the newest line
-      node: <p className="-mt-2.5 ml-10 flex items-center gap-1.5 text-small text-faint" data-squad-handoffs>
-        <Repeat size={13} aria-hidden />
-        {t("Handoffs: {count} today, limit {limit}", { count: squad.handoffs.today, limit: squad.handoffs.limit })}
-        {pair && ` · ${pair.a} ↔ ${pair.b} ${t("{count} of {limit} rounds", { count: pair.rounds, limit: pair.limit })}`}
-      </p>,
     });
   }
 

@@ -23,7 +23,6 @@ const chat = read("src/components/agent-chat.tsx");
 assert(tools.includes("delete?: boolean"), "AgentToolSpec must mark delete tools");
 assert(tools.includes('name: "delete_task"'), "delete_task tool required");
 assert(tools.includes("delete: true"), "delete_task must set delete: true");
-assert(tools.includes("export function isDeleteTool"), "isDeleteTool helper required");
 assert(tools.includes("case \"delete_task\""), "executeAgentTool must handle delete_task");
 
 assert(types.includes("neverAutoApproveTools?: string[]"), "TurnInput must list never-auto tools");

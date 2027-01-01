@@ -81,42 +81,8 @@ export function monthKey(day: string): string {
   return day.slice(0, 7);
 }
 
-export function monthStart(month: string): string {
-  return `${month}-01`;
-}
-
 export function addMonths(month: string, count: number): string {
   const [year, m] = month.split("-").map(Number);
   const date = new Date(Date.UTC(year, m - 1 + count, 1));
   return date.toISOString().slice(0, 7);
-}
-
-export function monthLabel(month: string, locale: "en" | "zh"): string {
-  const [year, m] = month.split("-").map(Number);
-  return new Date(year, m - 1, 1).toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", {
-    month: "short",
-    year: "numeric",
-  });
-}
-
-export function quarterKey(day: string): string {
-  const [year, month] = day.split("-").map(Number);
-  return `${year}-Q${Math.ceil(month / 3)}`;
-}
-
-export function quarterLabel(quarter: string, locale: "en" | "zh"): string {
-  const [year, q] = quarter.split("-Q");
-  return locale === "zh" ? `${year} 年 Q${q}` : `Q${q} ${year}`;
-}
-
-/** Quarter start day from a "YYYY-Qn" key. */
-export function quarterStart(quarter: string): string {
-  const [year, q] = quarter.split("-Q").map(Number);
-  return `${year}-${String((q - 1) * 3 + 1).padStart(2, "0")}-01`;
-}
-
-export function addQuarters(quarter: string, count: number): string {
-  const [year, q] = quarter.split("-Q").map(Number);
-  const index = year * 4 + (q - 1) + count;
-  return `${Math.floor(index / 4)}-Q${(index % 4) + 1}`;
 }

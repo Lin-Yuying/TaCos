@@ -2,11 +2,10 @@ import { getDb } from "@/db/client";
 import { ONLINE_WINDOW_MS } from "@/lib/org/presence";
 import { workspaceRole, type WorkspaceRole } from "@/lib/org/roles";
 import { isServerMode } from "@/lib/server-mode";
-import { agentSquads, squadSummaries, type SquadSummary } from "@/lib/org/squad-page";
 
 /**
- * Team › All (design-final-20261204 p14/01): the people of the workspace, its shared agents and
- * its squads in one table. Personal agents are not listed; each one works only for its member.
+ * Team › All: the people of the workspace and its shared agents in one table.
+ * Personal agents are not listed; each one works only for its member.
  */
 export type TeamPerson = {
   id: string;
@@ -42,11 +41,9 @@ export type TeamAgent = {
   running: number;
   /** The manager's computer as their runner reported it: "Mac", "PC"; null when unknown. */
   device: string | null;
-  /** The squad it leads or is in (p23/01 "Core Squad · leader"). */
-  squad: { id: string; name: string; leader: boolean } | null;
 };
 
-export type TeamOverview = { people: TeamPerson[]; agents: TeamAgent[]; /** Skills in the workspace library. */ skills: number; squads: SquadSummary[] };
+export type TeamOverview = { people: TeamPerson[]; agents: TeamAgent[]; /** Skills in the workspace library. */ skills: number };
 
 /** A desktop runner counts as online while it polled in the last 70 s (src/lib/runner/hub.ts). */
 const RUNNER_ONLINE_MS = 70_000;
@@ -89,7 +86,6 @@ export function teamOverview(workspaceId: string, now = new Date(), viewerId?: s
   }));
   const server = isServerMode();
   const runnerSince = now.getTime() - RUNNER_ONLINE_MS;
-  const squadOf = agentSquads(workspaceId);
   const agents = (db.prepare(`SELECT a.id, a.name, a.description, a.source, a.enabled, a.manager_id, u.display_name AS manager_name, u.avatar AS manager_avatar,
       r.last_seen_at AS runner_seen, r.capabilities AS runner_caps, a.engine,
       (SELECT max(created_at) FROM agent_runs WHERE agent_id = a.id) AS last_run,
@@ -123,11 +119,10 @@ export function teamOverview(workspaceId: string, now = new Date(), viewerId?: s
       skills: row.skills,
       running: row.running,
       device: deviceOf(row.runner_caps),
-      squad: squadOf.get(row.id) ?? null,
     };
   });
   const skills = (db.prepare("SELECT count(*) AS n FROM skills WHERE workspace_id = ?").get(workspaceId) as { n: number }).n;
-  return { people, agents, skills, squads: squadSummaries(workspaceId, viewerId) };
+  return { people, agents, skills };
 }
 
 export function sharedAgentNames(workspaceId: string): { id: string; name: string }[] {

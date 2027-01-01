@@ -36,7 +36,7 @@ import { createTaskField } from "@/lib/task-fields";
 import { UPLOAD_DIR } from "@/lib/attachments";
 import { TacosError } from "@/lib/tacos-error";
 import type { ImportCounts, ImportPlan, PlannedProject } from "@/lib/transfer/format";
-import { ZipReader, type ZipSourceEntry } from "@/lib/transfer/zip";
+import { ZipReader } from "@/lib/transfer/zip";
 import { importEntryMap } from "./zip-paths";
 
 export type ImportActor = { id: string; username: string; displayName: string };

@@ -73,7 +73,7 @@ async function main() {
   assert(route.includes("openTurnSession") && route.includes("nativeSessionId: session?.plan.nativeSessionId"), "the route plans the native session");
   // Server mode saves the session and marks it too (it used to save nothing).
   assert((route.match(/onSession: trackSession/g) ?? []).length === 2 && (route.match(/onComplete: markSession/g) ?? []).length === 2, "local and server turns save and mark the session");
-  for (const file of ["src/lib/agent-delegation.ts", "src/lib/agent-handoff.ts"]) {
+  for (const file of ["src/lib/agent-delegation.ts"]) {
     const src = read(file);
     assert(src.includes("openTurnSession") && src.includes("session.onSession") && src.includes("session.onComplete"), `${file} saves and marks the session`);
   }

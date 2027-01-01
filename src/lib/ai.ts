@@ -107,12 +107,6 @@ export async function aiEngineOptions(workspaceId: string, userId: string): Prom
   ];
 }
 
-/** Agent page engines: local CLI harnesses only. The API key is not an Agent engine. */
-export async function agentCliEngineOptions(workspaceId: string, userId: string): Promise<AgentEngineOption[]> {
-  const all = await aiEngineOptions(workspaceId, userId);
-  return all.filter((option) => option.id === "codex" || option.id === "pi");
-}
-
 /**
  * Ready harness options for the Agent composer (H-P3-17), plus the built-in API
  * agent when this viewer has a model API (#79). The API agent needs no desktop runner.
@@ -492,21 +486,6 @@ export function editMessages(input: {
     { role: "system", content: parts.join("\n\n") },
     { role: "user", content: "Return the replacement text now." },
   ];
-}
-
-export function cleanEditOutput(raw: string): string {
-  let text = raw.trim();
-  const fence = text.match(/^```[a-zA-Z0-9_-]*\n([\s\S]*?)\n```$/);
-  if (fence) text = fence[1].trim();
-  // A model occasionally wraps the whole answer in straight quotes.
-  if (
-    text.length > 1 &&
-    ((text.startsWith('"') && text.endsWith('"')) ||
-      (text.startsWith("“") && text.endsWith("”")))
-  ) {
-    text = text.slice(1, -1).trim();
-  }
-  return text;
 }
 
 const AGENT_SYSTEM = `You are the Agent inside TaCos, a team workspace for projects, tasks, and documents.

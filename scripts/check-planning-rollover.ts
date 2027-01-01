@@ -19,9 +19,32 @@ async function main() {
   const issues = await import("../src/lib/issues");
   const planning = await import("../src/lib/planning/cycles");
   const { and, eq } = await import("drizzle-orm");
+  const crypto = await import("node:crypto");
 
   const db = getDb();
   const now = new Date().toISOString();
+  const cycleNumbers = new Map<string, number>();
+  const insertCycle = (
+    workspaceId: string,
+    input: { startsAt: string; endsAt: string; status?: "upcoming" | "active" | "completed" }
+  ) => {
+    const number = (cycleNumbers.get(workspaceId) ?? 0) + 1;
+    cycleNumbers.set(workspaceId, number);
+    const id = crypto.randomUUID();
+    db.insert(schema.cycles)
+      .values({
+        id,
+        workspaceId,
+        number,
+        name: `Cycle ${number}`,
+        startsAt: input.startsAt,
+        endsAt: input.endsAt,
+        status: input.status ?? "upcoming",
+        createdAt: now,
+      })
+      .run();
+    return { id, workspaceId, number, startsAt: input.startsAt, endsAt: input.endsAt };
+  };
   db.insert(schema.users)
     .values({ id: "owner", username: "owner", displayName: "Owner", passwordHash: "x", role: "member", createdAt: now })
     .run();
@@ -62,16 +85,8 @@ async function main() {
     ).issue;
 
   // --- 1. two concurrent ticks complete and roll a cycle once ---------------------
-  const a = await planning.createCycle(
-    "ws",
-    { startsAt: "2026-03-02", endsAt: "2026-03-15", status: "active" },
-    "owner"
-  );
-  const b = await planning.createCycle(
-    "ws",
-    { startsAt: "2026-03-16", endsAt: "2026-03-29", status: "upcoming" },
-    "owner"
-  );
+  const a = insertCycle("ws", { startsAt: "2026-03-02", endsAt: "2026-03-15", status: "active" });
+  const b = insertCycle("ws", { startsAt: "2026-03-16", endsAt: "2026-03-29", status: "upcoming" });
   const todo = await make("ws", "CORE", "Todo", "todo");
   const started = await make("ws", "CORE", "Started", "in_progress");
   const done = await make("ws", "CORE", "Done", "done");
@@ -116,11 +131,7 @@ async function main() {
   assert.equal(repeatEvents, eventsBefore + 1, "a later tick does not move the task again");
 
   // --- 3. the end date is inclusive; completion starts the next day ---------------
-  const boundary = await planning.createCycle(
-    "ws",
-    { startsAt: "2027-01-04", endsAt: "2027-01-17", status: "active" },
-    "owner"
-  );
+  const boundary = insertCycle("ws", { startsAt: "2027-01-04", endsAt: "2027-01-17", status: "active" });
   const boundaryTask = await make("ws", "CORE", "Boundary task");
   await planning.assignIssuesToCycle("ws", boundary.id, [boundaryTask.id], owner);
   await planning.syncCycleLifecycle("ws", { today: "2027-01-17", actorId: "owner" });
@@ -135,11 +146,7 @@ async function main() {
     .set({ enabled: 0 })
     .where(eq(schema.cycleSettings.workspaceId, "ws"))
     .run();
-  const last = await planning.createCycle(
-    "ws",
-    { startsAt: "2027-03-01", endsAt: "2027-03-14", status: "active" },
-    "owner"
-  );
+  const last = insertCycle("ws", { startsAt: "2027-03-01", endsAt: "2027-03-14", status: "active" });
   const late = await make("ws", "CORE", "Late task");
   await planning.assignIssuesToCycle("ws", last.id, [late.id], owner);
   const sweep = await planning.syncCycleLifecycle("ws", { today: "2027-03-15", actorId: "owner" });
@@ -153,11 +160,7 @@ async function main() {
   assert.equal(disabledAgain.created, 0, "with cycles disabled no upcoming schedule is added");
 
   // --- 5. auto-add is opt-in and only takes existing active tasks ----------------
-  const addCycle = await planning.createCycle(
-    "ws2",
-    { startsAt: "2026-03-02", endsAt: "2026-03-15", status: "active" },
-    "owner"
-  );
+  const addCycle = insertCycle("ws2", { startsAt: "2026-03-02", endsAt: "2026-03-15", status: "active" });
   const off = await planning.syncCycleLifecycle("ws2", { today: "2026-03-10", actorId: "owner" });
   assert.equal(off.autoAdded, 0);
   const unplanned = await make("ws2", "ADD", "Unplanned active");

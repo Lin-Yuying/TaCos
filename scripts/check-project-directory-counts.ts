@@ -10,8 +10,8 @@ async function main() {
   const { getDb } = await import("../src/db/client");
   const { projects, users, issues, pages } = await import("../src/db/schema");
   const { eq } = await import("drizzle-orm");
-  const { countVisibleTasksByProject, createIssue, createProject, getProject, listProjects, setMembersSeeAllTasks, setProjectCollaborator, updateProject } = await import("../src/lib/issues");
-  const { countVisibleDocumentsByProject, createPage, setPageShared } = await import("../src/lib/pages");
+  const { createIssue, createProject, getProject, listProjects, setMembersSeeAllTasks, setProjectCollaborator, updateProject } = await import("../src/lib/issues");
+  const { createPage, setPageShared } = await import("../src/lib/pages");
   const { duplicateProjectSetup, listProjectDirectoryDates, patchProjectOverview, publishProjectOverviewUpdate, readOverviewCoverImage, readProjectOverviewDetails, saveOverviewCover } = await import("../src/lib/project-overview-store");
   const db = getDb();
   try {
@@ -61,13 +61,8 @@ async function main() {
     invalid.set("image", new File(["not an image"], "cover.png", { type: "image/png" }));
     await assert.rejects(saveOverviewCover(workspaceId, project.id, owner.id, invalid), /has to be an image/);
     assert.equal((await listProjects(workspaceId, member.id)).some((row) => row.id === project.id), false);
-    assert.equal((await countVisibleTasksByProject(workspaceId, member.id)).has(project.id), false);
     await setProjectCollaborator(workspaceId, project.id, owner.id, member.id, "view");
     assert.equal((await listProjects(workspaceId, member.id)).some((row) => row.id === project.id), true);
-    assert.equal((await countVisibleTasksByProject(workspaceId, member.id)).get(project.id), 1);
-    assert.equal((await countVisibleTasksByProject(workspaceId, owner.id)).get(project.id), 1);
-    assert.equal((await countVisibleDocumentsByProject(workspaceId, member.id)).get(project.id), 1);
-    assert.equal((await countVisibleDocumentsByProject(workspaceId, owner.id)).get(project.id), 2);
     assert.equal((await listProjectDirectoryDates(workspaceId, member.id, visibleIds)).get(project.id)?.updatedAt, publication.createdAt);
     assert.equal((await readOverviewCoverImage(workspaceId, project.id, member.id))?.contentType, "image/png");
     await assert.rejects(saveOverviewCover(workspaceId, project.id, member.id, preset), { status: 403 });
@@ -83,8 +78,6 @@ async function main() {
     assert.equal(copyDetails.properties.status, "planned");
     assert.equal(copyDetails.latest, null);
     assert.equal((await readOverviewCoverImage(workspaceId, copy.id, owner.id))?.contentType, "image/png");
-    assert.equal((await countVisibleTasksByProject(workspaceId, owner.id)).has(copy.id), false);
-    assert.equal((await countVisibleDocumentsByProject(workspaceId, owner.id)).has(copy.id), false);
     assert.equal(await getProject(workspaceId, copy.id, member.id), null);
     const remove = new FormData();
     remove.set("mode", "remove");

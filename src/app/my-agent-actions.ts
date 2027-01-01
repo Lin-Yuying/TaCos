@@ -32,27 +32,12 @@ function refresh(workspaceId: string) {
 
 export type RuleGroupView = ReturnType<typeof agentRuleGroups>[number];
 
-export async function myAgentRulesAction(workspaceId: string): Promise<ActionResult<RuleGroupView[]>> {
-  return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    const agent = await ensurePersonalAgent(workspaceId, user.id);
-    return agentRuleGroups(agent.id);
-  });
-}
-
 export async function setMyAgentRuleAction(workspaceId: string, group: RuleGroupId, rule: ToolRule): Promise<ActionResult<RuleGroupView[]>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
     const agent = await ensurePersonalAgent(workspaceId, user.id);
     setToolRule(workspaceId, user.id, agent.id, group, rule);
     return agentRuleGroups(agent.id);
-  });
-}
-
-export async function myProactiveAction(workspaceId: string): Promise<ActionResult<ProactiveSettings>> {
-  return run(async () => {
-    const { user } = await requireWorkspace(workspaceId);
-    return proactiveSettings(workspaceId, user.id);
   });
 }
 

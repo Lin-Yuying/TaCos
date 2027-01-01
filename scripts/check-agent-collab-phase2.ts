@@ -24,7 +24,6 @@ async function main() {
   const skillPage = await import("../src/lib/org/skill-page");
   const memories = await import("../src/lib/org/memories");
   const peer = await import("../src/lib/org/peer-messaging");
-  const traj = await import("../src/lib/org/project-trajectory");
   const { executeAgentTool, reachesOtherPeople } = await import("../src/lib/agent-tools");
   const { claudePermissionFlags, dshPermissionMode } = await import("../src/lib/harness/permission-map");
   const { isOsSandboxSupported, prepareSharedAgentWorkdir, wrapSandboxedSpawn } = await import("../src/lib/harness/sandbox");
@@ -139,7 +138,7 @@ async function main() {
 
   await assert.rejects(
     executeAgentTool(sharedCtx, "list_inbox", {}),
-    /Shared agents cannot read/,
+    /Only your own agent|Shared agents cannot read/,
     "shared agent cannot read personal inbox"
   );
 
@@ -206,33 +205,7 @@ async function main() {
     fs.rmSync(roDir, { recursive: true, force: true });
   }
 
-  // --- 3. Anti-Rot Merged Project Trajectory ---------------------------------
-  const track1 = await traj.getOrCreateProjectTrackThread("ws-lab", "u-lin", project.id);
-  const track2 = await traj.getOrCreateProjectTrackThread("ws-lab", "u-lin", project.id);
-  assert.equal(track1.threadId, track2.threadId, "reuses ONE merged trajectory thread per project");
-  for (let r = 1; r <= 10; r++) {
-    traj.recordTrajectoryRound({
-      workspaceId: "ws-lab",
-      projectId: project.id,
-      threadId: track1.threadId,
-      userId: "u-lin",
-      roundNum: r,
-      summary: `第 ${r} 轮推进总结`,
-      nextStep: `第 ${r + 1} 轮跟进`,
-      touched: [t1.identifier],
-    });
-  }
-  const roundPrompt = await traj.buildProjectTrackRoundPrompt({
-    workspaceId: "ws-lab",
-    userId: "u-lin",
-    projectId: project.id,
-    roundNum: 11,
-  });
-  assert.equal(roundPrompt.recentRoundCount, 3, "caps prompt to latest 3 structured round closures even after 10 rounds");
-  assert.ok(roundPrompt.systemAddendum.includes("排除高糖 12g/L 方案"), "excluded path included in fresh round brief");
-  assert.ok(roundPrompt.systemAddendum.includes("Round #10") && !roundPrompt.systemAddendum.includes("Round #1 "), "drops stale early rounds");
-
-  // --- 4. First-Principles Peer-Agent Conversations & Zero Memory Leak -------
+  // --- 3. First-Principles Peer-Agent Conversations & Zero Memory Leak -------
   // Plant a sensitive canary personal memory for Lin & Zhou!
   await memories.addMemory({
     workspaceId: "ws-lab",

@@ -630,22 +630,6 @@ function registerIpc() {
     };
   });
 
-  ipcMain.handle("tacos:app-update:download", async (event) => {
-    if (!isTrustedFrame(event)) return { ok: false, error: "Not allowed.", status: snapshot() };
-    if (!status.enabled || !autoUpdater) {
-      return {
-        ok: false,
-        error: "App updates are only available in the packaged desktop app.",
-        status: snapshot(),
-      };
-    }
-    await maybeDownload();
-    if (status.state === "error") {
-      return { ok: false, error: status.error, status: snapshot() };
-    }
-    return { ok: true, status: snapshot() };
-  });
-
   ipcMain.handle("tacos:app-update:install", async (event) => {
     if (!isTrustedFrame(event)) return { ok: false, error: "Not allowed.", status: snapshot() };
     if (status.state === "available" || status.state === "downloading") {
@@ -781,8 +765,6 @@ module.exports = {
   setTrustedSignatureForTests,
   stopSchedule,
   MENU_CHECK_LABEL,
-  INSTALL_DIALOG_TITLE,
   INSTALL_CONFIRM,
   DOWNLOAD_PAGE_URL,
-  UNSIGNED_DIALOG_TITLE,
 };

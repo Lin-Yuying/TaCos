@@ -9,7 +9,7 @@ export function translateCandidateName(candidate: Pick<Candidate, "kind" | "name
   return candidate.name;
 }
 
-/** Translates backend Candidate notes ("Managed by you", "Leader ...", "Codex · on your Mac", etc.) in UI. */
+/** Translates backend Candidate notes ("Managed by you", "Codex · on your Mac", etc.) in UI. */
 export function translateCandidateNote(note: string | null | undefined, t: Translate): string | null {
   if (!note) return null;
   if (note === "Managed by you") return t("Managed by you");
@@ -17,8 +17,6 @@ export function translateCandidateNote(note: string | null | undefined, t: Trans
   if (note === "Model API") return t("Model API");
   const managed = /^Managed by (.+)$/.exec(note);
   if (managed) return t("Managed by {name}", { name: managed[1] });
-  const leader = /^Leader (.+)$/.exec(note);
-  if (leader) return t("Leader {name}", { name: leader[1] });
   const notifies = /^Notifies (.+), no run$/.exec(note);
   if (notifies) return t("Notifies {name}, no run", { name: notifies[1] });
   const onMac = /^(.+) · on your Mac$/.exec(note);

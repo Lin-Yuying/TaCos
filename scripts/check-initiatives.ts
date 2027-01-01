@@ -161,33 +161,7 @@ async function main() {
     "active initiatives come first, then the soonest target date"
   );
 
-  // --- 5. roadmap grouping --------------------------------------------------------
-  const projectViews = await planning.projectViewsForRoadmap("ws", "owner");
-  const milestone = await milestones.createMilestone(
-    "ws",
-    "p1",
-    { name: "Beta", targetDate: "2026-12-01" },
-    "owner"
-  );
-  await issues.updateIssue("ws", coreCanceled.id, { milestoneId: milestone.id }, owner);
-  const markers = await planning.listWorkspaceMilestones("ws", projectViews.map((p) => p.id));
-  const roadmap = planning.buildRoadmap(
-    await planning.listInitiatives("ws", {}),
-    projectViews,
-    markers
-  );
-  const shipGroup = roadmap.find((group) => group.initiative?.id === ship.id)!;
-  assert.equal(shipGroup.initiative?.name, "Ship v2.4");
-  assert.deepEqual(shipGroup.projects.map((project) => project.id).sort(), ["p1", "p2"]);
-  const coreProject = shipGroup.projects.find((project) => project.id === "p1")!;
-  assert.equal(coreProject.milestones.length, 1);
-  assert.equal(coreProject.milestones[0].name, "Beta");
-  assert.equal(coreProject.milestones[0].targetDate, "2026-12-01");
-  const unlinked = roadmap.find((group) => group.initiative === null);
-  assert(unlinked, "projects without an initiative still appear");
-  assert.deepEqual(unlinked!.projects.map((project) => project.id), ["p3"]);
-
-  // --- 6. delete keeps projects and tasks ----------------------------------------
+  // --- 5. delete keeps projects and tasks ----------------------------------------
   await planning.deleteInitiative("ws", planned.id);
   assert.equal((await planning.getInitiative("ws", planned.id)), null);
   assert.equal((await issues.listProjects("ws")).length, 3, "deleting an initiative keeps projects");

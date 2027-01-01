@@ -91,9 +91,6 @@ type Ctx = {
 
 const MAX_LIMIT = 50;
 const MAX_FETCH_PER_KIND = 400;
-// A page is ranked in memory, so both sides of a page boundary must come from the
-// same fetched window. Fetching at least this many per kind keeps pages disjoint.
-const MIN_FETCH_PER_KIND = 200;
 const SNIPPET_BEFORE = 40;
 const SNIPPET_AFTER = 100;
 

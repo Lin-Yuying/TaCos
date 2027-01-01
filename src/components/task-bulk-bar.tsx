@@ -162,7 +162,7 @@ export function TaskBulkBar({
           </>
         )}
       </Menu>
-      <Menu width={220} triggerClassName={triggerClass} trigger={<><UserRound />{t("Assign to person, agent or squad")}</>}>
+      <Menu width={220} triggerClassName={triggerClass} trigger={<><UserRound />{t("Assign")}</>}>
         {(close) => (
           <>
             <MenuItem

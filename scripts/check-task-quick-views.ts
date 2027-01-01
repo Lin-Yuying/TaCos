@@ -68,27 +68,10 @@ function main() {
   assert(sidebar.includes("active={pathname === `/${workspaceId}`}"), "the Tasks row is active on the Tasks page whatever the filter");
 
   const header = read("src/components/list-header.tsx");
-  assert(header.includes("<h1 data-task-quick-views"), "the title itself is the quick-filter control");
-  assert(
-    header.includes('ariaLabel={`${t("Task scope")}: ${heading}`}'),
-    "the scope trigger must expose its purpose and current heading",
-  );
-  assert(!header.includes("quickViewsWide") && !header.includes("SAVE_VIEW_EVENT"), "narrow and wide layouts share the title dropdown, not extra buttons");
-  assert(header.includes('label: "Active"'), "keep the Active label");
-  assert(header.includes('label: "Agent tasks", group: "agent"') && header.includes('label: "Delegated tasks", group: "agent"'), "Agent-related scopes share a second group");
-  assert(header.includes('all: view === "all" && !assigneeParam'), "Open Tasks and My Tasks are not mislabeled as All Tasks");
-  for (const view of ['view: "active"', 'assignee: "none"', 'view: "agent"']) {
-    assert(header.includes(view), `quick filters must link ${view}`);
-  }
-  assert(
-    header.includes('assigneeParam === "me"') && header.includes('t("My Tasks")'),
-    "My Tasks heading must use its own label, not the member's name",
-  );
-
   const uiContext = read("src/components/ui-context.tsx");
   const layoutKey = slice(uiContext, "const layoutKey =", "const [storedLayout,");
   assert(layoutKey.includes("${pathname}") && !layoutKey.includes("params.get"), "layout preference is per page, not per filter");
-  const buildUrl = slice(header, "function buildUrl(", "export function TaskListHeading");
+  const buildUrl = header.slice(header.indexOf("function buildUrl("));
   assert(buildUrl.includes("new URL(window.location.href)") && !buildUrl.includes("viewId"), "changing filters must carry forward the saved view and detail pane");
   const issueLayout = read("src/components/issue-layout.tsx");
   assert(issueLayout.indexOf("<TaskCalendar workspaceId=") < issueLayout.indexOf("shown.length === 0 ? ("), "an empty scope must keep the calendar mounted");
@@ -118,9 +101,8 @@ function main() {
   assert(sidebar.includes("const inboxCount = (unread ?? 0) + reviewTasks"), "the Inbox number adds review requests to unread notices");
   const issues = read("src/lib/issues.ts");
   assert(
-    issues.includes("export async function countOpenTasks") &&
-      issues.includes("export async function countPendingReview"),
-    "issues.ts must expose both queue counts",
+    issues.includes("export async function countOpenTasks"),
+    "issues.ts must expose open task counts",
   );
 
   const zh = read("src/lib/i18n/zh.ts");
@@ -128,9 +110,6 @@ function main() {
     '"My Tasks": "我的任务"',
     'Active: "未完成"',
     'Unassigned: "未分配"',
-    '"Agent tasks": "Agent 任务"',
-    '"Task scope": "任务范围"',
-    '"Saved views": "已保存视图"',
     'Review: "待审核"',
   ]) {
     assert(zh.includes(copy), `missing Chinese label ${copy}`);

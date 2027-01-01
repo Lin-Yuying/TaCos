@@ -139,23 +139,3 @@ export function turnBlock(state: EditorState, pos: number, turn: BlockTurn): Edi
   if (!changed || changed.doc.eq(state.doc)) return null;
   return changed;
 }
-
-/**
- * Move one top-level block to another index. This is the document change a drag
- * from the block handle produces: the block is removed, then inserted so it
- * lands at `toIndex`.
- */
-export function moveTopLevelBlock(state: EditorState, fromIndex: number, toIndex: number): EditorState | null {
-  const doc = state.doc;
-  if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return null;
-  if (fromIndex >= doc.childCount || toIndex >= doc.childCount) return null;
-  let from = 0;
-  for (let i = 0; i < fromIndex; i += 1) from += doc.child(i).nodeSize;
-  const node = doc.child(fromIndex);
-  const slice = doc.slice(from, from + node.nodeSize);
-  let tr = state.tr.delete(from, from + node.nodeSize);
-  let insertAt = 0;
-  for (let i = 0; i < toIndex; i += 1) insertAt += tr.doc.child(i).nodeSize;
-  tr = tr.insert(insertAt, slice.content);
-  return state.apply(tr);
-}

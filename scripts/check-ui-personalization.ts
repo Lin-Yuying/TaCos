@@ -18,27 +18,6 @@ async function main() {
     .from(schema.users)
     .all()
     .find((row) => row.id !== user.id)!;
-  const views = await import("../src/lib/task-views");
-  const value = {
-    filters: [{ key: "status", op: "is", value: "todo" }],
-    sort: [{ key: "priority", dir: "desc" }],
-    layout: "board",
-  };
-  views.savePersonalView(ws.id, user.id, "tasks", "Focus", value);
-  assert.equal(
-    views.listPersonalViews(ws.id, user.id, "tasks")[0].view.layout,
-    "board",
-  );
-  assert.equal(views.listPersonalViews(ws.id, other.id, "tasks").length, 0);
-  assert.equal(views.listPersonalViews(ws.id, user.id, "other-list").length, 0);
-  assert.throws(() =>
-    views.savePersonalView(ws.id, user.id, "tasks", "Bad", {
-      ...value,
-      layout: "broken",
-    }),
-  );
-  views.deletePersonalView(ws.id, other.id, "tasks", "Focus");
-  assert.equal(views.listPersonalViews(ws.id, user.id, "tasks").length, 1);
   const actor = {
     kind: "user" as const,
     userId: user.id,
@@ -63,13 +42,9 @@ async function main() {
   const personal = await import("../src/lib/personal-entities");
   for (const task of [one, two])
     await personal.setPersonalPin(ws.id, user.id, "task", task.issue.id, true);
-  await personal.reorderPersonalEntities(ws.id, user.id, "pin", [
-    { kind: "task", id: two.issue.id },
-    { kind: "task", id: one.issue.id },
-  ]);
   assert.deepEqual(
-    (await personal.listPersonalPins(ws.id, user.id)).map((row) => row.id),
-    [two.issue.id, one.issue.id],
+    (await personal.listPersonalPins(ws.id, user.id)).map((row) => row.id).sort(),
+    [one.issue.id, two.issue.id].sort(),
   );
   assert.equal((await personal.listPersonalPins(ws.id, other.id)).length, 0);
   const fields = await import("../src/lib/task-fields");

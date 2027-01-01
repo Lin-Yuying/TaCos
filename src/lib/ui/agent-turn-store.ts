@@ -170,11 +170,6 @@ export function getActiveThreadTurn(threadId: string): ActiveThreadTurn | null {
   };
 }
 
-export function peekCompletedThreadTurn(threadId: string): CompletedThreadTurn | null {
-  pruneExpiredCompletions();
-  return completedTurns.get(threadId) ?? null;
-}
-
 export function consumeCompletedThreadTurn(threadId: string): CompletedThreadTurn | null {
   pruneExpiredCompletions();
   const entry = completedTurns.get(threadId) ?? null;

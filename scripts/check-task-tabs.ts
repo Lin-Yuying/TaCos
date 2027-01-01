@@ -82,11 +82,6 @@ async function main() {
   run("r2", "done", shared.id, "pending");
   row = (await queryTaskView(ws, alex.id, {})).items.find((item) => item.id === tasks[0].id)!;
   assert(taskRunLine(row) === "Needs review", `shared agent waiting: ${taskRunLine(row)}`);
-  sqlite.prepare("INSERT INTO squads (id, workspace_id, name, description, leader_agent_id, instructions, created_by, created_at, updated_at) VALUES ('sq', ?, 'Core Squad', '', ?, '', ?, ?, ?)").run(ws, shared.id, alex.id, now, now);
-  sqlite.prepare("UPDATE issues SET squad_id = 'sq' WHERE id = ?").run(tasks[0].id);
-  sqlite.prepare("UPDATE agent_runs SET status = 'running', review_status = NULL WHERE id = 'r2'").run();
-  row = (await queryTaskView(ws, alex.id, {})).items.find((item) => item.id === tasks[0].id)!;
-  assert(row.squadName === "Core Squad" && taskRunLine(row) === "Leader routing", `squad leader: ${taskRunLine(row)}`);
 
   closeDb();
   console.log("check-task-tabs: pass");

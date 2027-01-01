@@ -4,7 +4,6 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { CornerDownLeft, X } from "lucide-react";
 import { AgentFace } from "@/components/team-view";
 import { AssigneeAvatar } from "@/components/issue-table";
-import { SquadFace } from "@/components/squads-view";
 import { useT } from "@/components/i18n-context";
 import { mentionText } from "@/lib/mentions";
 import { readJson } from "@/lib/ui/request";
@@ -17,7 +16,7 @@ type Group = { title: string | null; picks: Pick[] };
 
 /**
  * The comment box at the foot of the task panel (design-final p02/02–03). "@" opens one menu
- * with shared agents (starts a run), squads (wakes the leader), people, and teammates' personal
+ * with shared agents (starts a run), people, and teammates' personal
  * agents (notifies the person, no run). Enter sends; Shift + Enter is a new line.
  */
 export function TaskComposer({
@@ -76,7 +75,6 @@ export function TaskComposer({
   const groups: Group[] = candidates
     ? [
         { title: t("Shared agents · starts a run"), picks: candidates.sharedAgents.filter(match).map((c) => ({ key: c.id, text: mentionText(c.name), candidate: c })) },
-        { title: t("Squads · wakes the leader"), picks: candidates.squads.filter(match).map((c) => ({ key: c.id, text: mentionText(c.name), candidate: c })) },
         { title: t("People"), picks: candidates.people.filter(match).map((c) => ({ key: c.id, text: mentionText(usernames.get(c.id) ?? c.name), candidate: c })) },
         { title: null, picks: candidates.personalAgents.filter(match).map((c) => ({ key: c.id, text: mentionText(c.name), candidate: c, dim: true })) },
       ].filter((group) => group.picks.length > 0)
@@ -122,7 +120,7 @@ export function TaskComposer({
                     onMouseDown={(event) => { event.preventDefault(); insert(choice); }}
                     onMouseEnter={() => setPick(at)}
                     className={`flex h-8 w-full items-center gap-2.5 whitespace-nowrap rounded-[6px] px-2 text-left transition-colors duration-75 ${at === pick ? "bg-active" : ""} ${choice.dim ? "text-muted" : "text-text"}`}>
-                    {candidate.kind === "squad" ? <SquadFace size={20} /> : candidate.kind === "agent" ? <AgentFace size={20} /> : <AssigneeAvatar displayName={candidate.name} avatar={candidate.avatar} size={20} />}
+                    {candidate.kind === "agent" ? <AgentFace size={20} /> : <AssigneeAvatar displayName={candidate.name} avatar={candidate.avatar} size={20} />}
                     <span className="min-w-0 truncate">{translateCandidateName(candidate, t)}</span>
                     {candidate.note && <span className="ml-auto pl-3 text-small text-faint">{translateCandidateNote(candidate.note, t)}</span>}
                   </button>

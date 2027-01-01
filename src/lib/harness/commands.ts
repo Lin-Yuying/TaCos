@@ -224,12 +224,3 @@ export function isLocalTacosCommand(commandName: string): boolean {
   const key = commandName.replace(/^\/+/, "").trim().toLowerCase();
   return TACOS_CHAT_COMMANDS.some((cmd) => cmd.name === key);
 }
-
-export function isKnownHarnessCommand(harness: string | undefined, message: string, discovered?: HarnessCommand[]): boolean {
-  const parsed = parseLeadingSlashCommand(message);
-  if (!parsed) return false;
-  if (!harness) return true;
-  return commandsForHarness(harness, discovered, { includeLocal: true }).some(
-    (cmd) => cmd.name.toLowerCase() === parsed.command
-  );
-}

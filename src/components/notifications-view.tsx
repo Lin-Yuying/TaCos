@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useRouter } from "next/navigation";
 import {
   ArrowUpRight, AtSign, Bell, BellOff, Bot, Check, CheckCheck, ChevronLeft, ChevronRight, CircleAlert, CircleX, CornerDownLeft, Ellipsis,
-  Eye, Info, Inbox, ListFilter, MessageSquare, OctagonPause, Settings, Trash2, User, Users, X,
+  Eye, Info, Inbox, ListFilter, MessageSquare, Settings, Trash2, User, X,
 } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { AgentFace } from "@/components/team-view";
@@ -34,7 +34,6 @@ import { inboxPaneAction, inboxReviewsAction } from "@/app/inbox-actions";
 import { addCommentAction, reviewIssueAction } from "@/app/actions";
 import { answerDelegationAction, reviewDelegationAction } from "@/app/agent-actions";
 import { dismissSuggestionAction, letItDoItAction } from "@/app/my-agent-actions";
-import { assignSquadAction } from "@/app/squad-actions";
 import type { InboxShow, NotificationCounts, NotificationMute, NotificationRow } from "@/lib/issues";
 import type { InboxFace, InboxPane, InboxReview, PaneCard, PaneEvent } from "@/lib/org/inbox";
 import { parseLegacyNotificationBody, type NotificationData } from "@/lib/notification-data";
@@ -89,7 +88,7 @@ const SHOW: { id: InboxShow; label: string; icon: ReactNode }[] = [
   { id: "assigned", label: "Assigned", icon: <User /> },
 ];
 
-const AGENT_TYPES = new Set(["handoff_done", "handoff_failed", "handoff_waiting", "delegation_started", "delegation_review", "delegation_failed", "delegation_changes_requested", "squad_handoff_limit", "agent_suggestion"]);
+const AGENT_TYPES = new Set(["handoff_done", "handoff_failed", "handoff_waiting", "delegation_started", "delegation_review", "delegation_failed", "delegation_changes_requested", "agent_suggestion"]);
 const GHOST = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text disabled:opacity-40 [&>svg]:size-3.5";
 const PRIMARY = `${PRIMARY_BTN} disabled:opacity-40`;
 const ICON = "grid size-[30px] place-items-center rounded-lg text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-4";
@@ -152,8 +151,6 @@ function sentence(item: NotificationRow, t: T): string {
       return t("{name} could not finish {task}", { name: name || t("An agent"), task: data.task ?? item.body });
     case "delegation_changes_requested":
       return t("Changes requested on {task}", { task: data.task ?? item.body });
-    case "squad_handoff_limit":
-      return t("{name} hit the handoff limit", { name: name || t("The leader") });
     case "workspace_deleted":
       return t("{name} deleted the workspace “{workspace}”", { name: data.ownerName ?? t("The owner"), workspace: data.workspaceName ?? "" });
     default:
@@ -173,7 +170,6 @@ function headline(item: NotificationRow, t: T): { actor: string | null; rest: st
     case "delegation_review": return { actor: name || t("An agent"), rest: t("finished · needs your review") };
     case "delegation_failed": return { actor: name || t("An agent"), rest: t("run failed") };
     case "delegation_changes_requested": return { actor: null, rest: t("Changes requested") };
-    case "squad_handoff_limit": return { actor: name || t("The leader"), rest: t("hit the handoff limit") };
     case "agent_suggestion": return { actor: name || t("My agent"), rest: data.suggestion ? t("suggests {what}", { what: data.suggestion }) : t("has a suggestion") };
     case "mentioned": return { actor: name, rest: data.agentName ? t("mentioned {agent}", { agent: data.agentName }) : t("mentioned you") };
     case "assigned": return { actor: name, rest: t("assigned a task to you") };
@@ -205,7 +201,6 @@ function kindIcon(type: string): ReactNode {
     case "assigned": case "claim_transferred": case "claimed": case "released": return <User />;
     case "delegation_failed": case "handoff_failed": return <CircleX />;
     case "commented": case "doc_commented": case "project_commented": return <MessageSquare />;
-    case "squad_handoff_limit": return <OctagonPause />;
     case "agent_suggestion": return <Bot />;
     default: return <Bell />;
   }
@@ -266,7 +261,7 @@ const PREF_DESCRIPTIONS: Record<string, string> = {
   reviews: "Tasks or agent runs waiting for your review decision",
   claims: "When a followed task is claimed, released, or handed over",
   blockers: "When a blocker is reported on a task you follow",
-  handoff: "Agent approval requests, completions, failures, and squad limits",
+  handoff: "Agent approval requests, completions, and failures",
   reminders: "Scheduled reminders before a task is due",
   views: "Tasks added to or completed in views you subscribe to",
   automations: "Notifications triggered by workspace automations",
@@ -702,11 +697,6 @@ export function NotificationsView({
     if (data.composer.mode === "changes") return requestChanges();
     const body = draft.trim();
     if (await perform("send", () => addCommentAction(workspaceId, data.issueId, body, { parentId: data.composer.replyTo }))) await afterDecision();
-  }
-
-  async function reassign() {
-    if (!data || data.card?.kind !== "limit") return;
-    if (await perform("reassign", () => assignSquadAction(workspaceId, data.issueId, null))) await afterDecision();
   }
 
   async function decideSuggestion(action: "start" | "dismiss") {
@@ -1162,7 +1152,7 @@ export function NotificationsView({
         <Face face={event.face} size={28} />
         <div className="min-w-0">
           <div className="flex h-7 items-center gap-2 text-small">
-            <span><span className="font-semibold">{who}</span>{event.leader && <span className="text-faint"> {t("leader")}</span>} {t(event.verb)}</span>
+            <span><span className="font-semibold">{who}</span> {t(event.verb)}</span>
             <span className="ml-0.5 text-meta tabular-nums text-faint" suppressHydrationWarning>{paneTime(event.at, t)}</span>
           </div>
           <div className="text-prose leading-[1.68] text-text [&_p]:m-0"><Markdown source={event.body} prose /></div>
@@ -1174,23 +1164,6 @@ export function NotificationsView({
   function renderCard(card: PaneCard) {
     if (card.kind === "note") {
       return <div className="-mt-2 ml-10 flex items-center gap-2 text-small text-faint [&>svg]:size-3.5"><Info />{t(card.text)}</div>;
-    }
-    if (card.kind === "limit") {
-      return (
-        <div className="ml-10 flex flex-col gap-2 rounded-[10px] border border-border px-3.5 py-3" data-inbox-limit>
-          <div className="flex items-center gap-2 text-body font-medium [&>svg]:size-[15px] [&>svg]:text-[#f2994a]"><OctagonPause />{t("Handoff limit reached")}</div>
-          <p className="m-0 text-small leading-[1.6] text-muted">
-            {card.a && card.b
-              ? t("{a} and {b} went back and forth {rounds} times on this task. No new run was started; the task is back with {leader}.", { a: card.a, b: card.b, rounds: card.rounds, leader: card.leader })
-              : `${card.detail} ${t("No new run was started; the task is back with {leader}.", { leader: card.leader })}`}
-            {card.youManage ? ` ${t("You get this because you manage {leader}.", { leader: card.leader })}` : ""}
-          </p>
-          <div className="flex gap-1">
-            <button type="button" onClick={() => void reassign()} disabled={busySet.has("reassign")} className={GHOST}><User />{t("Reassign")}</button>
-            <button type="button" onClick={() => router.push(`/${workspaceId}/team/squads/${card.squadId}`)} className={GHOST}><Users />{t("Open squad")}</button>
-          </div>
-        </div>
-      );
     }
     if (card.kind === "suggestion") {
       const busySug = busySet.has(`suggestion:${card.suggestionId}`);

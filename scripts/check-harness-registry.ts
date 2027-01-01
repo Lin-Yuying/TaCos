@@ -6,13 +6,11 @@ import {
   FIRST_CLASS_HARNESS_IDS,
   getHarnessAdapter,
   harnessGate,
-  listHarnessAdapters,
   listHarnessDetect,
 } from "../src/lib/harness";
 
 const expected = ["codex", "claude", "pi", "dsh", "opencode", "codebuddy", "agy"] as const;
-const adapters = listHarnessAdapters();
-const ids = adapters.map((a) => a.id);
+const ids = [...FIRST_CLASS_HARNESS_IDS];
 
 let failed = 0;
 function check(name: string, ok: boolean, detail = ""): void {

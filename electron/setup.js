@@ -129,7 +129,6 @@ input.addEventListener("keydown", (event) => {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  console.log("[setup] submit", event.submitter && event.submitter.id);
   if (button.disabled) return;
   closeMenu();
   errorEl.textContent = "";

@@ -6,17 +6,17 @@ import { personalAgentMentionName } from "@/lib/org/mention-targets";
  * People and shared agents are workspace members; a shared agent shows its manager. A personal
  * agent is never offered to anyone else as an assignee: the viewer sees only their own, under
  * "Only you see this". In @, a teammate's personal agent is listed but only notifies its person
- * (plan decision 13). Squads join once their tables exist (progress item 20).
+ * (plan decision 13).
  * Every candidate carries `kind`, so callers never mistake an agent for a person.
  */
-export type CandidateKind = "person" | "agent" | "squad";
+export type CandidateKind = "person" | "agent";
 export type Candidate = {
-  /** users.id for people and agents (what issue_assignees stores); squads.id for a squad. */
+  /** users.id for people and agents (what issue_assignees stores). */
   id: string;
   kind: CandidateKind;
   name: string;
   avatar: string | null;
-  /** The grey note on the right: "Managed by Alex Chen", "Leader Triage", "Codex · on your Mac". */
+  /** The grey note on the right: "Managed by Alex Chen", "Codex · on your Mac". */
   note: string | null;
   /** workspace_agents.id of an agent. */
   agentId?: string;
@@ -25,8 +25,8 @@ export type Candidate = {
   /** For a personal agent: the person it works for. */
   personalOf?: string;
 };
-export type AssigneeCandidates = { people: Candidate[]; sharedAgents: Candidate[]; squads: Candidate[]; mine: Candidate | null };
-export type MentionCandidates = { sharedAgents: Candidate[]; squads: Candidate[]; people: Candidate[]; personalAgents: Candidate[] };
+export type AssigneeCandidates = { people: Candidate[]; sharedAgents: Candidate[]; mine: Candidate | null };
+export type MentionCandidates = { sharedAgents: Candidate[]; people: Candidate[]; personalAgents: Candidate[] };
 
 const sqlite = () => getDb().$client;
 
@@ -73,24 +73,16 @@ export function assigneeCandidates(workspaceId: string, viewerId: string): Assig
   return {
     people: people(workspaceId, viewerId),
     sharedAgents: all.filter((row) => !row.personal).map((row) => shared(row, viewerId)),
-    squads: squadCandidates(workspaceId),
     mine: own
       ? { id: own.user_id, kind: "agent", agentId: own.agent_id, name: "My agent", avatar: own.avatar, note: engineLabel(own), personalOf: viewerId }
       : null,
   };
 }
 
-function squadCandidates(workspaceId: string): Candidate[] {
-  const rows = sqlite().prepare(`SELECT s.id, s.name, a.name AS leader FROM squads s JOIN workspace_agents a ON a.id = s.leader_agent_id
-    WHERE s.workspace_id = ? ORDER BY s.created_at, s.rowid`).all(workspaceId) as { id: string; name: string; leader: string }[];
-  return rows.map((row) => ({ id: row.id, kind: "squad", name: row.name, avatar: null, note: `Leader ${row.leader}` }));
-}
-
 export function mentionCandidates(workspaceId: string, viewerId: string): MentionCandidates {
   const all = agents(workspaceId);
   return {
     sharedAgents: all.filter((row) => !row.personal).map((row) => shared(row, viewerId)),
-    squads: squadCandidates(workspaceId),
     // You do not @ yourself.
     people: people(workspaceId, viewerId).filter((person) => person.id !== viewerId),
     personalAgents: all

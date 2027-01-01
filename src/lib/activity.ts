@@ -6,7 +6,6 @@ import {
   events,
   issues,
   pages,
-  projectGrants,
   projectMembers,
   projects,
   users,
@@ -458,12 +457,4 @@ export async function listWorkspaceActivity(
     items: await hydrate(pageRows),
     nextCursor,
   };
-}
-
-/** Used by checks: an object's activity goes with the object. */
-export async function removeActivity(objectType: ActivityObjectType, objectIds: string[]): Promise<void> {
-  if (objectIds.length === 0) return;
-  await getDb()
-    .delete(events)
-    .where(and(eq(events.objectType, objectType), inArray(events.objectId, objectIds)));
 }

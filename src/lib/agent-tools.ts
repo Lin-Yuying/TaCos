@@ -1057,14 +1057,6 @@ export function discoverAgentTools(
   );
 }
 
-const READ_TOOLS = new Set(AGENT_TOOLS.filter((tool) => !tool.write).map((tool) => tool.name));
-const DELETE_TOOLS = new Set(AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name));
-
-export function isDeleteTool(name: string): boolean {
-  return DELETE_TOOLS.has(name);
-}
-
-
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
@@ -2465,8 +2457,4 @@ async function runAgentTool(
     default:
       throw new TacosError(`Unknown tool "${name}"`, 400);
   }
-}
-
-export function isReadOnlyTool(name: string): boolean {
-  return READ_TOOLS.has(name);
 }

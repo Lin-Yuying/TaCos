@@ -330,12 +330,6 @@ export async function listCodexSkills(): Promise<AgentSkill[]> {
   return skills;
 }
 
-// Adding or deleting a skill folder must show up in the next page render instead of five
-// minutes later.
-export function clearSkillCache(): void {
-  skillCache = null;
-}
-
 function modifiedAt(file: string): string | undefined {
   try {
     return fs.statSync(file).mtime.toISOString();

@@ -39,7 +39,6 @@ async function main() {
   assert.match(forYou.mine?.note ?? "", /^Codex · on your (Mac|computer)$/);
   const everyone = [...forYou.people, ...forYou.sharedAgents, ...(forYou.mine ? [forYou.mine] : [])];
   assert.equal(everyone.some((c) => c.agentId === samsAgent.id), false, "someone else's personal agent is not an assignee");
-  assert.deepEqual(forYou.squads, []);
 
   // 2. Sam sees Sam's own agent, not yours.
   const forSam = assigneeCandidates("ws", "sam");

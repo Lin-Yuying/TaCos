@@ -106,13 +106,12 @@ export async function inboxReviewCount(workspaceId: string, userId: string): Pro
 
 export type PaneEvent =
   | { kind: "line"; id: string; face: InboxFace; actor: string; text: string; target?: string; at: string }
-  | { kind: "comment"; id: string; face: InboxFace; actor: string; verb: string; leader?: boolean; body: string; at: string };
+  | { kind: "comment"; id: string; face: InboxFace; actor: string; verb: string; body: string; at: string };
 
 export type PaneCard =
   | { kind: "review"; runId: string; face: InboxFace; agentName: string; at: string; body: string; minutes: number; managerName: string | null; canReview: boolean }
   | { kind: "approval"; runId: string; face: InboxFace; agentName: string; at: string; cards: ToolApprovalCard[] }
   | { kind: "suggestion"; suggestionId: string; threadId: string | null; face: InboxFace; title: string; detail: string; because: string; status: "open" | "dismissed" | "started"; at: string }
-  | { kind: "limit"; leader: string; a: string; b: string; rounds: number; detail: string; squadId: string; youManage: boolean }
   | { kind: "published"; publisherName: string; description: string }
   | { kind: "note"; text: string };
 
@@ -173,9 +172,9 @@ export async function inboxPane(workspaceId: string, viewerId: string, target: {
   const events: PaneEvent[] = [];
   let card: PaneCard | null = null;
   let composer: InboxPane["composer"] = { mode: "comment", placeholder: "Reply", replyTo: null };
-  const pushComment = (row: CommentRow, verb: string, extra: { leader?: boolean } = {}) => {
+  const pushComment = (row: CommentRow, verb: string) => {
     const who = commentAuthor(row, viewerId);
-    events.push({ kind: "comment", id: row.id, face: who.face, actor: who.actor, verb, body: row.body, at: row.createdAt, ...extra });
+    events.push({ kind: "comment", id: row.id, face: who.face, actor: who.actor, verb, body: row.body, at: row.createdAt });
   };
 
   if (type === "review" || type === "delegation_review") {
@@ -225,19 +224,6 @@ export async function inboxPane(workspaceId: string, viewerId: string, target: {
       card = { kind: "approval", runId: run.id, face: { name, agent: true, avatar: null }, agentName: name, at: noticeAt, cards };
     }
     composer = { mode: "comment", placeholder: `Reply to ${name}`, replyTo: null };
-  } else if (type === "squad_handoff_limit") {
-    const limit = sqlite().prepare("SELECT data, created_at AS at FROM events WHERE issue_id = ? AND type = 'squad_handoff_limit' ORDER BY created_at DESC LIMIT 1")
-      .get(issue.id) as { data: string; at: string } | undefined;
-    const info = limit ? JSON.parse(limit.data) as { squadId: string; leader: string; a?: string; b?: string; rounds?: number; detail?: string } : null;
-    if (info) {
-      const leaderSay = [...all].reverse().find((row) => row.agentAuthor === info.leader && row.createdAt <= limit!.at);
-      if (leaderSay) pushComment(leaderSay, "commented", { leader: true });
-      const member = [...all].reverse().find((row) => row.agentAuthor && row.agentAuthor !== info.leader && row.createdAt <= limit!.at);
-      if (member) pushComment(member, "finished");
-      const leader = sqlite().prepare("SELECT manager_id AS m FROM workspace_agents WHERE workspace_id = ? AND name = ? AND personal = 0").get(workspaceId, info.leader) as { m: string | null } | undefined;
-      card = { kind: "limit", leader: info.leader, a: info.a ?? "", b: info.b ?? "", rounds: info.rounds ?? 3, detail: info.detail ?? "", squadId: info.squadId, youManage: leader?.m === viewerId };
-      composer = { mode: "comment", placeholder: `Tell ${info.leader} what to do next`, replyTo: null };
-    }
   } else if (type === "agent_suggestion") {
     const sug = (data?.suggestionId
       ? sqlite().prepare(`SELECT id, thread_id AS threadId, title, detail, because, status, created_at AS createdAt
@@ -283,28 +269,7 @@ export async function inboxPane(workspaceId: string, viewerId: string, target: {
       const name = !run?.agentName || run.personal ? "My agent" : run.agentName;
       events.push({ kind: "comment", id: "failed", face: { name, agent: true, avatar: null }, actor: name, verb: "run failed", body: run?.error ?? "The run stopped before it finished.", at: run?.at ?? noticeAt });
       composer = { mode: "comment", placeholder: "Comment on the task", replyTo: null };
-    } else if (type === "agent_suggestion") {
-    const sug = (data?.suggestionId
-      ? sqlite().prepare(`SELECT id, thread_id AS threadId, title, detail, because, status, created_at AS createdAt
-          FROM agent_suggestions WHERE id = ? AND workspace_id = ? AND user_id = ?`).get(data.suggestionId, workspaceId, viewerId)
-      : sqlite().prepare(`SELECT id, thread_id AS threadId, title, detail, because, status, created_at AS createdAt
-          FROM agent_suggestions WHERE issue_id = ? AND workspace_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1`).get(issue.id, workspaceId, viewerId)) as
-      { id: string; threadId: string | null; title: string; detail: string; because: string; status: string; createdAt: string } | undefined;
-    if (sug) {
-      card = {
-        kind: "suggestion",
-        suggestionId: sug.id,
-        threadId: sug.threadId ?? data?.threadId ?? null,
-        face: { name: "My agent", agent: true, avatar: null },
-        title: sug.title,
-        detail: sug.detail,
-        because: sug.because ?? "",
-        status: sug.status === "started" || sug.status === "dismissed" ? sug.status : "open",
-        at: sug.createdAt || noticeAt,
-      };
-      composer = { mode: "comment", placeholder: "Comment on the task", replyTo: null };
-    }
-  } else {
+    } else {
       if (row) pushComment(row, "commented");
       composer = { mode: "comment", placeholder: "Comment on the task", replyTo: null };
     }

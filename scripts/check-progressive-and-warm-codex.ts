@@ -86,14 +86,6 @@ async function main() {
   assert(boundBytes < 8_500, `bound progressive tools too large: ${boundBytes} bytes`);
   assert(boundBytes < fullBytes * 0.35, `expected >65% schema reduction (${boundBytes} vs ${fullBytes})`);
 
-  const fullRes = await GET(
-    new Request("http://local/api/agent/tools?full=1", {
-      headers: { authorization: `Bearer ${boundGrant.token}` },
-    })
-  );
-  const fullJson = (await fullRes.json()) as { tools: Array<{ name: string }> };
-  assert(fullJson.tools.length === AGENT_TOOLS.length, `expected ?full=1 to return all ${AGENT_TOOLS.length} tools`);
-
   // 2. discover_tools returns targeted schemas
   const discoverRes = await POST(
     new Request("http://local/api/agent/tools", {

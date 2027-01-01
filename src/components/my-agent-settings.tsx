@@ -736,14 +736,6 @@ function Proactive({ workspaceId, value, onChange }: { workspaceId: string; valu
         {box(value.onTasks, t("A task assigned to you changes"), "onTasks")}
         {box(value.onProjects, t("Projects or documents you follow are updated"), "onProjects")}
         {box(value.onPeerMessages, t("A teammate’s agent sends a work message"), "onPeerMessages")}
-        <div className="-mx-4 h-px bg-border-soft" />
-        <div className="flex items-center gap-3 text-body">
-          <Switch checked={value.autonomousAdvance} onChange={(autonomousAdvance) => void set({ autonomousAdvance })} label={t("Advance my tasks automatically")} />
-          <div>
-            <div className="text-body text-text">{t("Advance my tasks automatically")}</div>
-            <div className="mt-0.5 text-small text-faint">{t("Lets My agent move your own project tasks forward in the background, still asking before messaging teammates or deleting anything.")}</div>
-          </div>
-        </div>
       </div>
     </>
   );

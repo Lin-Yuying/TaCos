@@ -37,7 +37,7 @@ async function main() {
     createIssue,
     createProject,
     getIssueDetail,
-    inviteMember,
+    inviteTeammates,
     listTrashedProjects,
     removeDependency,
     restoreProject,
@@ -65,7 +65,7 @@ async function main() {
     userId: outsider.id,
     displayName: outsider.displayName,
   };
-  await inviteMember(ws, outsider.username);
+  await inviteTeammates(ws, [outsider.username], "member");
   await setMembersSeeAllTasks(ws, false);
 
   const hidden = await createProject({ workspaceId: ws, name: "Hidden Review", createdBy: ownerId });

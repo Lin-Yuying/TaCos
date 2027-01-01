@@ -1,10 +1,8 @@
 import { recordApiKeyUsage, pendingApiKeyUsage } from "./api-key-usage";
 import { projectKeyError } from "@/lib/project-key";
 import { emitAutomationEvent } from "./automations/dispatch";
-import { applyView, normalizeFieldValue, type FieldValues, type TaskField } from "./task-view";
-import { parseStoredDefinition } from "./task-views";
+import { normalizeFieldValue, type TaskField } from "./task-view";
 import { TacosError } from "./tacos-error";
-import { removeWorkspaceAttachments } from "./attachments";
 import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import { mentionText, parseMentions } from "./mentions";
@@ -42,8 +40,6 @@ import {
   issueLabels,
   taskFieldValues,
   taskFields,
-  taskViewSubscriptions,
-  taskViews,
   issues,
   joinCodes,
   labels,
@@ -60,11 +56,6 @@ import {
   users,
   workspaceMembers,
   workspaces,
-  pageAccess,
-  pageCollab,
-  pageComments,
-  pageFavorites,
-  pageVersions,
   pages,
 } from "../db/schema";
 import {
@@ -76,8 +67,6 @@ import {
   RECURRENCES,
   RECURRENCE_META,
   STATUS_ORDER,
-  COMMENT_REACTIONS,
-  type CommentReaction,
   type Priority,
   type Recurrence,
   type ReminderPreset,
@@ -97,7 +86,6 @@ import { isAllowedReactionEmoji, type ReactionReactor, type ReactionSummary } fr
 import { listEntityReactionsMap, toggleEntityReaction } from "./reactions";
 import { projectMcpAutoApprove } from "./project-pause-guard";
 import { pauseAgentsManagedBy } from "@/lib/org/managers";
-import { dropFromSquads } from "@/lib/org/squads";
 import { agentMembers, runMentionedAgents, syncAgentRuns } from "@/lib/org/runs";
 
 export { LABEL_COLORS, PRIORITY_NAMES, REMINDER_PRESETS, REMINDER_META, STATUS_ORDER, STATUS_META } from "./constants";
@@ -175,11 +163,6 @@ export type Issue = {
   reviewStatus: ReviewStatus;
   reviewedBy: string | null;
   reviewedAt: string | null;
-  /** The squad the task is assigned to (agent org decision 6); null when none. */
-  squadId: string | null;
-  /** The squad's name and its leader agent's id, for the task list's assignee face and run line. */
-  squadName: string | null;
-  squadLeaderId: string | null;
   // Read from the task's latest agent run (assigning is delegating): the agent, who started
   // it, and how far it got (queued | running | review | changes_requested | approved | failed | done).
   delegatedAgentId: string | null;
@@ -432,31 +415,6 @@ export async function describeInvite(code: string): Promise<InviteSummary | null
   return { id: row.id, name: row.name, icon: row.icon ?? null, members: people.length, agents, faces: people.slice(0, 3) };
 }
 
-// H-COLLAB-12: an admin adds an existing account by user name ("@name" also works).
-// The caller checks the admin role.
-export async function inviteMember(
-  workspaceId: string,
-  who: string
-): Promise<{ id: string; username: string; displayName: string }> {
-  const username = who.trim().replace(/^@/, "").toLowerCase();
-  if (!username) throw new TacosError("Enter a user name");
-  const db = getDb();
-  const [user] = await db
-    .select({ id: users.id, username: users.username, displayName: users.displayName })
-    .from(users)
-    .where(and(sql`lower(${users.username}) = ${username}`, eq(users.kind, "person")))
-    .limit(1);
-  if (!user) throw new TacosError("No account with that user name", 404);
-  const existing = await db
-    .select({ userId: workspaceMembers.userId })
-    .from(workspaceMembers)
-    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, user.id)))
-    .limit(1);
-  if (existing.length > 0) throw new TacosError("That person is already a member", 409);
-  await db.insert(workspaceMembers).values({ workspaceId, userId: user.id, role: "member", createdAt: nowIso() });
-  return user;
-}
-
 export type InviteOutcome = {
   added: { id: string; displayName: string }[];
   /** Already in the workspace. */
@@ -623,19 +581,6 @@ export async function setMemberRole(
   });
 }
 
-async function clearAssignmentsInWorkspace(
-  db: ReturnType<typeof getDb>,
-  workspaceId: string,
-  userId: string
-) {
-  await db.delete(issueAssignees).where(
-    and(
-      eq(issueAssignees.userId, userId),
-      sql`EXISTS (SELECT 1 FROM issues WHERE issues.id = ${issueAssignees.issueId} AND issues.workspace_id = ${workspaceId})`
-    )
-  );
-}
-
 function cleanupUserWorkspaceDeparture(
   raw: ReturnType<typeof getDb>["$client"],
   workspaceId: string,
@@ -652,7 +597,6 @@ function cleanupUserWorkspaceDeparture(
   raw.prepare(`DELETE FROM page_access WHERE user_id = ? AND page_id IN (SELECT id FROM pages WHERE workspace_id = ?)`).run(userId, workspaceId);
   raw.prepare(`DELETE FROM page_favorites WHERE user_id = ? AND page_id IN (SELECT id FROM pages WHERE workspace_id = ?)`).run(userId, workspaceId);
   raw.prepare(`DELETE FROM watchers WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
-  raw.prepare(`DELETE FROM task_view_subscriptions WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
   raw.prepare(`DELETE FROM notifications WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
   raw.prepare(`DELETE FROM notification_mutes WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
   raw.prepare(`DELETE FROM personal_entity_state WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
@@ -662,7 +606,6 @@ function cleanupUserWorkspaceDeparture(
   raw.prepare(`DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
   // Shared agents they managed pause until the owner or a co-admin picks a new manager.
   pauseAgentsManagedBy(raw, userId, workspaceId);
-  dropFromSquads(raw, workspaceId, userId);
 }
 
 export async function removeMember(workspaceId: string, userId: string, actorId: string) {
@@ -855,22 +798,6 @@ export async function restoreWorkspace(workspaceId: string, userId: string): Pro
     .delete(notifications)
     .where(and(eq(notifications.workspaceId, workspaceId), eq(notifications.type, "workspace_deleted")));
   return { id: workspaceId };
-}
-
-async function assertNotLastAdmin(
-  db: ReturnType<typeof getDb>,
-  workspaceId: string,
-  userId: string
-) {
-  const admins = await db
-    .select({ userId: workspaceMembers.userId })
-    .from(workspaceMembers)
-    .where(
-      and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.role, "admin"))
-    );
-  if (admins.length <= 1 && admins.some((admin) => admin.userId === userId)) {
-    throw new TacosError("A workspace needs at least one admin", 400);
-  }
 }
 
 export type JoinInvite = { code: string; expiresAt: string | null };
@@ -1187,47 +1114,6 @@ export async function listTrashedProjects(workspaceId: string, viewerId?: string
     .where(and(...conditions))
     .orderBy(sql`${projects.deletedAt} DESC`);
   return rows.map((row) => ({ ...row, deletedAt: row.deletedAt!, issueCount: Number(row.issueCount) }));
-}
-
-export type TeamProject = Project & { role: "lead" | "member" };
-
-// Projects the user created, plus projects holding an issue assigned to them or
-// a comment they wrote — the "my projects" scope behind the sidebar's Projects list.
-export async function listTeamProjects(workspaceId: string, userId: string): Promise<TeamProject[]> {
-  const db = getDb();
-  const [all, assigned, commented] = await Promise.all([
-    db
-      .select(projectColumns)
-      .from(projects)
-      .where(and(eq(projects.workspaceId, workspaceId), isNull(projects.deletedAt)))
-      .orderBy(projects.createdAt),
-    db
-      .select({ projectId: issues.projectId })
-      .from(issues)
-      .innerJoin(issueAssignees, eq(issueAssignees.issueId, issues.id))
-      .where(
-        and(
-          eq(issues.workspaceId, workspaceId),
-          eq(issueAssignees.userId, userId),
-          isNull(issues.deletedAt)
-        )
-      ),
-    db
-      .select({ projectId: issues.projectId })
-      .from(comments)
-      .innerJoin(issues, eq(issues.id, comments.issueId))
-      .where(and(eq(issues.workspaceId, workspaceId), eq(comments.authorId, userId))),
-  ]);
-
-  const involved = new Set([...assigned, ...commented].map((row) => row.projectId));
-  const mine = all
-    .filter((p) => p.createdBy === userId || involved.has(p.id))
-    .map((p) => ({
-      ...p,
-      role: (p.createdBy === userId ? "lead" : "member") as TeamProject["role"],
-    }));
-  // Lead-first, otherwise creation order.
-  return [...mine.filter((p) => p.role === "lead"), ...mine.filter((p) => p.role === "member")];
 }
 
 export type PersonProject = Project & { role: "owner" | "member" };
@@ -1785,37 +1671,6 @@ export async function listOverviewGrants(
   }));
 }
 
-export async function setOverviewGrant(
-  workspaceId: string,
-  projectId: string,
-  actorId: string,
-  userId: string,
-  role: OverviewRole
-) {
-  const access = await getProjectAccess(workspaceId, projectId, actorId);
-  if (!access.manage || !access.projectId) throw new TacosError("Only the project owner can share the overview", 403);
-  if (role !== "view" && role !== "comment" && role !== "edit") {
-    throw new TacosError("Unknown permission");
-  }
-  const project = await findProjectRow(workspaceId, access.projectId);
-  if (!project) throw new TacosError("Project not found", 404);
-  if (project.createdBy === userId) return;
-  const targetFacts = await workspaceFacts(workspaceId, userId);
-  if (!targetFacts.role) throw new TacosError("Only workspace members can be invited to the overview");
-  if (targetFacts.ownerId === userId || targetFacts.role === "admin") {
-    throw new TacosError("Workspace admins always have full access to every project", 400);
-  }
-  const createdAt = nowIso();
-  getDb().transaction((tx) => {
-    tx.insert(projectMembers).values({ projectId: project.id, userId, createdAt }).onConflictDoNothing().run();
-    tx.insert(projectGrants)
-      .values({ projectId: project.id, userId, role, createdAt })
-      .onConflictDoUpdate({ target: [projectGrants.projectId, projectGrants.userId], set: { role } })
-      .run();
-  });
-  await notifyProjectCollabChanged(workspaceId, project.id);
-}
-
 // Membership makes the project discoverable when workspace-wide task visibility
 // is off. The grant controls view/comment/edit across the whole project. Commit both together.
 export async function setProjectCollaborator(
@@ -1847,26 +1702,6 @@ export async function setProjectCollaborator(
       .onConflictDoUpdate({ target: [projectGrants.projectId, projectGrants.userId], set: { role } }).run();
   });
   await notifyProjectCollabChanged(workspaceId, project.id);
-}
-
-export async function removeOverviewGrant(
-  workspaceId: string,
-  projectId: string,
-  actorId: string,
-  userId: string
-) {
-  const access = await getProjectAccess(workspaceId, projectId, actorId);
-  if (!access.manage || !access.projectId) throw new TacosError("Only the project owner can change access", 403);
-  const db = getDb();
-  db.transaction((tx) => {
-    tx.delete(projectGrants)
-      .where(and(eq(projectGrants.projectId, access.projectId!), eq(projectGrants.userId, userId)))
-      .run();
-    tx.delete(projectMembers)
-      .where(and(eq(projectMembers.projectId, access.projectId!), eq(projectMembers.userId, userId)))
-      .run();
-  });
-  await notifyProjectCollabChanged(workspaceId, access.projectId);
 }
 
 export type OverviewComment = {
@@ -2693,9 +2528,6 @@ async function toIssueRows(workspaceId: string, rows: IssueRow[]): Promise<Issue
     list.sort((a, b) => a.displayName.localeCompare(b.displayName));
   }
   const delegations = delegationsOf(rows.map((row) => row.id));
-  const squadIds = [...new Set(rows.flatMap((row) => row.squadId ? [row.squadId] : []))];
-  const squads = new Map(squadIds.length ? (getDb().$client.prepare(`SELECT id, name, leader_agent_id AS leader FROM squads WHERE id IN (${squadIds.map(() => "?").join(",")})`)
-    .all(...squadIds) as { id: string; name: string; leader: string }[]).map((squad) => [squad.id, squad]) : []);
   return rows.map((row) => {
     const project = projectMap.get(row.projectId);
     return {
@@ -2730,9 +2562,6 @@ async function toIssueRows(workspaceId: string, rows: IssueRow[]): Promise<Issue
       reviewStatus: row.reviewStatus as ReviewStatus,
       reviewedBy: row.reviewedBy ?? null,
       reviewedAt: row.reviewedAt ?? null,
-      squadId: row.squadId ?? null,
-      squadName: row.squadId ? squads.get(row.squadId)?.name ?? null : null,
-      squadLeaderId: row.squadId ? squads.get(row.squadId)?.leader ?? null : null,
       ...(delegations.get(row.id) ?? NO_DELEGATION),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -2910,18 +2739,6 @@ async function issueConditions(workspaceId: string, filters: ListFilters) {
   return and(...conditions);
 }
 
-/** Counts for the projects directory, using the same visibility as the task list. */
-export async function countVisibleTasksByProject(workspaceId: string, viewerId: string) {
-  const where = await issueConditions(workspaceId, { viewerId, status: "all" });
-  if (!where) return new Map<string, number>();
-  const rows = await getDb()
-    .select({ projectId: issues.projectId, count: sql<number>`COUNT(*)` })
-    .from(issues)
-    .where(where)
-    .groupBy(issues.projectId);
-  return new Map(rows.map((row) => [row.projectId, Number(row.count)]));
-}
-
 const issueRank = sql<number>`CASE ${issues.status} WHEN 'in_progress' THEN 0 WHEN 'todo' THEN 1 WHEN 'done' THEN 2 WHEN 'canceled' THEN 3 ELSE -1 END`;
 type IssueCursor = { rank: number; position: number; createdAt: string; id: string };
 function decodeIssueCursor(value: string): IssueCursor {
@@ -2964,26 +2781,6 @@ export async function countOpenTasks(workspaceId: string, viewerId?: string): Pr
   return Number(
     getDb().select({ n: sql<number>`count(*)` }).from(issues).where(where).get()?.n ?? 0,
   );
-}
-
-/** Sidebar badge for the review queue; same conditions as `listPendingReview`. */
-export async function countPendingReview(workspaceId: string, viewerId?: string): Promise<number> {
-  const conditions = [
-    eq(issues.workspaceId, workspaceId),
-    isNull(issues.deletedAt),
-    isNull(projects.deletedAt),
-    eq(issues.reviewStatus, "pending"),
-  ];
-  if (viewerId && !(await seesAllTasks(workspaceId, viewerId))) {
-    conditions.push(ownIssueProjectCondition(viewerId));
-  }
-  const row = getDb()
-    .select({ n: sql<number>`count(*)` })
-    .from(issues)
-    .leftJoin(projects, eq(projects.id, issues.projectId))
-    .where(and(...conditions))
-    .get();
-  return Number(row?.n ?? 0);
 }
 
 export async function findIssueRow(workspaceId: string, idOrIdentifier: string): Promise<IssueRow | null> {
@@ -3198,7 +2995,6 @@ export type NotificationInput = {
     | "delegation_review"
     | "delegation_failed"
     | "delegation_changes_requested"
-    | "squad_handoff_limit"
     | "agent_suggestion"
     | "blocker"
     | "view_added"
@@ -3281,137 +3077,6 @@ export async function notify(input: NotificationInput) {
 /** A wake-up never fails the change that caused it. */
 async function wakeProactiveQuietly(wake: () => Promise<unknown>) {
   try { await wake(); } catch (error) { console.error("proactive wake-up failed", error); }
-}
-
-/** The view definition matches this one task; used when a subscription fires. */
-async function taskMatchesView(
-  issue: IssueWithLabels,
-  definition: ReturnType<typeof parseStoredDefinition>,
-  fields: TaskField[],
-  values: FieldValues
-): Promise<boolean> {
-  return (
-    applyView(
-      [issue],
-      { filters: definition.filters, sort: [], display: definition.display },
-      fields,
-      values
-    ).length > 0
-  );
-}
-
-/**
- * A task entering a saved view (added) or becoming done/canceled inside it
- * (completed) notifies the members watching that view through the Inbox. The
- * person who caused the change is never notified about their own action.
- */
-async function notifyViewSubscribers(
-  workspaceId: string,
-  detail: IssueDetail,
-  kind: "added" | "completed",
-  actor: MutationActor
-) {
-  const db = getDb();
-  const subscriptions = db
-    .select({
-      userId: taskViewSubscriptions.userId,
-      events: taskViewSubscriptions.events,
-      muted: taskViewSubscriptions.muted,
-      viewId: taskViews.id,
-      viewName: taskViews.name,
-      definition: taskViews.definition,
-      scope: taskViews.scope,
-      projectId: taskViews.projectId,
-      shared: taskViews.shared,
-      ownerId: taskViews.ownerId,
-    })
-    .from(taskViewSubscriptions)
-    .innerJoin(taskViews, eq(taskViews.id, taskViewSubscriptions.viewId))
-    .where(eq(taskViewSubscriptions.workspaceId, workspaceId))
-    .all();
-  const issue = detail.issue;
-  const watchers = subscriptions.filter((row) => {
-    if (row.muted) return false;
-    if (!row.shared && row.ownerId !== row.userId) return false;
-    if (row.scope === "project" && row.projectId !== issue.projectId) return false;
-    return row.events.includes(kind);
-  });
-  if (watchers.length === 0) return;
-  const activeMembers = new Set(
-    db
-      .select({ userId: workspaceMembers.userId })
-      .from(workspaceMembers)
-      .where(eq(workspaceMembers.workspaceId, workspaceId))
-      .all()
-      .map((entry) => entry.userId)
-  );
-  const liveWatchers = watchers.filter((row) => activeMembers.has(row.userId));
-  if (liveWatchers.length === 0) return;
-
-  const fieldRows = db
-    .select()
-    .from(taskFields)
-    .where(and(eq(taskFields.workspaceId, workspaceId), isNull(taskFields.disabledAt)))
-    .all();
-  const fields: TaskField[] = fieldRows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    type: row.type as TaskField["type"],
-    options: JSON.parse(row.options) as string[],
-    createdBy: row.createdBy,
-    disabledAt: row.disabledAt,
-  }));
-  const valueRows = db
-    .select()
-    .from(taskFieldValues)
-    .where(eq(taskFieldValues.issueId, issue.id))
-    .all();
-  const values: FieldValues = {
-    [issue.id]: Object.fromEntries(valueRows.map((row) => [row.fieldId, row.value])),
-  };
-  // An agent-published task was still triggered by the person who ran the agent.
-  const actorUserId =
-    actor.kind === "user" ? actor.userId : (actor.publishedBy ?? null);
-  const who = actor.kind === "user" ? actor.displayName : `Agent (${actor.label})`;
-  // A project view must not notify someone who cannot open that project.
-  const projectAccess = new Map<string, boolean>();
-  const statusLabel =
-    issue.status === "done"
-      ? "Done"
-      : issue.status === "canceled"
-        ? "Canceled"
-        : issue.status === "in_progress"
-          ? "In Progress"
-          : "Todo";
-  for (const row of liveWatchers) {
-    // Exclude self-triggered actions: the person who moved the task already knows.
-    if (row.userId === actorUserId) continue;
-    // A workspace view can match a task in a project the subscriber cannot open, so
-    // project visibility is checked for every subscriber, not only project views.
-    let allowed = projectAccess.get(row.userId);
-    if (allowed === undefined) {
-      allowed = (await seesAllTasks(workspaceId, row.userId))
-        ? true
-        : Boolean(issue.projectId && (await getProject(workspaceId, issue.projectId, row.userId)));
-      projectAccess.set(row.userId, allowed);
-    }
-    if (!allowed) continue;
-    const definition = parseStoredDefinition(row.definition);
-    if (!(await taskMatchesView(issue, definition, fields, values))) continue;
-    await notify({
-      workspaceId,
-      userId: row.userId,
-      issueId: issue.id,
-      type: kind === "added" ? "view_added" : "view_completed",
-      body: "",
-      data: {
-        actorName: who,
-        title: issue.title,
-        viewName: row.viewName,
-        ...(kind === "completed" ? { statusLabel } : {}),
-      },
-    });
-  }
 }
 
 export type MutationActor =
@@ -3826,9 +3491,6 @@ export async function createIssue(
       data: { actorName: actor.label, title, task: detail.issue.identifier },
     });
   }
-  if (reviewStatus === "approved") {
-    await notifyViewSubscribers(workspaceId, detail, "added", actor);
-  }
   // #80: a rule sees the finished task, its labels and its assignees.
   await emitTaskEvent(workspaceId, detail.issue, "task.created", actor);
   if (reviewStatus === "approved") {
@@ -4151,12 +3813,6 @@ export async function updateIssue(
 
   const detail = await getIssueDetail(workspaceId, row.id, actorViewerId(actor));
   if (!detail) throw new TacosError("Issue disappeared while updating", 500);
-  const completed = changes.some(
-    (change) =>
-      change.type === "status_changed" &&
-      (sets.status === "done" || sets.status === "canceled")
-  );
-  if (completed) await notifyViewSubscribers(workspaceId, detail, "completed", actor);
   // #80: the evaluator reads the task after its mutations, so conditions see new state.
   const statusChange = changes.find((change) => change.type === "status_changed");
   if (statusChange) {
@@ -4361,13 +4017,6 @@ export async function moveIssue(
 
   const detail = await getIssueDetail(workspaceId, row.id, actorViewerId(actor));
   if (!detail) throw new TacosError("Issue disappeared while moving", 500);
-  if (
-    input.status &&
-    input.status !== row.status &&
-    (input.status === "done" || input.status === "canceled")
-  ) {
-    await notifyViewSubscribers(workspaceId, detail, "completed", actor);
-  }
   if (input.status && input.status !== row.status) {
     await emitTaskEvent(workspaceId, detail.issue, "task.status_changed", actor, {
       from: row.status,
@@ -4822,25 +4471,6 @@ export async function reportBlocker(
   return { id };
 }
 
-// Walk what `blockedById` waits on. Reaching `issueId` means the new link would loop.
-async function dependencyLoops(issueId: string, blockedById: string): Promise<boolean> {
-  const db = getDb();
-  const seen = new Set<string>();
-  const pending = [blockedById];
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (!current || seen.has(current)) continue;
-    if (current === issueId) return true;
-    seen.add(current);
-    const next = await db
-      .select({ blockedById: issueDependencies.blockedById })
-      .from(issueDependencies)
-      .where(eq(issueDependencies.issueId, current));
-    pending.push(...next.map((row) => row.blockedById));
-  }
-  return false;
-}
-
 export async function addDependency(
   workspaceId: string,
   idOrIdentifier: string,
@@ -5125,9 +4755,6 @@ export async function deleteIssue(
     reviewStatus: row.reviewStatus as ReviewStatus,
     reviewedBy: row.reviewedBy ?? null,
     reviewedAt: row.reviewedAt ?? null,
-    squadId: row.squadId ?? null,
-    squadName: null,
-    squadLeaderId: null,
     ...NO_DELEGATION,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -5372,13 +4999,6 @@ export async function addComment(
   if (row.reviewStatus === "approved" && row.status !== "done" && row.status !== "canceled") {
     const usernames = parseMentions(text);
     await runMentionedAgents({ workspaceId, issueId: row.id, actorUserId, usernames });
-    // A person's reply on a squad task goes to its leader (design-final p22/02).
-    if (actor.kind === "user" && row.squadId) {
-      const { wakeLeaderOnReply } = await import("@/lib/org/squads");
-      const { mentionTargets } = await import("@/lib/org/mention-targets");
-      const targets = mentionTargets(workspaceId, usernames);
-      await wakeLeaderOnReply({ workspaceId, issueId: row.id, actorUserId: actor.userId, mentionsAgent: usernames.some((name) => name.startsWith("agent.")) || targets.sharedAgents.length + targets.squads.length > 0 });
-    }
   }
   const targets = new Set(await watcherIds(workspaceId, "issue", row.id));
   // A reply addresses the parent's author even if they stopped following; a review
@@ -5717,7 +5337,7 @@ export type NotificationPage = {
 /** Inbox › Show (design-final p01/05): narrows Unread or All to one kind of notice. */
 export type InboxShow = "everything" | "decision" | "suggestions" | "reviews" | "mentions" | "assigned";
 export const INBOX_SHOW_TYPES: Record<Exclude<InboxShow, "everything">, string[]> = {
-  decision: ["handoff_waiting", "squad_handoff_limit", "blocker"],
+  decision: ["handoff_waiting", "blocker"],
   suggestions: ["agent_suggestion"],
   reviews: ["delegation_review", "review_request", "review_decision", "delegation_changes_requested"],
   mentions: ["mentioned", "doc_mentioned"],
@@ -6436,10 +6056,6 @@ export function apiKeyHasScope(record: ApiKeyRecord, scope: ApiKeyScope): boolea
   if (record.scopes === null) return true;
   if (scope === "read") return record.scopes.includes("read") || record.scopes.includes("write");
   return record.scopes.includes("write");
-}
-
-export function apiKeyAllowsProject(record: ApiKeyRecord, projectId: string): boolean {
-  return record.projectIds === null || record.projectIds.includes(projectId);
 }
 
 export function isApiKeyExpired(record: ApiKeyRecord, now: string = nowIso()): boolean {

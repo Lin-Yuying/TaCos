@@ -58,9 +58,9 @@ async function main() {
     const outsider = mkUser("outsider", "outsider", "member");
 
     const ws1 = await issues.createWorkspace({ name: "Primary", key: "PRI", adminUserId: owner.userId });
-    await issues.inviteMember(ws1.id, coadmin.username);
+    await issues.inviteTeammates(ws1.id, [coadmin.username], "member");
     await issues.setMemberRole(ws1.id, coadmin.userId, "admin", owner.userId);
-    await issues.inviteMember(ws1.id, member.username);
+    await issues.inviteTeammates(ws1.id, [member.username], "member");
     await issues.setMembersSeeAllTasks(ws1.id, false);
 
     const hiddenProject = await issues.createProject({ workspaceId: ws1.id, name: "SecretProj", createdBy: owner.userId });

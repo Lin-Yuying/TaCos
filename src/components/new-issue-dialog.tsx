@@ -22,9 +22,7 @@ import {
 } from "@/components/icons";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { AgentFace } from "@/components/team-view";
-import { SquadFace } from "@/components/squads-view";
 import { createIssueAction, listTaskFieldsAction } from "@/app/actions";
-import { assignSquadAction } from "@/app/squad-actions";
 import {
   createTaskTemplateAction,
   deleteTaskTemplateAction,
@@ -47,13 +45,12 @@ const TEXT_BUTTON = "inline-flex h-7 items-center gap-1.5 whitespace-nowrap roun
 /** The kit's `.aid`: the note above the chips. */
 const AID = "mx-5 mb-3.5 flex items-center gap-2 rounded-[10px] border border-border bg-surface px-3 py-2.5 text-small text-muted";
 
-/** Who the task is given to: people and agents by users.id, or one squad. */
-type Pick = { kind: "none" } | { kind: "users"; ids: string[] } | { kind: "squad"; id: string };
+/** Who the task is given to: people and agents by users.id. */
+type Pick = { kind: "none" } | { kind: "users"; ids: string[] };
 /** What a draft replaced, so Undo can put it back. */
 type Before = { title: string; description: string; priority: Priority; labelNames: string[] };
 
 function Face({ candidate, size }: { candidate: Candidate; size: number }) {
-  if (candidate.kind === "squad") return <SquadFace size={size} />;
   if (candidate.kind === "agent") return <AgentFace size={size} />;
   return <AssigneeAvatar displayName={candidate.name} avatar={candidate.avatar} size={size} />;
 }
@@ -61,8 +58,8 @@ function Face({ candidate, size }: { candidate: Candidate; size: number }) {
 /**
  * New task (design-final p06/01–04): the project and "New task" on top, a borderless title and
  * description, a row of chips (Status, Priority, Assignee, Labels, Due, More properties), and
- * the footer. The assignee menu groups people, shared agents, squads and My agent; a squad gets
- * a note on who works on it; a draft from one sentence can be redone or undone.
+ * the footer. The assignee menu groups people, shared agents, and My agent;
+ * a draft from one sentence can be redone or undone.
  */
 export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
   const t = useT();
@@ -80,7 +77,6 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
   const [status, setStatus] = useDraft<Status>("create-new-issue-dialog.tsx", "status", "todo");
   const [priority, setPriority] = useDraft<Priority>("create-new-issue-dialog.tsx", "priority", 0);
   const [assigneeIds, setAssigneeIds] = useDraft<string[]>("create-new-issue-dialog.tsx", "assigneeIds", []);
-  const [squadId, setSquadId] = useDraft<string | null>("create-new-issue-dialog.tsx", "squadId", null);
   const [labelNames, setLabelNames] = useDraft<string[]>("create-new-issue-dialog.tsx", "labelNames", []);
   const [projectId, setProjectId] = useDraft<string>("create-new-issue-dialog.tsx", "projectId", "");
   // The sentence a draft came from and what it replaced; kept with the draft so a reopened dialog still offers Redo and Undo.
@@ -163,12 +159,10 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
   const everyone: Candidate[] = candidates
     ? [...candidates.people, ...candidates.sharedAgents, ...(candidates.mine ? [candidates.mine] : [])]
     : [];
-  const pick: Pick = squadId ? { kind: "squad", id: squadId } : assigneeIds.length ? { kind: "users", ids: assigneeIds } : { kind: "none" };
-  const squad = pick.kind === "squad" ? candidates?.squads.find((one) => one.id === pick.id) ?? null : null;
+  const pick: Pick = assigneeIds.length ? { kind: "users", ids: assigneeIds } : { kind: "none" };
   const chosen = pick.kind === "users" ? everyone.filter((one) => pick.ids.includes(one.id)) : [];
 
   function choose(next: Pick) {
-    setSquadId(next.kind === "squad" ? next.id : null);
     setAssigneeIds(next.kind === "users" ? next.ids : []);
   }
 
@@ -181,7 +175,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
 
   function reset() {
     setFieldValues({});setDueDate(null);setReminder(null);setEstimate("");
-    setTitle("");setDescription("");setStatus("todo");setPriority(0);setAssigneeIds([]);setSquadId(null);setLabelNames([]);
+    setTitle("");setDescription("");setStatus("todo");setPriority(0);setAssigneeIds([]);setLabelNames([]);
     setDraftedFrom(null);setBeforeDraft(null);
   }
 
@@ -196,7 +190,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
       description,
       status,
       priority,
-      assigneeIds: squadId ? [] : assigneeIds,
+      assigneeIds,
       labelNames,
       project: project.id,
       dueDate,reminder,fieldValues,
@@ -204,11 +198,6 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
     });
 
     if (result.ok) {
-      // A squad is given the task once it exists; the leader wakes to route it (p06/03).
-      if (squadId) {
-        const given = await assignSquadAction(workspaceId, result.data.id, squadId);
-        if (!given.ok) setError(t(given.error));
-      }
       // Pages that opened the composer from a passage use this to drop the task
       // reference exactly where the passage was.
       reset();
@@ -316,18 +305,15 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
     ? [
         { title: t("People"), picks: candidates.people.filter(fits) },
         { title: t("Shared agents"), picks: candidates.sharedAgents.filter(fits) },
-        { title: t("Squads"), picks: candidates.squads.filter(fits) },
         { title: t("Only you see this"), picks: candidates.mine && fits(candidates.mine) ? [candidates.mine] : [] },
       ].filter((group) => group.picks.length > 0)
     : [];
 
-  const assigneeChip: ReactNode = squad
-    ? <><SquadFace size={18} /><span className="truncate">{squad.name}</span></>
-    : chosen.length === 1
-      ? <><Face candidate={chosen[0]} size={18} /><span className="truncate">{translateCandidateName(chosen[0], t)}</span></>
-      : chosen.length > 1
-        ? <><Users size={13} className={CHIP_ICON} /><span className="truncate">{t("{count} assignees", { count: chosen.length })}</span></>
-        : <><User size={13} className={CHIP_ICON} />{t("Assignee")}</>;
+  const assigneeChip: ReactNode = chosen.length === 1
+    ? <><Face candidate={chosen[0]} size={18} /><span className="truncate">{translateCandidateName(chosen[0], t)}</span></>
+    : chosen.length > 1
+      ? <><Users size={13} className={CHIP_ICON} /><span className="truncate">{t("{count} assignees", { count: chosen.length })}</span></>
+      : <><User size={13} className={CHIP_ICON} />{t("Assignee")}</>;
 
   return (
     <Modal open={composerOpen} onClose={() => {if(!busy)setComposerOpen(false);}} title={t("New task")} bare
@@ -508,12 +494,6 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
             </div>
           )}
           {aiError && <p role="alert" className="mx-5 mb-2 text-small text-danger">{aiError}</p>}
-          {squad && (
-            <div className={AID} data-testid="new-task-squad-note">
-              <Users size={14} aria-hidden className="shrink-0" />
-              <span>{t("{leader} leads {squad}. It reads the task and @mentions the member who should work on it. You review the result.", { leader: squad.note?.replace(/^Leader /, "") ?? "", squad: squad.name })}</span>
-            </div>
-          )}
 
           <div className="flex flex-wrap gap-1.5 px-5 pb-3.5" data-testid="new-task-chips">
             <Menu width={180} triggerClassName={CHIP} ariaLabel={t("Status")}
@@ -558,11 +538,11 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
                       {index > 0 && <MenuSeparator />}
                       <div className="px-2 pt-1.5 pb-1 text-small text-faint">{group.title}</div>
                       {group.picks.map((candidate) => {
-                        const on = candidate.kind === "squad" ? squadId === candidate.id : assigneeIds.includes(candidate.id);
+                        const on = assigneeIds.includes(candidate.id);
                         return (
                           <MenuItem key={candidate.id} active={on} disabled={candidate.paused} onSelect={() => {
                             close();
-                            choose(candidate.kind === "squad" ? { kind: "squad", id: candidate.id } : { kind: "users", ids: [candidate.id] });
+                            choose({ kind: "users", ids: [candidate.id] });
                           }}>
                             <span className="-mx-0.5 flex"><Face candidate={candidate} size={20} /></span>
                             <span className="shrink-0">{translateCandidateName(candidate, t)}</span>

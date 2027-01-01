@@ -10,7 +10,7 @@ async function main() {
   const { getDb } = await import("../src/db/client");
   const { projects, users } = await import("../src/db/schema");
   const { eq } = await import("drizzle-orm");
-  const { getOverviewAccess, setMembersSeeAllTasks, setOverviewGrant, setProjectCollaborator } = await import("../src/lib/issues");
+  const { getOverviewAccess, setMembersSeeAllTasks, setProjectCollaborator } = await import("../src/lib/issues");
   const { readProjectOverviewDetails, patchProjectOverview, publishProjectOverviewUpdate, editProjectOverviewUpdate, deleteProjectOverviewUpdate } = await import("../src/lib/project-overview-store");
   const db = getDb();
   try {
@@ -36,8 +36,8 @@ async function main() {
     });
     await assert.rejects(patchProjectOverview(...args, reader.id, "priority", "high"), { status: 403 });
     await assert.rejects(publishProjectOverviewUpdate(...args, reader.id, "off_track", "Not mine"), { status: 403 });
-    // Explicit "view" grant still narrows a member to read-only.
-    await setOverviewGrant(...args, owner.id, reader.id, "view");
+    // Explicit "view" collaborator still narrows a member to read-only.
+    await setProjectCollaborator(...args, owner.id, reader.id, "view");
     assert.deepEqual(await getOverviewAccess(...args, reader.id), {
       canView: true, canComment: false, canEdit: false, manage: false, role: "view",
     });

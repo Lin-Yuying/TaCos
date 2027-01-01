@@ -9,7 +9,7 @@ async function main() {
   process.env.TACOS_DATA_DIR = dataDir;
   process.env.TACOS_SEED_DEMO = "1";
   try {
-    const { getDb, verifyPassword } = await import("../src/db/client");
+    const { getDb, verifyPasswordAsync } = await import("../src/db/client");
     const { createSession, signIn } = await import("../src/lib/auth");
     const { listSiteMembers, setMemberPassword } = await import("../src/lib/admin");
     const db = getDb().$client;
@@ -33,7 +33,7 @@ async function main() {
         db.prepare("INSERT INTO login_attempts(id,username,created_at) VALUES(?,?,?)")
           .run("fixture-attempt-" + index, alex.username, now);
       }
-      assert.ok(verifyPassword("password123", passwordRow().hash));
+      assert.ok(await verifyPasswordAsync("password123", passwordRow().hash));
       await assert.rejects(signIn(alex.username, "password123"), /Too many sign-in attempts/);
       await assert.rejects(setMemberPassword(alex.id, "short"), /at least 8/);
       assert.equal(count("sessions", alex.id), 1);
@@ -44,7 +44,7 @@ async function main() {
       await assert.rejects(setMemberPassword(alex.id, newPassword), /synthetic reset rollback/);
       assert.equal(count("sessions", alex.id), 1);
       assert.equal(count("device_accounts", alex.id), 1);
-      assert.ok(verifyPassword("password123", passwordRow().hash));
+      assert.ok(await verifyPasswordAsync("password123", passwordRow().hash));
       db.exec("DROP TRIGGER qa_abort_reset");
 
       await setMemberPassword(alex.id, newPassword);

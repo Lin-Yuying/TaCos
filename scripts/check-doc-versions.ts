@@ -27,7 +27,6 @@ async function refused(call: () => Promise<unknown>, status: number): Promise<bo
 
 async function main() {
   const lib = await import("../src/lib/pages");
-  const { docDiffRows } = await import("../src/lib/doc-diff");
   const ws = "w1";
   const a = "user-a";
   const b = "user-b";
@@ -99,11 +98,6 @@ async function main() {
   await lib.deletePage(ws, imported.id, a);
   await lib.updatePage(ws, other.id, a, { doc: "x" });
   assert(await refused(() => lib.listPageVersions(ws, imported.id, a), 404), "deleted page has no history");
-
-  const rows = docDiffRows("a\nb\nc\nd\ne\nf\ng\nh\ni\nj", "a\nb\nc\nd\nX\nf\ng\nh\ni\nj");
-  assert(rows.some((row) => row.kind === "gap"), "long unchanged runs collapse");
-  assert(rows.some((row) => row.kind === "add" && row.text === "X"), "added line shown");
-  assert(rows.some((row) => row.kind === "del" && row.text === "e"), "removed line shown");
 
   console.log("check-doc-versions: ok");
 }

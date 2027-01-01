@@ -89,8 +89,6 @@ export async function batchEntityAction(ws:string,kind:EntityKind,ids:string[],o
   }));
 }
 
-export async function reorderPersonalEntitiesAction(ws:string,group:"pin"|"favorite",items:{kind:EntityKind;id:string}[]){return run(async()=>{const {user}=await requireWorkspace(ws);const {reorderPersonalEntities}=await import("@/lib/personal-entities");await reorderPersonalEntities(ws,user.id,group,items);revalidatePath(`/${ws}`,"layout");});}
-
 // Sidebar row menu (design-final p25/05): Pin to sidebar (= star) and Hide from sidebar.
 export async function setSidebarPinAction(ws: string, kind: "project" | "document", id: string, pinned: boolean) {
   return run(async () => {

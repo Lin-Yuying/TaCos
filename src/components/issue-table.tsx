@@ -5,7 +5,7 @@ import { EntityRow } from "@/components/ui/entity-row";
 import { useDetailVisibleWidth } from "@/components/ui/detail-layout";
 
 import Link from "next/link";
-import { Bot, CircleAlert, ChevronRight, Users } from "lucide-react";
+import { Bot, CircleAlert, ChevronRight } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useScrollMemory } from "@/lib/ui/scroll-memory";
 import { usePathname } from "next/navigation";
@@ -30,11 +30,8 @@ const ALL_PROPERTIES: ViewProperty[] = [...VIEW_PROPERTIES];
 type Column = "select" | "status" | "id" | "title" | "run" | "labels" | "due" | "estimate" | "priority" | "project" | "assignee" | "dates" | "actions";
 const GHOST_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-small text-muted transition-colors hover:bg-elevated hover:text-text [&>svg]:size-3.5";
 
-/** One face for the task's assignee column: the squad, an agent, a person, or a stack. */
+/** One face for the task's assignee column: an agent, a person, or a stack. */
 export function TaskAssigneeFace({ issue, hrefFor }: { issue: IssueWithLabels; hrefFor: (userId: string) => string | undefined }) {
-  if (issue.squadId) {
-    return <span title={issue.squadName ?? undefined} className="grid size-5 place-items-center rounded-md border border-border bg-bg text-muted" aria-label={issue.squadName ?? "Squad"}><Users size={12} /></span>;
-  }
   if (issue.assignees.length === 1 && issue.assignees[0].kind === "agent" && !issue.assignees[0].personalOf) {
     return <span title={issue.assignees[0].displayName}><AgentFace size={20} /></span>;
   }

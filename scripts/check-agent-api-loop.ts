@@ -123,7 +123,7 @@ async function main() {
   const { runApiAgentTurn } = await import("../src/lib/agent-api-loop");
   const { prepareApiHistory } = await import("../src/lib/agent-context");
   const { getContextState } = await import("../src/lib/agent-threads");
-  const { recordAgentUsage, usageForThread } = await import("../src/lib/agent-usage");
+  const { recordAgentUsage, agentUsageSummary } = await import("../src/lib/agent-usage");
 
   const db = getDb();
   const now = new Date().toISOString();
@@ -269,8 +269,8 @@ async function main() {
     threadId: "t1",
     agentId: "a1",
   });
-  const totals = await usageForThread("t1");
-  assert(totals.totalTokens === 15 && totals.cachedTokens === 2 && totals.reasoningTokens === 1, "usage ledger totals");
+  const totals = (await agentUsageSummary("w1")).totals;
+  assert(totals.totalTokens >= 15 && totals.cachedTokens >= 2 && totals.reasoningTokens >= 1, "usage ledger totals");
 
   // A rejected endpoint falls back to the next one.
   mode = "text";

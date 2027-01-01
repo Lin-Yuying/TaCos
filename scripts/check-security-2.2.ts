@@ -35,7 +35,7 @@ async function main() {
     createProject,
     getIssueDetail,
     getProject,
-    inviteMember,
+    inviteTeammates,
     listIssues,
     revokeApiKey,
     setMemberRole,
@@ -55,7 +55,7 @@ async function main() {
     displayName: "Outsider",
     password: "password1",
   });
-  await inviteMember(ws, outsider.username);
+  await inviteTeammates(ws, [outsider.username], "member");
   await setMembersSeeAllTasks(ws, false);
   const hidden = await createProject({ workspaceId: ws, name: "Hidden", createdBy: ownerId });
   const task = await createIssue(
@@ -110,7 +110,7 @@ async function main() {
     displayName: "Departing",
     password: "password1",
   });
-  await inviteMember(ws, departing.username);
+  await inviteTeammates(ws, [departing.username], "member");
   await db.update(workspaces).set({ createdBy: departing.id }).where(eq(workspaces.id, ws));
   await deleteSiteMember(ownerId, departing.id);
   const [handed] = await db.select({ createdBy: workspaces.createdBy }).from(workspaces).where(eq(workspaces.id, ws));

@@ -28,7 +28,6 @@ function main() {
     "Needs your decision",
     "approving sets Done",
     "Request changes",
-    "Handoff limit reached",
     "data-inbox-zero",
     "Snooze…",
     "Mute this task",
@@ -54,8 +53,6 @@ function main() {
   assert(page.includes("listNotificationPage"), "the page must use the paginated inbox query");
   assert(page.includes("notificationCounts"), "the page must compute tab counts");
   assert(page.includes("inboxReviews"), "the page must load Inbox › Review");
-  const review = read("src/app/[workspaceId]/review/page.tsx");
-  assert(review.includes("notifications?tab=review"), "/review must redirect to Inbox › Review");
   assert(page.includes("getNotificationPrefs") && page.includes("listNotificationMutes"), "preferences and mutes must load with the page");
   // A refresh after every read would swap the list for the skeleton and drop the row the
   // reader had just opened, so this route blocks instead of streaming behind a fallback.
