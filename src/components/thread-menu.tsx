@@ -3,7 +3,7 @@ import { Fragment, useRef, useState, type ReactNode } from "react";
 import * as Context from "@radix-ui/react-context-menu";
 import { MoreHorizontal } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { Menu, MenuItem } from "@/components/menu";
+import { Menu, MenuItem, MenuSeparator } from "@/components/menu";
 import { Modal } from "@/components/ui/modal";
 import { useT } from "@/components/i18n-context";
 import { useUI } from "@/components/ui-context";
@@ -164,7 +164,7 @@ export function ThreadMenu({
           {headerItems?.(close)}
           {actions.map((action) => (
             <Fragment key={action.label}>
-              {action.label === "Delete conversation" && <div className="my-1 h-px bg-border" />}
+              {action.label === "Delete conversation" && <MenuSeparator />}
               <MenuItem
                 danger={action.label === "Delete conversation"}
                 disabled={busy}
@@ -206,7 +206,7 @@ export function ThreadMenu({
               () => setMoving(false),
             )
           }
-          className="h-[34px] rounded-lg px-2.5 my-3 w-full border border-border-strong bg-bg p-2 text-body"
+          className="mt-2.5 mb-4 h-[34px] w-full rounded-lg border border-border-strong bg-bg px-2.5 py-1.5 text-body"
         >
           <option value="">{t("No project")}</option>
           {projects.map((project) => (
@@ -243,14 +243,20 @@ export function ThreadMenu({
           >
             {/* eslint-disable-next-line react-hooks/refs -- these refs are read only when a menu action runs */}
             {actions.map((action) => (
-              <Context.Item
-                key={action.label}
-                disabled={busy}
-                onSelect={() => action.run()}
-                className="rounded px-2 py-1.5 text-body outline-none data-[highlighted]:bg-elevated"
-              >
-                {t(action.label)}
-              </Context.Item>
+              <Fragment key={action.label}>
+                {action.label === "Delete conversation" && (
+                  <Context.Separator className="-mx-1 my-1 h-px bg-border-soft" />
+                )}
+                <Context.Item
+                  disabled={busy}
+                  onSelect={() => action.run()}
+                  className={`rounded px-2 py-1.5 text-body outline-none data-[highlighted]:bg-elevated ${
+                    action.label === "Delete conversation" ? "text-danger" : "text-text"
+                  }`}
+                >
+                  {t(action.label)}
+                </Context.Item>
+              </Fragment>
             ))}
           </Context.Content>
         </Context.Portal>
@@ -293,7 +299,7 @@ export function ThreadMenu({
             aria-label={t("Conversation name")}
             value={draft ?? thread.title}
             onChange={(e) => setDraft(e.target.value)}
-            className="h-[34px] rounded-lg px-2.5 my-3 w-full border border-border-strong bg-bg p-2 text-body"
+            className="mt-2.5 mb-4 h-[34px] w-full rounded-lg border border-border-strong bg-bg px-2.5 py-1.5 text-body"
           />
           {error && (
             <p role="alert" className="text-small text-danger">

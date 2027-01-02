@@ -117,7 +117,7 @@ export function ExportView({
             />
             {t("Include attachments (up to {size})", { size: fileSizeLabel(capBytes) })}
           </label>
-          <p className="text-small text-faint">
+          <p className="text-small leading-relaxed text-faint">
             {t("Files over the cap are listed in the archive manifest and skipped. No passwords, API key hashes or model keys are ever included.")}
           </p>
           <div className="flex flex-wrap items-center gap-3">
@@ -143,17 +143,17 @@ export function ExportView({
 
         {job && (
           <section className="space-y-2">
-            <h2 className="text-body font-semibold">{t("Export progress")}</h2>
+            <h2 className="text-small font-semibold text-muted">{t("Export progress")}</h2>
             <div className="space-y-2 rounded-lg border border-border p-3" data-testid="export-progress">
               {job.status === "done" ? (
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="min-w-0 flex-1 text-body">
+                  <span className="min-w-0 flex-1 text-body tabular-nums">
                     {t("{tasks} tasks · {documents} documents · {attachments} attachments", {
                       tasks: counts.tasks ?? 0,
                       documents: counts.documents ?? 0,
                       attachments: counts.attachments ?? 0,
                     })}
-                    <span className="block text-small text-faint">
+                    <span className="mt-1 block text-small text-faint">
                       {t("The download link works for 15 minutes. Start another export to get a fresh one.")}
                     </span>
                   </span>
@@ -187,7 +187,7 @@ export function ExportView({
                 </>
               )}
               {omitted > 0 && (
-                <p className="text-small text-muted">
+                <p className="text-small tabular-nums text-muted">
                   {t("{count} attachments were left out of the archive.", { count: omitted })}
                 </p>
               )}
@@ -201,16 +201,16 @@ export function ExportView({
         )}
 
         <section className="space-y-2" data-testid="export-history">
-          <h2 className="text-body font-semibold">{t("Recent exports")}</h2>
+          <h2 className="text-small font-semibold text-muted">{t("Recent exports")}</h2>
           {jobs.length === 0 ? (
             <p className="text-small text-muted">{t("No exports yet.")}</p>
           ) : (
-            <ul className="divide-y divide-border rounded-lg border border-border">
+            <ul className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
               {jobs.map((entry) => (
-                <li key={entry.id} data-testid="export-job-row" className="flex items-center gap-3 px-3 py-2">
-                  <span className="min-w-0 flex-1 text-body">
+                <li key={entry.id} data-testid="export-job-row" className="flex items-center gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-surface">
+                  <span className="min-w-0 flex-1 text-body tabular-nums">
                     {timeAgo(entry.createdAt)}
-                    <span className="block truncate text-small text-faint">
+                    <span className="mt-0.5 block truncate text-small tabular-nums text-faint">
                       {entry.status === "done"
                         ? entry.artifactBytes !== null ? fileSizeLabel(entry.artifactBytes) : t("Done")
                         : entry.status === "failed" ? t("Failed") : `${t(entry.phase || "Queued")} · ${entry.progress}%`}

@@ -98,10 +98,19 @@ const TODO_SHORTHAND = /^\[([ xX]?)\]\s?(.*)$/;
 const HEADING_SIZE = [
   "text-heading",
   "text-title",
-  "text-lead",
-  "text-body",
-  "text-body",
-  "text-body",
+  "text-lead leading-[1.38]",
+  "text-body leading-[1.45]",
+  "text-body leading-[1.45]",
+  "text-body leading-[1.45]",
+];
+
+const PROSE_HEADING_SIZE = [
+  "text-heading",
+  "text-title",
+  "text-lead leading-[1.38]",
+  "text-prose leading-[1.42]",
+  "text-prose leading-[1.42]",
+  "text-prose leading-[1.42]",
 ];
 
 const MAX_DEPTH = 4;
@@ -444,7 +453,7 @@ function Ghost({ src, codeLang, issues, depth = 0 }: { src: string; codeLang?: s
           : node.kind === "italic" ? <em>{node.inner}</em>
           : node.kind === "strike" ? <s>{node.inner}</s>
           : node.kind === "underline" ? <u>{node.inner}</u>
-          : node.kind === "code" ? <code className="rounded bg-elevated px-1 py-0.5 font-mono text-small text-text">{node.inner}</code>
+          : node.kind === "code" ? <code className="rounded bg-elevated px-1 py-0.5 font-mono text-[0.875em] text-text">{node.inner}</code>
           : node.kind === "color" && depth < 6 ? <span style={{ color: node.color }}><Ghost src={node.inner} issues={issues} depth={depth + 1} /></span>
           : node.kind === "link" || node.kind === "page" ? <span className="text-accent underline decoration-accent/40 underline-offset-2">{node.inner}</span>
           : node.inner;
@@ -604,12 +613,13 @@ const PLACEHOLDER: Record<Exclude<Marker["kind"], "heading">, string> = {
 // default (padding, border) has to be given to the mirror as well.
 const TEXT_BASE = "m-0 border-0 p-0";
 const BLANK_BLOCK_BOX = "my-1.5 min-h-[22px] rounded-md px-2 transition-colors";
+const PROSE_BLANK_BLOCK_BOX = "my-2 min-h-[24px] rounded-md px-2 transition-colors";
 
-function textClass(marker: Marker): string {
+function textClass(marker: Marker, prose = false): string {
   if (marker.kind === "code") return `${TEXT_BASE} font-mono text-small leading-relaxed`;
   if (marker.kind === "heading")
-    return `${TEXT_BASE} font-semibold tracking-tight ${HEADING_SIZE[marker.level - 1]}`;
-  return `${TEXT_BASE} text-body leading-relaxed`;
+    return `${TEXT_BASE} font-semibold ${(prose ? PROSE_HEADING_SIZE : HEADING_SIZE)[marker.level - 1]}`;
+  return prose ? `${TEXT_BASE} text-prose` : `${TEXT_BASE} text-body leading-relaxed`;
 }
 
 // A finished line draws its own vertical margins — a paragraph sits in a `my-1.5` <p>,
@@ -662,11 +672,12 @@ function alignMarkdownGrip(row: HTMLElement) {
   row.style.setProperty("--markdown-grip-y", `${center - row.getBoundingClientRect().top}px`);
 }
 
-function editRhythm(marker: Marker): string {
-  if (marker.kind === "heading") return "mb-1.5";
-  if (marker.kind === "bullet" || marker.kind === "ordered") return "my-1.5 min-h-[24px]";
+function editRhythm(marker: Marker, prose = false): string {
+  if (marker.kind === "heading") return prose && marker.level <= 2 ? "mb-2" : "mb-1.5";
+  if (marker.kind === "bullet" || marker.kind === "ordered") return prose ? "my-2.5" : "my-1.5 min-h-[24px]";
+  if (marker.kind === "todo") return prose ? "my-2.5" : "my-1.5";
   if (marker.kind === "quote" || marker.kind === "code" || marker.kind === "divider") return "";
-  return "my-1.5";
+  return prose ? "my-3" : "my-2";
 }
 
 // A reference to a trashed task is dead: the page already reads it as the words it
@@ -712,7 +723,7 @@ function PagePickerMenu({
   const t = useT();
   return (
     <div className="absolute left-2 top-full z-20 mt-1 max-h-[min(60vh,360px)] w-72 max-w-[calc(100%-1rem)] overflow-y-auto rounded-lg border border-border bg-overlay shadow-lg shadow-black/10">
-      <div className="border-b border-border px-2.5 py-1.5 text-caption uppercase tracking-wide text-faint">
+      <div className="border-b border-border-soft px-2.5 py-1.5 text-caption font-medium text-faint">
         {t("Documents")}
       </div>
       {docs.length === 0 ? (
@@ -792,6 +803,8 @@ export const MarkdownEditor = forwardRef<
     allowStandaloneBulletIndent?: boolean;
     /** Align task descriptions with their read-mode text, including a newly typed slash. */
     alignWithReader?: boolean;
+    /** Reading prose scale (15px text-prose / 12px paragraph rhythm, Linear benchmark). */
+    prose?: boolean;
     issues?: IssueContext;
     // Docs the page may insert: `[[title|id]]` renders a link, `![[title|id]]` embeds.
     pages?: PageContext;
@@ -805,7 +818,7 @@ export const MarkdownEditor = forwardRef<
     onRedo?: () => boolean;
   }
 >(function MarkdownEditor(
-  { value, onChange, placeholder, autoFocusEmpty = false, emptyBlockLabel, titleFirst = false, onBlockMove, inputLabel, reserveTrailingSpace = true, alignWithReader = false, issues, pages, onTextSelection, onBlockSelection, onUndo, onRedo, overviewSpacing, allowStandaloneBulletIndent = false },
+  { value, onChange, placeholder, autoFocusEmpty = false, emptyBlockLabel, titleFirst = false, onBlockMove, inputLabel, reserveTrailingSpace = true, alignWithReader = false, prose = false, issues, pages, onTextSelection, onBlockSelection, onUndo, onRedo, overviewSpacing, allowStandaloneBulletIndent = false },
   ref
 ) {
   const t = useT();
@@ -2603,9 +2616,9 @@ export const MarkdownEditor = forwardRef<
           const lead = titleFirst && index === 0 && (marker.kind === "heading" && marker.level === 1 ||
             marker.kind === "none" && !draft.includes("\n"));
           const compactBlank = !lead && marker.kind === "none" && isBlank(marker, draft);
-          const rhythm = lead ? "mb-1.5" : compactBlank ? "" : editRhythm(marker);
-          const metrics = lead ? `${TEXT_BASE} text-display font-semibold tracking-tight`
-            : compactBlank ? `${TEXT_BASE} text-body leading-[22px]` : textClass(marker);
+          const rhythm = lead ? "mb-1.5" : compactBlank ? "" : editRhythm(marker, prose);
+          const metrics = lead ? `${TEXT_BASE} text-display font-semibold`
+            : compactBlank ? `${TEXT_BASE} ${prose ? "text-prose" : "text-body leading-[1.55]"}` : textClass(marker, prose);
           const height = openedSize?.index === index && openedSize.text === draft && openedSize.marker === marker ? openedSize.height : undefined;
           const area = (
             <div className="relative">
@@ -2808,7 +2821,7 @@ export const MarkdownEditor = forwardRef<
               data-block-index={index}
               data-markdown-empty-block={compactBlank ? "" : undefined}
               data-md-edit-kind={marker.kind}
-              className={`relative flex items-start gap-2 ${compactBlank ? BLANK_BLOCK_BOX : alignWithReader ? "" : "px-2 py-0.5"}`}
+              className={`relative flex items-start gap-2 ${compactBlank ? (prose ? PROSE_BLANK_BLOCK_BOX : BLANK_BLOCK_BOX) : alignWithReader ? "" : "px-2 py-0.5"}`}
               style={{ marginLeft: marker.depth * INDENT_PX, height }}
             >
               {glyph !== null && (
@@ -2824,9 +2837,11 @@ export const MarkdownEditor = forwardRef<
                   data-md-glyph
                   data-md-bullet-depth={marker.kind === "bullet" ? (bulletLevels?.[index] ?? Math.min(marker.depth, 3)) : undefined}
                   aria-hidden={marker.kind === "bullet" ? true : undefined}
-                  className={`flex w-4 shrink-0 select-none text-body leading-relaxed ${
-                    marker.kind === "todo" ? "pt-[9px]" : "pt-[6px]"
-                  } ${marker.kind === "ordered" ? "justify-end text-muted" : "justify-start text-faint"}`}
+                  className={`flex w-4 shrink-0 select-none ${prose ? "text-prose" : "text-body leading-relaxed"} ${
+                    marker.kind === "todo"
+                      ? (prose ? "pt-[15px]" : "pt-[9px]")
+                      : (prose ? "pt-[10px]" : "pt-[6px]")
+                  } ${marker.kind === "ordered" ? "justify-end tabular-nums text-muted" : "justify-start text-faint"}`}
                 >
                   {marker.kind === "todo" ? (
                     <button
@@ -2888,8 +2903,8 @@ export const MarkdownEditor = forwardRef<
                 startEdit(index, "", e.currentTarget);
               }}
               className={`w-full cursor-text text-left text-faint ${emptyTitle
-                ? "mb-1.5 min-h-[22px] rounded-md px-2 py-0.5 text-display font-semibold tracking-tight transition-colors"
-                : `${BLANK_BLOCK_BOX} text-body leading-[22px]`
+                ? "mb-1.5 min-h-[22px] rounded-md px-2 py-0.5 text-display font-semibold transition-colors"
+                : `${prose ? PROSE_BLANK_BLOCK_BOX : BLANK_BLOCK_BOX} ${prose ? "text-prose" : "text-body leading-[1.55]"}`
               } ${selected(index) ? "md-block-selected" : ""}`}
             >
               {index === 0 ? (titleFirst ? t("Title") : emptyBlockLabel ?? placeholder ?? t(PLACEHOLDER.none)) : ""}
@@ -2930,6 +2945,7 @@ export const MarkdownEditor = forwardRef<
             <MarkdownBlock
               block={parseBlock(block)}
               leadTitle={titleFirst && index === 0}
+              prose={prose}
               issues={issues}
               pages={pages}
               listStart={Math.max(0, (orderedRun[index] ?? 1) - 1)}

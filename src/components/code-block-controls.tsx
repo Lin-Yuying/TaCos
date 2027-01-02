@@ -247,7 +247,7 @@ export function CodeLanguageMenu({
   useOutsideClose(open, rootRef, () => setOpen(false));
 
   const label = languageLabel(lang);
-  if (!onChange) return <span className="font-mono text-caption text-faint">{label}</span>;
+  if (!onChange) return <span className="font-mono text-meta text-faint">{label}</span>;
 
   // A code block opens for editing on a plain click, and in edit mode a mousedown
   // outside the textarea would blur — and so close — the line. The picker is neither.
@@ -261,7 +261,7 @@ export function CodeLanguageMenu({
         aria-expanded={open}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => setOpen((value) => !value)}
-        className={`group/lang flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-caption text-faint transition-colors hover:bg-elevated hover:text-text ${
+        className={`group/lang flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-meta text-faint transition-colors hover:bg-elevated hover:text-text ${
           open ? "bg-elevated text-text" : ""
         }`}
       >
@@ -348,9 +348,9 @@ export function CodeCardToolbar({ lang, code, collapsed, onToggle, onLanguageCha
         onMouseDown={(event) => event.preventDefault()} onClick={onToggle}
         className="inline-flex h-6 min-w-0 items-center gap-1 rounded px-1 text-small text-muted hover:bg-elevated hover:text-text">
         <ChevronRight size={12} className="shrink-0" aria-hidden />
-        <span className="min-w-0 truncate font-mono">{t(languageLabel(lang))}</span>
+        <span className="min-w-0 truncate font-mono text-meta">{t(languageLabel(lang))}</span>
         <span aria-hidden="true" className="text-faint">·</span>
-        <span className="shrink-0 whitespace-nowrap text-caption text-faint">{t(count === 1 ? "{count} line" : "{count} lines", { count })}</span>
+        <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-faint">{t(count === 1 ? "{count} line" : "{count} lines", { count })}</span>
       </button>
       <CodeCopyButton code={code} />
     </div>;

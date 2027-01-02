@@ -141,7 +141,7 @@ export const DIAGNOSTICS_MAX_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_BACKUP_RETENTION_DAYS = 14;
 
 export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0\u00A0B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let value = bytes;
   let unit = 0;
@@ -149,7 +149,7 @@ export function formatBytes(bytes: number): string {
     value /= 1024;
     unit += 1;
   }
-  return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+  return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)}\u00A0${units[unit]}`;
 }
 
 export function formatUptime(seconds: number): string {

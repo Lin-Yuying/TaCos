@@ -5,7 +5,7 @@ import { useRouter, useParams } from "next/navigation";
 import * as Context from "@radix-ui/react-context-menu";
 import { MoreHorizontal } from "lucide-react";
 import { PinnedIcon } from "@/components/ui/pinned-icon";
-import { Menu, MenuItem } from "@/components/menu";
+import { Menu, MenuItem, MenuSeparator } from "@/components/menu";
 import { usePins, useUIActions } from "@/components/ui-context";
 import { useT } from "@/components/i18n-context";
 import { duplicateProjectSetupAction, inspectEntityAction, renameEntityAction, setPinAction } from "@/app/entity-actions";
@@ -135,7 +135,7 @@ export function EntityRow({ kind, id, title, children, placement = "reserve", in
         ? "right-[var(--page-gutter,24px)] top-[6px]"
         : `opacity-0 transition-opacity focus-within:opacity-100 group-hover/entity:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100 ${placement === "corner" ? "right-1 top-1 rounded-md bg-bg" : "right-0.5 top-1/2 -translate-y-1/2"}`}`} onClick={(e) => e.stopPropagation()}>
         <Menu align={placement === "directory" ? "right" : "left"} onOpenChange={(open) => {if(open) void inspect();}} width={240} triggerClassName="flex h-7 w-7 items-center justify-center rounded text-faint hover:bg-elevated focus-visible:text-text" trigger={<span aria-label={t("More actions")}><MoreHorizontal size={14}/></span>}>
-          {(close) => <>{!cap && <p className="p-2 text-small text-faint">{t("Loading…")}</p>}{actions.map((action) => <Fragment key={action.label}>{action.danger&&<div className="my-1 h-px bg-border"/>}<MenuItem disabled={action.disabled} danger={action.danger} onSelect={() => {close();void action.run();}}>{action.label}</MenuItem></Fragment>)}</>}
+          {(close) => <>{!cap && <p className="p-2 text-small text-faint">{t("Loading…")}</p>}{actions.map((action) => <Fragment key={action.label}>{action.danger&&<MenuSeparator />}<MenuItem disabled={action.disabled} danger={action.danger} onSelect={() => {close();void action.run();}}>{action.label}</MenuItem></Fragment>)}</>}
         </Menu>
       </div>}
       {pinned && !inlinePin && (!editing || renderInline) && <PinnedIcon label={t("Pinned")} size={10} className="pointer-events-none absolute right-7 top-1" />}

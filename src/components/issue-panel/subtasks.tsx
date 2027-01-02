@@ -35,8 +35,8 @@ export function Subtasks({
   }
 
   return (
-    <div className="space-y-2" data-testid="subtasks">
-      {tasks.length > 0 && <div className="flex items-center gap-2 text-small font-medium text-muted">
+    <div data-testid="subtasks">
+      {tasks.length > 0 && <div className="mb-1.5 flex items-center gap-2 text-meta font-medium text-muted">
         <span>{t("Subtasks")}</span>
         <span className="text-faint tabular-nums">{tasks.length}</span>
         {canEdit && !adding && (
@@ -53,15 +53,19 @@ export function Subtasks({
           </button>
         )}
       </div>}
-      {tasks.map((child) => (
-        <div key={child.id} className="flex items-baseline gap-2 text-small">
-          <span className="shrink-0 text-faint">{child.identifier}</span>
-          <span className="min-w-0 truncate text-text">{child.title}</span>
-          <span className="shrink-0 text-faint">{t(STATUS_META[child.status].label)}</span>
+      {tasks.length > 0 && (
+        <div className="space-y-1">
+          {tasks.map((child) => (
+            <div key={child.id} className="flex items-baseline gap-2 text-small">
+              <span className="shrink-0 font-mono text-meta tabular-nums text-faint">{child.identifier}</span>
+              <span className="min-w-0 flex-1 truncate text-text">{child.title}</span>
+              <span className="shrink-0 text-faint">{t(STATUS_META[child.status].label)}</span>
+            </div>
+          ))}
         </div>
-      ))}
+      )}
       {canEdit && adding && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={`flex flex-wrap items-center gap-2${tasks.length > 0 ? " mt-2" : ""}`}>
           <input
             autoFocus
             value={title}

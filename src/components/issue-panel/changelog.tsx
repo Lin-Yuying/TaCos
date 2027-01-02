@@ -68,13 +68,13 @@ export function ChangelogButton({ events, issueId, viewerId, open: openProp, onO
         </div>
         <div className={MODAL_BODY}>
           {entries.length ? (
-            <ol className="divide-y divide-border" data-testid="task-changelog-entries">
+            <ol className="space-y-2.5 tabular-nums" data-testid="task-changelog-entries">
               {entries.map(({ event, text }) => (
-                <li key={event.id} className="flex items-baseline gap-2 py-1.5">
+                <li key={event.id} className="flex items-baseline gap-2">
                   <span className="min-w-0 flex-1 break-words text-small text-muted">
                     <span className="font-medium text-text">{actorName(event, t)}</span> {text}
                   </span>
-                  <span suppressHydrationWarning className="shrink-0 text-caption text-faint">
+                  <span suppressHydrationWarning className="shrink-0 text-caption tabular-nums text-faint">
                     {timeAgo(event.createdAt, locale)}
                   </span>
                 </li>

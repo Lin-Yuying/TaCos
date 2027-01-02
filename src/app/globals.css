@@ -56,7 +56,7 @@
   --text-body: 14px;
   --text-body--line-height: 1.55;
   --text-prose: 15px;
-  --text-prose--line-height: 1.65;
+  --text-prose--line-height: 1.6;
   --text-lead: 16px;
   --text-lead--line-height: 1.45;
   --text-lead--letter-spacing: -0.012em;
@@ -92,22 +92,37 @@ body {
 }
 
 /* Keep CJK prose airy and optically aligned on white surfaces: use native SF Pro + PingFang SC
-   instead of heavy Latin-only Inter clashing against lighter hanzi, and avoid negative tracking. */
+   instead of heavy Latin-only Inter clashing against lighter hanzi, disable light-bg thinning
+   (macOS antialiased weakens non-variable PingFang SC), and zero negative heading tracking. */
 html[lang^="zh"] {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --text-prose--line-height: 1.65;
+  --text-lead--letter-spacing: 0;
+  --text-title--letter-spacing: 0;
+  --text-heading--letter-spacing: 0;
+  --text-display--letter-spacing: 0;
+  -webkit-font-smoothing: auto;
 }
 html[lang^="zh"] body {
   letter-spacing: 0;
+}
+/* Compensate optical left-lean on centered Chinese lines ending in full-width ？ / 。 / ！ */
+html[lang^="zh"] .tacos-zh-punct-center {
+  padding-inline-start: 0.45em;
 }
 
 @layer base {
   h1, h2, h3, h4, h5, h6 {
     text-wrap: balance;
   }
-  p {
+  p, li, dd {
     text-wrap: pretty;
   }
   table {
+    font-variant-numeric: tabular-nums;
+  }
+  kbd {
+    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
 }
@@ -194,7 +209,8 @@ input[type="search"]:focus-visible { outline: none; }
   background: transparent;
   border: none;
   padding: 15px 16px;
-  font-size: 16px;
+  font-size: var(--text-lead);
+  line-height: 1.45;
   color: var(--color-text);
 }
 .cmdk-palette [cmdk-input]::placeholder {
@@ -202,7 +218,7 @@ input[type="search"]:focus-visible { outline: none; }
 }
 .cmdk-palette [cmdk-group-heading] {
   padding: 10px 10px 4px;
-  font-size: 12px;
+  font-size: var(--text-meta);
   font-weight: 500;
   color: var(--color-faint);
 }
@@ -213,7 +229,7 @@ input[type="search"]:focus-visible { outline: none; }
   min-height: 36px;
   padding: 6px 10px;
   border-radius: 6px;
-  font-size: 14px;
+  font-size: var(--text-body);
   color: var(--color-text);
   cursor: default;
   transition: background-color 80ms ease-out, color 80ms ease-out;
@@ -457,16 +473,15 @@ html[data-desktop] .app-auth-menu {
    ~12px line leading, loose above / tight below headings), restrained strong weight (600),
    and proportionally scaled 0.875em inline code (14px in 16px prose, 12px inside 13px tables). */
 .doc-reading .document-editor .ProseMirror { --markdown-row-gap: 16px; --markdown-list-gutter: 22px; padding: 0; font-size: var(--text-lead); line-height: 1.76; letter-spacing: 0; }
-html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.7; letter-spacing: -0.008em; }
+html[lang^="en"] .doc-reading .document-editor .ProseMirror { font-weight: 450; line-height: 1.7; letter-spacing: -0.008em; }
 .doc-reading .document-editor .ProseMirror > h1:not(:first-child) { margin-block-start: 36px; }
 .doc-reading .document-editor .ProseMirror > h2:not(:first-child) { margin-block-start: 30px; }
 .doc-reading .document-editor .ProseMirror > h3:not(:first-child) { margin-block-start: 24px; }
 .doc-reading .document-editor .ProseMirror > :is(h4, h5, h6):not(:first-child) { margin-block-start: 22px; }
 .doc-reading .document-editor .ProseMirror > :is(h1, h2, h3) + * { margin-block-start: 8px; }
 .doc-reading .document-editor .ProseMirror > :is(h4, h5, h6) + * { margin-block-start: 6px; }
-.doc-reading .document-editor .ProseMirror :is(h4, h5, h6) { font-size: var(--text-lead); line-height: 1.45; letter-spacing: -0.012em; }
+.doc-reading .document-editor .ProseMirror :is(h4, h5, h6) { font-size: var(--text-lead); line-height: 1.45; letter-spacing: var(--text-lead--letter-spacing); }
 .doc-reading .document-editor .ProseMirror :not(pre) > code { font-size: 0.875em; }
-.doc-reading .document-editor .ProseMirror table :not(pre) > code { font-size: 12px; }
 .doc-reading .document-editor .ProseMirror :is(strong, b) { font-weight: 600; }
 .doc-reading .document-editor .ProseMirror li + li { margin-block-start: 4px; }
 .doc-reading .document-editor .ProseMirror li { min-height: 0; }
@@ -475,10 +490,11 @@ html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.7; l
 /* The 28px comment gutter sits inside the page padding without ever overflowing the scroll container. */
 .doc-reading .document-editor[data-comment-gutter] { margin-right: calc(-1 * min(28px, max(0px, var(--doc-pad-x, 40px) - 10px))); }
 .document-editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; text-wrap: balance; }
-.document-editor .ProseMirror h1 { font-size: var(--text-heading); line-height: var(--text-heading--line-height); letter-spacing: -0.024em; }
-.document-editor .ProseMirror h2 { font-size: var(--text-title); line-height: var(--text-title--line-height); letter-spacing: -0.02em; }
-.document-editor .ProseMirror h3 { font-size: var(--text-lead); line-height: 1.38; letter-spacing: -0.014em; }
+.document-editor .ProseMirror h1 { font-size: var(--text-heading); line-height: var(--text-heading--line-height); letter-spacing: var(--text-heading--letter-spacing); }
+.document-editor .ProseMirror h2 { font-size: var(--text-title); line-height: var(--text-title--line-height); letter-spacing: var(--text-title--letter-spacing); }
+.document-editor .ProseMirror h3 { font-size: var(--text-lead); line-height: 1.38; letter-spacing: var(--text-lead--letter-spacing); }
 .document-editor .ProseMirror :is(h4, h5, h6) { font-size: var(--text-body); line-height: 1.45; letter-spacing: -0.008em; }
+html[lang^="zh"] .document-editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) { letter-spacing: 0; }
 .document-editor .ProseMirror :is(ul, ol) { padding-inline-start: var(--markdown-list-gutter); }
 .document-editor .ProseMirror ul:not([data-type="taskList"]) { list-style: none; }
 .document-editor .ProseMirror ul:not([data-type="taskList"]) > li { position: relative; }
@@ -537,7 +553,7 @@ html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.7; l
 .document-editor .ProseMirror div[data-type="details"] summary { grid-column: 2; grid-row: 1; font-weight: 600; }
 .document-editor .ProseMirror div[data-type="details"] div[data-type="detailsContent"] { grid-column: 1 / -1; grid-row: 2; }
 .document-editor .ProseMirror aside[data-callout] { border: 1px solid var(--color-border-soft); border-radius: 8px; background: var(--color-surface); padding: 10px 14px; }
-.document-editor .ProseMirror pre { border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); padding: 12px; font-family: var(--font-mono); font-size: 13px; line-height: 1.6; }
+.document-editor .ProseMirror pre { border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); padding: 12px; font-family: var(--font-mono); font-size: var(--text-small); line-height: 1.6; }
 .document-editor .ProseMirror [data-document-code] pre {
   margin: 0;
   border: 0;
@@ -546,7 +562,7 @@ html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.7; l
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }
-.document-editor .ProseMirror .doc-code-line-number { display: inline-block; width: 2.5em; color: var(--color-faint); user-select: none; }
+.document-editor .ProseMirror .doc-code-line-number { display: inline-block; width: 2.5em; font-variant-numeric: tabular-nums; color: var(--color-faint); user-select: none; }
 .document-editor .ProseMirror pre .hljs-keyword,
 .document-editor .ProseMirror pre .hljs-selector-tag,
 .document-editor .ProseMirror pre .hljs-literal { color: var(--color-code-keyword); }
@@ -565,7 +581,7 @@ html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.7; l
 .document-editor .ProseMirror a[data-entity-reference] { color: var(--color-text); text-decoration: none; cursor: pointer; }
 .document-editor .ProseMirror a[data-page-ref],
 .document-editor .ProseMirror a[data-issue-ref] { cursor: pointer; }
-.document-editor .ProseMirror div[data-page-embed] { border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); padding: 8px 12px; font-size: 14px; color: var(--color-text); }
+.document-editor .ProseMirror div[data-page-embed] { border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); padding: 8px 12px; font-size: var(--text-body); color: var(--color-text); }
 .document-editor .ProseMirror div[data-page-embed] [data-embed-title] { color: var(--color-muted); font-weight: 600; cursor: pointer; }
 .document-editor .doc-mention { border-radius: 4px; padding: 1px 4px; font-weight: 500; color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
 /* design-final p09/02: a commented passage sits on a light grey wash with a 2px yellow underline. */
@@ -578,10 +594,10 @@ html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.7; l
   box-shadow: 0 0 0 2px var(--color-focus-ring);
 }
 .document-editor .ProseMirror .tableWrapper { overflow-x: auto; max-width: 100%; }
-.document-editor .ProseMirror table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.55; font-variant-numeric: tabular-nums; table-layout: auto; }
+.document-editor .ProseMirror table { width: 100%; border-collapse: collapse; font-size: var(--text-small); line-height: 1.55; font-variant-numeric: tabular-nums; table-layout: auto; }
 .document-editor .ProseMirror th,
 .document-editor .ProseMirror td { border: 1px solid var(--color-border-soft); border-bottom-color: var(--color-border); padding: 7px 10px; text-align: left; vertical-align: top; overflow-wrap: break-word; }
-.document-editor .ProseMirror th { background: var(--color-surface); font-size: 12px; font-weight: 500; color: var(--color-muted); }
+.document-editor .ProseMirror th { background: var(--color-surface); font-size: var(--text-meta); font-weight: 500; color: var(--color-muted); }
 .document-editor .ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; pointer-events: none; color: var(--color-faint); }
 
 /* Heading targets still scroll into view from the outline and deep links. */
@@ -594,6 +610,8 @@ html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.7; l
 
 /* FullCalendar reads its colours from these; the rest of its stylesheet comes with the package. */
 .task-calendar {
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
   --fc-classic-button: var(--color-elevated);
   --fc-classic-button-border: var(--color-border);
   --fc-classic-button-strong: var(--color-border);
@@ -607,6 +625,29 @@ html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.7; l
   --fc-classic-muted-foreground: var(--color-muted);
   --fc-classic-border: var(--color-border);
   --fc-classic-strong-border: var(--color-border);
+}
+
+/* Override FullCalendar classic theme's 24px/700 headings & 11px/1.09 descender-clipping events. */
+.task-calendar .fc-classic-AVD {
+  font-size: var(--text-title);
+  line-height: var(--text-title--line-height);
+  letter-spacing: var(--text-title--letter-spacing);
+}
+.task-calendar .fc-classic-DIS {
+  font-weight: 600;
+}
+.task-calendar .fc-classic-1Po {
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+}
+.task-calendar .fc-classic-vQz {
+  font-size: var(--text-meta);
+  line-height: 1.4;
+}
+.task-calendar [role="columnheader"] {
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--color-muted);
 }
 
 .task-calendar .task-calendar-sticky-header {
@@ -650,7 +691,7 @@ html[lang="en"] .doc-reading .document-editor .ProseMirror { line-height: 1.7; l
   padding: 0 4px;
   border-radius: 3px 3px 3px 0;
   color: #fff;
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 500;
   line-height: 1.4;
   white-space: nowrap;
@@ -737,7 +778,7 @@ body:has([data-workspace-shell]) {
 
 /* Overview-only typography. A wrapped line is closer than the next list item. */
 [data-overview-typography] {
-  --overview-line-height: 1.5;
+  --overview-line-height: 1.6;
   --overview-list-gap: 2px;
 }
 [data-overview-typography] :is([data-md-unordered], [data-md-edit-kind="bullet"] [data-md-edit-rhythm]) {
@@ -880,7 +921,7 @@ body:has([data-workspace-shell]) {
   container-type: size;
 }
 .tacos-phi-column {
-  width: min(calc(100cqw - 40px), clamp(540px, 61.8cqw, 680px));
+  width: min(calc(100cqw - 40px), clamp(540px, 61.8cqw, 640px));
 }
 .tacos-phi-hero {
   margin-top: clamp(24px, calc(38.2cqh - 52px), 420px);
@@ -929,11 +970,9 @@ body:has([data-workspace-shell]) {
 }
 
 /* Plan A: Less-is-more borderless inline semantic references for docs, web links, artifacts & tasks.
-   98% calm monochrome paper; only the 12px leading icon carries subtle semantic hue. */
+   98% calm monochrome paper; inline flow lets long titles wrap cleanly with surrounding prose. */
 .tc-ref {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3.5px;
+  display: inline;
   border: 0;
   background: transparent;
   padding: 0 3px 0 2px;
@@ -944,12 +983,13 @@ body:has([data-workspace-shell]) {
   font-weight: 500;
   color: var(--color-text);
   cursor: pointer;
-  vertical-align: baseline;
   text-align: left;
   text-decoration: underline;
   text-decoration-color: rgba(13, 13, 13, 0.18);
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   transition: background-color 120ms ease, text-decoration-color 120ms ease, color 120ms ease;
 }
 .tc-ref-thinking .tc-ref {
@@ -963,15 +1003,15 @@ body:has([data-workspace-shell]) {
 .tc-ref .tc-ref-ico {
   display: inline-flex;
   align-items: center;
-  flex-shrink: 0;
-  transform: translateY(1.5px);
+  margin-inline-end: 3.5px;
+  vertical-align: -1.5px;
 }
 .tc-ref .tc-ref-ext {
   display: inline-flex;
   align-items: center;
-  flex-shrink: 0;
+  margin-inline-start: 2.5px;
   opacity: 0.42;
-  transform: translateY(1px);
+  vertical-align: -1px;
   transition: opacity 120ms ease, transform 120ms ease;
 }
 .tc-ref:hover .tc-ref-ext {

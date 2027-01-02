@@ -237,7 +237,7 @@ export function ProjectActivityDrawer({
           className="inline-flex max-w-full items-center gap-1 align-baseline font-medium text-text hover:underline"
         >
           {isStatus(item.status) && <StatusIcon status={item.status} size={12} />}
-          {item.identifier && <span className="text-caption tabular-nums text-faint">{item.identifier}</span>}
+          {item.identifier && <span className="font-mono text-caption tabular-nums whitespace-nowrap text-faint">{item.identifier}</span>}
           <span className="truncate">{title}</span>
         </button>
       );
@@ -426,7 +426,7 @@ export function ProjectActivityDrawer({
           ),
           extra:
             minutes !== null ? (
-              <div className="mt-0.5 flex items-center gap-1 text-caption text-faint">
+              <div className="mt-0.5 flex items-center gap-1 whitespace-nowrap text-caption tabular-nums text-faint">
                 <Clock size={11} />
                 {minutes === 1 ? t("1 min") : t("{n} min", { n: minutes })}
               </div>
@@ -645,13 +645,13 @@ export function ProjectActivityDrawer({
               <p className="py-6 text-small text-faint">{t("Loading…")}</p>
             )}
             {!loading && items.length === 0 && !error && (
-              <p className="py-8 text-small leading-relaxed text-faint">
+              <p className="py-8 text-small text-faint">
                 {t("No activity in this project yet. Task changes, board posts, documents, updates and agent work will show up here.")}
               </p>
             )}
             {groups.map((group) => (
-              <section key={group.key} className="mt-3 first:mt-1">
-                <h3 className="mb-1 text-caption font-medium text-faint">
+              <section key={group.key} className="mt-5 first:mt-1">
+                <h3 className="mb-0.5 text-caption font-medium tabular-nums text-faint">
                   {dayLabel(group.items[0].createdAt, locale, t)}
                 </h3>
                 <ul className="space-y-0.5">
@@ -664,7 +664,7 @@ export function ProjectActivityDrawer({
                         className="grid grid-cols-[24px_minmax(0,1fr)_auto] items-start gap-2.5 rounded-lg py-1.5"
                       >
                         <span className="mt-0.5">{face(item)}</span>
-                        <div className="min-w-0 text-small leading-[1.55] text-muted">
+                        <div className="min-w-0 text-pretty text-small text-muted">
                           <span className="font-medium text-text">{who(item)}</span> {text}
                           {extra}
                         </div>
@@ -698,7 +698,7 @@ export function ProjectActivityDrawer({
               {t("No overview revisions yet. Edits to the project overview will appear here.")}
             </p>
           ) : (
-            <ul className="divide-y divide-border-soft">
+            <ul className="space-y-1">
               {edits.map((edit) => {
                 const expanded = selectedEditId === edit.id;
                 const diffState = diffs[edit.id];
@@ -713,7 +713,7 @@ export function ProjectActivityDrawer({
                         ? t("Removed {n} lines", { n: String(edit.removed) })
                         : t("Updated overview text"));
                 return (
-                  <li key={edit.id} className="py-1.5">
+                  <li key={edit.id}>
                     <button
                       type="button"
                       aria-expanded={expanded}
@@ -735,7 +735,7 @@ export function ProjectActivityDrawer({
                             {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                           </span>
                         </span>
-                        <span className="mt-0.5 block truncate text-caption text-muted">{summary}</span>
+                        <span className="mt-0.5 block truncate text-meta tabular-nums text-muted">{summary}</span>
                       </span>
                     </button>
 
@@ -808,7 +808,7 @@ export function ProjectActivityDrawer({
 
 function QuotePreview({ text }: { text: string }) {
   return (
-    <div className="mt-1 line-clamp-2 border-l-2 border-border pl-2 text-caption leading-relaxed text-faint">
+    <div className="mt-1 line-clamp-2 border-l-2 border-border pl-2 text-pretty text-meta text-faint">
       {text}
     </div>
   );

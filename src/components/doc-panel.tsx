@@ -99,7 +99,7 @@ function DocPanel({
   if (failed || missing) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-        <p className="text-body text-muted">{t(missing ? "This item is unavailable or you do not have access" : "Couldn’t load this document.")}</p>
+        <p className="max-w-[36ch] text-body text-muted">{t(missing ? "This item is unavailable or you do not have access" : "Couldn’t load this document.")}</p>
         <div className="flex items-center gap-2">
           <button
             type="button"

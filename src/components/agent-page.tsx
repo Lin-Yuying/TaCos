@@ -30,7 +30,8 @@ const APPROVALS = ["ask", "auto", "full"] as const;
 const HARNESS_CHOICES = ["codex", "claude", "pi", "dsh", "opencode", "codebuddy", "agy"] as const;
 
 const GHOST_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5";
-const FIELD = "flex h-9 min-w-0 items-center gap-2 rounded-[9px] border border-border bg-bg px-3 text-body text-text outline-none focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)] [&>svg]:size-3.5 [&>svg]:text-faint";
+const FIELD_BASE = "flex h-9 min-w-0 items-center gap-2 rounded-[9px] border border-border bg-bg px-3 text-text outline-none focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)] [&>svg]:size-3.5 [&>svg]:text-faint";
+const FIELD = `${FIELD_BASE} text-body`;
 const LABEL = "text-small font-medium text-muted";
 const HINT = "text-small text-faint";
 const CHIP = "inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-[9px] text-small text-text [&>svg]:size-[13px] [&>svg]:text-muted";
@@ -48,7 +49,7 @@ export function placeName(place: RunnerPlace | null, ownerName: string | null, v
 function minutes(ms: number | null): string {
   if (ms === null) return "—";
   const total = Math.max(1, Math.round(ms / 60_000));
-  return total < 60 ? `${total} min` : `${Math.floor(total / 60)} h ${total % 60 ? `${total % 60} min` : ""}`.trim();
+  return total < 60 ? `${total}\u00A0min` : `${Math.floor(total / 60)}\u00A0h${total % 60 ? ` ${total % 60}\u00A0min` : ""}`;
 }
 
 function tokens(n: number | null): string {
@@ -118,16 +119,16 @@ function RunsTable({ runs, paused, viewerId, filter }: { runs: AgentRunRow[]; pa
     .filter(({ kind }) => filter === "all" || kind === filter || (filter === "paused" && kind === "waiting"));
   return (
     <div data-agent-runs>
-      <div className={`${RUN_GRID} mb-1 h-9 border-b border-border text-small text-faint max-[600px]:hidden`}>
+      <div className={`${RUN_GRID} mb-1 h-9 border-b border-border text-meta font-medium text-faint max-[600px]:hidden`}>
         <span>{t("Task")}</span><span>{t("Title")}</span><span>{t("Run")}</span><span className="text-right">{t("Time")}</span><span className="text-right">{t("Tokens")}</span>
       </div>
       {rows.map(({ run, kind }) => (
         <button key={run.id} type="button" onClick={() => openIssue(run.issueId)} className={`${RUN_GRID} h-10 w-full text-left text-body hover:bg-active`} data-run-kind={kind}>
-          <span className="font-mono text-small text-faint max-[600px]:hidden">{run.identifier}</span>
+          <span className="font-mono text-meta tabular-nums text-faint max-[600px]:hidden">{run.identifier}</span>
           <span className="truncate">{run.title}</span>
           <RunStatus run={run} kind={kind} viewerId={viewerId} t={t} />
-          <span className="text-right text-small tabular-nums text-muted max-[600px]:hidden">{minutes(run.durationMs)}</span>
-          <span className="text-right text-small tabular-nums text-muted max-[600px]:hidden">{tokens(run.tokens)}</span>
+          <span className="whitespace-nowrap text-right text-small tabular-nums text-muted max-[600px]:hidden">{minutes(run.durationMs)}</span>
+          <span className="whitespace-nowrap text-right text-small tabular-nums text-muted max-[600px]:hidden">{tokens(run.tokens)}</span>
         </button>
       ))}
       {rows.length === 0 && <p className="px-5 py-6 text-small text-faint">{runs.length ? t("No runs match this filter.") : t("No runs yet. Assign a task to this agent to start one.")}</p>}
@@ -237,7 +238,7 @@ function AgentActivity({ history, setup, viewerId, filter }: { history: AgentHis
                 <b className="font-semibold">{row.actor ? (row.actor.id === viewerId ? t("You") : row.actor.displayName) : t("Someone")}</b>{" "}{row.text}
                 {row.sub && <span className="block text-small text-faint">{row.sub}</span>}
               </div>
-              <span className="text-small leading-7 text-faint">{when(row.at)}</span>
+              <span className="pt-[3px] text-meta tabular-nums text-faint">{when(row.at)}</span>
             </div>
           ))}
         </div>
@@ -300,7 +301,7 @@ function SideCard({ workspaceId, setup, viewerId, serverMode }: { workspaceId: s
         {agent.source !== "api" && (
           <>
             <dt className="text-muted">{t("Local files")}</dt>
-            <dd className="m-0 text-small text-muted">
+            <dd className="m-0 text-small tabular-nums text-muted">
               {agent.sandboxReadonlyPaths.length > 0
                 ? t("{n} read-only folders", { n: agent.sandboxReadonlyPaths.length })
                 : t("Isolated folder only")}
@@ -309,19 +310,23 @@ function SideCard({ workspaceId, setup, viewerId, serverMode }: { workspaceId: s
         )}
       </dl>
       <div>
-        <div className="mb-2 text-small text-faint">
+        <div className="mb-2 text-small tabular-nums text-faint">
           {setup.mounts.length ? (off ? t("Skills · {n} mounted, {off} off", { n: setup.mounts.length, off }) : t("Skills · {n} mounted", { n: setup.mounts.length })) : t("Skills")}
         </div>
-        {setup.mounts.map((mount, index) => (
-          <div key={mount.id} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-[9px] ${index ? "border-t border-border" : ""}`}>
-            <div className="min-w-0">
-              <b className={`block truncate text-body font-medium ${mount.enabled ? "" : "text-muted"}`}>{mount.name}</b>
-              <div className="truncate text-small text-faint">{mount.description}</div>
-            </div>
-            <Switch checked={mount.enabled} disabled={!agent.canManage || pending} label={t("Use {name}", { name: mount.name })}
-              onChange={(next) => act(() => setSkillMountAction(workspaceId, agent.id, mount.id, next))} />
+        {setup.mounts.length > 0 && (
+          <div className="space-y-1">
+            {setup.mounts.map((mount) => (
+              <div key={mount.id} className="-mx-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-surface">
+                <div className="min-w-0">
+                  <b className={`block truncate text-body font-medium ${mount.enabled ? "" : "text-muted"}`}>{mount.name}</b>
+                  <div className="mt-0.5 truncate text-small text-faint">{mount.description}</div>
+                </div>
+                <Switch checked={mount.enabled} disabled={!agent.canManage || pending} label={t("Use {name}", { name: mount.name })}
+                  onChange={(next) => act(() => setSkillMountAction(workspaceId, agent.id, mount.id, next))} />
+              </div>
+            ))}
           </div>
-        ))}
+        )}
         {agent.canManage && (
           unmounted.length ? (
             <Menu width={260} ariaLabel={t("Mount a skill")} triggerClassName="inline-flex h-[30px] items-center gap-1.5 text-small text-muted hover:text-text [&>svg]:size-3.5" trigger={<><Plus />{t("Mount a skill")}</>}>
@@ -337,7 +342,7 @@ function SideCard({ workspaceId, setup, viewerId, serverMode }: { workspaceId: s
       </div>
       <div>
         <div className="mb-2 text-small text-faint">{t("Instructions")}</div>
-        <div className="whitespace-pre-wrap rounded-[10px] border border-border bg-surface px-3 py-2.5 text-small leading-[1.7] text-muted">{agent.instructions || t("No instructions. Edit the agent to add some.")}</div>
+        <div className="whitespace-pre-wrap rounded-[10px] border border-border bg-surface px-3 py-2.5 text-small leading-[1.58] text-muted">{agent.instructions || t("No instructions. Edit the agent to add some.")}</div>
       </div>
     </aside>
   );
@@ -611,7 +616,7 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
         </div>
         {/* Antigravity's terms (section 6) forbid one person's plan serving other users. */}
         {chosen === "agy" && (
-          <p className={HINT} data-testid="agy-terms-note">
+          <p className={`${HINT} max-w-[60ch] leading-[1.55]`} data-testid="agy-terms-note">
             {t("Antigravity's terms do not allow one person's plan to serve other people. A shared agent or automation on agy spends its manager's plan for everyone's tasks and can get that person's Antigravity access suspended.")}
           </p>
         )}
@@ -635,7 +640,7 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
           <label className="flex flex-col gap-1.5"><span className={LABEL}>{t("Read-only local folders (optional)")}</span>
             <textarea value={readonlyText} onChange={(event) => setReadonlyText(event.target.value)} rows={2} aria-label={t("Read-only local folders (optional)")}
               placeholder={t("/path/to/reference-data")}
-              className={`${FIELD} h-auto min-h-14 resize-none items-start py-2 font-mono text-small leading-[1.6] placeholder:text-faint`} />
+              className={`${FIELD_BASE} h-auto min-h-14 resize-none items-start py-2 font-mono text-small leading-[1.6] placeholder:text-faint`} />
             <span className={HINT}>{t("One folder path per line. By default this agent runs in its own isolated folder and cannot access your other files.")}</span>
           </label>
         )}

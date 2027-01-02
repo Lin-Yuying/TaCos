@@ -210,7 +210,7 @@ function MinimalTaskRef({ entry, ctx, showTitle = false }: { entry: IssueRefEntr
       <span className="tc-ref-ico" aria-hidden>
         <PriorityIcon priority={entry.priority} size={12} />
       </span>
-      <span className="font-mono text-[0.88em] font-normal text-faint">{entry.identifier}</span>
+      <span className="font-mono text-[0.88em] font-normal tabular-nums text-faint">{entry.identifier}</span>
       {showTitle && entry.title && <span className="break-words">{entry.title}</span>}
     </>
   );
@@ -522,7 +522,7 @@ export function IssueChip({
       <span className="shrink-0" aria-hidden>
         <PriorityIcon priority={entry?.priority ?? 0} size={12} />
       </span>
-      <span className={title ? "shrink-0 text-muted" : "truncate"}>{identifier}</span>
+      <span className={title ? "shrink-0 font-mono text-meta font-normal tabular-nums text-muted" : "truncate font-mono text-meta tabular-nums"}>{identifier}</span>
       {/* Only the identifier is in the Markdown; the title is live context. */}
       {title && (
         <span data-md-glyph className="truncate">
@@ -594,7 +594,7 @@ function TaskUrlChip({ href, issues, fallback }: {
       issues.onOpen(task.id);
     }}>
     <span className="shrink-0" aria-hidden><PriorityIcon priority={task.priority} size={12} /></span>
-    <span className="shrink-0 text-muted">{task.identifier}</span>
+    <span className="shrink-0 font-mono text-meta font-normal tabular-nums text-muted">{task.identifier}</span>
     <span className="min-w-0 truncate">{task.title}</span>
   </a>;
 }
@@ -630,7 +630,7 @@ export function EntityReferenceLink({ href, context, fallback, draft }: {
         : info.kind === "project" ? <ProjectIcon size={14} icon={info.icon} color={info.color ?? "currentColor"} />
         : info.icon ?? <FileText size={13} />}
     </span>
-    {info.identifier && <span className="shrink-0 text-muted">{info.identifier}</span>}
+    {info.identifier && <span className="shrink-0 font-mono text-meta font-normal tabular-nums text-muted">{info.identifier}</span>}
     <span className="min-w-0 truncate">{info.title}</span>
   </a>;
 }
@@ -743,8 +743,8 @@ function renderInline(
             key={key}
             className={
               minimalRefs
-                ? "rounded-[4px] bg-surface px-[4.5px] py-[1px] font-mono text-[0.87em] [overflow-wrap:anywhere] text-text"
-                : `rounded-[5px] border border-border-soft bg-surface px-1.5 py-0.5 font-mono [overflow-wrap:anywhere] text-text ${prose ? "text-small" : "text-meta"}`
+                ? "rounded-[4px] bg-surface px-[5px] py-[1px] font-mono text-[0.875em] [overflow-wrap:anywhere] text-text"
+                : "rounded-[5px] border border-border-soft bg-surface px-[5px] py-[1px] font-mono text-[0.875em] [overflow-wrap:anywhere] text-text"
             }
           >
             {node.text}
@@ -824,11 +824,13 @@ function CodeBlock({
   onLangChange,
   collapsed: controlledCollapsed,
   onToggleCollapsed,
+  preset = "default",
 }: {
   block: Extract<Block, { kind: "code" }>;
   onLangChange?: (lang: string) => void;
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
+  preset?: MarkdownPreset;
 }) {
   const [localCollapsed, setCollapsed] = useState(false);
   const collapsed = controlledCollapsed ?? localCollapsed;
@@ -843,7 +845,7 @@ function CodeBlock({
       {!collapsed && (
         // Soft-wrap like the open line's textarea: a long line takes as many rows as the
         // column gives it, so finishing an edit never re-flows the code.
-        <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-b-lg p-3 font-mono text-small leading-relaxed text-text">
+        <pre className={`overflow-x-auto whitespace-pre-wrap break-words rounded-b-lg p-3 font-mono ${preset === "thinking" ? "text-meta" : "text-small"} leading-relaxed text-text`}>
           {showNumbers ? (
             <code className="block">
               {block.body.split("\n").map((line, i) => (
@@ -926,45 +928,41 @@ export function MarkdownBlock({
   const dailyPaperFigure = useContext(DailyPaperFigureContext);
   const inline = (nodes: Inline[], keyPrefix: string) =>
     renderInline(nodes, keyPrefix, pages, issues, prose, artifacts, preset, autoRefs);
+  const isAiry = prose || preset === "chat";
   const bodySize =
     preset === "thinking"
       ? "text-small leading-[1.65]"
       : preset === "chat"
-        ? "text-body leading-[1.7]"
+        ? "text-prose leading-[1.65]"
         : prose
-          ? "text-prose leading-[1.68]"
+          ? "text-prose"
           : "text-body leading-relaxed";
   switch (block.kind) {
     case "heading": {
       const h4Size =
         preset === "thinking"
-          ? "text-small"
+          ? "text-small leading-[1.42]"
           : preset === "chat"
-            ? "text-body tracking-[-0.008em]"
+            ? "text-prose leading-[1.42]"
             : prose
-              ? "text-prose tracking-[-0.012em]"
-              : "text-body tracking-[-0.008em]";
+              ? "text-prose leading-[1.42]"
+              : "text-body leading-[1.45]";
       const size = leadTitle && block.level === 1
         ? "text-display"
         : preset === "thinking"
-          ? ["text-[13.5px]", "text-small", "text-small", h4Size, h4Size, h4Size][block.level - 1]
+          ? ["text-body leading-[1.4]", "text-small leading-[1.42]", "text-small leading-[1.42]", h4Size, h4Size, h4Size][block.level - 1]
           : preset === "chat"
-            ? ["text-[17px] tracking-[-0.018em]", "text-[15.5px] tracking-[-0.014em]", "text-[14.5px] tracking-[-0.01em]", h4Size, h4Size, h4Size][block.level - 1]
-            : ["text-heading", "text-title", "text-lead", h4Size, h4Size, h4Size][block.level - 1];
+            ? ["text-title", "text-lead leading-[1.38]", "text-prose leading-[1.4]", h4Size, h4Size, h4Size][block.level - 1]
+            : ["text-heading", "text-title", "text-lead leading-[1.38]", h4Size, h4Size, h4Size][block.level - 1];
       // Asymmetric proximity: more space above than below so every level anchors to what follows.
       const rhythm =
         preset === "thinking"
-          ? ["mt-3 mb-1", "mt-2.5 mb-1", "mt-2 mb-0.5", "mt-2 mb-0.5", "mt-2 mb-0.5", "mt-2 mb-0.5"][block.level - 1]
+          ? ["mt-3 mb-1", "mt-2.5 mb-1", "mt-2 mb-1", "mt-2 mb-0.5", "mt-2 mb-0.5", "mt-2 mb-0.5"][block.level - 1]
           : preset === "chat"
-            ? ["mt-5 mb-1.5", "mt-[18px] mb-1.5", "mt-3.5 mb-1", "mt-3 mb-1", "mt-3 mb-1", "mt-3 mb-1"][block.level - 1]
-            : [
-                "mt-7 mb-2",
-                "mt-6 mb-2",
-                "mt-5 mb-1.5",
-                prose ? "mt-[22px] mb-1.5" : "mt-5 mb-1",
-                prose ? "mt-[22px] mb-1.5" : "mt-5 mb-1",
-                prose ? "mt-[22px] mb-1.5" : "mt-5 mb-1",
-              ][block.level - 1];
+            ? ["mt-6 mb-2", "mt-5 mb-2", "mt-[18px] mb-1.5", "mt-[18px] mb-1.5", "mt-[18px] mb-1.5", "mt-[18px] mb-1.5"][block.level - 1]
+            : prose
+              ? ["mt-7 mb-2", "mt-6 mb-2", "mt-5 mb-2", "mt-[22px] mb-1.5", "mt-[22px] mb-1.5", "mt-[22px] mb-1.5"][block.level - 1]
+              : ["mt-7 mb-1.5", "mt-6 mb-1.5", "mt-5 mb-1.5", "mt-5 mb-1", "mt-5 mb-1", "mt-5 mb-1"][block.level - 1];
       const Tag = (`h${block.level}` as unknown) as "h1";
       return (
         <Tag
@@ -979,11 +977,11 @@ export function MarkdownBlock({
     case "toggle":
       return (
         <details className="my-2 rounded-md border border-border px-3 py-2" open={block.open}>
-          <summary className={`cursor-pointer font-medium ${prose ? "text-prose" : "text-body"}`}>{inline(block.summary, "sum")}</summary>
+          <summary className={`cursor-pointer font-medium ${bodySize}`}>{inline(block.summary, "sum")}</summary>
           {block.body.length > 0 && (
-            <div className="mt-2">
+            <div className="mt-2 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
               {block.body.map((child, i) => (
-                <MarkdownBlock key={i} block={child} pages={pages} issues={issues} prose={prose} />
+                <MarkdownBlock key={i} block={child} pages={pages} issues={issues} artifacts={artifacts} prose={prose} preset={preset} autoRefs={autoRefs} />
               ))}
             </div>
           )}
@@ -991,9 +989,9 @@ export function MarkdownBlock({
       );
     case "callout":
       return (
-        <aside className={`my-2 rounded-lg border border-border-soft bg-surface px-3.5 py-2.5 ${prose ? "text-prose" : "text-body"}`}>
+        <aside className={`my-2 rounded-lg border border-border-soft bg-surface px-3.5 py-2.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 ${bodySize}`}>
           {block.body.map((child, i) => (
-            <MarkdownBlock key={i} block={child} pages={pages} issues={issues} prose={prose} />
+            <MarkdownBlock key={i} block={child} pages={pages} issues={issues} artifacts={artifacts} prose={prose} preset={preset} autoRefs={autoRefs} />
           ))}
         </aside>
       );
@@ -1028,7 +1026,7 @@ export function MarkdownBlock({
             aria-hidden
             data-md-glyph
             data-md-bullet-depth={block.ordered ? undefined : (markerLevels?.[i] ?? (i === 0 ? standaloneBulletLevel : undefined) ?? Math.min(item.depth, 3))}
-            className={`flex min-h-[24px] w-4 shrink-0 select-none ${bodySize} ${
+            className={`flex ${preset === "default" && !prose ? "min-h-[24px] " : ""}w-4 shrink-0 select-none ${bodySize} ${
               block.ordered ? "justify-end tabular-nums text-muted" : "justify-start text-faint"
             }`}
           >
@@ -1037,22 +1035,23 @@ export function MarkdownBlock({
           <span className="min-w-0 flex-1 whitespace-pre-wrap">{inline(item.text, `l${i}`)}</span>
         </li>
       ));
+      const listMargin = isAiry ? "my-2.5 space-y-1" : "my-1.5 space-y-1";
       return block.ordered ? (
-        <ol className={`my-1.5 space-y-1 ${bodySize}`}>{items}</ol>
+        <ol className={`${listMargin} ${bodySize}`}>{items}</ol>
       ) : (
-        <ul data-md-unordered className={`my-1.5 space-y-1 ${bodySize}`}>{items}</ul>
+        <ul data-md-unordered className={`${listMargin} ${bodySize}`}>{items}</ul>
       );
     }
     case "todo":
       return (
-        <div className="my-1.5 space-y-1">
+        <div className={isAiry ? "my-2.5 space-y-1" : "my-1.5 space-y-1"}>
           {block.items.map((item, i) => (
             <div
               key={i}
               className={`flex items-start gap-2 ${bodySize}`}
               style={{ marginLeft: item.depth * 20 }}
             >
-              <span data-md-glyph className="flex w-4 shrink-0 justify-start pt-[3px]">
+              <span data-md-glyph className={`flex w-4 shrink-0 justify-start ${isAiry ? "pt-[5px]" : "pt-[3px]"}`}>
                 <button
                   type="button"
                   role="checkbox"
@@ -1080,7 +1079,7 @@ export function MarkdownBlock({
         </div>
       );
     case "code":
-      return <CodeBlock block={block} onLangChange={onCodeLangChange} collapsed={codeCollapsed} onToggleCollapsed={onToggleCodeCollapsed} />;
+      return <CodeBlock block={block} onLangChange={onCodeLangChange} collapsed={codeCollapsed} onToggleCollapsed={onToggleCodeCollapsed} preset={preset} />;
     case "divider":
       return <hr className="my-4 border-border" />;
     case "image":
@@ -1106,7 +1105,7 @@ export function MarkdownBlock({
       const body = target && pages?.embeds ? pages.embeds[target.id] : undefined;
       return (
         <div className="my-3" style={{ marginLeft: block.depth * 20 }}>
-          <div className="flex items-center gap-1.5 text-body">
+          <div className={`flex items-center gap-1.5 ${bodySize}`}>
             {target && pages ? (
               <PageChip target={target} ctx={pages} className="font-medium text-muted" />
             ) : (
@@ -1120,6 +1119,9 @@ export function MarkdownBlock({
                   source={body}
                   pages={pages ? { ...pages, embeds: {} } : undefined}
                   issues={issues}
+                  artifacts={artifacts}
+                  prose={prose}
+                  preset={preset}
                   storageId={target ? `doc:${target.id}` : undefined}
                 />
               ) : (
@@ -1134,7 +1136,7 @@ export function MarkdownBlock({
       if (block.lines.every((line) => line.length === 0)) {
         // A blank line the author left on purpose keeps the height the editor gives it,
         // so the rendered document and the one being edited occupy the same space.
-        return <div className="my-1.5 min-h-[22px]" aria-hidden />;
+        return <div className={prose ? "my-2 min-h-[24px]" : "my-1.5 min-h-[22px]"} aria-hidden />;
       }
       const lone = block.lines.length === 1 ? lonePageRef(block.lines[0]) : null;
       const target = lone ? findPage(pages, lone.text, lone.pageId) : null;
@@ -1155,7 +1157,7 @@ export function MarkdownBlock({
         <p
           data-md-paragraph
           data-overview-spaced={paragraphSpacing ? "" : undefined}
-          className={`${prose ? "my-2" : "my-1.5"} whitespace-pre-wrap ${bodySize}`}
+          className={`${isAiry ? "my-3" : "my-2"} whitespace-pre-wrap ${bodySize}`}
           style={{ marginLeft: block.depth * 20, ...paragraphSpacingVariables(paragraphSpacing) }}
         >
           {block.lines.map((line, i) => (
@@ -1596,10 +1598,21 @@ function MarkdownContent({
     return chunks.map((group) => group.map(() => overviewSpacing[keys[offset++]]));
   }, [source, blocks, overviewSpacing]);
 
+  const isAiry = prose || preset === "chat";
+  const wrapperClass = [
+    preset === "thinking" ? "tc-ref-thinking" : "",
+    "[&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+    isAiry
+      ? "[&>:is(h1,h2,h3)+*]:mt-2 [&>:is(h4,h5,h6)+*]:mt-1.5"
+      : "[&>:is(h1,h2,h3)+*]:mt-1.5 [&>:is(h4,h5,h6)+*]:mt-1",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   if (canMemoChunks) {
     if (!rawChunks || rawChunks.length === 0) return null;
     return (
-      <div className={preset === "thinking" ? "tc-ref-thinking" : undefined}>
+      <div className={wrapperClass}>
         {rawChunks.map((raw, i) => (
           <MemoChunk
             key={i}
@@ -1631,7 +1644,7 @@ function MarkdownContent({
   let todoCount=0;
   const todoBases=onSourceChange?blocks.map(block=>{const base=todoCount;if(block.kind==="todo")todoCount+=block.items.length;return base;}):[];
   return (
-    <div className={preset === "thinking" ? "tc-ref-thinking" : undefined}>
+    <div className={wrapperClass}>
       {blocks.map((block, i) => {
         const base = todoBases[i];
         const codeIndex = block.kind === "code" ? codes++ : -1;

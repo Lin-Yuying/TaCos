@@ -77,7 +77,7 @@ export function MentionBox({
   }
 
   return (
-    <div className="relative rounded-lg border border-border bg-elevated/40 p-2">
+    <div className="relative rounded-lg border border-border bg-elevated/40 p-2 focus-within:border-border-strong">
       {blocked.length > 0 && (
         <div className="mb-2">
           <DocMentionWarning
@@ -107,7 +107,7 @@ export function MentionBox({
             >
               <AssigneeAvatar displayName={m.displayName} avatar={m.avatar} size={16} />
               <span className="truncate">{m.displayName}</span>
-              <span className="ml-auto text-caption text-faint">@{m.username}</span>
+              <span className="ml-auto font-mono text-caption text-faint">@{m.username}</span>
             </button>
           ))}
         </div>
@@ -145,7 +145,7 @@ export function MentionBox({
         }}
         placeholder={placeholder ?? t("Leave a comment… Type @ to mention someone")}
         rows={2}
-        className="w-full resize-none bg-transparent text-body text-text placeholder:text-faint"
+        className="w-full resize-none bg-transparent text-body leading-relaxed text-text outline-none placeholder:text-faint"
       />
       <div className="flex justify-end pt-1">
         <button

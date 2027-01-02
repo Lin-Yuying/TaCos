@@ -74,7 +74,7 @@ import {
   LoaderCircle,
 } from "lucide-react";
 import { ProjectIcon, StatusIcon } from "@/components/icons";
-import { Menu, MenuItem } from "@/components/menu";
+import { Menu, MenuItem, MenuSeparator } from "@/components/menu";
 import { useUI } from "@/components/ui-context";
 import { ThreadGeneratedTasks } from "@/components/thread-generated-tasks";
 import {
@@ -145,7 +145,7 @@ function accountText(t: ReturnType<typeof useT>, account: HarnessNote["account"]
 
 function HarnessDivider({ testId, parts }: { testId: string; parts: (string | null)[] }) {
   return (
-    <div data-testid={testId} className="flex items-center gap-3 text-small text-muted">
+    <div data-testid={testId} className="flex items-center gap-3 text-meta tabular-nums text-muted">
       <span aria-hidden className="h-px flex-1 bg-border" />
       <span className="text-center">{parts.filter(Boolean).join(" · ")}</span>
       <span aria-hidden className="h-px flex-1 bg-border" />
@@ -396,7 +396,7 @@ function ThinkingMergedRow({ steps }: { steps: AgentStepFrame[] }) {
         type="button"
         aria-expanded={open}
         onClick={toggle}
-        className="flex w-fit max-w-full cursor-pointer items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 -ml-1.5 text-small leading-[18px] text-faint transition-colors hover:bg-surface hover:text-text"
+        className="flex w-fit max-w-full cursor-pointer items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 -ml-1.5 text-small leading-[1.4] text-faint transition-colors hover:bg-surface hover:text-text"
       >
         <ChevronRight
           size={12}
@@ -718,7 +718,7 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
           type="button"
           aria-expanded={open}
           onClick={toggle}
-          className="flex w-fit max-w-full cursor-pointer items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 -ml-1.5 text-small leading-[18px] text-faint transition-colors hover:bg-surface hover:text-text"
+          className="flex w-fit max-w-full cursor-pointer items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 -ml-1.5 text-small leading-[1.4] text-faint transition-colors hover:bg-surface hover:text-text"
         >
           <ChevronRight
             size={12}
@@ -796,7 +796,7 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
           rel="noopener noreferrer"
           data-ref-kind="artifact"
           onClick={(e) => e.stopPropagation()}
-          className="tc-ref min-w-0 truncate text-meta leading-[18px]"
+          className="tc-ref min-w-0 truncate text-meta leading-[1.5]"
         >
           <span className="tc-ref-ico" aria-hidden><Package size={11.5} /></span>
           <span className="truncate">{matchedArt.name}</span>
@@ -810,7 +810,7 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
           type="button"
           data-ref-kind="doc"
           onClick={(e) => { e.stopPropagation(); context.pages?.onOpen?.(matchedPage.id); }}
-          className="tc-ref min-w-0 truncate text-meta leading-[18px]"
+          className="tc-ref min-w-0 truncate text-meta leading-[1.5]"
         >
           <span className="tc-ref-ico" aria-hidden><FileText size={11.5} /></span>
           <span className="truncate">{matchedPage.title}</span>
@@ -826,9 +826,9 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
           type="button"
           data-ref-kind="task"
           onClick={(e) => { e.stopPropagation(); context.issues?.onOpen?.(matchedIssue.id); }}
-          className="tc-ref min-w-0 truncate text-meta leading-[18px]"
+          className="tc-ref min-w-0 truncate text-meta leading-[1.5]"
         >
-          <span className="font-mono text-[0.9em] font-normal text-faint">{matchedIssue.identifier}</span>
+          <span className="font-mono text-[0.875em] font-normal tabular-nums text-faint">{matchedIssue.identifier}</span>
           {matchedIssue.title && <span className="truncate">{matchedIssue.title}</span>}
         </button>
       );
@@ -841,7 +841,7 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
           rel="noopener noreferrer"
           data-ref-kind="web"
           onClick={(e) => e.stopPropagation()}
-          className="tc-ref min-w-0 truncate text-meta leading-[18px]"
+          className="tc-ref min-w-0 truncate text-meta leading-[1.5]"
         >
           <span className="tc-ref-ico" aria-hidden><Globe size={11.5} /></span>
           <span className="truncate">{rawTarget.replace(/^https?:\/\/(www\.)?/i, "").slice(0, 44)}</span>
@@ -851,7 +851,7 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
     }
     return (
       <span
-        className={`min-w-0 truncate text-meta leading-[18px] text-faint ${display.monoTarget ? "font-mono" : ""}`}
+        className={`min-w-0 truncate text-meta leading-[1.5] text-faint ${display.monoTarget ? "font-mono" : ""}`}
         title={rawTarget}
       >
         {rawTarget}
@@ -864,7 +864,7 @@ function StepLineContent({ step: source, group }: { step: AgentStepFrame; group?
       {step.status === "running"
         ? <LoaderCircle size={12} className="shrink-0 animate-spin text-muted" />
         : <StepIcon kind={display.iconKind} />}
-      <span className={`shrink-0 text-small leading-[18px] ${step.status === "running" ? "text-text" : "text-muted"}`}>
+      <span className={`shrink-0 text-small leading-[1.4] ${step.status === "running" ? "text-text" : "text-muted"}`}>
         {display.action}
       </span>
       {renderStepTarget()}
@@ -966,10 +966,10 @@ function ApprovalPanel({
           {card.tool}
         </span>
       </div>
-      <p className="mt-2 break-words [overflow-wrap:anywhere] text-small leading-relaxed text-text">{translateApprovalMessage(card.message, t)}</p>
+      <p className="mt-2 break-words [overflow-wrap:anywhere] text-body leading-[1.55] text-text">{translateApprovalMessage(card.message, t)}</p>
       {card.description && <p className="mt-1 break-words [overflow-wrap:anywhere] text-small leading-relaxed text-muted">{t(card.description)}</p>}
       {card.params && (
-        <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg border border-border-soft bg-surface px-2.5 py-2 font-mono text-caption leading-[1.55] text-text">
+        <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg border border-border-soft bg-surface px-2.5 py-2 font-mono text-meta leading-[1.55] text-text">
           {card.params}
         </pre>
       )}
@@ -1055,7 +1055,7 @@ function ProjectChip({
               <span className="min-w-0 flex-1 truncate text-left">{project.name}</span>
             </MenuItem>
           ))}
-          <div className="my-1 border-t border-border" />
+          <MenuSeparator />
           <MenuItem
             active={!value}
             onSelect={() => {
@@ -1082,7 +1082,7 @@ function ProjectChip({
 
 function SectionLabel({ children }: { children: ReactNode }) {
   return (
-    <p className="px-2 pb-1 pt-2 text-caption font-semibold uppercase tracking-[0.06em] text-faint">
+    <p className="px-2 pb-1 pt-2 text-caption font-medium text-faint">
       {children}
     </p>
   );
@@ -1425,7 +1425,7 @@ function ChatHarnessChip({
                         <HarnessGlyph engine={entry.id} size={13} />
                         <span>{shortEngineLabel(entry)}</span>
                         {isDefault && (
-                          <span className="rounded bg-bg/80 px-1 py-px text-[10px] font-normal text-faint">
+                          <span className="rounded bg-bg/80 px-1 py-px text-caption font-normal text-faint">
                             {t("Default")}
                           </span>
                         )}
@@ -1553,7 +1553,7 @@ function ChatHarnessChip({
                       <HarnessGlyph engine={entry.id} size={13} />
                       <span className="min-w-0 flex-1 truncate">{shortEngineLabel(entry)}</span>
                       {isDefault && (
-                        <span className="shrink-0 rounded bg-elevated px-1 py-px text-[10px] font-normal text-faint">
+                        <span className="shrink-0 rounded bg-elevated px-1 py-px text-caption font-normal text-faint">
                           {t("Default")}
                         </span>
                       )}
@@ -1621,7 +1621,7 @@ function ChatHarnessChip({
                             role="radio"
                             aria-checked={level.id === effort}
                             onClick={() => onModel(model, level.id)}
-                            className={`h-6 rounded-[6px] px-2 text-meta leading-none transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.06]" : "text-muted hover:bg-bg/70 hover:text-text"}`}
+                            className={`inline-flex h-6 items-center rounded-[6px] px-2 text-meta transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.06]" : "text-muted hover:bg-bg/70 hover:text-text"}`}
                           >
                             {level.label}
                           </button>
@@ -1664,13 +1664,13 @@ function RunState({ run }: { run: NonNullable<MyAgentThreadView["run"]> }) {
   }, [run.status]);
   const minutes = Math.max(1, Math.round((now - new Date(run.startedAt).getTime()) / 60_000));
   const body =
-    run.status === "running" ? <><LoaderCircle size={13} className="animate-spin text-[#f2c94c]" aria-hidden />{t("Running")} · <span suppressHydrationWarning>{t("{count} min", { count: String(minutes) })}</span></>
+    run.status === "running" ? <><LoaderCircle size={13} className="animate-spin text-[#f2c94c]" aria-hidden />{t("Running")} · <span suppressHydrationWarning className="whitespace-nowrap">{t("{count} min", { count: String(minutes) })}</span></>
     : run.status === "queued" ? <>{t("Queued")}</>
     : run.status === "failed" ? <span className="text-[#d93025]">{t("Failed")}</span>
     : run.status === "cancelled" ? <>{t("Stopped")}</>
     : run.review === "pending" ? <span className="text-[#f2994a]">{t("Waiting for your review")}</span>
     : <>{t("Done")}</>;
-  return <span data-testid="run-state" className="ml-1.5 flex shrink-0 items-center gap-1 text-small text-muted">{body}</span>;
+  return <span data-testid="run-state" className="ml-1.5 flex shrink-0 items-center gap-1 text-small tabular-nums text-muted">{body}</span>;
 }
 
 // design-final p04/03: a proactive check's suggestions. Nothing runs until the person says so.
@@ -2197,7 +2197,7 @@ function ContextRing({
             })}
           </div>
 
-          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border-soft pt-2 text-caption text-faint">
+          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border-soft pt-2 text-caption tabular-nums text-faint">
             <span
               className="truncate"
               title={
@@ -2529,7 +2529,7 @@ function Composer({
           className="tacos-popover-enter origin-bottom absolute inset-x-0 bottom-full z-50 mb-2 overflow-hidden rounded-xl bg-overlay shadow-[var(--shadow-popover)]"
         >
           <div className="flex items-center justify-between px-3 pb-1 pt-2 text-caption text-faint">
-            <span className="font-medium tracking-wide">
+            <span className="font-medium">
               {t("{harness} commands", { harness: t(HARNESS_LABEL[engine ?? ""] ?? engine ?? "Harness") })}
               <span className="ml-1.5 tabular-nums opacity-70">{slashEntries.length}</span>
             </span>
@@ -2584,7 +2584,7 @@ function Composer({
           className="tacos-popover-enter origin-bottom absolute inset-x-0 bottom-full z-50 mb-2 overflow-hidden rounded-xl bg-overlay shadow-[var(--shadow-popover)]"
         >
           <div className="flex items-center justify-between px-3 pb-1 pt-2 text-caption text-faint">
-            <span className="font-medium uppercase tracking-wide">{t("Skills")}</span>
+            <span className="font-medium">{t("Skills")}</span>
             <span>↑↓ Enter</span>
           </div>
           <div className="max-h-[264px] overflow-y-auto p-1">
@@ -2611,7 +2611,7 @@ function Composer({
                     {skill.description}
                   </span>
                 </span>
-                <span className="mt-1 shrink-0 rounded-full border border-border px-1.5 text-caption leading-4 text-faint">
+                <span className="mt-1 shrink-0 rounded-full border border-border px-1.5 text-caption leading-[1.36] text-faint">
                   {skill.path.startsWith("workspace:") ? t("Team") : t(skill.name.includes(":") ? "plugin" : skill.scope)}
                 </span>
               </button>
@@ -2770,7 +2770,7 @@ function Composer({
                     >
                       <Paperclip size={13} /> {t("Attach files…")}
                     </MenuItem>
-                    <div className="my-1 border-t border-border" />
+                    <MenuSeparator />
                     {/* Skills are made and changed under Team › Skills (design-final p23/04); this
                         computer's skill folders are read only. Kept above the long list. */}
                     <MenuItem
@@ -2781,11 +2781,10 @@ function Composer({
                     >
                       <Wrench size={13} /> {t("Workspace skills…")}
                     </MenuItem>
-                    <div className="my-1 border-t border-border" />
                     {/* The same skills "@" offers, without having to remember a name. */}
                     {visibleSkills.length > 0 ? (
                       <>
-                        <div className="px-2 pb-1 pt-1 text-caption uppercase tracking-wide text-faint">
+                        <div className="px-2 pb-1 pt-2 text-caption font-medium text-faint">
                           {t("Skills")}
                         </div>
                         {visibleSkills.map((skill) => (
@@ -2800,7 +2799,7 @@ function Composer({
                               <span className="flex items-center gap-1.5">
                                 <span className="truncate">@{skillToken(skill)}</span>
                                 {skill.path.startsWith("workspace:") && (
-                                  <span className="shrink-0 rounded-full bg-surface px-1.5 text-micro text-faint">{t("Team")}</span>
+                                  <span className="shrink-0 rounded-full bg-surface px-1.5 text-caption text-faint">{t("Team")}</span>
                                 )}
                               </span>
                               <span
@@ -2814,11 +2813,11 @@ function Composer({
                         ))}
                       </>
                     ) : (
-                      <div className="px-2 py-1.5 text-small text-faint">
+                      <div className="mt-1 px-2 py-1.5 text-small text-faint">
                         {t("No skills found on this machine.")}
                       </div>
                     )}
-                    <div className="my-1 border-t border-border" />
+                    <MenuSeparator />
                     <MenuItem
                       onSelect={() => {
                         close();
@@ -2950,7 +2949,7 @@ function StartComposer({
                 </>
               )}
             </span>
-            <h2 className="text-center text-heading font-semibold tracking-[-0.024em] text-text">
+            <h2 className="tacos-zh-punct-center text-center text-heading font-semibold text-text">
               {t(temporary ? "Temporary chat" : "What should we work on?")}
             </h2>
           </div>
@@ -3553,21 +3552,21 @@ export function AgentWorkspace({
             </header>
             <div className="min-h-0 flex-1 overflow-y-auto">
               <div className="px-[clamp(16px,4cqw,32px)]">
-                <div className="mx-auto flex w-full max-w-[680px] flex-col gap-6 pb-8 pt-6 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
+                <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6 pb-8 pt-6 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
                   <div className="flex flex-col items-end gap-1">
                     <UserMessageBody
                       content={messageWithAttachments(optimisticLaunch.text, optimisticLaunch.attachments)}
-                      bubbleClass="max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2.5 text-body leading-[1.65]"
+                      bubbleClass="max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2.5 text-prose leading-[1.6]"
                     />
                   </div>
-                  <div className="min-w-0 text-body leading-[1.7]">
+                  <div className="min-w-0 text-prose leading-[1.65]">
                     <TurnStatus startedAt={optimisticLaunch.startedAt} />
                   </div>
                 </div>
               </div>
             </div>
             <div className="shrink-0 px-[clamp(16px,4cqw,32px)] pb-4 pt-1 max-[600px]:px-3 max-[600px]:pb-2.5 max-[600px]:pt-1">
-              <div className="mx-auto w-full max-w-[680px]">
+              <div className="mx-auto w-full max-w-[640px]">
                 <Composer
                   workspaceId={workspaceId}
                   value=""
@@ -4570,7 +4569,7 @@ function Conversation({
           )}
           {view?.kind === "task" && view.run && <RunState run={view.run} />}
           {view?.kind === "proactive" && (
-            <span className="ml-1.5 hidden shrink-0 items-center gap-1 text-meta text-faint @[540px]:inline-flex" data-testid="proactive-state">
+            <span className="ml-1.5 hidden shrink-0 items-center gap-1 text-meta tabular-nums text-faint @[540px]:inline-flex" data-testid="proactive-state">
               {t("Read-only · Private")} · <span suppressHydrationWarning>{clock(view.run?.startedAt ?? active.createdAt)}</span>
             </span>
           )}
@@ -4643,7 +4642,7 @@ function Conversation({
                 <MenuItem disabled={busy || forkBusy !== null} onSelect={() => { close(); void forkAt(messages[messages.length - 1].id); }}>
                   <GitBranch size={13} aria-hidden /> {t("Open a copy")}
                 </MenuItem>
-                <div className="my-1 h-px bg-border" />
+                <MenuSeparator />
               </>
             ) : undefined}
           />
@@ -4664,10 +4663,10 @@ function Conversation({
         }
       }} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <div className="px-[clamp(16px,4cqw,32px)] @[540px]:pr-12">
-        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-6 pb-8 pt-6 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
+        <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6 pb-8 pt-6 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
           {messages.length === 0 && (
             <div className="pt-16 text-center">
-              <h1 className="text-display font-semibold text-text">
+              <h1 className="tacos-zh-punct-center text-heading font-semibold text-text">
                 {t("What should we work on?")}
               </h1>
               <p className="mx-auto mt-2.5 max-w-[52ch] text-body leading-relaxed text-muted">
@@ -4681,7 +4680,7 @@ function Conversation({
                     key={suggestion}
                     type="button"
                     onClick={() => void send(t(suggestion))}
-                    className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors bg-bg text-text hover:bg-active"
+                    className="inline-flex min-h-[30px] items-center justify-center gap-1.5 rounded-lg border border-border bg-bg px-3 py-1 text-center text-small leading-snug text-text transition-colors hover:bg-active"
                   >
                     {t(suggestion)}
                   </button>
@@ -4714,7 +4713,7 @@ function Conversation({
           {historyCursor&&<button disabled={loadingHistory} onClick={()=>void loadHistory()} className="text-small text-muted">{t(loadingHistory?"Loading…":"Load earlier messages")}</button>}
           <MessageList messages={messages} live={false} visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} pages={pages} issues={issues} artifacts={artifacts} onFork={forkAt} onEdit={editMessage} onCopy={toast}
             system={historyCursor ? undefined : view?.kind === "task" && view.identifier
-              ? <><User size={13} aria-hidden />{t("You assigned {task} to My agent", { task: view.identifier })} · <span suppressHydrationWarning>{clock(active.createdAt)}</span></>
+              ? <><User size={13} aria-hidden />{t("You assigned {task} to My agent", { task: view.identifier })} · <span suppressHydrationWarning className="tabular-nums">{clock(active.createdAt)}</span></>
               : view?.kind === "proactive" ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-border-soft bg-surface py-1 pl-1.5 pr-2.5 text-meta text-muted">
                   <AgentFace size={16} />
@@ -4761,7 +4760,7 @@ function Conversation({
       </div>
 
       <div className="shrink-0 px-[clamp(16px,4cqw,32px)] pb-4 pt-1 max-[600px]:px-3 max-[600px]:pb-2.5 max-[600px]:pt-1">
-        <div className="mx-auto w-full max-w-[680px]">
+        <div className="mx-auto w-full max-w-[640px]">
           {turnTaken && active.turnUserName && (
             <p className="mb-2 rounded-md border border-border bg-surface px-3 py-2 text-small text-text" data-testid="shared-turn-lock">
               {interpolate(t("{name} is using this conversation"), { name: active.turnUserName })}
@@ -5001,7 +5000,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
  }, [pages]);
  return <>{messages.map((message,index)=>{
             if (index === 0 && system && message.role === "user")
-              return <p key={message.id} data-turn-id={message.id} data-testid="thread-system-line" className="flex items-center justify-center gap-1.5 text-small text-muted">{system}</p>;
+              return <p key={message.id} data-turn-id={message.id} data-testid="thread-system-line" className="flex items-center justify-center gap-1.5 text-small tabular-nums text-muted">{system}</p>;
             const synthetic = message.id.startsWith("local-") || message.id.startsWith("streaming-");
             const sharedForkButton =
               visibility === "shared" && !synthetic ? (
@@ -5065,7 +5064,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                     {message.author}
                   </span>
                 )}
-                <UserMessageBody content={message.content} bubbleClass={"max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2.5 text-body leading-[1.65]"} />
+                <UserMessageBody content={message.content} bubbleClass={"max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-elevated px-3.5 py-2.5 text-prose leading-[1.6]"} />
                 {sharedForkButton}
                 <div className="flex items-center gap-1 text-meta text-faint opacity-0 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100 [@media(hover:none)]:opacity-100">
                   {message.createdAt && <span suppressHydrationWarning className="mr-0.5 tabular-nums">{clock(message.createdAt)}</span>}
@@ -5105,7 +5104,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                 key={message.id}
                 data-turn-anchor
                 style={live ? undefined : { contentVisibility: "auto", containIntrinsicSize: "auto 150px" }}
-                className="group/assistant min-w-0 text-body leading-[1.7] [&_strong]:font-semibold"
+                className="group/assistant min-w-0 text-prose leading-[1.65] [&_strong]:font-semibold"
               >
                 {blocks.length > 0 ? (
                   <div className="space-y-2.5">

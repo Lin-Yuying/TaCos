@@ -20,13 +20,7 @@ export default function WorkspaceAdminPage({
   params: Promise<{ workspaceId: string }>;
 }) {
   return (
-    <Suspense
-      fallback={
-        <div className="flex h-full items-center justify-center text-body text-muted">
-          Loading…
-        </div>
-      }
-    >
+    <Suspense fallback={<div className="h-full bg-bg" />}>
       <WorkspaceAdminView params={params} />
     </Suspense>
   );

@@ -109,10 +109,10 @@ export function PageTemplatesManager({
             data-template-row={template.id}
             className="flex flex-wrap items-center gap-3 rounded-[6px] px-3 py-2 transition-colors hover:bg-surface"
           >
-            {template.icon && <span className="flex w-6 shrink-0 justify-center text-lead">{template.icon}</span>}
+            {template.icon && <span className="flex w-6 shrink-0 justify-center text-lead leading-none">{template.icon}</span>}
             <span className="min-w-0 flex-1">
               <span className="block truncate text-body text-text">{template.name}</span>
-              <span className="block truncate text-small text-faint">{t("Available when creating a document")}</span>
+              <span className="mt-0.5 block truncate text-small text-faint">{t("Available when creating a document")}</span>
             </span>
             {canManage && (
               <span className="flex shrink-0 items-center gap-1">
@@ -146,8 +146,8 @@ export function PageTemplatesManager({
         </p>
       )}
       {canManage && (
-        <section className="space-y-2.5">
-          <h2 className="text-body font-semibold">{t(editing ? "Edit template" : "New template")}</h2>
+        <section className="space-y-2.5 pt-2">
+          <h2 className="text-small font-semibold text-muted">{t(editing ? "Edit template" : "New template")}</h2>
           <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_4rem]">
             <label className="space-y-1 text-small text-muted">
               <span>{t("Template name")}</span>

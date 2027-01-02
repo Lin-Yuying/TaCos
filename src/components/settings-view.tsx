@@ -1092,7 +1092,7 @@ export function SettingsView({
 
         <SettingsPanel id="members" title={t("Members")}>
         <section className="space-y-2">
-          <h2 className="text-small font-semibold text-muted">
+          <h2 className="text-small font-semibold tabular-nums text-muted">
             {t("Members ({count})", { count: members.length })}
           </h2>
           <div className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
@@ -1182,7 +1182,7 @@ export function SettingsView({
 
         <SettingsPanel id="advanced" title={t("Advanced")} description={t("Projects, cycles, automations, and moving this workspace in or out.")}>
         <section id="settings-projects" className="scroll-mt-6 space-y-3">
-          <h2 className="text-body font-semibold">{t("Projects")}</h2>
+          <h2 className="text-small font-semibold text-muted">{t("Projects")}</h2>
           <div className="flex items-center gap-2">
             <input
               value={projName}
@@ -1264,7 +1264,7 @@ export function SettingsView({
           {projError && <div className="text-small text-danger">{t(projError)}</div>}
         </section>
         <section id="settings-cycles" className="scroll-mt-6 space-y-3">
-          <h2 className="text-body font-semibold">{t("Cycle settings")}</h2>
+          <h2 className="text-small font-semibold text-muted">{t("Cycle settings")}</h2>
           <CycleSettingsSection
             workspaceId={workspace.id}
             settings={cycleSettings}
@@ -1273,7 +1273,7 @@ export function SettingsView({
           />
         </section>
         <section id="settings-automations" className="scroll-mt-6 space-y-3" data-testid="automation-settings">
-          <h2 className="text-body font-semibold">{t("Automations")}</h2>
+          <h2 className="text-small font-semibold text-muted">{t("Automations")}</h2>
           <AutomationSettingsSection
             workspaceId={workspace.id}
             currentUserId={currentUser.id}
@@ -1319,11 +1319,8 @@ export function SettingsView({
         </SettingsPanel>
 
 
-        <SettingsPanel id="labels" title={t("Labels")}>
+        <SettingsPanel id="labels" title={t("Labels")} description={t("Create and delete labels for tasks in this workspace.")}>
         <section id="labels" className="scroll-mt-6 space-y-3">
-          <p className="text-small leading-relaxed text-faint">
-            {t("Create and delete labels for tasks in this workspace.")}
-          </p>
           <LabelsManager workspaceId={workspace.id} initialLabels={labels} embedded />
         </section>
         </SettingsPanel>
@@ -1331,7 +1328,7 @@ export function SettingsView({
         <SettingsPanel id="agent" title={t("Harness")}>
         {serverMode && runnerInfo && (
           runnerInfo.online ? (
-            <div className="inline-flex items-center gap-1.5 text-small text-muted" data-testid="harness-runner-status">
+            <div className="inline-flex items-center gap-1.5 text-small tabular-nums text-muted" data-testid="harness-runner-status">
               <i className="inline-block size-[7px] rounded-full bg-[#4cb782]" aria-hidden />
               <span>
                 {t("Connected to your computer")}
@@ -1558,7 +1555,7 @@ export function SettingsView({
               </span>
             </div>
             {harnessErrorDetail && (
-              <pre className="max-h-[160px] overflow-y-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-bg p-2.5 font-mono text-small text-muted select-text">
+              <pre className="max-h-[160px] overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-bg p-2.5 font-mono text-small leading-relaxed text-muted select-text">
                 {harnessErrorDetail}
               </pre>
             )}
@@ -1571,7 +1568,7 @@ export function SettingsView({
             <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-bg px-4 py-3">
               <div className="min-w-0">
                 <div className="text-body font-medium text-text">{t("Concurrent agent runs")}</div>
-                <p className="text-small text-faint">
+                <p className="mt-1 max-w-[56ch] text-small leading-relaxed text-faint">
                   {t("Maximum parallel sessions and tasks this computer runs at the same time.")}
                 </p>
               </div>
@@ -1637,7 +1634,7 @@ export function SettingsView({
                       {aiBusy ? t("Saving…") : t("Save")}
                     </button>
                   </div>
-                  <p className="text-small text-faint">
+                  <p className="max-w-[56ch] text-small leading-relaxed text-faint">
                     {t("Set a local proxy when this machine needs one to reach model providers. All harnesses use it.")}
                   </p>
                   {aiError && <div className="text-small text-danger">{t(aiError)}</div>}
@@ -1764,14 +1761,14 @@ export function SettingsView({
               <details className="text-small text-muted">
                 <summary className="cursor-pointer select-none text-faint hover:text-text">{t("Setup details")}</summary>
                 <div className="mt-2 space-y-3">
-              <p className="text-body leading-relaxed text-muted">
+              <p className="max-w-[65ch] text-body leading-relaxed text-muted">
                 {interpolate(
                   t(
                     "AI agents and scripts read and write issues at {path} with a Bearer token scoped to this workspace ({key}). Agent activity is attributed in every issue timeline."
                   ),
                   {
                     path: (
-                      <code className="rounded bg-elevated px-1 font-mono text-small text-text">
+                      <code className="rounded bg-elevated px-1 py-0.5 font-mono text-[0.875em] text-text">
                         /api/v1/*
                       </code>
                     ),
@@ -1785,7 +1782,7 @@ export function SettingsView({
             </section>
 
             <section className="space-y-3">
-              <h2 className="text-body font-semibold">{t("MCP server")}</h2>
+              <h2 className="text-small font-semibold text-muted">{t("MCP server")}</h2>
               <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3.5">
                 <span className="min-w-0 flex-1 text-body text-muted">{t("Connect TaCos to tools that support MCP")}</span>
                 <CopyButton
@@ -1800,19 +1797,19 @@ export function SettingsView({
               <details className="text-small text-muted">
                 <summary className="cursor-pointer select-none text-faint hover:text-text">{t("Setup details")}</summary>
                 <div className="mt-2 space-y-3">
-              <p className="text-body leading-relaxed text-muted">
+              <p className="max-w-[65ch] text-body leading-relaxed text-muted">
                 {interpolate(
                   t(
                     "Use the local MCP server beside the database, or the remote endpoint at {path} from any machine that can reach this workspace. Both expose {tools} and use the same API keys; a read-only key only gets the read tools."
                   ),
                   {
                     path: (
-                      <code className="rounded bg-elevated px-1 font-mono text-small text-text">
+                      <code className="rounded bg-elevated px-1 py-0.5 font-mono text-[0.875em] text-text">
                         /api/mcp
                       </code>
                     ),
                     tools: (
-                      <code className="font-mono text-small text-text">
+                      <code className="rounded bg-elevated px-1 py-0.5 font-mono text-[0.875em] text-text">
                         {t("list/get/create/update/delete issue, add_comment, list/create label, list projects and members")}
                       </code>
                     ),
@@ -1823,32 +1820,32 @@ export function SettingsView({
                 <>
                   <div className="text-small font-medium text-muted">{t("Local server (stdio)")}</div>
                   <Snippet code={`claude mcp add tacos -- ${mcpCommand}`} />
-                  <p className="text-small text-faint">
+                  <p className="max-w-[65ch] text-small leading-relaxed text-faint">
                     {interpolate(
                       t("For Claude Desktop, add an equivalent {entry} entry with {command} in {file}. See README for details."),
                       {
-                        entry: <code className="font-mono">mcpServers.tacos</code>,
-                        command: <code className="font-mono">{mcpCommand}</code>,
-                        file: <code className="font-mono">claude_desktop_config.json</code>,
+                        entry: <code className="rounded bg-elevated px-1 py-0.5 font-mono text-[0.875em] text-text">mcpServers.tacos</code>,
+                        command: <code className="rounded bg-elevated px-1 py-0.5 font-mono text-[0.875em] text-text">{mcpCommand}</code>,
+                        file: <code className="rounded bg-elevated px-1 py-0.5 font-mono text-[0.875em] text-text">claude_desktop_config.json</code>,
                       }
                     )}
                   </p>
-                  <p className="text-small text-faint">
+                  <p className="max-w-[65ch] text-small leading-relaxed text-faint">
                     {interpolate(
                       t("Set {readOnly} to hide write tools, or {tools} to register only the named tools. Both work on the stdio server."),
                       {
-                        readOnly: <code className="font-mono">TACOS_MCP_READ_ONLY=1</code>,
-                        tools: <code className="font-mono">TACOS_MCP_TOOLS=list_issues,get_issue</code>,
+                        readOnly: <code className="rounded bg-elevated px-1 py-0.5 font-mono text-[0.875em] text-text">TACOS_MCP_READ_ONLY=1</code>,
+                        tools: <code className="rounded bg-elevated px-1 py-0.5 font-mono text-[0.875em] text-text">TACOS_MCP_TOOLS=list_issues,get_issue</code>,
                       }
                     )}
                   </p>
                 </>
               ) : (
-                <p className="text-small text-faint">{t("This install does not include the local MCP server. See README to run it from the source code; the remote endpoint at /api/mcp still works.")}</p>
+                <p className="max-w-[65ch] text-small leading-relaxed text-faint">{t("This install does not include the local MCP server. See README to run it from the source code; the remote endpoint at /api/mcp still works.")}</p>
               )}
               <div className="text-small font-medium text-muted">{t("Remote server (Streamable HTTP)")}</div>
               <Snippet code={`claude mcp add --transport http tacos ${origin}/api/mcp --header "Authorization: Bearer tac_YOUR_KEY"`} />
-              <p className="text-small text-faint">
+              <p className="max-w-[65ch] text-small leading-relaxed text-faint">
                 {t("The remote endpoint is stateless: every request carries the Bearer key, and the key's scopes and project allowlist apply to every tool call.")}
               </p>
                 </div>
@@ -1858,8 +1855,8 @@ export function SettingsView({
             {(keyFormOpen || newKey) && (
               <Modal open onClose={() => { setKeyFormOpen(false); setNewKey(null); }} title={newKey ? t("New key · {name}", { name: newKey.name }) : t("New key")} className="!top-[170px] max-w-[520px]" bare>
                 <div data-testid="key-dialog">
-                  <div className="flex h-12 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
-                    <span>{newKey ? t("New key · {name}", { name: newKey.name }) : t("New key")}</span>
+                  <div className="flex h-12 items-center gap-1.5 pl-5 pr-2.5">
+                    <h2 className="text-lead font-semibold text-text">{newKey ? t("New key · {name}", { name: newKey.name }) : t("New key")}</h2>
                     <button type="button" aria-label={t("Close")} onClick={() => { setKeyFormOpen(false); setNewKey(null); }} className={`${ICON_BTN} ml-auto`}><X size={16} /></button>
                   </div>
                   {newKey ? (
@@ -1874,7 +1871,7 @@ export function SettingsView({
                   ) : (
                     <div className="flex flex-col gap-3.5 px-5 pb-4">
                       <label>
-                        <span className="mb-1.5 block text-small text-faint">{t("Key name")}</span>
+                        <span className="mb-1.5 block text-small text-muted">{t("Key name")}</span>
                         <input autoFocus value={newKeyName} onChange={(e) => setNewKeyName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void createKey(); }}
                           placeholder={t("Key name (e.g. claude-code, triage-bot)")} className={SETTINGS_INPUT} data-testid="key-name" />
                       </label>
@@ -1917,19 +1914,19 @@ export function SettingsView({
                     <Menu
                       width={140}
                       ariaLabel={t("Expiry")}
-                      triggerClassName="inline-flex h-[28px] min-w-[92px] items-center justify-between gap-2 rounded-[7px] border border-border bg-bg px-2.5 text-small text-text transition-[color,background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-surface active:scale-[0.98]"
+                      triggerClassName="inline-flex h-[28px] min-w-[92px] items-center justify-between gap-2 rounded-[7px] border border-border bg-bg px-2.5 text-small tabular-nums text-text transition-[color,background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-surface active:scale-[0.98]"
                       trigger={
                         <>
-                          <span>{newKeyExpiry === "30" ? t("30 days") : newKeyExpiry === "90" ? t("90 days") : newKeyExpiry === "365" ? t("365 days") : t("Never expires")}</span>
+                          <span className="tabular-nums">{newKeyExpiry === "30" ? t("30 days") : newKeyExpiry === "90" ? t("90 days") : newKeyExpiry === "365" ? t("365 days") : t("Never expires")}</span>
                           <ChevronDown size={12} className="shrink-0 text-faint" aria-hidden />
                         </>
                       }
                     >
                       {(close) => (
                         <>
-                          <MenuItem active={newKeyExpiry === "30"} onSelect={() => { setNewKeyExpiry("30"); close(); }}>{t("30 days")}</MenuItem>
-                          <MenuItem active={newKeyExpiry === "90"} onSelect={() => { setNewKeyExpiry("90"); close(); }}>{t("90 days")}</MenuItem>
-                          <MenuItem active={newKeyExpiry === "365"} onSelect={() => { setNewKeyExpiry("365"); close(); }}>{t("365 days")}</MenuItem>
+                          <MenuItem active={newKeyExpiry === "30"} onSelect={() => { setNewKeyExpiry("30"); close(); }}><span className="tabular-nums">{t("30 days")}</span></MenuItem>
+                          <MenuItem active={newKeyExpiry === "90"} onSelect={() => { setNewKeyExpiry("90"); close(); }}><span className="tabular-nums">{t("90 days")}</span></MenuItem>
+                          <MenuItem active={newKeyExpiry === "365"} onSelect={() => { setNewKeyExpiry("365"); close(); }}><span className="tabular-nums">{t("365 days")}</span></MenuItem>
                           {canCreatePermanentKey && (
                             <MenuItem active={newKeyExpiry === "never"} onSelect={() => { setNewKeyExpiry("never"); close(); }}>{t("Never expires")}</MenuItem>
                           )}

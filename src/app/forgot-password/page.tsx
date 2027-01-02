@@ -38,7 +38,7 @@ async function RecoveryInstructions({ searchParams }: Props) {
             <span className="text-body font-semibold">TaCos</span>
           </div>
           <h1 className={GATE_TITLE}>{t("Reset your password")}</h1>
-          <p className={GATE_TEXT}>
+          <p className={`-mt-2 ${GATE_TEXT}`}>
             {t("TaCos does not send password reset emails. Contact your TaCos site administrator through a channel you already know and ask them to reset your password. Do not share your old password.")}
           </p>
           <p className={`-mt-1 ${GATE_TEXT}`}>

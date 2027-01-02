@@ -17,10 +17,10 @@ Overviews, documents, task descriptions and comments all use the same subset of 
 
 ## Text
 
-- \`**bold**\` or ⌘B → **bold**
-- \`*italic*\` or \`_italic_\` or ⌘I → *italic*
-- \`~~strike~~\` or ⌘⇧X → ~~strike~~
-- Wrap text in backticks, or press ⌘E, for \`inline code\`.
+- \`**bold**\` or \`⌘B\` → **bold**
+- \`*italic*\` or \`_italic_\` or \`⌘I\` → *italic*
+- \`~~strike~~\` or \`⌘⇧X\` → ~~strike~~
+- Wrap text in backticks, or press \`⌘E\`, for \`inline code\`.
 
 A backslash keeps a marker literal: \`\\*text\\*\` shows the stars, not italic.
 
@@ -32,8 +32,8 @@ Start a line with \`# \` and press space. \`##\` to \`######\` give smaller head
 
 - \`- \` starts a bullet; the dot sits exactly where the text began.
 - \`1. \` starts a numbered list.
-- Press Tab to indent the current line, Shift+Tab to bring it back. Four levels are enough for any outline.
-- Enter starts the next item; press Enter again on an empty item to leave the list.
+- Press \`Tab\` to indent the current line, \`Shift+Tab\` to bring it back. Four levels are enough for any outline.
+- \`Enter\` starts the next item; press \`Enter\` again on an empty item to leave the list.
 
 ## To-dos
 
@@ -79,12 +79,12 @@ Docs can point at each other the way Notion pages do:
 
 ## Editing shortcuts
 
-- Enter splits a block; Backspace at the start of a block merges it back into the one above.
-- Shift+Enter breaks a paragraph or a code block onto a new line without starting a new block.
-- Drag across several lines to select whole blocks, then press Backspace or Delete to remove them.
-- ⌘A selects every block, ⌘C / ⌘X copy or cut them as Markdown, and typing replaces the selection.
-- ⌘Z undoes the last edit inside the open line; a second ⌘Z steps back through the document.
-- Esc closes the slash menu or the block selection.
+- \`Enter\` splits a block; \`Backspace\` at the start of a block merges it back into the one above.
+- \`Shift+Enter\` breaks a paragraph or a code block onto a new line without starting a new block.
+- Drag across several lines to select whole blocks, then press \`Backspace\` or \`Delete\` to remove them.
+- \`⌘A\` selects every block, \`⌘C\` / \`⌘X\` copy or cut them as Markdown, and typing replaces the selection.
+- \`⌘Z\` undoes the last edit inside the open line; a second \`⌘Z\` steps back through the document.
+- \`Esc\` closes the slash menu or the block selection.
 - The slash menu opens with \`/\` and inserts headings, lists, to-dos, quotes and code blocks.
 - The up and down arrows move the caret between blocks.
 
@@ -106,10 +106,10 @@ const GUIDE_ZH = `# Markdown
 
 ## 文字
 
-- \`**粗体**\` 或 ⌘B → **粗体**
-- \`*斜体*\` 或 \`_斜体_\` 或 ⌘I → *斜体*
-- \`~~删除线~~\` 或 ⌘⇧X → ~~删除线~~
-- 用反引号包住文字，或按 ⌘E，得到 \`行内代码\`。
+- \`**粗体**\` 或 \`⌘B\` → **粗体**
+- \`*斜体*\` 或 \`_斜体_\` 或 \`⌘I\` → *斜体*
+- \`~~删除线~~\` 或 \`⌘⇧X\` → ~~删除线~~
+- 用反引号包住文字，或按 \`⌘E\`，得到 \`行内代码\`。
 
 在标记前加反斜杠，标记就按原样显示：\`\\*文字\\*\` 显示星号，不变成斜体。
 
@@ -121,8 +121,8 @@ const GUIDE_ZH = `# Markdown
 
 - \`- \` 开始一个无序列表；圆点正好落在文字原来开始的位置。
 - \`1. \` 开始一个有序列表。
-- 按 Tab 缩进当前行，按 Shift+Tab 退回。最多四级，足够写任何大纲。
-- 按 Enter 开始下一项；在空的一项上再按一次 Enter 退出列表。
+- 按 \`Tab\` 缩进当前行，按 \`Shift+Tab\` 退回。最多四级，足够写任何大纲。
+- 按 \`Enter\` 开始下一项；在空的一项上再按一次 \`Enter\` 退出列表。
 
 ## 待办
 
@@ -168,12 +168,12 @@ const GUIDE_ZH = `# Markdown
 
 ## 编辑快捷键
 
-- Enter 拆分一个块；在块开头按 Backspace，把它合并到上一个块。
-- Shift+Enter 在段落或代码块里换行，不新开一个块。
-- 拖动选中多行，就选中了整块；再按 Backspace 或 Delete 删除。
-- ⌘A 选中所有块，⌘C / ⌘X 以 Markdown 复制或剪切，直接输入会替换选中的内容。
-- ⌘Z 撤销当前行里的上一次编辑；再按 ⌘Z 在整篇文档里逐步回退。
-- Esc 关闭斜杠菜单或块选择。
+- \`Enter\` 拆分一个块；在块开头按 \`Backspace\`，把它合并到上一个块。
+- \`Shift+Enter\` 在段落或代码块里换行，不新开一个块。
+- 拖动选中多行，就选中了整块；再按 \`Backspace\` 或 \`Delete\` 删除。
+- \`⌘A\` 选中所有块，\`⌘C\` / \`⌘X\` 以 Markdown 复制或剪切，直接输入会替换选中的内容。
+- \`⌘Z\` 撤销当前行里的上一次编辑；再按 \`⌘Z\` 在整篇文档里逐步回退。
+- \`Esc\` 关闭斜杠菜单或块选择。
 - 输入 \`/\` 打开斜杠菜单，可以插入标题、列表、待办、引用和代码块。
 - 上下方向键在块之间移动光标。
 
@@ -219,16 +219,16 @@ async function HelpContent({ params }: { params: Promise<{ workspaceId: string }
           aria-label={t("Help contents")}
           className="flex w-[256px] shrink-0 flex-col gap-px overflow-auto border-r border-border px-2 py-3 max-[760px]:w-full max-[760px]:flex-row max-[760px]:border-b max-[760px]:border-r-0"
         >
-          <p className="px-2.5 pb-1.5 pt-0.5 text-meta font-medium text-faint max-[760px]:hidden">{t("On this page")}</p>
+          <h2 className="px-2.5 pb-1.5 pt-0.5 text-meta font-medium text-faint max-[760px]:hidden">{t("On this page")}</h2>
           <HelpContents titles={titles} />
         </nav>
         <article data-help-article className="min-h-0 min-w-0 flex-1 overflow-y-auto px-10 pb-8 pt-7 max-[760px]:px-5">
-          <div className="max-w-[680px]">
+          <div className="max-w-[640px]">
             {parts.map((part, index) => (
               <section
                 key={index}
                 id={`help-${index + 1}`}
-                className="mb-8 scroll-mt-6 [&_h1]:!mb-2.5 [&_h1]:!mt-0 [&_h1]:!text-heading [&_h1]:!font-semibold [&_h2]:!mb-2.5 [&_h2]:!mt-0 [&_h2]:!text-title [&_h2]:!font-semibold [&_li]:!my-1 [&:first-child_p]:!text-muted [&:first-child_p]:!leading-relaxed [&:first-child_p]:max-w-[640px]"
+                className="mb-8 scroll-mt-6 [&_h1]:!mb-2.5 [&_h1]:!mt-0 [&_h1]:!text-heading [&_h1]:!font-semibold [&_h2]:!mb-2.5 [&_h2]:!mt-0 [&_h2]:!text-title [&_h2]:!font-semibold [&_li]:!my-1 [&:first-child_p]:!text-muted [&:first-child_p]:!leading-relaxed"
               >
                 <Markdown source={part} prose />
               </section>

@@ -36,7 +36,8 @@ const CELL_INPUT = CELL_CONTROL + " px-1";
 function FieldCell({id,field,value,onSave}:{id:string;field:TaskField;value:string;onSave:(next:string|null)=>Promise<boolean>}) {
  const t=useT();const [savedDraft,setDraft]=useDraft<string|null>("grid-cell",id,null);const draft=savedDraft??value;const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false);const running=useRef(false);
  async function save(next:string){if(running.current)return;running.current=true;setBusy(true);try{const ok=await onSave(next||null);setFailed(!ok);if(ok)setDraft(old=>old===next?null:old);}finally{running.current=false;setBusy(false);}}
- const props={disabled:busy,onClick:(event:React.SyntheticEvent)=>event.stopPropagation(),className:CELL_INPUT,"aria-label":field.name};
+ const numeric=field.type==="number"||field.type==="date";
+ const props={disabled:busy,onClick:(event:React.SyntheticEvent)=>event.stopPropagation(),className:`${CELL_INPUT}${numeric?" tabular-nums":""}`,"aria-label":field.name};
  return <div className="min-w-0 flex-1">{field.type==="checkbox"?<input {...props} type="checkbox" checked={draft==="1"} onChange={e=>{const next=e.target.checked?"1":"";setDraft(next);void save(next);}}/>:field.type==="select"?<select {...props} value={draft} onChange={e=>{setDraft(e.target.value);void save(e.target.value);}}><option value=""/>{[...new Set([...field.options,...(draft?[draft]:[])])].map(option=><option key={option} value={option}>{option}</option>)}</select>:<input {...props} type={field.type==="date"?"date":field.type==="number"?"number":"text"} value={draft} onChange={e=>setDraft(e.target.value)} onBlur={()=>{if(draft!==value)void save(draft);}} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing)e.currentTarget.blur();}}/>}{failed&&<button className="text-caption text-danger" onClick={e=>{e.stopPropagation();void save(draft);}}>{t("Retry")}</button>}</div>;
 }
 
@@ -137,7 +138,7 @@ export function TaskGrid({
         cell: ({ row }) => {
           const id=issueRef(row.original);
           const parts=/^(.*?)(-\d+)$/.exec(id);
-          return <span title={id} className="flex min-w-0 whitespace-nowrap text-small text-faint">
+          return <span title={id} className="flex min-w-0 whitespace-nowrap font-mono text-meta tabular-nums text-faint">
             {parts ? <><span className="truncate">{parts[1]}</span><span className="shrink-0">{parts[2]}</span></> : <span className="truncate">{id}</span>}
           </span>;
         },
@@ -247,7 +248,7 @@ export function TaskGrid({
 
   return (
     <div data-task-grid ref={scroller} className="min-h-0 flex-1 overflow-auto px-3 text-small">
-      {columnsSlot&&createPortal(<Menu width={300} triggerClassName="flex items-center gap-1 rounded-md px-2 py-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text" trigger={t("Columns")}>{()=> <div className="max-h-80 overflow-auto p-2 text-small">{columns.map(column=><div key={column.id} className="flex items-center gap-2 py-1"><label className="flex flex-1 gap-2"><input type="checkbox" checked={!settings.hidden.includes(String(column.id))} onChange={e=>setSettings(old=>({...old,hidden:e.target.checked?old.hidden.filter(id=>id!==column.id):[...old.hidden,String(column.id)]}))}/>{String(column.header)}</label><button type="button" className="rounded px-1 text-muted hover:bg-elevated hover:text-text" aria-label={t("Move up")} onClick={()=>reorder(String(column.id),-1)}>↑</button><button type="button" className="rounded px-1 text-muted hover:bg-elevated hover:text-text" aria-label={t("Move down")} onClick={()=>reorder(String(column.id),1)}>↓</button><button type="button" className="rounded px-1 text-muted hover:bg-elevated hover:text-text aria-pressed:bg-elevated aria-pressed:text-text" aria-pressed={settings.frozen.includes(String(column.id))} onClick={()=>setSettings(old=>({...old,frozen:old.frozen.includes(String(column.id))?old.frozen.filter(id=>id!==column.id):[...old.frozen,String(column.id)]}))}>{t("Freeze")}</button></div>)}<button type="button" className="mt-1 w-full rounded border-t border-border px-1 pt-2 text-left text-muted hover:text-text" onClick={()=>setSettings({sizes:{},hidden:[],order:[],frozen:[]})}>{t("Reset columns")}</button></div>}</Menu>,columnsSlot)}
+      {columnsSlot&&createPortal(<Menu width={300} triggerClassName="flex items-center gap-1 rounded-md px-2 py-1 text-small text-muted transition-colors hover:bg-elevated hover:text-text" trigger={t("Columns")}>{()=> <div className="max-h-80 overflow-auto p-2 text-small">{columns.map(column=><div key={column.id} className="flex items-center gap-2 py-1"><label className="flex flex-1 gap-2"><input type="checkbox" checked={!settings.hidden.includes(String(column.id))} onChange={e=>setSettings(old=>({...old,hidden:e.target.checked?old.hidden.filter(id=>id!==column.id):[...old.hidden,String(column.id)]}))}/>{String(column.header)}</label><button type="button" className="rounded px-1 text-muted hover:bg-elevated hover:text-text" aria-label={t("Move up")} onClick={()=>reorder(String(column.id),-1)}>↑</button><button type="button" className="rounded px-1 text-muted hover:bg-elevated hover:text-text" aria-label={t("Move down")} onClick={()=>reorder(String(column.id),1)}>↓</button><button type="button" className="rounded px-1 text-muted hover:bg-elevated hover:text-text aria-pressed:bg-elevated aria-pressed:text-text" aria-pressed={settings.frozen.includes(String(column.id))} onClick={()=>setSettings(old=>({...old,frozen:old.frozen.includes(String(column.id))?old.frozen.filter(id=>id!==column.id):[...old.frozen,String(column.id)]}))}>{t("Freeze")}</button></div>)}<div className="mt-2 border-t border-border-soft pt-2"><button type="button" className="w-full rounded px-1 py-0.5 text-left text-muted hover:text-text" onClick={()=>setSettings({sizes:{},hidden:[],order:[],frozen:[]})}>{t("Reset columns")}</button></div></div>}</Menu>,columnsSlot)}
       {error && <div className="sticky left-0 px-4 py-1 text-small text-danger">{t(error)}</div>}
       <div style={availableWidth > 0 && width <= availableWidth ? undefined : { width, minWidth: "100%" }} className={availableWidth > 0 && width <= availableWidth ? "w-full" : undefined}>
         {table.getHeaderGroups().map((group) => (
@@ -263,10 +264,10 @@ export function TaskGrid({
                   disabled={!key}
                   onClick={() => toggleSort(header.id)}
                   style={{ width: "100%" }}
-                  className={`flex shrink-0 items-center gap-1 truncate ${CELL_INSET} py-1.5 text-left text-small font-medium text-muted enabled:hover:text-text`}
+                  className={`flex min-w-0 shrink-0 items-center gap-1 ${CELL_INSET} py-1.5 text-left text-meta font-medium text-muted enabled:hover:text-text`}
                 >
-                  <span className="truncate"><table.FlexRender header={header} /></span>
-                  {sort && (sort.dir === "asc" ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
+                  <span className="min-w-0 truncate"><table.FlexRender header={header} /></span>
+                  {sort && (sort.dir === "asc" ? <ArrowUp size={11} className="shrink-0" /> : <ArrowDown size={11} className="shrink-0" />)}
                 </button><div role="separator" aria-label={t("Resize column")} aria-orientation="vertical" aria-valuenow={header.getSize()} tabIndex={0} onMouseDown={header.getResizeHandler()} onTouchStart={header.getResizeHandler()} onDoubleClick={()=>setSettings(old=>{const sizes={...old.sizes};delete sizes[header.id];return {...old,sizes};})} onKeyDown={e=>{if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();setSettings(old=>({...old,sizes:{...old.sizes,[header.id]:boundGridColumnWidth({...header.column.columnDef,id:header.id},header.getSize()+(e.key==="ArrowRight"?10:-10))}}));}}} className="absolute inset-y-0 right-0 w-1 cursor-col-resize touch-none hover:bg-accent"/></div>
               );
             })}

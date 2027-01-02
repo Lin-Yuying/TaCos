@@ -10,7 +10,7 @@ import { PageHead, PRIMARY_BTN, type PageTab } from "@/components/ui/page-head";
 import { createPortal } from "react-dom";
 import { createTaskFieldAction, deleteTaskFieldAction, taskFieldImpactAction, restoreTaskFieldAction } from "@/app/actions";
 import { useUI } from "@/components/ui-context";
-import { Menu, MenuItem } from "@/components/menu";
+import { Menu, MenuItem, MenuSeparator } from "@/components/menu";
 import { useT } from "@/components/i18n-context";
 import { STATUS_META } from "@/components/icons";
 import { PRIORITY_NAMES, STATUS_ORDER } from "@/lib/constants";
@@ -377,6 +377,7 @@ export function TaskViewBar({
   function filterRow(filter: ViewFilter, key: string | number, patch: (next: Partial<ViewFilter>) => void, remove?: () => void) {
     const choices = choicesFor(filter.key, fields, issues, t, filterChoices);
     const needsValue = filter.op !== "empty" && filter.op !== "not_empty";
+    const valueType = inputType(filter.key, fields);
     return <div key={key} data-task-filter-row={remove ? "existing" : "draft"} className={`flex items-center gap-1 ${inlineViewTools ? "" : "flex-wrap"}`}>
       <select aria-label={t("Field")} value={filter.key} className={`${inputClass} ${inlineViewTools ? "w-[32%]" : ""}`}
         onChange={(event) => patch({ key: event.target.value, value: "" })}>
@@ -392,8 +393,8 @@ export function TaskViewBar({
             <option value="" disabled>{t("Choose")}</option>
             {choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
           </select>
-        : <DebouncedInput aria-label={t("Value")} type={inputType(filter.key, fields)}
-            value={filter.value ?? ""} onCommit={(value) => patch({ value })} className={`${inputClass} flex-1`} />)}
+        : <DebouncedInput aria-label={t("Value")} type={valueType}
+            value={filter.value ?? ""} onCommit={(value) => patch({ value })} className={`${inputClass} flex-1${valueType === "number" || valueType === "date" ? " tabular-nums" : ""}`} />)}
       {remove && <button type="button" aria-label={t("Remove filter")} onClick={remove}
         className="ml-auto shrink-0 text-faint hover:text-text"><X size={12} aria-hidden /></button>}
     </div>;
@@ -469,7 +470,7 @@ export function TaskViewBar({
   const filtersChip = filters && (
     <div data-task-active-filters title={filters}
         className="flex min-w-0 max-w-[min(100%,220px)] items-center gap-1 rounded-md bg-elevated pl-1.5 text-caption text-muted">
-        <button type="button" className="min-w-0 truncate py-1 text-left hover:text-text"
+        <button type="button" className="min-w-0 truncate py-1 text-left tabular-nums hover:text-text"
           onClick={() => onMenuChange("filter")}>{compactFilters}</button>
         <button type="button" title={t("Clear filters")} aria-label={t("Clear filters")}
           onClick={() => { onMenuChange(null); onChange({ ...view, filters: [] }); }}
@@ -492,21 +493,23 @@ export function TaskViewBar({
           {(close) => !inlineViewTools && menu && menu !== "actions" ? (
             <>
               <MenuItem onSelect={() => onMenuChange("actions")}><ChevronLeft size={14} aria-hidden />{t(menu === "filter" ? "Filter" : menu === "sort" ? "Sort" : "Display")}</MenuItem>
-              <div className="my-1 border-t border-border" />
+              <MenuSeparator />
               {menu === "filter" ? filterOptions : menu === "sort" ? sortOptions : displayOptions}
             </>
           ) : (<>
             {!inlineViewTools && <>
-            <MenuItem onSelect={() => onMenuChange("filter")}><Filter size={14} aria-hidden />{t("Filter")}{view.filters.length > 0 && <span className="text-accent">{view.filters.length}</span>}<ChevronRight className="ml-auto text-faint" size={13} aria-hidden /></MenuItem>
-            <MenuItem onSelect={() => onMenuChange("sort")}><ArrowDownUp size={14} aria-hidden />{t("Sort")}{view.sort.length > 0 && <span className="text-accent">{view.sort.length}</span>}<ChevronRight className="ml-auto text-faint" size={13} aria-hidden /></MenuItem>
+            <MenuItem onSelect={() => onMenuChange("filter")}><Filter size={14} aria-hidden />{t("Filter")}{view.filters.length > 0 && <span className="text-caption tabular-nums text-accent">{view.filters.length}</span>}<ChevronRight className="ml-auto text-faint" size={13} aria-hidden /></MenuItem>
+            <MenuItem onSelect={() => onMenuChange("sort")}><ArrowDownUp size={14} aria-hidden />{t("Sort")}{view.sort.length > 0 && <span className="text-caption tabular-nums text-accent">{view.sort.length}</span>}<ChevronRight className="ml-auto text-faint" size={13} aria-hidden /></MenuItem>
             <MenuItem onSelect={() => onMenuChange("display")}><SlidersHorizontal size={14} aria-hidden />{t("Display")}<ChevronRight className="ml-auto text-faint" size={13} aria-hidden /></MenuItem>
-            <div className="my-1 border-t border-border" />
+            <MenuSeparator />
             </>}
             {onNewTask && headSlot === undefined && <MenuItem onSelect={() => { close(); onNewTask(); }}><Plus size={14} aria-hidden />{t("New task")}</MenuItem>}
             {onToggleSelection && <MenuItem onSelect={() => { close(); onToggleSelection(); }}>{t(selecting ? "Exit selection" : "Select tasks")}</MenuItem>}
             {onExport && <MenuItem disabled={exportDisabled} onSelect={() => { close(); onExport(); }}>{t("Export all filtered tasks")}</MenuItem>}
             {manageFields && <MenuItem onSelect={() => { close(); setFieldManagerOpen(true); }}>{t("Manage fields")}</MenuItem>}
-            {manageFields && <div data-task-fields className="mt-1 space-y-1.5 border-t border-border p-2 text-small">
+            {manageFields && <>
+              <MenuSeparator />
+              <div data-task-fields className="space-y-1.5 p-2 text-small">
               {fields.map((field) => (
                 <div key={field.id} className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-text">{field.name}</span>
@@ -521,7 +524,7 @@ export function TaskViewBar({
                   </button>
                 </div>
               ))}
-              <div className="flex items-center gap-1 border-t border-border pt-1.5">
+              <div className="mt-2 flex items-center gap-1">
                 <input
                   data-task-field-name
                   value={name}
@@ -560,7 +563,8 @@ export function TaskViewBar({
                 <Plus size={12} /> {t("Add field")}
               </button>
               {error && <div className="text-danger">{t(error)}</div>}
-            </div>}
+              </div>
+            </>}
           </>)}
         </Menu>
   );

@@ -218,7 +218,7 @@ function ChannelBadge({
       <span className="inline-flex items-center gap-1 text-caption tabular-nums text-muted">
         <i className="inline-block size-[6px] rounded-full bg-[#4cb782]" aria-hidden />
         <span>{name}</span>
-        {result.ms !== null && <span className="text-faint">{result.ms} ms</span>}
+        {result.ms !== null && <span className="whitespace-nowrap text-faint">{result.ms}{"\u00A0"}ms</span>}
         {result.model && <span className="max-w-[160px] truncate font-mono text-faint">({result.model})</span>}
       </span>
     );
@@ -647,9 +647,9 @@ export function ModelKeysSection({
       const sub = preset ? hostOf(preset.baseUrl) : t("Any OpenAI- or Anthropic-format address");
       return (
         <button key={preset?.id ?? "custom"} type="button" onClick={() => pickPreset(preset)} data-testid={`model-preset-${preset?.id ?? "custom"}`}
-          className="flex h-[52px] min-w-0 flex-col items-start justify-center overflow-hidden rounded-lg border border-border bg-bg px-3 text-left transition-[background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-active active:scale-[0.98]">
+          className="flex min-h-[56px] min-w-0 flex-col items-start justify-center overflow-hidden rounded-lg border border-border bg-bg px-3 py-2 text-left transition-[background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-active active:scale-[0.98]">
           <span className="w-full truncate text-body font-medium text-text">{preset ? preset.label : t("Custom")}</span>
-          <span title={sub} className="w-full truncate text-small text-faint">{sub}</span>
+          <span title={sub} className="mt-0.5 w-full truncate text-small text-faint">{sub}</span>
         </button>
       );
     };
@@ -661,11 +661,11 @@ export function ModelKeysSection({
           <div className="space-y-4" data-testid="model-preset-picker">
             <div>
               <div className="mb-2 text-small text-faint">{t("Services")}</div>
-              <div className="grid grid-cols-3 gap-2">{SERVICE_PRESETS.map(tile)}</div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">{SERVICE_PRESETS.map(tile)}</div>
             </div>
             <div>
               <div className="mb-2 text-small text-faint">{t("On this computer")}</div>
-              <div className="grid grid-cols-3 gap-2">{LOCAL_PRESETS.map(tile)}{tile(null)}</div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">{LOCAL_PRESETS.map(tile)}{tile(null)}</div>
             </div>
             <div className="flex justify-end">
               <button type="button" onClick={() => begin("list")} className={SETTINGS_GHOST_BTN}>{t("Cancel")}</button>
@@ -748,17 +748,17 @@ export function ModelKeysSection({
             </SettingsField>
             <SettingsField label={t("OpenAI-format address")} htmlFor="model-keys-base-url">
               <input id="model-keys-base-url" spellCheck={false} value={form.baseUrl} onChange={(event) => setForm({ ...form, baseUrl: event.target.value })}
-                placeholder="https://api.example.com/v1" className={`${SETTINGS_INPUT} font-mono`} />
+                placeholder="https://api.example.com/v1" className={`${SETTINGS_INPUT} font-mono !text-small`} />
             </SettingsField>
             <SettingsField label={t("Anthropic-format address")} htmlFor="model-keys-anthropic-url">
               <input id="model-keys-anthropic-url" spellCheck={false} value={form.anthropicUrl} onChange={(event) => setForm({ ...form, anthropicUrl: event.target.value })}
-                placeholder={t("Optional. Claude Code runs on this address.")} className={`${SETTINGS_INPUT} font-mono`} />
+                placeholder={t("Optional. Claude Code runs on this address.")} className={`${SETTINGS_INPUT} font-mono !text-small`} />
             </SettingsField>
             {!form.preset?.local && (
               <SettingsField label={t("API key")} htmlFor="model-keys-key">
                 <span className="flex w-full items-center gap-2">
                   <input id="model-keys-key" type="password" autoComplete="new-password" spellCheck={false} value={form.key} onChange={(event) => setForm({ ...form, key: event.target.value })}
-                    placeholder={form.id ? t("Leave blank to keep the saved one") : localAddress(form.baseUrl) ? t("Optional for a server on this computer") : ""} className={`${SETTINGS_INPUT} font-mono`} />
+                    placeholder={form.id ? t("Leave blank to keep the saved one") : localAddress(form.baseUrl) ? t("Optional for a server on this computer") : ""} className={`${SETTINGS_INPUT} font-mono !text-small`} />
                   {preset?.keyUrl && (
                     <a href={preset.keyUrl} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 text-small text-muted hover:text-text" data-testid="model-key-link">
                       {t("Get a key")}<ArrowUpRight size={13} aria-hidden />
@@ -851,7 +851,7 @@ export function ModelKeysSection({
                       }
                     }}
                     placeholder={t("Add a model by name")}
-                    className={`${SETTINGS_INPUT} font-mono`}
+                    className={`${SETTINGS_INPUT} font-mono !text-small`}
                   />
                   <button
                     type="button"
@@ -908,7 +908,7 @@ export function ModelKeysSection({
                         )}
                       </div>
                     )}
-                    <div className="max-h-[260px] divide-y divide-border-soft overflow-y-auto px-2 py-1">
+                    <div className="max-h-[260px] space-y-0.5 overflow-y-auto p-1.5">
                       {visibleModels.length === 0 ? (
                         <p className="px-2 py-3 text-small text-faint">{t("No models match this filter.")}</p>
                       ) : (
@@ -918,7 +918,7 @@ export function ModelKeysSection({
                           const nonChat = isNonChatModel(model);
                           const stale = Boolean(offeredSet && !offeredSet.has(model));
                           return (
-                            <div key={model} className="py-1.5">
+                            <div key={model} className="rounded-md px-1.5 py-1.5 transition-colors hover:bg-surface">
                               <div className="flex items-center gap-2">
                                 <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                                   <input
@@ -948,9 +948,9 @@ export function ModelKeysSection({
                                 </label>
                                 {testResult && (
                                   testResult.ok ? (
-                                    <span className="inline-flex shrink-0 items-center gap-1 text-caption tabular-nums text-[#17694a]" data-testid="model-test-badge">
+                                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption tabular-nums text-[#17694a]" data-testid="model-test-badge">
                                       <i className="inline-block size-[6px] rounded-full bg-[#4cb782]" aria-hidden />
-                                      {testResult.ms !== null ? `${testResult.ms} ms` : t("OK")}
+                                      {testResult.ms !== null ? `${testResult.ms}\u00A0ms` : t("OK")}
                                     </span>
                                   ) : (
                                     <span className="inline-flex shrink-0 items-center gap-1 text-caption text-danger" data-testid="model-test-badge">
@@ -1052,7 +1052,7 @@ export function ModelKeysSection({
                     last.ok ? (
                       <span>
                         <i className="mr-1.5 inline-block size-[7px] rounded-full bg-[#4cb782] align-middle" aria-hidden />
-                        {t("Test passed · {ms} ms", { ms: last.ms ?? "—" })}
+                        <span className="whitespace-nowrap">{t("Test passed · {ms} ms", { ms: last.ms ?? "—" })}</span>
                         {last.modelTested && <> · <span className="font-mono">{last.modelTested}</span></>}
                         {typeof last.modelsCount === "number" && <> · {t("{count} from /models", { count: last.modelsCount })}</>}
                         {" · "}
@@ -1072,7 +1072,7 @@ export function ModelKeysSection({
                   ) : store.test ? t("Not tested yet") : t("Update the desktop app to run live tests")}
                 </div>
                 {last?.staleModels && last.staleModels.length > 0 && (
-                  <div className="mt-1 text-caption text-[#b45309]" data-testid="model-endpoint-stale">
+                  <div className="mt-1 text-meta tabular-nums text-[#b45309]" data-testid="model-endpoint-stale">
                     {t("{count} saved model(s) not listed by /models — edit to update", { count: last.staleModels.length })}
                   </div>
                 )}
@@ -1082,7 +1082,7 @@ export function ModelKeysSection({
                     <ChannelBadge name="Anthropic" result={last.anthropic} t={t} />
                   </div>
                 )}
-                <div className="mt-1 text-meta text-faint" data-testid="model-endpoint-harnesses">{t("Used by: {names}", { names: harnessesFor(endpoint).join(", ") })}</div>
+                <div className="mt-1.5 text-meta text-faint" data-testid="model-endpoint-harnesses">{t("Used by: {names}", { names: harnessesFor(endpoint).join(", ") })}</div>
               </div>
               <span className="flex items-center gap-2 pt-0.5">
                 {store.test && (
@@ -1144,7 +1144,7 @@ export function ModelKeysSection({
           </SettingsField>
         </SettingsGroup>
       )}
-      <p className="text-small leading-relaxed text-faint">{intro}</p>
+      <p className="max-w-[58ch] text-small leading-relaxed text-faint">{intro}</p>
     </div>
   );
 }

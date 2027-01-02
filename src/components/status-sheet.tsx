@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { updateIssueAction } from "@/app/actions";
 import { StatusIcon, STATUS_META } from "@/components/icons";
-import { useT } from "@/components/i18n-context";
+import { interpolate, useT } from "@/components/i18n-context";
 import type { Status } from "@/lib/issues";
 
 // The sheet lists statuses in their lifecycle order (p21/05), not the list's grouping order.
@@ -37,11 +37,13 @@ export function StatusSheet({ workspaceId, task, onClose }: {
         <Dialog.Content aria-describedby={undefined} data-testid="status-sheet"
           className="fixed inset-x-0 bottom-0 z-[70] rounded-t-2xl bg-bg px-1.5 pb-[calc(12px+env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_24px_rgba(0,0,0,.08)]">
           <div className="mx-auto mb-2 h-1 w-9 rounded-full bg-border-strong" aria-hidden />
-          <Dialog.Title className="px-2.5 pb-1.5 text-small font-normal text-muted">{t("Status · {ref}", { ref: task.ref })}</Dialog.Title>
+          <Dialog.Title className="px-2.5 pb-1.5 text-small font-normal text-muted">
+            {interpolate(t("Status · {ref}"), { ref: <span className="font-mono tabular-nums">{task.ref}</span> })}
+          </Dialog.Title>
           {error && <p role="alert" className="px-2.5 pb-1 text-small text-danger">{error}</p>}
           {SHEET_ORDER.map((status) => (
             <button key={status} type="button" disabled={busy} onClick={() => void choose(status)}
-              className={`flex h-11 w-full items-center gap-3 rounded-lg px-2.5 text-left text-lead text-text disabled:opacity-60 ${status === task.status ? "bg-elevated" : ""}`}>
+              className={`flex h-11 w-full items-center gap-3 rounded-lg px-2.5 text-left text-prose text-text disabled:opacity-60 ${status === task.status ? "bg-elevated" : ""}`}>
               <StatusIcon status={status} size={16} />
               {t(STATUS_META[status].label)}
               {status === task.status && <Check size={16} className="ml-auto text-muted" aria-label={t("Current")} />}

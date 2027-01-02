@@ -195,7 +195,7 @@ function CyclesTab({
         <PageHead title={t("Planning")} tabs={tabs} />
         <div className="mx-auto mt-[154px] flex max-w-[420px] flex-col items-center px-6 text-center" data-testid="planning-empty-cycles">
           <h2 className="text-lead font-semibold text-text">{t("Plan work in cycles")}</h2>
-          <p className="mt-2 text-balance text-body leading-[1.6] text-muted">
+          <p className="mt-2 text-body text-muted">
             {t("A cycle is a fixed run of one or two weeks. Unfinished tasks move to the next one, and the burndown shows whether you will make it.")}
           </p>
           <span className="mt-4 flex items-center gap-2">
@@ -230,7 +230,7 @@ function CyclesTab({
         <Link href={cycleHref(prev.id)} scroll={false} aria-label={t("Previous cycle")} className={SMALL_ICON}><ChevronLeft aria-hidden /></Link>
       ) : <span className={`${SMALL_ICON} opacity-30`} aria-hidden><ChevronLeft /></span>}
       <Menu width={300} align="right" ariaLabel={t("Pick a cycle")}
-        triggerClassName="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-small text-muted transition-colors hover:bg-active hover:text-text"
+        triggerClassName="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-small tabular-nums text-muted transition-colors hover:bg-active hover:text-text"
         trigger={<>{current ? `${formatCycleName(current.name, t)} · ${formatDayRange(current.startsAt, current.endsAt, locale)}` : t("Pick a cycle")}<ChevronDown size={12} className="text-faint" aria-hidden /></>}>
         {(close) => (
           <div data-testid="cycle-list">
@@ -241,8 +241,8 @@ function CyclesTab({
                   <Link key={cycle.id} href={cycleHref(cycle.id)} scroll={false} onClick={close}
                     data-testid={`cycle-row-${cycle.number}`} aria-current={cycle.id === selectedCycleId ? "true" : undefined}
                     className={`flex items-baseline gap-2 rounded-md px-2 py-1.5 text-small transition-colors hover:bg-active ${cycle.id === selectedCycleId ? "bg-active" : ""}`}>
-                    <span className="truncate text-text">{formatCycleName(cycle.name, t)}</span>
-                    <span className="truncate text-caption text-faint">{formatDayRange(cycle.startsAt, cycle.endsAt, locale)}</span>
+                    <span className="truncate tabular-nums text-text">{formatCycleName(cycle.name, t)}</span>
+                    <span className="truncate text-caption tabular-nums text-faint">{formatDayRange(cycle.startsAt, cycle.endsAt, locale)}</span>
                     <span className="ml-auto shrink-0 text-caption tabular-nums text-faint">{cycle.progress.done}/{cycle.progress.total - cycle.progress.canceled}</span>
                   </Link>
                 ))}
@@ -381,7 +381,7 @@ function CycleDetailPanel({
   const members = [...detail.members].sort((a, b) => Number(b.id === currentUserId) - Number(a.id === currentUserId));
 
   return (
-    <div className="flex min-h-0 flex-1" data-testid={`cycle-detail-${cycle.number}`}>
+    <div className="flex min-h-0 flex-1 max-[760px]:flex-col" data-testid={`cycle-detail-${cycle.number}`}>
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 pb-8 pt-4" data-testid="cycle-tasks">
         {detail.tasks.length === 0 ? (
           <p className="px-1 py-6 text-body text-faint" data-testid="cycle-tasks-empty">
@@ -398,7 +398,7 @@ function CycleDetailPanel({
                 <button type="button" onClick={() => openIssue(task.id)} data-testid="cycle-task-row"
                   className="flex min-w-0 flex-1 items-center gap-3 text-left">
                   <StatusIcon status={task.status} size={14} />
-                  <span className="w-[72px] shrink-0 text-meta tabular-nums tracking-[0.02em] text-faint">{issueRef(task)}</span>
+                  <span className="w-[72px] shrink-0 whitespace-nowrap font-mono text-meta tabular-nums tracking-[0.02em] text-faint">{issueRef(task)}</span>
                   <span className={`min-w-0 flex-1 truncate text-body ${task.status === "done" ? "text-muted" : "text-text"}`}>{task.title}</span>
                   <span className="flex w-4 shrink-0 justify-center">{task.priority > 0 ? <PriorityIcon priority={task.priority} size={14} /> : null}</span>
                   <span className="flex w-[44px] shrink-0 justify-end -space-x-1">
@@ -418,7 +418,7 @@ function CycleDetailPanel({
         ))}
       </div>
 
-      <aside className="w-[340px] shrink-0 overflow-y-auto border-l border-border-soft px-5 pb-8 pt-[18px]" data-testid="cycle-side">
+      <aside className="w-[340px] shrink-0 overflow-y-auto border-l border-border-soft px-5 pb-8 pt-[18px] max-[760px]:w-full max-[760px]:border-l-0 max-[760px]:border-t" data-testid="cycle-side">
         <div className="flex items-baseline gap-2.5">
           <h2 className="text-title font-semibold text-text">{formatCycleName(cycle.name, t)}</h2>
           {cycle.status === "active" && <span className="text-meta tabular-nums text-faint">{t("Day {day} of {days}", { day: dayOf, days })}</span>}
@@ -426,7 +426,7 @@ function CycleDetailPanel({
         <div className="mt-4 grid grid-cols-3 overflow-hidden rounded-[10px] border border-border-soft" data-testid="cycle-progress">
           {[[committed, t("Committed")], [cycle.progress.done, t("Done")], [cycle.progress.open, t("Remaining")]].map(([value, label], index) => (
             <div key={String(label)} className={`px-3.5 py-2.5 ${index > 0 ? "border-l border-border-soft" : ""}`}>
-              <div className="text-heading font-semibold tabular-nums leading-tight text-text">{value}</div>
+              <div className="text-heading font-semibold tabular-nums text-text">{value}</div>
               <div className="mt-0.5 text-meta text-muted">{label}</div>
             </div>
           ))}
@@ -489,7 +489,7 @@ function CycleDetailPanel({
                       });
                     }} />
                     <span className="min-w-0 flex-1 truncate text-body">{task.title}</span>
-                    <span className="flex shrink-0 items-center gap-1 text-small text-faint">
+                    <span className="flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-meta tabular-nums text-faint">
                       <ProjectIcon color={task.projectColor} icon={task.projectIcon} size={12} />
                       {issueRef(task)}
                     </span>
@@ -501,7 +501,7 @@ function CycleDetailPanel({
         </div>
         <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
           <button type="button" onClick={() => onAddOpen(false)} className={quietButton}>{t("Cancel")}</button>
-          <button type="button" onClick={addTasks} disabled={saving || picked.size === 0} className={primaryButton} data-testid="cycle-add-submit">
+          <button type="button" onClick={addTasks} disabled={saving || picked.size === 0} className={`${primaryButton} tabular-nums`} data-testid="cycle-add-submit">
             {t("Add {count} tasks", { count: picked.size })}
           </button>
         </div>

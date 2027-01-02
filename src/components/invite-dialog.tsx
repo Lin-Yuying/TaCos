@@ -105,7 +105,7 @@ export function InviteDialog({
           <span className="flex-1" />
           <button type="button" onClick={onClose} className={GHOST_BTN}>{t("Cancel")}</button>
           {isAdmin && (
-            <button type="button" disabled={!entries.length || busy} onClick={() => void send()} className={PRIMARY} data-invite-send>
+            <button type="button" disabled={!entries.length || busy} onClick={() => void send()} className={`${PRIMARY} tabular-nums`} data-invite-send>
               {entries.length === 0 ? t("Send invites") : entries.length === 1 ? t("Send 1 invite") : t("Send {n} invites", { n: entries.length })}
             </button>
           )}
@@ -149,7 +149,7 @@ export function InviteDialog({
           <div className="flex items-center gap-2">
             <span className={`${FIELD} text-muted`}>
               <Link2 size={14} className="shrink-0 text-faint" aria-hidden />
-              <span className="truncate" data-testid="invite-link">{link ? link.replace(/^https?:\/\//, "") : t("No active code")}</span>
+              <span className="truncate font-mono text-small" data-testid="invite-link">{link ? link.replace(/^https?:\/\//, "") : t("No active code")}</span>
             </span>
             <button type="button" disabled={!link} onClick={() => void copyLink()} className={GHOST_BTN}>
               <Copy />{copied ? t("Copied") : t("Copy link")}
@@ -162,7 +162,7 @@ export function InviteDialog({
             {invite ? (
               <>
                 <span className="font-mono text-title font-semibold leading-none tracking-[.12em] text-text" data-testid="join-code">{invite.code}</span>
-                <span className="ml-1.5 text-small text-faint">{expiryLabel(invite.expiresAt, t)}</span>
+                <span className="ml-1.5 text-small tabular-nums text-faint">{expiryLabel(invite.expiresAt, t)}</span>
               </>
             ) : (
               <span className="text-small text-faint">{t("No active code")}</span>

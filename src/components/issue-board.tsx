@@ -17,7 +17,7 @@ import { BOARD_STATUS_ORDER, STATUS_META, type Status } from "@/lib/constants";
 import { PAGE_BOARD } from "@/lib/page-chrome";
 import { issueRef } from "@/lib/format";
 import type { IssueWithLabels } from "@/lib/issues";
-import { useT } from "@/components/i18n-context";
+import { useLocale, useT } from "@/components/i18n-context";
 import type { TaskGroup } from "@/lib/view-grouping";
 import { VIEW_PROPERTIES, type ViewGrouping, type ViewProperty } from "@/lib/task-view";
 
@@ -41,6 +41,7 @@ function BoardCard({
   selection?: TaskSelection;
 }) {
   const t = useT();
+  const locale = useLocale();
   const { openIssue, openIssueId } = useUI();
   const assigneeHref = useAssigneeHref();
   const opened = openIssueId === issue.id;
@@ -83,18 +84,18 @@ function BoardCard({
           />
         ) : null}
         {show("priority") && issue.priority ? <PriorityIcon priority={issue.priority} size={14} /> : null}
-        {show("id") ? <span className="truncate tabular-nums">{issueRef(issue)}</span> : null}
+        {show("id") ? <span className="truncate font-mono tabular-nums">{issueRef(issue)}</span> : null}
         {show("assignee") ? <span className="ml-auto flex shrink-0 items-center"><TaskAssigneeFace issue={issue} hrefFor={assigneeHref} /></span> : null}
       </div>
-      <h3 className="m-0 line-clamp-2 text-body font-normal leading-[1.48] text-text">
+      <h3 className="m-0 line-clamp-2 text-body font-normal leading-[1.5] text-text [text-wrap:pretty]">
         {issue.title}
       </h3>
       {(run || (show("dueDate") && issue.dueDate) || (show("project")) || (show("labels") && issue.labels.length > 0)) && (
         <div className="flex min-w-0 items-center gap-2 overflow-hidden text-meta text-faint">
           {run && <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-muted"><AgentFace size={18} /><span className="truncate">{t(run)}</span></span>}
-          {show("dueDate") && issue.dueDate && <span className="flex shrink-0 items-center gap-1 tabular-nums"><Calendar size={12} aria-hidden />{formatDue(issue.dueDate)}</span>}
+          {show("dueDate") && issue.dueDate && <span className="flex shrink-0 items-center gap-1 tabular-nums"><Calendar size={12} aria-hidden />{formatDue(issue.dueDate, locale)}</span>}
           {show("project") && <span className="flex min-w-0 items-center gap-1.5"><ProjectIcon color={issue.projectColor} icon={issue.projectIcon} size={12} /><span className="truncate">{issue.projectName}</span></span>}
-          {show("labels") && issue.labels.slice(0, 2).map((label) => <LabelPill key={label.id} name={label.name} color={label.color} small />)}
+          {show("labels") && issue.labels.slice(0, 2).map((label) => <LabelPill key={label.id} name={label.name} color={label.color} small maxWidth={96} />)}
         </div>
       )}
     </article>
@@ -282,7 +283,7 @@ export function IssueBoard({
               <span className="truncate text-small font-medium text-muted">
                 {t(column.label)}
               </span>
-              <span className="text-small text-faint">{column.tasks.length}</span>
+              <span className="text-small tabular-nums text-faint">{column.tasks.length}</span>
               <span className="flex-1" />
               {status && <AddIssueButton status={status} />}
             </header>
@@ -312,7 +313,9 @@ export function IssueBoard({
 }
 
 /** "Dec 5": the board card's due date (design-final p02/04). */
-function formatDue(date: string): string {
+function formatDue(date: string, locale: string): string {
   const at = new Date(`${date}T00:00:00`);
-  return Number.isNaN(at.getTime()) ? date : at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return Number.isNaN(at.getTime())
+    ? date
+    : at.toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric" });
 }

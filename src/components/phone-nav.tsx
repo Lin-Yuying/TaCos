@@ -67,9 +67,9 @@ export function PhoneNav({ workspaceId, workspaceName, switcher, projects, accou
             <div className="border-b border-border px-3 py-2.5">{switcher}</div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               {entries.map((entry) => (
-                <Link key={entry.key} href={entry.href} onClick={() => setDrawer(false)} className="flex min-h-11 items-center gap-2.5 truncate px-4 py-2.5 text-body text-text">
+                <Link key={entry.key} href={entry.href} onClick={() => setDrawer(false)} className="flex min-h-11 items-center gap-2.5 px-4 py-2.5 text-body text-text">
                   {"icon" in entry && entry.icon}
-                  <span className="truncate">{entry.label}</span>
+                  <span className="min-w-0 truncate">{entry.label}</span>
                 </Link>
               ))}
             </div>

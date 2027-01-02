@@ -3,7 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import type { ReactNode } from "react";
 
 export const MODAL_HEAD = "flex items-center gap-2 px-5 pb-2 pt-4";
-export const MODAL_TITLE = "min-w-0 flex-1 text-lead font-semibold";
+export const MODAL_TITLE = "min-w-0 flex-1 text-balance text-lead font-semibold";
 export const MODAL_BODY = "flex flex-col gap-3 px-5 pb-4 text-body";
 export const MODAL_FOOT = "flex justify-end gap-2 border-t border-border-soft px-5 py-3";
 

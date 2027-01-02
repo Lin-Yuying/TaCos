@@ -89,7 +89,7 @@ export function ProjectOverviewCover({ workspaceId, projectId, savedCover, canEd
         </div>
       )}
       {busy && <p role="status" className="pt-1 text-small text-muted">{t("Saving…")}</p>}
-      {error && <p role="alert" className="pt-1 text-small text-danger">{t(error)}</p>}
+      {error && <p role="alert" className="pt-1 text-small text-danger">{t(error).replace(/(\d) (MB|KB|GB)\b/g, "$1\u00A0$2")}</p>}
     </div>
   );
 }

@@ -111,7 +111,7 @@ function ContextItem({ children, onSelect, disabled }: { children: React.ReactNo
 }
 
 function Shortcut({ keys }: { keys: string }) {
-  return <span className="ml-auto pl-4 text-caption text-faint">{keys}</span>;
+  return <span className="ml-auto pl-4 font-mono text-caption tabular-nums text-faint">{keys}</span>;
 }
 
 
@@ -1469,7 +1469,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
       />
       {/* Blocks are inserted with "/" or from the right-click menu, and a table is edited from
           its bubble menu or the right-click menu, so the editor has no toolbar row above it. */}
-      {uploads.some(item=>item.status!=="done")&&<div className="mb-2 space-y-1 text-small text-muted" aria-live="polite">{uploads.filter(item=>item.status!=="done").map(item=><div key={item.id} className="flex flex-wrap items-center gap-2"><span>{t(item.status==="uploading"?"Uploading {name} {progress}%":item.status==="queued"?"Waiting to upload {name}":item.status==="failed"?"Could not upload {name}":"Upload of {name} cancelled",{name:item.file.name,progress:String(item.progress)})}</span>{item.error&&<span role="alert" className="text-danger">{t(item.error)}</span>}{["queued","uploading"].includes(item.status)?<button type="button" onClick={()=>{item.controller.abort();uploadsRef.current=uploadsRef.current.map(row=>row.id===item.id?{...row,status:"cancelled"}:row);setUploads(uploadsRef.current);}}>{t("Cancel")}</button>:<><button type="button" onClick={()=>{if(editor&&!editor.isDestroyed)editor.view.dispatch(editor.state.tr.setMeta(uploadMarkersKey,{remove:item.id}));uploadsRef.current=uploadsRef.current.filter(row=>row.id!==item.id);setUploads(uploadsRef.current);}}>{t("Dismiss")}</button>{item.status!=="done"&&<button type="button" disabled={!editable} onClick={()=>void runUpload.current(item)}>{t("Retry")}</button>}</>}</div>)}</div>}
+      {uploads.some(item=>item.status!=="done")&&<div className="mb-2 space-y-1 text-small text-muted" aria-live="polite">{uploads.filter(item=>item.status!=="done").map(item=><div key={item.id} className="flex flex-wrap items-center gap-2"><span className="tabular-nums">{t(item.status==="uploading"?"Uploading {name} {progress}%":item.status==="queued"?"Waiting to upload {name}":item.status==="failed"?"Could not upload {name}":"Upload of {name} cancelled",{name:item.file.name,progress:String(item.progress)})}</span>{item.error&&<span role="alert" className="text-danger">{t(item.error)}</span>}{["queued","uploading"].includes(item.status)?<button type="button" onClick={()=>{item.controller.abort();uploadsRef.current=uploadsRef.current.map(row=>row.id===item.id?{...row,status:"cancelled"}:row);setUploads(uploadsRef.current);}}>{t("Cancel")}</button>:<><button type="button" onClick={()=>{if(editor&&!editor.isDestroyed)editor.view.dispatch(editor.state.tr.setMeta(uploadMarkersKey,{remove:item.id}));uploadsRef.current=uploadsRef.current.filter(row=>row.id!==item.id);setUploads(uploadsRef.current);}}>{t("Dismiss")}</button>{item.status!=="done"&&<button type="button" disabled={!editable} onClick={()=>void runUpload.current(item)}>{t("Retry")}</button>}</>}</div>)}</div>}
       <Context.Root onOpenChange={(open)=>{if(!open)setContextAt(null);}}>
         <Context.Trigger asChild disabled={!editable||!editor}>
           <div onContextMenuCapture={(event)=>{
@@ -1651,7 +1651,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, {
                 index === pageMenu.selected ? "bg-elevated text-text" : "text-muted"
               }`}
             >
-              <span className="shrink-0 text-lead">{page.icon ?? <FileText size={13} />}</span>
+              <span className="shrink-0 text-lead leading-none">{page.icon ?? <FileText size={13} />}</span>
               <span className="min-w-0 flex-1 truncate">{page.title}</span>
               {page.path && <span className="max-w-40 truncate text-small text-faint">{page.path}</span>}
             </button>

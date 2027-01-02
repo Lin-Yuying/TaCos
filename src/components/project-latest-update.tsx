@@ -38,7 +38,7 @@ function Byline({ update }: { update: ProjectUpdate }) {
   return <span className="inline-flex min-w-0 items-center gap-1.5 text-small font-normal text-faint">
     {update.name && <AssigneeAvatar displayName={update.name} avatar={update.avatar} size={18} />}
     <span className="truncate">{update.name ? `${update.name} · ` : ""}
-      <time dateTime={update.createdAt} title={new Date(update.createdAt).toLocaleString(locale)} suppressHydrationWarning>{agoWords(update.createdAt, locale)}</time>
+      <time dateTime={update.createdAt} title={new Date(update.createdAt).toLocaleString(locale)} className="tabular-nums" suppressHydrationWarning>{agoWords(update.createdAt, locale)}</time>
     </span>
   </span>;
 }
@@ -127,7 +127,7 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
   }
 
   if (!current && !canEdit) return null;
-  const heading = "mb-2 flex min-w-0 items-center gap-2 text-small font-semibold text-muted";
+  const heading = "mb-1.5 flex min-w-0 items-center gap-2 text-small font-semibold text-muted";
 
   const composer = writing && (
     // design-final p03/02 drew the composer; it opens under the latest update (3.0.0).
@@ -149,7 +149,7 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
           placeholder={t("What changed since the last update?")}
           rows={1} maxLength={12000} value={body} onChange={(event) => setBody(event.target.value)}
           onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void publish(); } }}
-          className="block min-h-[25px] w-full resize-none bg-transparent text-body leading-[1.75] text-text outline-none [field-sizing:content] placeholder:text-faint" />
+          className="block min-h-[25px] w-full resize-none bg-transparent text-prose text-text outline-none [field-sizing:content] placeholder:text-faint" />
         <div className="-mx-1.5 mt-3 flex items-center gap-2">
           {aiReady ? <button type="button" className={TEXT_BTN} aria-expanded={aiOpen} onClick={() => setAiOpen(!aiOpen)}>
             <Bot aria-hidden />{t("Write with My agent")}
@@ -214,7 +214,7 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
         </Menu>}
       </div>
       {/* Folded long updates reveal ~4 lines with a clear expand/collapse cue below. */}
-      <div id={id} className={`text-prose ${folded && overflows ? "cursor-pointer" : ""}`}
+      <div id={id} className={`text-prose [&>div>div>div>:first-child]:mt-0 ${folded && overflows ? "cursor-pointer" : ""}`}
         onClick={folded && overflows ? () => setFolded(false) : undefined}>
         <FadedPreview folded={folded} height={FOLDED_HEIGHT} onOverflowChange={setOverflows}><Markdown source={current.body} prose /></FadedPreview>
       </div>
@@ -234,11 +234,11 @@ export function ProjectLatestUpdate({ workspaceId, projectId, latest, canEdit, c
       {composer}
       {error && <p role="alert" className="mt-1 text-small text-danger">{t(error)}</p>}
       {all && <DialogFrame onClose={() => setAll(null)} from={t("Project")} title={t("All updates")} width={640}>
-        <ol data-testid="project-updates-list" className="flex flex-col">
+        <ol data-testid="project-updates-list" className="flex flex-col gap-6">
           {all.map((update) => (
-            <li key={update.id} className="flex flex-col gap-1.5 border-t border-border-soft py-3.5 first:border-t-0 first:pt-0">
+            <li key={update.id} className="flex flex-col gap-1.5">
               <div className="flex min-w-0 items-center gap-2"><HealthLabel health={update.health} /><Byline update={update} /></div>
-              <div className="text-prose"><Markdown source={update.body} prose /></div>
+              <div className="text-prose [&>div>:first-child]:mt-0"><Markdown source={update.body} prose /></div>
             </li>
           ))}
         </ol>

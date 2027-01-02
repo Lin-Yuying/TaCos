@@ -462,10 +462,10 @@ export function AgentTurnScrubber({
         >
           {hoveredItem.kind === "group" ? (
             <div className="w-[336px] max-w-full rounded-[14px] bg-overlay p-3.5 text-text shadow-[var(--shadow-popover)]">
-              <div className="truncate text-body font-semibold leading-snug text-text">
+              <div className="truncate text-body font-semibold leading-[1.45] text-text">
                 {hoveredItem.title || t("Earlier conversation")}
               </div>
-              <div className="mt-0.5 text-meta text-faint">
+              <div className="mt-0.5 text-meta tabular-nums text-faint">
                 {[
                   formatGroupRange(hoveredItem, locale),
                   t("{count} turns", { count: String(hoveredItem.turns.length) }),
@@ -490,7 +490,7 @@ export function AgentTurnScrubber({
                           : "text-text/85 hover:bg-surface"
                       }`}
                     >
-                      <span className="w-[54px] shrink-0 tabular-nums text-caption text-faint">
+                      <span className="min-w-[58px] shrink-0 whitespace-nowrap tabular-nums text-caption text-faint">
                         {formatClock(turn.createdAt, locale) || `#${turn.index}`}
                       </span>
                       <span className="min-w-0 flex-1 truncate">
@@ -510,10 +510,10 @@ export function AgentTurnScrubber({
               }}
               className="block w-[308px] max-w-full rounded-[14px] bg-overlay p-3.5 text-left text-text shadow-[var(--shadow-popover)] transition-colors hover:bg-overlay"
             >
-              <div className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-text">
+              <div className="line-clamp-2 text-small font-semibold leading-[1.45] text-text">
                 {hoveredItem.turn.prompt || t("Turn {index}", { index: String(hoveredItem.turn.index) })}
               </div>
-              <div className="mt-1.5 line-clamp-3 text-[12.5px] leading-[1.52] text-muted">
+              <div className="mt-1.5 line-clamp-3 text-meta leading-[1.5] text-muted">
                 {hoveredItem.turn.reply || t("Waiting for reply…")}
               </div>
               <div className="mt-2.5 flex items-center justify-between gap-2 text-caption tabular-nums text-faint">

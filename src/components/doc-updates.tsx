@@ -177,7 +177,7 @@ export function DocUpdatesPanel({
       <div className="min-h-0 flex-1 overflow-y-auto">
         {error && <div className="px-3 pb-2 text-small text-danger">{t(error)} <button onClick={()=>void load()} className="underline">{t("Retry")}</button></div>}
         {versions === null && !error && <p className="px-3 py-2 text-small text-faint">{t("Loading…")}</p>}
-        {groups?.length === 0 && <p className="px-3 py-2 text-body text-faint">{t("No updates yet.")}</p>}
+        {groups?.length === 0 && <p className="px-3 py-2 text-small text-faint">{t("No updates yet.")}</p>}
         {groups?.filter(group=>group.versions.some(version=>`${versionLabel(version,t)} ${version.seq} ${version.updatedAt} ${version.title}`.toLowerCase().includes(query.toLowerCase()))).slice(0,limit).map((group) => {
           const newest = group.versions[0];
           if (!newest) return null;
@@ -193,8 +193,8 @@ export function DocUpdatesPanel({
               : versionLabel(newest, t);
           const isSelected = selected === group.id;
           return (
-            <div key={group.id} className="border-b border-border-soft">
-              <div className={`flex items-center gap-2 px-3 py-2.5 transition-colors ${isSelected ? "bg-surface" : "hover:bg-surface/60"}`}>
+            <div key={group.id} className={`mx-2 my-0.5 rounded-lg transition-colors ${isSelected ? "bg-surface" : "hover:bg-surface/60"}`}>
+              <div className="flex items-center gap-2 px-2.5 py-2">
                 <button
                   type="button"
                   onClick={() => void (isSelected ? (selectedRef.current=null,setSelected(null),setChange(null)) : open(newest.id, oldest.id))}
@@ -219,7 +219,7 @@ export function DocUpdatesPanel({
                       {isCurrent && <span className="ml-auto shrink-0 rounded bg-elevated px-1.5 py-px text-caption text-muted">{t("Current")}</span>}
                     </span>
                     <span className="mt-0.5 flex items-center gap-1.5 text-caption text-faint">
-                      <span className="tabular-nums">
+                      <span className="font-mono tabular-nums">
                         {multiple
                           ? t("v{from}–v{to}", { from: String(oldest.seq), to: String(newest.seq) })
                           : `v${newest.seq}`}
@@ -279,7 +279,7 @@ export function DocUpdatesPanel({
                           <span className="min-w-0 flex-1 truncate text-text">
                             {version.actor?.displayName || t("Someone")}
                           </span>
-                          <span className="shrink-0 text-caption tabular-nums text-faint">v{version.seq}</span>
+                          <span className="shrink-0 font-mono text-caption tabular-nums text-faint">v{version.seq}</span>
                           {canEdit && version.id !== current && (
                             <button
                               type="button"

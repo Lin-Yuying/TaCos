@@ -93,8 +93,8 @@ export function AssigneeAvatar({
   } else {
     face = (
       <span
-        className="flex shrink-0 items-center justify-center rounded-full bg-elevated font-semibold text-muted"
-        style={{ width: size, height: size, fontSize: size >= 36 ? 14 : size >= 28 ? 12.5 : 11 }}
+        className="flex shrink-0 items-center justify-center rounded-full bg-elevated font-medium leading-none text-muted"
+        style={{ width: size, height: size, fontSize: size >= 36 ? 14 : size >= 28 ? 12 : 11 }}
         title={displayName}
       >
         {initials(displayName)}
@@ -160,7 +160,7 @@ export function AssigneeStack({
           />
         </span>
       ))}
-      {hidden > 0 && <span className="ml-1 text-caption text-faint">+{hidden}</span>}
+      {hidden > 0 && <span className="ml-1 text-caption tabular-nums text-faint">+{hidden}</span>}
     </span>
   );
 }
@@ -266,7 +266,7 @@ export function IssueTable({
   const [sheetFor, setSheetFor] = useState<IssueWithLabels | null>(null);
   const COLUMN_WIDTH: Record<Column, string> = {
     select: "16px", status: "16px", id: "72px", title: "minmax(0,1fr)", run: variant === "mine" ? "150px" : "112px",
-    labels: "120px", due: "64px", estimate: "32px", priority: "16px", project: variant === "claim" ? "120px" : "104px",
+    labels: "120px", due: "78px", estimate: "32px", priority: "16px", project: variant === "claim" ? "120px" : "104px",
     assignee: "20px", dates: variant === "claim" ? "72px" : "64px", actions: "176px",
   };
   const groups = useMemo(() => {
@@ -401,7 +401,7 @@ export function IssueTable({
         const expanded = !collapsedStatuses.includes(group.key);
         return (
           <div data-task-list-group={group.key} data-task-group-status={status ?? undefined}
-            className="group/gh relative mt-3 flex h-9 max-w-[1160px] items-center gap-2 px-5 first:mt-1">
+            className="group/gh relative mt-5 mb-0.5 flex h-7 max-w-[1160px] items-center gap-2 px-5 first:mt-2">
             <button type="button" aria-expanded={expanded} onClick={() => onToggleStatus(group.key)}
               className={`flex h-full items-center gap-2 rounded-md text-small font-medium text-muted after:absolute after:inset-0 after:cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${expanded ? "" : "-ml-1.5"}`}>
               {!expanded && <ChevronRight size={14} className="text-faint" aria-hidden />}
@@ -426,12 +426,12 @@ export function IssueTable({
               status: twoLine && workspaceId
                 ? <button type="button" aria-label={t("Change status of {ref}", { ref: identifier })} onClick={(event) => { event.stopPropagation(); setSheetFor(issue); }} className="-m-2 flex p-2"><StatusIcon status={issue.status} size={14} /></button>
                 : <StatusIcon status={issue.status} size={14} />,
-              id: <span data-task-column="identifier" title={identifier === issue.identifier ? identifier : `${identifier} · ${issue.identifier}`} className="truncate text-meta tabular-nums text-faint">{identifier}</span>,
+              id: <span data-task-column="identifier" title={identifier === issue.identifier ? identifier : `${identifier} · ${issue.identifier}`} className="truncate font-mono text-meta tabular-nums text-faint">{identifier}</span>,
               title: <span data-task-column="title" className="relative min-w-0">
                 <span title={renameField ? undefined : issue.title} aria-hidden={renameField ? true : undefined} className={`block truncate ${closed ? "text-muted" : ""} ${renameField ? "invisible" : ""}`}>{issue.title}</span>
                 {twoLine && (
                   <span className="mt-0.5 flex items-center gap-2 text-meta tabular-nums text-faint">
-                    <span className="truncate">{identifier}</span>
+                    <span className="truncate font-mono">{identifier}</span>
                     {show("priority") && issue.priority ? <PriorityIcon priority={issue.priority} size={12} /> : null}
                     {show("dates") && <span className="ml-auto shrink-0" suppressHydrationWarning>{listTime(issue.updatedAt, locale)}</span>}
                   </span>

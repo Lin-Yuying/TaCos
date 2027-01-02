@@ -30,6 +30,8 @@ export type InspectorPageRef = {
 export type OutputEntity = {
   key: string;
   kind: "doc" | "task";
+  identifier?: string;
+  title?: string;
   label: string;
   sub: string;
   href?: string;
@@ -67,6 +69,8 @@ export function extractThreadOutputs(input: {
     push({
       key: `task:${activeView.identifier}`,
       kind: "task",
+      identifier: activeView.identifier,
+      title: activeView.taskTitle || undefined,
       label: `${activeView.identifier}${activeView.taskTitle ? ` ${activeView.taskTitle}` : ""}`,
       sub: t("Focus task"),
       href: `/${workspaceId}/issue/${activeView.identifier}`,
@@ -78,6 +82,8 @@ export function extractThreadOutputs(input: {
     push({
       key: `task:${task.ref}`,
       kind: "task",
+      identifier: task.ref,
+      title: task.title || undefined,
       label: `${task.ref} ${task.title}`,
       sub: t("Generated"),
       issueId: task.id,
@@ -143,6 +149,7 @@ export function extractThreadOutputs(input: {
         push({
           key: `task:${target}`,
           kind: "task",
+          identifier: target,
           label: target,
           sub: fmt.action,
           href: `/${workspaceId}/issue/${target}`,
@@ -212,7 +219,7 @@ export function AgentInspector({
       className="flex h-full w-[264px] shrink-0 flex-col border-l border-border-soft bg-surface/50"
     >
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-soft px-3.5">
-        <span className="truncate text-small font-medium text-text">{t("Conversation outputs")}</span>
+        <span className="truncate text-body font-semibold text-text">{t("Conversation outputs")}</span>
         <button
           type="button"
           onClick={onClose}
@@ -259,7 +266,14 @@ export function AgentInspector({
                 <>
                   <span className="flex items-center gap-1.5 text-small font-medium text-text">
                     {icon}
-                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    {item.identifier && (
+                      <span className="shrink-0 font-mono text-meta font-normal tabular-nums text-faint">
+                        {item.identifier}
+                      </span>
+                    )}
+                    {(!item.identifier || item.title) && (
+                      <span className="min-w-0 flex-1 truncate">{item.title ?? item.label}</span>
+                    )}
                   </span>
                   <span className="block pl-5 text-meta text-faint">{item.sub}</span>
                 </>

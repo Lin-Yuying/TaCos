@@ -228,7 +228,7 @@ export function DesktopAppUpdateButton() {
   const readyCard = status?.state === "downloaded" && !preparing && dismissed !== (status.availableVersion ?? "");
   return (
     <>
-      {!readyCard && <div className="ml-1 flex shrink-0 items-center">
+      {!readyCard && <div lang="zh-CN" className="ml-1 flex shrink-0 items-center">
         <div className={PILL}>
           <button
             type="button"
@@ -258,7 +258,7 @@ export function DesktopAppUpdateButton() {
           ) : null}
           <span
             role="tooltip"
-            className="pointer-events-none absolute top-[calc(100%+8px)] right-0 z-[80] max-w-[320px] break-words rounded-md bg-text px-2.5 py-1 text-small font-normal text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+            className="pointer-events-none absolute top-[calc(100%+8px)] right-0 z-[80] max-w-[320px] break-words rounded-md bg-text px-2.5 py-1 text-small font-normal tabular-nums text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
           >
             {status?.state === "error" ? `${COPY.error}（点击查看排查与手动下载）` : title}
           </span>
@@ -270,8 +270,9 @@ export function DesktopAppUpdateButton() {
         onClose={() => setErrorOpen(false)}
         title={COPY.error}
         className="max-w-[480px]"
+        bare
       >
-        <div data-testid="desktop-update-error-dialog">
+        <div lang="zh-CN" data-testid="desktop-update-error-dialog">
           <div className="flex items-center gap-2 px-4 pb-2 pt-3.5">
             <h2 className="text-lead font-semibold text-text">桌面端自动更新失败</h2>
             <button type="button" onClick={() => setErrorOpen(false)} aria-label="关闭" className="ml-auto inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-active hover:text-text">
@@ -281,8 +282,8 @@ export function DesktopAppUpdateButton() {
           <div className="space-y-3 px-4 pb-3.5">
             {status?.currentVersion && status?.availableVersion && (
               <p className="text-small text-muted">
-                当前版本 <span className="font-mono text-text">{status.currentVersion}</span> → 目标版本{" "}
-                <span className="font-mono text-text">{status.availableVersion}</span>
+                当前版本 <span className="font-mono text-[0.875em] tabular-nums text-text">{status.currentVersion}</span> → 目标版本{" "}
+                <span className="font-mono text-[0.875em] tabular-nums text-text">{status.availableVersion}</span>
               </p>
             )}
             {status?.error && (
@@ -292,7 +293,7 @@ export function DesktopAppUpdateButton() {
             )}
             {/ENOTEMPTY|pending-update|EBUSY|EPERM|EACCES/i.test(status?.error ?? "") ? (
               <div className="space-y-2 rounded-lg border border-border bg-surface/60 px-3 py-2.5 text-small text-muted">
-                <p className="font-medium text-text">如何快速恢复</p>
+                <h3 className="font-medium text-text">如何快速恢复</h3>
                 <p className="leading-relaxed">
                   这通常是旧版桌面端残留的更新缓存目录被系统占用所致。你可以直接下载新版安装包覆盖安装，或在终端清理缓存目录后重试：
                 </p>
@@ -317,7 +318,7 @@ export function DesktopAppUpdateButton() {
               </p>
             )}
           </div>
-          <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-3">
+          <div className="flex items-center justify-end gap-2 border-t border-border-soft px-4 py-3">
             <a
               href={RELEASES_URL}
               target="_blank"
@@ -367,36 +368,39 @@ export function DesktopAppUpdateButton() {
         onClose={() => setConfirmOpen(false)}
         title={COPY.busyTitle}
         className="max-w-[420px]"
+        bare
       >
-        <h2 className="px-4 pb-2.5 pt-3.5 text-lead font-semibold text-text">{COPY.busyTitle}</h2>
-        <div className="space-y-2.5 px-4 pb-3">
-          <p className="text-body text-muted">{COPY.busyBody}</p>
-          {status?.unsigned === true && (
-            <p className="rounded-md border border-update-border bg-update-bg px-2 py-1 text-small text-update-text">
-              未签名版本：更新会打开 GitHub 下载页，由你手动安装。
-            </p>
-          )}
-          {status?.releaseNotes && (
-            <p className="max-h-24 overflow-auto whitespace-pre-wrap text-small text-muted">
-              {status.releaseNotes.slice(0, 600)}
-            </p>
-          )}
-        </div>
-        <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
-          <button
-            type="button"
-            onClick={() => setConfirmOpen(false)}
-            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors bg-bg text-text hover:bg-active"
-          >
-            {COPY.busyCancel}
-          </button>
-          <button
-            type="button"
-            onClick={() => void restart()}
-            className="rounded-md bg-danger px-3 py-1.5 text-small font-medium text-white transition-opacity hover:opacity-90"
-          >
-            {COPY.busyConfirm}
-          </button>
+        <div lang="zh-CN">
+          <h2 className="px-4 pb-2.5 pt-3.5 text-lead font-semibold text-text">{COPY.busyTitle}</h2>
+          <div className="space-y-2.5 px-4 pb-3">
+            <p className="text-body text-muted">{COPY.busyBody}</p>
+            {status?.unsigned === true && (
+              <p className="rounded-md border border-update-border bg-update-bg px-2 py-1 text-small text-update-text">
+                未签名版本：更新会打开 GitHub 下载页，由你手动安装。
+              </p>
+            )}
+            {status?.releaseNotes && (
+              <p className="max-h-24 overflow-auto whitespace-pre-wrap text-small text-muted">
+                {status.releaseNotes.slice(0, 600)}
+              </p>
+            )}
+          </div>
+          <div className="flex justify-end gap-2 border-t border-border-soft px-4 py-3">
+            <button
+              type="button"
+              onClick={() => setConfirmOpen(false)}
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors bg-bg text-text hover:bg-active"
+            >
+              {COPY.busyCancel}
+            </button>
+            <button
+              type="button"
+              onClick={() => void restart()}
+              className="rounded-md bg-danger px-3 py-1.5 text-small font-medium text-white transition-opacity hover:opacity-90"
+            >
+              {COPY.busyConfirm}
+            </button>
+          </div>
         </div>
       </Modal>
     </>

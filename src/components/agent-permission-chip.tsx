@@ -74,7 +74,7 @@ export function PermissionModeChip({
     >
       {(close) => (
         <div data-testid="composer-permission-menu">
-          <p className="px-2 pb-1 pt-1.5 text-small text-muted">{t("Write approval")}</p>
+          <p className="px-2 pb-1 pt-1.5 text-caption font-medium text-faint">{t("Write approval")}</p>
           {POSTURES.map((item) => (
             <MenuItem
               key={item.id}
@@ -87,7 +87,7 @@ export function PermissionModeChip({
               <PostureIcon id={item.id} size={13} tinted={item.id === value} />
               <span className="min-w-0 flex-1 text-left">
                 <span className="block truncate font-medium text-text">{t(item.label)}</span>
-                <span className="block whitespace-normal text-caption leading-snug text-faint">
+                <span className="mt-0.5 block whitespace-normal text-meta leading-[1.45] text-faint">
                   {t(item.detail)}
                 </span>
               </span>

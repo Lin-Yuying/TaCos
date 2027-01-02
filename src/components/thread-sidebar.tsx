@@ -405,9 +405,9 @@ export function ThreadSidebar({
                 </>
               )}
             </span>
-            <span className="min-w-0 flex-1 truncate text-small font-medium leading-[1.38] text-text">
+            <span className="min-w-0 flex-1 truncate text-small font-medium leading-[1.45] text-text">
               {state.kind === "task" && (
-                <span className="mr-1 font-mono text-caption font-normal text-faint">{state.identifier}</span>
+                <span className="mr-1 font-mono text-caption font-normal tabular-nums text-faint">{state.identifier}</span>
               )}
               {title}
             </span>
@@ -417,7 +417,7 @@ export function ThreadSidebar({
           </span>
 
           {(showProjectOnLine2 || previewText) && (
-            <span className="flex min-w-0 items-center gap-1 pl-[23px] text-meta leading-[1.35] text-faint">
+            <span className="flex min-w-0 items-center gap-1 pl-[23px] text-meta leading-[1.45] text-faint">
               {showProjectOnLine2 && (
                 <span title={thread.projectName} className="shrink-0">
                   <ProjectIcon color={thread.projectColor} icon={thread.projectIcon} size={11} />
@@ -561,7 +561,7 @@ export function ThreadSidebar({
         >
           <Plus size={14} strokeWidth={1.9} aria-hidden />
           <span className="truncate">{t("New chat")}</span>
-          <span className="ml-auto font-mono text-meta font-normal text-faint">
+          <span className="ml-auto font-mono text-caption font-normal text-faint">
             {modifier}N
           </span>
         </Link>
@@ -699,7 +699,7 @@ export function ThreadSidebar({
             {all.length === 0 && !error && (
               <div className="mt-10 px-3 text-center" data-testid="agent-threads-empty">
                 <p className="m-0 text-small text-muted">{t("No conversations yet")}</p>
-                <p className="mt-1 text-meta leading-relaxed text-faint">
+                <p className="mx-auto mt-1 max-w-[26ch] text-pretty text-meta leading-relaxed text-faint">
                   {t("Your chats and task runs with My agent show up here.")}
                 </p>
               </div>

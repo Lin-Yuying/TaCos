@@ -23,7 +23,7 @@ import {
 } from "@/lib/search-query";
 
 const PER_KIND = 4;
-const KBD = "inline-grid h-[18px] min-w-[18px] place-items-center rounded border border-border bg-bg px-1 text-caption leading-none text-faint";
+const KBD = "inline-grid h-[18px] min-w-[18px] place-items-center rounded border border-border bg-bg px-1 font-mono text-caption leading-none tabular-nums text-faint";
 
 /** Keys drawn as small caps on the right of a row ("⌘ J", "G I"). */
 function Keys({ keys }: { keys: string[] }) {
@@ -207,7 +207,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
               aria-hidden
               className="pointer-events-none absolute left-4 top-[26px] -translate-y-1/2 text-muted"
             />
-            <kbd className={`${KBD} absolute right-5 top-[26px] -translate-y-1/2`}>esc</kbd>
+            <kbd className={`${KBD} absolute right-5 top-[26px] -translate-y-1/2`}>Esc</kbd>
             <Command.Input
               ref={inputRef}
               data-testid="palette-input"
@@ -294,8 +294,8 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
                     >
                       <span className="grid w-4 shrink-0 place-items-center"><RecentIcon item={item} /></span>
                       <span className="min-w-0 truncate">{item.title || t("Untitled")}</span>
-                      {item.kind === "task" && item.ref && <span className="shrink-0 text-small text-faint">{item.ref}</span>}
-                      <kbd className="ml-auto hidden h-[18px] min-w-[18px] place-items-center rounded border border-border bg-bg px-1 text-caption leading-none text-faint group-data-[selected=true]/row:inline-grid">↵</kbd>
+                      {item.kind === "task" && item.ref && <span className="shrink-0 font-mono text-small tabular-nums text-faint">{item.ref}</span>}
+                      <kbd className="ml-auto hidden h-[18px] min-w-[18px] place-items-center rounded border border-border bg-bg px-1 font-mono text-caption leading-none tabular-nums text-faint group-data-[selected=true]/row:inline-grid">↵</kbd>
                     </Command.Item>
                   );
                 })}

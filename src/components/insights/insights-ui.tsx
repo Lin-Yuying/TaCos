@@ -41,9 +41,10 @@ export function MetricCard({
   testId: string;
 }) {
   return (
-    <div className="flex flex-col gap-0.5 rounded-[10px] border border-border-soft px-3.5 py-3" data-testid={testId}>
-      <b className="text-heading font-semibold tabular-nums">{value}</b>
-      <span className="text-meta text-faint">{caption ? `${label} · ${caption}` : label}</span>
+    <div className="flex flex-col rounded-[10px] border border-border-soft px-3.5 py-3" data-testid={testId}>
+      <span className="text-meta font-medium text-faint">{label}</span>
+      <b className="mt-1 text-heading font-semibold tabular-nums">{value}</b>
+      {caption ? <span className="mt-0.5 text-meta tabular-nums text-muted">{caption}</span> : null}
     </div>
   );
 }

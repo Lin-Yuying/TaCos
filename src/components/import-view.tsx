@@ -50,11 +50,11 @@ type Job = {
 };
 
 const RUNNING = new Set(["queued", "running"]);
-const ATTENTION_ROW = "flex items-start gap-2 px-3 py-2";
+const ATTENTION_ROW = "flex items-start gap-2 rounded-lg px-3 py-2 transition-colors hover:bg-surface";
 const ATTENTION_BADGE = "shrink-0 rounded-full border border-border px-1.5 text-caption text-muted";
 
 function mb(bytes: number): string {
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)}\u00A0MB`;
 }
 
 function summaryWorkspace(job: Job | null): { id: string; name: string; key: string } | null {
@@ -200,13 +200,15 @@ export function ImportView({
                 <ArrowLeft size={13} aria-hidden />
                 {t("Back to Advanced")}
               </Link>
-              <h1 className={SETTINGS_TITLE}>{t("Import workspace")}</h1>
-              <p className="text-small text-faint">
-                {t("The import always creates a new workspace; nothing in the current workspace changes.")}
-              </p>
+              <div>
+                <h1 className={SETTINGS_TITLE}>{t("Import workspace")}</h1>
+                <p className="mt-1 text-small leading-relaxed text-faint">
+                  {t("The import always creates a new workspace; nothing in the current workspace changes.")}
+                </p>
+              </div>
             </div>
             <section className="space-y-2">
-              <h2 className="text-body font-semibold">{t("Choose a source")}</h2>
+              <h2 className="text-small font-semibold text-muted">{t("Choose a source")}</h2>
           <div className="flex flex-wrap items-center gap-2">
             <label className={SETTINGS_GHOST_BTN}>
               {t("Choose ZIP or CSV")}
@@ -245,7 +247,7 @@ export function ImportView({
               }}
             />
           </div>
-          <p className="text-small text-muted" data-testid="import-selection">
+          <p className="text-small tabular-nums text-muted" data-testid="import-selection">
             {folderFiles.length > 0
               ? t("{count} files selected", { count: folderFiles.length })
               : file
@@ -278,7 +280,7 @@ export function ImportView({
             />
             {t("Include attachments (up to {size})", { size: fileSizeLabel(capBytes) })}
           </label>
-          <p className="text-small text-faint">
+          <p className="text-small leading-relaxed text-faint">
             {t("Files above the cap stay linked to their original path and are counted as skipped.")}
           </p>
           <button
@@ -301,13 +303,15 @@ export function ImportView({
 
         {preview && (
           <section className="space-y-4" data-testid="import-preview">
-            <h1 className={SETTINGS_TITLE}>{t("Import preview")}</h1>
-            <p className="text-small text-faint">
-              {t("Nothing is written until you confirm. The new workspace stays hidden while it is built.")}
-            </p>
-            <p className="text-small text-muted">
-              {preview.fileName} · {mb(preview.bytes)} · {t(preview.kind === "tacos-export" ? "TaCos export" : preview.kind === "csv" ? "Task CSV" : "Markdown")}
-            </p>
+            <div>
+              <h1 className={SETTINGS_TITLE}>{t("Import preview")}</h1>
+              <p className="mt-1 text-small leading-relaxed text-faint">
+                {t("Nothing is written until you confirm. The new workspace stays hidden while it is built.")}
+              </p>
+              <p className="mt-1.5 text-small tabular-nums text-muted">
+                {preview.fileName} · {mb(preview.bytes)} · {t(preview.kind === "tacos-export" ? "TaCos export" : preview.kind === "csv" ? "Task CSV" : "Markdown")}
+              </p>
+            </div>
             <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {[
                 ["projects", t("Projects"), counts?.projects ?? 0],
@@ -337,8 +341,8 @@ export function ImportView({
             )}
             {(preview.conflicts.length > 0 || preview.unmapped.length > 0 || preview.warnings.length > 0 || preview.ignored.length > 0) && (
               <div className="space-y-2">
-                <h2 className="text-body font-semibold">{t("Needs attention")}</h2>
-                <ul className="divide-y divide-border rounded-lg border border-border text-small">
+                <h2 className="text-small font-semibold text-muted">{t("Needs attention")}</h2>
+                <ul className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5 text-small">
                   {preview.conflicts.map((conflict, index) => (
                     <li key={`${conflict.kind}-${index}`} data-testid="import-conflicts" className={ATTENTION_ROW}>
                       <span className={ATTENTION_BADGE}>{t("Conflict")}</span>
@@ -405,7 +409,7 @@ export function ImportView({
           <section className="space-y-2 rounded-lg border border-border p-3" data-testid="import-progress">
             <div className="flex items-baseline justify-between gap-3 text-small">
               <span data-testid="import-phase">{t(job.phase || "Queued")}</span>
-              <span className="font-variant-numeric tabular-nums text-muted">{job.progress}%</span>
+              <span className="tabular-nums text-muted">{job.progress}%</span>
             </div>
             <div
               role="progressbar"
@@ -426,7 +430,7 @@ export function ImportView({
                 <Link
                   href={`/${job.targetWorkspaceId ?? target?.id ?? ""}`}
                   data-testid="import-result-link"
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border font-medium text-accent bg-bg text-text hover:bg-active"
+                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border font-medium bg-bg text-text hover:bg-active"
                 >
                   {t("Open workspace")}
                 </Link>
@@ -442,17 +446,17 @@ export function ImportView({
 
         {initialJobs.length > 0 && (
           <section className="space-y-2" data-testid="import-history">
-            <h2 className="text-body font-semibold">{t("Recent imports")}</h2>
-            <ul className="divide-y divide-border rounded-lg border border-border">
+            <h2 className="text-small font-semibold text-muted">{t("Recent imports")}</h2>
+            <ul className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
               {initialJobs.map((entry) => (
-                <li key={entry.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-small">
+                <li key={entry.id} className="flex flex-wrap items-center gap-3 rounded-lg px-3 py-2 text-small transition-colors hover:bg-surface">
                   <span className="min-w-0 flex-1 truncate">
                     {String((entry.summary.workspaceName as string | undefined) ?? entry.id.slice(0, 8))}
                   </span>
                   <span className={entry.status === "failed" ? "text-danger" : "text-muted"}>
                     {t(entry.status === "done" ? "Done" : entry.status === "failed" ? "Failed" : "Running")}
                   </span>
-                  <span className="text-faint">{timeAgo(entry.createdAt)}</span>
+                  <span className="tabular-nums text-faint">{timeAgo(entry.createdAt)}</span>
                   {entry.targetWorkspaceId && (
                     <Link className="text-accent underline" href={`/${entry.targetWorkspaceId}`}>
                       {t("Open")}

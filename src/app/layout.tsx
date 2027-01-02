@@ -33,6 +33,8 @@ export const viewport: Viewport = {
   ],
 };
 
+const LOCALE_INIT_SCRIPT = `(function(){try{var m=document.cookie.match(/(?:^|; )tacos_locale=(zh|en)(?:;|$)/);var l=m?m[1]:(/^zh\\b/i.test(navigator.language||"")?"zh":"en");document.documentElement.lang=l==="zh"?"zh-CN":"en";}catch(e){}})();`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     // The desktop shell tags <html> with data-desktop before React hydrates.
@@ -41,6 +43,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       className={`${inter.variable} h-full antialiased`}
       suppressHydrationWarning
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: LOCALE_INIT_SCRIPT }} />
+      </head>
       <body className="h-full">{children}</body>
     </html>
   );

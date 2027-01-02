@@ -199,7 +199,7 @@ export function ProjectTimeline({
             </button>
           ))}
         </div>, headSlot)}
-      <div className="grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)] overflow-y-auto">
+      <div className="grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)] overflow-y-auto max-[600px]:grid-cols-[152px_minmax(0,1fr)]">
         <div className="border-r border-border" data-testid="timeline-names">
           <div className="sticky top-0 z-10 flex h-10 items-center border-b border-border bg-bg px-5 text-small text-faint">{t("Milestones and tasks")}</div>
           {lines.map((line, index) => line.kind === "milestone" ? (
@@ -212,7 +212,7 @@ export function ProjectTimeline({
           ) : (
             <button key={line.task.id} type="button" data-testid="timeline-task" onClick={() => openIssue(line.task.id)}
               className={`${rowName} w-full text-left hover:bg-active`}>
-              <span className="w-16 shrink-0 text-small text-faint">{issueRef(line.task)}</span>
+              <span className="w-[72px] shrink-0 truncate font-mono text-meta tabular-nums text-faint">{issueRef(line.task)}</span>
               <span className="truncate">{line.task.title}</span>
             </button>
           ))}
@@ -225,12 +225,14 @@ export function ProjectTimeline({
           <div className="relative h-full" style={{ width, minHeight: (lines.length + 2) * ROW }}>
             <div className="sticky top-0 z-10 flex h-10 border-b border-border bg-bg">
               {units.map((start, index) => (
-                <span key={start} className={`flex min-w-0 flex-1 items-center px-2.5 text-small text-faint ${index ? "border-l border-border" : ""}`}>{unitLabel(start, scale, locale)}</span>
+                <span key={start} className={`flex min-w-0 flex-1 items-center whitespace-nowrap px-2.5 text-small tabular-nums text-faint ${index ? "border-l border-border" : ""}`}>
+                  <span className="truncate">{unitLabel(start, scale, locale)}</span>
+                </span>
               ))}
               {todayAt > 0 && todayAt < units.length && (
                 <b
                   aria-hidden
-                  className="pointer-events-none absolute top-2 z-20 -translate-x-1/2 rounded-[5px] bg-bg px-1.5 text-center text-caption font-medium leading-[22px] text-[#f2994a] ring-1 ring-[#f2994a]/30"
+                  className="pointer-events-none absolute top-2 z-20 inline-flex h-[22px] -translate-x-1/2 items-center rounded-[5px] bg-bg px-1.5 text-center text-caption font-medium text-[#f2994a] ring-1 ring-[#f2994a]/30"
                   style={{ left: pct(todayAt) }}
                 >
                   {t("Today")}
@@ -266,8 +268,8 @@ export function ProjectTimeline({
               return (
                 <button key={line.task.id} type="button" data-testid="timeline-bar" onClick={() => openIssue(line.task.id)}
                   title={`${issueRef(line.task)} ${line.task.title}`}
-                  className={`absolute z-[1] flex h-[22px] items-center overflow-hidden whitespace-nowrap rounded-md pl-[11px] pr-2 text-small hover:bg-active ${tone}`}
-                  style={{ top: top + 9, left: pct(left), width: pct(right - left) }}>
+                  className={`absolute z-[1] flex h-6 items-center overflow-hidden whitespace-nowrap rounded-md pl-[11px] pr-2 text-meta hover:bg-active ${tone}`}
+                  style={{ top: top + 8, left: pct(left), width: pct(right - left) }}>
                   {line.bar.label}
                 </button>
               );
@@ -326,7 +328,7 @@ export function ProjectTimeline({
                 type="date"
                 value={draft.targetDate}
                 onChange={(event) => setDraft({ ...draft, targetDate: event.target.value })}
-                className={inputClass}
+                className={`${inputClass} tabular-nums`}
                 data-testid="milestone-target"
               />
             </label>

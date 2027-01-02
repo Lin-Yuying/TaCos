@@ -88,7 +88,7 @@ export function CycleSettingsSection({
     <div className="space-y-3" data-testid="cycle-settings">
       <div className="space-y-2.5">
         <div>
-          <p className="text-small leading-relaxed text-faint">
+          <p className="max-w-[58ch] text-small leading-relaxed text-faint">
             {t("Time-box work in a shared cycle. Upcoming cycles are created ahead of time; this server runs no background job, so the schedule is filled the next time someone opens Planning.")}
           </p>
         </div>
@@ -108,7 +108,7 @@ export function CycleSettingsSection({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {(() => {
           const disabled = !isAdmin || !enabled;
-          const triggerCls = `flex h-[34px] w-full items-center justify-between gap-2 rounded-lg border border-border bg-bg px-2.5 text-left text-small text-text transition-[color,background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-surface active:enabled:scale-[0.98] ${disabled ? "pointer-events-none opacity-50" : ""}`;
+          const triggerCls = `flex h-[34px] w-full items-center justify-between gap-2 rounded-lg border border-border bg-bg px-2.5 text-left text-small tabular-nums text-text transition-[color,background-color,border-color,scale] duration-120 ease-out hover:border-border-strong hover:bg-surface active:enabled:scale-[0.98] ${disabled ? "pointer-events-none opacity-50" : ""}`;
           const startDayLabel = CYCLE_START_DAYS.find((day) => day.value === startDay)?.label ?? "Monday";
           return (
             <>
@@ -118,7 +118,7 @@ export function CycleSettingsSection({
                   trigger={<span data-testid="cycle-duration" className="flex w-full items-center justify-between"><span className="truncate">{t("{count} weeks", { count: durationWeeks })}</span><ChevronDown size={13} className="shrink-0 text-faint" aria-hidden /></span>}>
                   {(close) => Array.from({ length: CYCLE_WEEK_RANGE.max - CYCLE_WEEK_RANGE.min + 1 }, (_, index) => CYCLE_WEEK_RANGE.min + index).map((weeks) => (
                     <MenuItem key={weeks} active={weeks === durationWeeks} onSelect={() => { setDurationWeeks(weeks); close(); }}>
-                      {t("{count} weeks", { count: weeks })}
+                      <span className="tabular-nums">{t("{count} weeks", { count: weeks })}</span>
                     </MenuItem>
                   ))}
                 </Menu>
@@ -140,7 +140,7 @@ export function CycleSettingsSection({
                   trigger={<span data-testid="cycle-cooldown" className="flex w-full items-center justify-between"><span className="truncate">{cooldownWeeks === 0 ? t("None") : t("{count} weeks", { count: cooldownWeeks })}</span><ChevronDown size={13} className="shrink-0 text-faint" aria-hidden /></span>}>
                   {(close) => Array.from({ length: CYCLE_COOLDOWN_RANGE.max + 1 }, (_, index) => index).map((weeks) => (
                     <MenuItem key={weeks} active={weeks === cooldownWeeks} onSelect={() => { setCooldownWeeks(weeks); close(); }}>
-                      {weeks === 0 ? t("None") : t("{count} weeks", { count: weeks })}
+                      <span className="tabular-nums">{weeks === 0 ? t("None") : t("{count} weeks", { count: weeks })}</span>
                     </MenuItem>
                   ))}
                 </Menu>
@@ -151,7 +151,7 @@ export function CycleSettingsSection({
                   trigger={<span data-testid="cycle-upcoming" className="flex w-full items-center justify-between"><span className="truncate">{upcomingCount === 1 ? t("1 cycle") : t("{count} cycles", { count: upcomingCount })}</span><ChevronDown size={13} className="shrink-0 text-faint" aria-hidden /></span>}>
                   {(close) => Array.from({ length: CYCLE_UPCOMING_RANGE.max + 1 }, (_, index) => index).map((count) => (
                     <MenuItem key={count} active={count === upcomingCount} onSelect={() => { setUpcomingCount(count); close(); }}>
-                      {count === 1 ? t("1 cycle") : t("{count} cycles", { count })}
+                      <span className="tabular-nums">{count === 1 ? t("1 cycle") : t("{count} cycles", { count })}</span>
                     </MenuItem>
                   ))}
                 </Menu>
@@ -172,7 +172,7 @@ export function CycleSettingsSection({
         />
         <span>
           <span className="font-medium">{t("Add active tasks without a cycle to the current one")}</span>
-          <span className="mt-0.5 block text-small text-muted">
+          <span className="mt-1 block max-w-[58ch] text-pretty text-small leading-relaxed text-faint">
             {t("Off by default: an opt-in never silently changes a plan. When on, todo and in-progress tasks that already exist join the current cycle. Done and canceled tasks never do.")}
           </span>
         </span>
@@ -183,7 +183,7 @@ export function CycleSettingsSection({
           <div className="border-b border-border px-3.5 py-2 text-small font-medium text-muted">
             {t("Scheduled cycles")}
           </div>
-          <div className="divide-y divide-border-soft">
+          <div className="space-y-0.5 p-1.5">
             {preview.map((cycle) => {
               const displayName = /^Cycle (\d+)$/.test(cycle.name)
                 ? t("Cycle {n}", { n: cycle.name.slice(6) })
@@ -192,10 +192,10 @@ export function CycleSettingsSection({
               <Link
                 key={cycle.id}
                 href={`/${workspaceId}/planning?tab=cycles&cycle=${cycle.id}`}
-                className="flex items-center gap-2 px-3.5 py-2 text-small transition-colors hover:bg-surface"
+                className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-small transition-colors hover:bg-surface"
               >
-                <span className="w-20 shrink-0 font-medium text-text">{displayName}</span>
-                <span className="shrink-0 text-faint">
+                <span className="w-20 shrink-0 font-medium tabular-nums text-text">{displayName}</span>
+                <span className="shrink-0 tabular-nums text-faint">
                   {formatDayRange(cycle.startsAt, cycle.endsAt, locale)}
                 </span>
                 <ProgressBar percent={cycle.progress.percent} className="ml-auto max-w-[140px] flex-1" />

@@ -156,7 +156,7 @@ export function DetailNavigation({
         aria-label={t("Previous item")}
         title={t("Previous item")}
         onClick={() => go(previous)}
-        className="rounded px-1 disabled:opacity-30"
+        className="rounded px-1 leading-none disabled:opacity-30"
       >
         ‹
       </button>
@@ -165,7 +165,7 @@ export function DetailNavigation({
         aria-label={t("Next item")}
         title={t("Next item")}
         onClick={() => go(next)}
-        className="rounded px-1 disabled:opacity-30"
+        className="rounded px-1 leading-none disabled:opacity-30"
       >
         ›
       </button>

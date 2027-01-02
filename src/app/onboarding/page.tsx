@@ -13,7 +13,7 @@ export default function OnboardingPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   return (
-    <Suspense fallback={<div className="flex h-full items-center justify-center text-body text-muted">Loading…</div>}>
+    <Suspense fallback={<div className="h-full bg-surface" />}>
       <OnboardingView searchParams={searchParams} />
     </Suspense>
   );

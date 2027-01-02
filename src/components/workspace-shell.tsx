@@ -136,7 +136,7 @@ function NavItem({
       <span data-sidebar-label className="min-w-0 truncate">{children}</span>
       {tag ? <span data-sidebar-accessory className="ml-auto shrink-0">{tag}</span> : null}
       {badge ? (
-        <span data-sidebar-accessory className="ml-auto flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-accent px-[5px] text-caption text-white">
+        <span data-sidebar-accessory className="ml-auto flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-accent px-[5px] text-caption tabular-nums text-white">
           {badge > 9 ? "9+" : badge}
         </span>
       ) : null}
@@ -596,7 +596,7 @@ function WorkspaceSwitcher({
               <span className={`flex min-w-0 items-center gap-2.5 ${ws.id === workspace.id ? "font-semibold" : ""}`}>
                 {ws.icon || ws.id === workspace.id
                   ? <WorkspaceMark icon={ws.icon} className="h-4 w-4 shrink-0" />
-                  : <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-elevated text-small font-semibold">{ws.name.trim().charAt(0).toUpperCase()}</span>}
+                  : <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-elevated text-caption font-semibold leading-none">{ws.name.trim().charAt(0).toUpperCase()}</span>}
                 <span className="truncate">{ws.name}</span>
               </span>
             </MenuItem>
@@ -670,53 +670,59 @@ function CustomizeSidebarDialog({ teamShown, sectionOrder, counts, onDrop, onMov
         <button type="button" onClick={onClose} className={DIALOG_BTN}>{t("Done")}</button>
       </>}
     >
-      <div className={DIALOG_LABEL}>{t("Section order · drag to move")}</div>
-      <ol data-sidebar-order className="m-0 flex list-none flex-col gap-2.5 p-0">
-        {sectionOrder.map((key, index) => (
-          <li
-            key={key}
-            draggable
-            tabIndex={0}
-            aria-label={`${t(SIDEBAR_GROUPS[key])}, ${index + 1} of ${sectionOrder.length}. Alt+Arrow keys move it.`}
-            data-drop-position={over?.group === key ? (over.after ? "after" : "before") : undefined}
-            onDragStart={(event) => { dragging.current = key; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", key); }}
-            onDragEnd={() => { dragging.current = null; setOver(null); }}
-            onDragOver={(event) => {
-              if (!dragging.current || dragging.current === key) return;
-              event.preventDefault();
-              const rect = event.currentTarget.getBoundingClientRect();
-              const after = event.clientY > rect.top + rect.height / 2;
-              setOver((current) => current?.group === key && current.after === after ? current : { group: key, after });
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              const source = dragging.current;
-              if (source && over) onDrop(source, over);
-              dragging.current = null;
-              setOver(null);
-            }}
-            onKeyDown={(event) => {
-              if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
-              event.preventDefault();
-              onMove(key, event.key === "ArrowUp" ? -1 : 1);
-            }}
-            className={`${DIALOG_ROW} relative cursor-grab bg-bg active:cursor-grabbing focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 after:pointer-events-none after:absolute after:inset-x-1 after:h-0.5 after:rounded-full data-[drop-position=before]:after:-top-1.5 data-[drop-position=after]:after:-bottom-1.5 data-[drop-position]:after:bg-accent`}
-          >
-            <GripVertical size={15} className="shrink-0 text-faint" aria-hidden />
-            <span>{t(SIDEBAR_GROUPS[key])}</span>
-            <span className="ml-auto text-small text-faint">{counts[key]}</span>
-          </li>
-        ))}
-      </ol>
-      <div className={`${DIALOG_LABEL} mt-2`}>{t("Show in sidebar")}</div>
-      <div className={DIALOG_ROW}>
-        <Users size={15} className="shrink-0 text-muted" aria-hidden />
-        <span>{t("Team")}</span>
-        <span className="ml-auto flex"><Switch checked={teamShown} onChange={onToggleTeam} label={t("Show Team in the sidebar")} /></span>
+      <div className="space-y-4">
+        <div className="space-y-1.5">
+          <div className={DIALOG_LABEL}>{t("Section order · drag to move")}</div>
+          <ol data-sidebar-order className="m-0 flex list-none flex-col gap-2.5 p-0">
+            {sectionOrder.map((key, index) => (
+              <li
+                key={key}
+                draggable
+                tabIndex={0}
+                aria-label={`${t(SIDEBAR_GROUPS[key])}, ${index + 1} of ${sectionOrder.length}. Alt+Arrow keys move it.`}
+                data-drop-position={over?.group === key ? (over.after ? "after" : "before") : undefined}
+                onDragStart={(event) => { dragging.current = key; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", key); }}
+                onDragEnd={() => { dragging.current = null; setOver(null); }}
+                onDragOver={(event) => {
+                  if (!dragging.current || dragging.current === key) return;
+                  event.preventDefault();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const after = event.clientY > rect.top + rect.height / 2;
+                  setOver((current) => current?.group === key && current.after === after ? current : { group: key, after });
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const source = dragging.current;
+                  if (source && over) onDrop(source, over);
+                  dragging.current = null;
+                  setOver(null);
+                }}
+                onKeyDown={(event) => {
+                  if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+                  event.preventDefault();
+                  onMove(key, event.key === "ArrowUp" ? -1 : 1);
+                }}
+                className={`${DIALOG_ROW} relative cursor-grab bg-bg active:cursor-grabbing focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 after:pointer-events-none after:absolute after:inset-x-1 after:h-0.5 after:rounded-full data-[drop-position=before]:after:-top-1.5 data-[drop-position=after]:after:-bottom-1.5 data-[drop-position]:after:bg-accent`}
+              >
+                <GripVertical size={15} className="shrink-0 text-faint" aria-hidden />
+                <span>{t(SIDEBAR_GROUPS[key])}</span>
+                <span className="ml-auto text-small tabular-nums text-faint">{counts[key]}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <div className="space-y-1.5">
+          <div className={DIALOG_LABEL}>{t("Show in sidebar")}</div>
+          <div className={DIALOG_ROW}>
+            <Users size={15} className="shrink-0 text-muted" aria-hidden />
+            <span>{t("Team")}</span>
+            <span className="ml-auto flex"><Switch checked={teamShown} onChange={onToggleTeam} label={t("Show Team in the sidebar")} /></span>
+          </div>
+          <p className="m-0 pt-0.5 text-small leading-relaxed text-faint">
+            {t("Search, Inbox, Tasks and My agent always show. To add or remove a plugin, go to Settings › Plugins.")}
+          </p>
+        </div>
       </div>
-      <p className="m-0 text-small text-faint">
-        {t("Search, Inbox, Tasks and My agent always show. To add or remove a plugin, go to Settings › Plugins.")}
-      </p>
     </DialogFrame>
   );
 }
@@ -1544,7 +1550,7 @@ function TabBar({
         })}
       </div>
 
-      <Menu align="right" width={300} ariaLabel={t("Open tabs")} trigger={<span className="tabular-nums">{hiddenTabs.length>0?`+${hiddenTabs.length}`:<History size={16} />}</span>} triggerClassName={`${ICON_BTN} text-small`}>{close=><>{visible.length===0&&recentTabs.length===0&&<div className="px-2 py-1.5 text-small text-faint">{t("No closed tabs yet")}</div>}{visible.map(key=><MenuItem key={key} onSelect={()=>{close();router.push(tabHref(key));}}>{tabMeta(key,workspace,projects,members,pages,t,agents,skills).label}</MenuItem>)}{recentTabs.length>0&&<div className="border-t border-border px-2 py-1 text-small text-faint">{t("Recently closed")}</div>}{recentTabs.map(key=><MenuItem key={key} onSelect={()=>{close();setRecentTabs(previous=>previous.filter(item=>item!==key));openAsNew.current=true;router.push(key);}}>{tabMeta(key,workspace,projects,members,pages,t,agents,skills).label}</MenuItem>)}</>}</Menu>
+      <Menu align="right" width={300} ariaLabel={t("Open tabs")} trigger={<span className="tabular-nums">{hiddenTabs.length>0?`+${hiddenTabs.length}`:<History size={16} />}</span>} triggerClassName={`${ICON_BTN} text-small`}>{close=><>{visible.length===0&&recentTabs.length===0&&<div className="px-2 py-1.5 text-small text-faint">{t("No closed tabs yet")}</div>}{visible.map(key=><MenuItem key={key} onSelect={()=>{close();router.push(tabHref(key));}}>{tabMeta(key,workspace,projects,members,pages,t,agents,skills).label}</MenuItem>)}{recentTabs.length>0&&<>{visible.length>0&&<MenuSeparator />}<div className="px-2 pb-1 pt-1.5 text-meta font-medium text-faint">{t("Recently closed")}</div></>}{recentTabs.map(key=><MenuItem key={key} onSelect={()=>{close();setRecentTabs(previous=>previous.filter(item=>item!==key));openAsNew.current=true;router.push(key);}}>{tabMeta(key,workspace,projects,members,pages,t,agents,skills).label}</MenuItem>)}</>}</Menu>
 
       <DesktopAppUpdateButton />
 

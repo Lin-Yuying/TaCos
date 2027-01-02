@@ -128,13 +128,13 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
           <p className="mb-3 text-small leading-relaxed text-muted">
             {t("Share a local skill folder with your team so teammates can add it to their agents.")}
           </p>
-          <div className="divide-y divide-border-soft">
+          <div className="space-y-1">
             {data.machine.map((skill) => (
-              <div key={skill.path} className="flex items-center gap-3 py-2.5" data-machine-skill={skill.name}>
+              <div key={skill.path} className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-surface" data-machine-skill={skill.name}>
                 <BookOpen size={15} className="shrink-0 text-muted" aria-hidden />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-body text-text">{skill.name}</div>
-                  <div className="truncate text-caption text-faint">{skill.path}</div>
+                  <div className="mt-0.5 truncate font-mono text-meta leading-[1.45] text-faint">{skill.path}</div>
                 </div>
                 <button
                   type="button"
@@ -185,8 +185,8 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
           <span className="mb-3.5 grid size-7 place-items-center rounded-md bg-surface text-muted shadow-[inset_0_0_0_1px_var(--color-border)]" aria-hidden>
             <BookOpen size={15} strokeWidth={1.75} />
           </span>
-          <p className="m-0 mb-1.5 text-lead font-semibold text-text">{t("No shared skills yet")}</p>
-          <p className="m-0 mb-4 max-w-[420px] text-balance text-body leading-[1.6] text-muted">{t("Skills are reusable instructions and workflows that any agent can follow.")}</p>
+          <h2 className="m-0 mb-1.5 text-lead font-semibold text-text">{t("No shared skills yet")}</h2>
+          <p className="m-0 mb-4 max-w-[420px] text-body leading-[1.6] text-muted">{t("Skills are reusable instructions and workflows that any agent can follow.")}</p>
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => setCreating(true)} className={PRIMARY_BTN}><Plus />{t("New skill")}</button>
             {data.machine.length > 0 && (
@@ -223,7 +223,7 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
                       type="button"
                       disabled={mountingId === skill.id}
                       onClick={() => void toggleMountOnMyAgent(skill)}
-                      className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-caption transition-colors disabled:opacity-50 ${
+                      className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-meta transition-colors disabled:opacity-50 ${
                         onMine
                           ? "bg-elevated font-medium text-text hover:bg-active"
                           : "text-muted hover:bg-elevated hover:text-text"
@@ -273,7 +273,7 @@ function FilesEditor({ files, active, onActive, editing, ring, slug, description
     <div className={`overflow-hidden rounded-[10px] border ${ring ? "border-border-strong shadow-[0_0_0_3px_var(--color-active)]" : "border-border"}`} data-skill-files>
       <div className="flex h-9 items-center gap-0.5 overflow-x-auto border-b border-border bg-surface px-1.5" role="tablist">
         {files.map((item) => (
-          <span key={item.path} className={`group/file inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-md px-[9px] ${MONO} ${item.path === file?.path ? "bg-bg text-text shadow-[0_1px_2px_rgba(0,0,0,.06)]" : "text-muted"}`}>
+          <span key={item.path} className={`group/file inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-md px-[9px] font-mono text-meta ${item.path === file?.path ? "bg-bg text-text shadow-[0_1px_2px_rgba(0,0,0,.06)]" : "text-muted"}`}>
             <button type="button" role="tab" aria-selected={item.path === file?.path} onClick={() => onActive(item.path)} className="inline-flex items-center gap-1.5 [&>svg]:size-[13px]">
               {item.path.endsWith(".md") ? <FileText /> : <FileCode />}{item.path}
             </button>
@@ -283,7 +283,7 @@ function FilesEditor({ files, active, onActive, editing, ring, slug, description
           </span>
         ))}
         {editing && onAdd && (adding === null ? (
-          <button type="button" onClick={() => setAdding("")} className={`inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-md px-[9px] ${MONO} text-muted hover:text-text [&>svg]:size-[13px]`}><Plus />{t("Add file")}</button>
+          <button type="button" onClick={() => setAdding("")} className="inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-md px-[9px] font-mono text-meta text-muted hover:text-text [&>svg]:size-[13px]"><Plus />{t("Add file")}</button>
         ) : (
           <input autoFocus value={adding} onChange={(event) => setAdding(event.target.value)} placeholder="scripts/check.sh" aria-label={t("File path")}
             onBlur={() => setAdding(null)}
@@ -291,10 +291,10 @@ function FilesEditor({ files, active, onActive, editing, ring, slug, description
               if (event.key === "Escape") setAdding(null);
               if (event.key === "Enter" && adding.trim()) { onAdd(adding.trim()); setAdding(null); }
             }}
-            className={`h-[26px] w-52 rounded-md border border-border-strong bg-bg px-2 ${MONO} text-text outline-none`} />
+            className="h-[26px] w-52 rounded-md border border-border-strong bg-bg px-2 font-mono text-meta text-text outline-none" />
         ))}
       </div>
-      <div className={`px-3.5 py-3 ${MONO} leading-[1.7]`}>
+      <div className={`px-3.5 py-3 ${MONO} leading-[1.6]`}>
         {isSkill && (editing && onDescription ? (
           <div className="text-faint">
             <div>---</div>
@@ -447,7 +447,7 @@ export function SkillPage({ workspaceId, viewerId, viewerName, data }: { workspa
   };
 
   return (
-    <div className="flex min-h-0 flex-1 gap-2 bg-surface" data-skill-page={skill.slug}>
+    <div className="flex min-h-0 flex-1 gap-2 bg-surface max-[600px]:flex-col max-[600px]:gap-0 max-[600px]:overflow-y-auto max-[600px]:bg-bg" data-skill-page={skill.slug}>
       {deleting && (
         <DialogFrame from={t("Delete skill · {name}", { name: skill.name })} onClose={() => setDeleting(false)} width={440} top={150}
           footer={(
@@ -467,7 +467,7 @@ export function SkillPage({ workspaceId, viewerId, viewerName, data }: { workspa
           </p>
         </DialogFrame>
       )}
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-bg">
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-bg max-[600px]:flex-none max-[600px]:overflow-visible max-[600px]:rounded-none max-[600px]:border-0">
         <PageHead
           crumbs={[{ label: t("Team"), href: `/${workspaceId}/team` }, { label: t("Skills"), href: `/${workspaceId}/team?tab=skills` }, { label: skill.name }]}
           actions={editing ? (
@@ -501,60 +501,67 @@ export function SkillPage({ workspaceId, viewerId, viewerName, data }: { workspa
             onRemove={(path) => { setFiles((list) => list.filter((file) => file.path !== path)); setActive(SKILL_FILE); }} />
         </div>
       </section>
-      <aside className="flex min-h-0 w-[400px] shrink-0 flex-col gap-5 overflow-y-auto rounded-xl border border-border bg-bg p-5" data-skill-side>
+      <aside className="flex min-h-0 w-[400px] shrink-0 flex-col gap-5 overflow-y-auto rounded-xl border border-border bg-bg p-5 max-[600px]:w-full max-[600px]:flex-none max-[600px]:overflow-visible max-[600px]:rounded-none max-[600px]:border-0 max-[600px]:px-4" data-skill-side>
         <dl className="m-0 grid grid-cols-[96px_minmax(0,1fr)] items-center gap-y-2.5 text-body">
           <dt className="text-muted">{t("Created by")}</dt>
           <dd className="m-0 flex min-w-0 items-center gap-2">
             {creator ? <><AssigneeAvatar displayName={creator.displayName} avatar={creator.avatar} size={20} /><span className="truncate">{creator.id === viewerId ? t("You") : creator.displayName}</span></> : "—"}
           </dd>
-          <dt className="text-muted">{t("Updated")}</dt><dd className="m-0">{stamp(skill.updatedAt, now, t)}</dd>
+          <dt className="text-muted">{t("Updated")}</dt><dd className="m-0 tabular-nums">{stamp(skill.updatedAt, now, t)}</dd>
         </dl>
         <div>
           <div className="mb-2 text-small text-faint">{t("Mounted on")}</div>
-          {agents.map((agent, index) => {
-            const label = agent.personal ? t("My agent") : agent.name;
-            const managed = agent.personal
-              ? t("Your personal agent")
-              : agent.managerId === viewerId
-                ? t("Managed by you")
-                : agent.managerName
-                  ? t("Managed by {name}", { name: agent.managerName })
-                  : t("No manager");
-            return (
-              <div key={agent.id} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-[9px] ${index ? "border-t border-border" : ""}`} data-skill-agent={agent.name}>
-                <div className="min-w-0">
-                  <b className={`block truncate text-body font-medium ${agent.mounted && agent.enabled ? "" : "text-muted"}`}>{label}</b>
-                  <div className="truncate text-small text-faint">{agent.mounted ? managed : t("{managed} · not mounted", { managed })}</div>
-                </div>
-                <Switch checked={agent.mounted && agent.enabled} disabled={!agent.canManage} label={t("Use on {name}", { name: label })} onChange={(next) => void toggle(agent, next)} />
-              </div>
-            );
-          })}
-          {agents.length === 0 && <p className="m-0 text-small text-faint">{t("Not mounted on any agent.")}</p>}
+          {agents.length > 0 ? (
+            <div className="space-y-1">
+              {agents.map((agent) => {
+                const label = agent.personal ? t("My agent") : agent.name;
+                const managed = agent.personal
+                  ? t("Your personal agent")
+                  : agent.managerId === viewerId
+                    ? t("Managed by you")
+                    : agent.managerName
+                      ? t("Managed by {name}", { name: agent.managerName })
+                      : t("No manager");
+                return (
+                  <div key={agent.id} className="-mx-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-surface" data-skill-agent={agent.name}>
+                    <div className="min-w-0">
+                      <b className={`block truncate text-body font-medium ${agent.mounted && agent.enabled ? "" : "text-muted"}`}>{label}</b>
+                      <div className="mt-0.5 truncate text-small text-faint">{agent.mounted ? managed : t("{managed} · not mounted", { managed })}</div>
+                    </div>
+                    <Switch checked={agent.mounted && agent.enabled} disabled={!agent.canManage} label={t("Use on {name}", { name: label })} onChange={(next) => void toggle(agent, next)} />
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="m-0 text-small text-faint">{t("Not mounted on any agent.")}</p>
+          )}
           <div className="mt-2 flex items-start gap-1.5 text-small text-faint"><Info size={13} className="mt-[3px] shrink-0" />{t("Each manager turns a skill on or off for the agents they manage.")}</div>
         </div>
         <div>
           <div className="mb-2 text-small text-faint">{t("History")}</div>
-          {editing && (
-            <HistoryRow icon={<Pencil />} first><b className="font-medium text-text">{t("You")}</b> {t("are editing. Runs that already started keep the version they began with.")}</HistoryRow>
-          )}
-          {skill.history.map((entry, index) => (
-            <HistoryRow key={entry.id} icon={entry.kind === "created" ? <Plus /> : <Pencil />} first={!editing && index === 0}>
-              <b className="font-medium text-text">{who(entry.actorName)}</b>{" "}
-              {entry.kind === "created"
-                ? t("created it · {date}", { date: dayLabel(entry.createdAt, now, t) })
-                : t("{change} · {date}. Used from runs that started after {time}.", { change: entry.note || t("edited it"), date: dayLabel(entry.createdAt, now, t), time: clock(entry.createdAt) })}
-            </HistoryRow>
-          ))}
+          <div className="space-y-1">
+            {editing && (
+              <HistoryRow icon={<Pencil />}><b className="font-medium text-text">{t("You")}</b> {t("are editing. Runs that already started keep the version they began with.")}</HistoryRow>
+            )}
+            {skill.history.map((entry) => (
+              <HistoryRow key={entry.id} icon={entry.kind === "created" ? <Plus /> : <Pencil />}>
+                <b className="font-medium text-text">{who(entry.actorName)}</b>{" "}
+                {entry.kind === "created"
+                  ? t("created it · {date}", { date: dayLabel(entry.createdAt, now, t) })
+                  : t("{change} · {date}. Used from runs that started after {time}.", { change: entry.note || t("edited it"), date: dayLabel(entry.createdAt, now, t), time: clock(entry.createdAt) })}
+              </HistoryRow>
+            ))}
+          </div>
         </div>
       </aside>
     </div>
   );
 }
 
-function HistoryRow({ icon, first, children }: { icon: ReactNode; first?: boolean; children: ReactNode }) {
+function HistoryRow({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
-    <div className={`grid grid-cols-[20px_minmax(0,1fr)] gap-x-2.5 py-2 text-small leading-[1.55] text-muted [&>svg]:mt-[3px] [&>svg]:size-[13px] ${first ? "" : "border-t border-border"}`}>
+    <div className="-mx-2 grid grid-cols-[20px_minmax(0,1fr)] gap-x-2.5 rounded-lg px-2 py-2 text-small tabular-nums leading-[1.55] text-muted transition-colors hover:bg-surface [&>svg]:mt-[3px] [&>svg]:size-[13px]">
       {icon}<span>{children}</span>
     </div>
   );

@@ -22,7 +22,7 @@ import type { UnresolvedPageLink } from "@/lib/page-links";
 import { useLocale, useT } from "@/components/i18n-context";
 import { Modal } from "@/components/ui/modal";
 import { ICON_BTN, PageHead, PRIMARY_BTN } from "@/components/ui/page-head";
-import { BADGE_ORANGE, BOX, LINE, SEARCH_FIELD, SEC, SEC_TITLE } from "@/lib/page-chrome";
+import { BADGE_ORANGE, BOX, LINE, SEARCH_FIELD, SEC_TITLE } from "@/lib/page-chrome";
 
 const GRID = "grid grid-cols-[20px_minmax(0,1fr)_150px_130px_110px] items-center gap-3 @max-[760px]:grid-cols-[20px_minmax(0,1fr)_110px] max-[600px]:grid-cols-[20px_minmax(0,1fr)_auto] max-[600px]:gap-2";
 const WIDE = "@max-[760px]:hidden";
@@ -263,7 +263,7 @@ export function DocsIndex({
           }}
         />
         <div className="mx-auto max-w-[880px]">
-        {progress && <p role="status" className="pb-2 text-small text-muted">{t("Importing {done}/{total}", { done: progress.done + 1, total: progress.total })}</p>}
+        {progress && <p role="status" className="pb-2 text-small tabular-nums text-muted">{t("Importing {done}/{total}", { done: progress.done + 1, total: progress.total })}</p>}
           <Modal open={importResults.length>0&&!progress} onClose={()=>setImportResults([])} title={t("Import results")} className="max-w-[480px] !p-0">
           <div>
             <div className="flex items-center justify-between border-b border-border px-4 py-3">
@@ -271,15 +271,15 @@ export function DocsIndex({
               <button type="button" aria-label={t("Close")} onClick={()=>setImportResults([])} className="rounded p-1 text-faint transition-colors hover:bg-elevated hover:text-text"><X size={14} /></button>
             </div>
             <div className="p-4">
-              <ul className="max-h-[50dvh] divide-y divide-border overflow-auto rounded-lg border border-border">
+              <ul className="max-h-[50dvh] space-y-0.5 overflow-auto rounded-xl border border-border bg-bg p-1.5">
                 {importResults.map((result, index) => (
-                  <li key={index} className="flex items-center gap-2 px-3 py-2">
+                  <li key={index} className="flex items-center gap-2 rounded-lg px-2.5 py-2 transition-colors hover:bg-surface">
                     <span className={`flex w-4 shrink-0 justify-center ${result.status === "Failed" ? "text-danger" : "text-muted"}`} aria-hidden>
                       {result.status === "Failed" ? <X size={13} /> : <Check size={13} />}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-small text-text">{relativePath(result.file)}</span>
-                      {result.error && <span className="block text-caption text-faint">{t(result.error)}</span>}
+                      <span className="block truncate font-mono text-meta text-text">{relativePath(result.file)}</span>
+                      {result.error && <span className="mt-0.5 block text-caption text-faint">{t(result.error)}</span>}
                     </span>
                     <span className={`shrink-0 rounded-full border px-1.5 text-caption ${result.status === "Failed" ? "border-danger/30 text-danger" : "border-border text-muted"}`}>{t(result.status)}</span>
                   </li>
@@ -316,7 +316,7 @@ export function DocsIndex({
           <div data-testid="docs-empty" className="mx-auto mt-[146px] flex max-w-[420px] flex-col items-center text-center">
             <OtterMark className="mb-4 size-[72px] opacity-90" />
             <h2 className="m-0 mb-1.5 text-lead font-semibold text-text">{t("No documents yet")}</h2>
-            <p className="m-0 mb-5 text-balance text-body leading-[1.65] text-muted">{t("Write a plan, a protocol or meeting notes. Agents can read them when they work on tasks.")}</p>
+            <p className="m-0 mb-5 text-pretty text-body leading-[1.65] text-muted">{t("Write a plan, a protocol or meeting notes. Agents can read them when they work on tasks.")}</p>
             <div className="flex gap-2">
               {importMenu(<><Upload aria-hidden />{t("Import Markdown")}</>, GHOST_BTN)}
               <NewPageMenu workspaceId={workspaceId} className={PRIMARY_BTN} />
@@ -354,11 +354,13 @@ export function DocsIndex({
             : <div data-doc-index className="flex flex-col">{rows.map(docRow)}</div>}
         </>}
         {unresolvedLinks.length > 0 && (
-          <section data-doc-unresolved className={`${SEC} pt-8`}>
-            <h2 className={SEC_TITLE}>{t("Unresolved links")}</h2>
-            <p className="text-small text-faint">
-              {t("These references point at a document in the Trash or one that is no longer available.")}
-            </p>
+          <section data-doc-unresolved className="flex flex-col gap-3 pt-8">
+            <div>
+              <h2 className={SEC_TITLE}>{t("Unresolved links")}</h2>
+              <p className="mt-1 max-w-[58ch] text-small leading-relaxed text-faint">
+                {t("These references point at a document in the Trash or one that is no longer available.")}
+              </p>
+            </div>
             <div className={BOX}>
               {unresolvedLinks.map((link) => (
                 <div

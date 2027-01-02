@@ -17,7 +17,7 @@ const segmentClass = (kind: DiffSegment["kind"]) =>
 function DiffSegments({ segments }: { segments: DiffSegment[] }) {
   if (segments.length === 0) return null;
   return (
-    <span data-doc-diff-inline className="whitespace-pre-wrap break-words text-body leading-relaxed">
+    <span data-doc-diff-inline className="whitespace-pre-wrap break-words leading-relaxed">
       {segments.map((segment, i) => (
         <span key={i} data-diff={segment.kind} className={segmentClass(segment.kind)}>
           {segment.text}
@@ -50,7 +50,7 @@ function DiffInlines({ nodes }: { nodes: Inline[] }) {
             return <s key={i}>{node.text}</s>;
           case "code":
             return (
-              <code key={i} className="rounded bg-elevated px-1 py-0.5 font-mono text-small">
+              <code key={i} className="rounded bg-elevated px-1 py-0.5 font-mono text-[0.875em]">
                 {node.text}
               </code>
             );
@@ -84,10 +84,11 @@ function DiffBlock({ block, tone }: { block: Block; tone: "same" | "add" | "del"
   switch (block.kind) {
     case "heading": {
       const level = Math.min(6, Math.max(1, block.level));
-      const sizes = ["text-title", "text-lead", "text-body", "text-body", "text-small", "text-small"];
+      const sizes = ["text-heading", "text-title", "text-lead", "text-body", "text-body", "text-body"];
+      const spacing = level <= 2 ? "mt-5 mb-1.5 first:mt-0" : "mt-4 mb-1 first:mt-0";
       return (
-        <div className={`my-1 ${frame}`} data-diff={tone}>
-          <div className={`font-semibold ${sizes[level - 1]}`}>
+        <div className={`${spacing} ${frame}`} data-diff={tone}>
+          <div className={`text-balance font-semibold ${sizes[level - 1]}`}>
             <DiffInlines nodes={block.text} />
           </div>
         </div>
@@ -95,7 +96,7 @@ function DiffBlock({ block, tone }: { block: Block; tone: "same" | "add" | "del"
     }
     case "paragraph":
       return (
-        <p className={`my-1 whitespace-pre-wrap text-body leading-relaxed ${frame}`} data-diff={tone}>
+        <p className={`whitespace-pre-wrap text-body leading-relaxed ${frame}`} data-diff={tone}>
           {block.lines.map((line, i) => (
             <span key={i}>
               <DiffInlines nodes={line} />
@@ -106,7 +107,7 @@ function DiffBlock({ block, tone }: { block: Block; tone: "same" | "add" | "del"
       );
     case "toggle":
       return (
-        <div className={`my-1 ${frame}`} data-diff={tone}>
+        <div className={`space-y-2 ${frame}`} data-diff={tone}>
           <div className="text-body font-medium">
             <DiffInlines nodes={block.summary} />
           </div>
@@ -117,7 +118,7 @@ function DiffBlock({ block, tone }: { block: Block; tone: "same" | "add" | "del"
       );
     case "callout":
       return (
-        <aside className={`my-1 rounded-r-md border-l-2 border-border-strong pl-3 ${frame}`} data-diff={tone}>
+        <aside className={`space-y-2 rounded-r-md border-l-2 border-border-strong pl-3 ${frame}`} data-diff={tone}>
           {block.body.map((child, i) => (
             <DiffBlock key={i} block={child} tone={tone} />
           ))}
@@ -126,7 +127,7 @@ function DiffBlock({ block, tone }: { block: Block; tone: "same" | "add" | "del"
     case "quote":
       return (
         <blockquote
-          className={`my-1 border-l-2 border-border pl-3 text-body leading-relaxed ${frame}`}
+          className={`border-l-2 border-border pl-3 text-body leading-relaxed ${frame}`}
           data-diff={tone}
         >
           {block.lines.map((line, i) => (
@@ -140,7 +141,7 @@ function DiffBlock({ block, tone }: { block: Block; tone: "same" | "add" | "del"
     case "code":
       return (
         <pre
-          className={`my-1 overflow-x-auto rounded border border-border bg-elevated px-2 py-1 font-mono text-small ${frame}`}
+          className={`overflow-x-auto rounded border border-border bg-elevated px-2 py-1 font-mono text-small leading-relaxed ${frame}`}
           data-diff={tone}
         >
           {block.body}
@@ -162,7 +163,7 @@ function DiffBlock({ block, tone }: { block: Block; tone: "same" | "add" | "del"
       const Tag = block.ordered ? "ol" : "ul";
       const listStyle = block.ordered ? "list-decimal" : "list-disc";
       return (
-        <Tag className={`my-1 space-y-0.5 pl-5 text-body leading-relaxed ${listStyle} ${frame}`} data-diff={tone}>
+        <Tag className={`space-y-0.5 pl-5 text-body leading-relaxed ${listStyle} ${frame}`} data-diff={tone}>
           {block.items.map((item, i) => (
             <li key={i} style={{ marginLeft: `${Math.min(6, Math.max(0, item.depth)) * 16}px` }}>
               <DiffInlines nodes={item.text} />
@@ -173,7 +174,7 @@ function DiffBlock({ block, tone }: { block: Block; tone: "same" | "add" | "del"
     }
     case "todo":
       return (
-        <ul className={`my-1 space-y-0.5 text-body leading-relaxed ${frame}`} data-diff={tone}>
+        <ul className={`space-y-0.5 text-body leading-relaxed ${frame}`} data-diff={tone}>
           {block.items.map((item, i) => (
             <li
               key={i}
@@ -197,7 +198,7 @@ function DiffBlock({ block, tone }: { block: Block; tone: "same" | "add" | "del"
     case "image": {
       const src = safeEditorImageSrc(block.src);
       return (
-        <figure className={`my-1 text-body ${frame}`} data-diff={tone}>
+        <figure className={`text-body ${frame}`} data-diff={tone}>
           {src ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={src} alt={block.alt} className="max-h-64 max-w-full rounded border border-border object-contain" />
@@ -211,7 +212,7 @@ function DiffBlock({ block, tone }: { block: Block; tone: "same" | "add" | "del"
     case "embed":
       return (
         <div
-          className={`my-1 rounded border border-dashed border-border px-2 py-1 text-small ${frame}`}
+          className={`rounded border border-dashed border-border px-2 py-1 text-small ${frame}`}
           data-diff={tone}
           data-page-embed={block.pageId ?? ""}
         >
@@ -229,7 +230,7 @@ function DiffTableCell({ cell }: { cell: DocDiffCell }) {
   switch (cell.kind) {
     case "same":
       return (
-        <span className="text-body">
+        <span>
           <DiffInlines nodes={parseInline(cell.text)} />
         </span>
       );
@@ -266,13 +267,13 @@ function DiffTable({
   const alignOf = (a: TableAlign | null) => (a ? { textAlign: a } : undefined);
   return (
     <div className="my-2 overflow-x-auto">
-      <table data-doc-diff-table className="w-full border-collapse text-body">
+      <table data-doc-diff-table className="w-full border-collapse text-small">
         <thead>
           <tr>
             {header.map((cell, i) => (
               <th
                 key={i}
-                className="border border-border bg-elevated/60 px-2 py-1 text-left font-medium"
+                className="border border-border bg-elevated/60 px-2 py-1 text-left text-meta font-medium text-muted"
                 style={alignOf(align[i] ?? null)}
               >
                 <DiffTableCell cell={cell} />
@@ -292,7 +293,7 @@ function DiffTable({
           ))}
         </tbody>
       </table>
-      {rowLimit<rows.length&&<button className="p-2 text-small text-accent" onClick={()=>setRowLimit(value=>value+100)}>{t("Load more")} ({rows.length-rowLimit})</button>}
+      {rowLimit<rows.length&&<button className="p-2 text-small tabular-nums text-accent" onClick={()=>setRowLimit(value=>value+100)}>{t("Load more")} ({rows.length-rowLimit})</button>}
     </div>
   );
 }
@@ -302,7 +303,7 @@ function DiffItem({ item }: { item: DocDiffItem }) {
   switch (item.kind) {
     case "gap":
       return (
-        <div className="px-1 py-0.5 text-small text-faint" data-doc-diff-gap>
+        <div className="px-1 py-0.5 text-small tabular-nums text-faint" data-doc-diff-gap>
           {t("{count} unchanged blocks", { count: item.count })}
         </div>
       );
@@ -314,7 +315,7 @@ function DiffItem({ item }: { item: DocDiffItem }) {
       return <DiffBlock block={item.block} tone="del" />;
     case "inline":
       return (
-        <div className="my-1 rounded px-1 py-0.5 text-body leading-relaxed" data-doc-diff-inline-block>
+        <div className="rounded px-1 py-0.5 text-body leading-relaxed" data-doc-diff-inline-block>
           <DiffSegments segments={item.segments} />
         </div>
       );
@@ -344,7 +345,7 @@ export function DocDiffRendered({ before, after }: { before: string; after: stri
   if (before === after) return <p className="text-small text-faint">{t("No text changed.")}</p>;
   if(items.length>100)return <div data-doc-diff><VirtualStack items={items} keyFor={(_item,index)=>String(index)} estimate={42} style={{height:480,maxHeight:"65dvh",overflow:"auto"}} render={item=><DiffItem item={item}/>}/></div>;
   return (
-    <div data-doc-diff className="space-y-0.5 text-small">
+    <div data-doc-diff className="space-y-3 text-small">
       {items.map((item, index) => (
         <DiffItem key={index} item={item} />
       ))}

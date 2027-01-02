@@ -136,7 +136,7 @@ export function WatchControl({
         }
         return setWatchAction(workspaceId, scopeType, scopeId, !current.following);
       })} />
-      {error && <span className="absolute right-0 top-full z-10 mt-1 w-max max-w-[180px] rounded-md border border-border bg-bg px-2 py-1 text-caption text-danger shadow-sm" role="alert">{t(error)}</span>}
+      {error && <span className="absolute right-0 top-full z-10 mt-1 w-max max-w-[180px] rounded-md border border-border bg-bg px-2 py-1 text-small text-danger shadow-sm" role="alert">{t(error)}</span>}
     </span>
   );
 }

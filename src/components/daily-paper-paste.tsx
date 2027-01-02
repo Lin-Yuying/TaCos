@@ -52,13 +52,15 @@ export function DailyPaperPaste({ action, buttonClass }: {
       <Plus size={16} aria-hidden="true" />
     </button>
     {open && <form action={submit} aria-label={t("Add paper")}
-      className="tacos-popover-enter origin-top-right absolute right-0 top-full z-30 mt-2 w-[24rem] max-w-[calc(100vw-24px)] space-y-2.5 rounded-xl bg-overlay p-3.5 shadow-[var(--shadow-popover)]"
+      className="tacos-popover-enter origin-top-right absolute right-0 top-full z-30 mt-2 w-[24rem] max-w-[calc(100vw-24px)] space-y-3 rounded-xl bg-overlay p-3.5 shadow-[var(--shadow-popover)]"
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setOpen(false); } }}>
-      <label className="block text-small font-medium text-text" htmlFor="paper-paste">{t("Paste a TaCos document link or Markdown")}</label>
-      <textarea id="paper-paste" name="paste" rows={5} required maxLength={61000} value={paste} autoFocus
-        disabled={reading} onChange={event => { setFileError(""); setPaste(event.currentTarget.value); }}
-        placeholder={t("Paste a TaCos document link or Markdown")}
-        className="w-full resize-y rounded-[9px] border border-border bg-bg p-2.5 text-small text-text outline-none placeholder:text-faint transition-[border-color,box-shadow] duration-150 focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)]" />
+      <div className="space-y-1.5">
+        <label className="block text-small font-medium text-text" htmlFor="paper-paste">{t("Paste a TaCos document link or Markdown")}</label>
+        <textarea id="paper-paste" name="paste" rows={5} required maxLength={61000} value={paste} autoFocus
+          disabled={reading} onChange={event => { setFileError(""); setPaste(event.currentTarget.value); }}
+          placeholder={t("Paste a TaCos document link or Markdown")}
+          className="w-full resize-y rounded-[9px] border border-border bg-bg p-2.5 text-small text-text outline-none placeholder:text-faint transition-[border-color,box-shadow] duration-150 focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)]" />
+      </div>
       {(fileError || state.error) && <p role="alert" className="text-small text-danger">{fileError || (state.error ? t(state.error) : "")}</p>}
       <input ref={input} type="file" accept=".md,text/markdown" hidden onChange={event => void importMarkdown(event)} />
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">

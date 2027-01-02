@@ -229,7 +229,7 @@ export function PlanningInitiatives({
       />
       <div className="min-h-0 flex-1 overflow-y-auto p-2" data-testid="initiative-list">
         {shown.length === 0 ? (
-          <div className="mt-[120px] text-center" data-testid="initiative-empty">
+          <div className="mx-auto mt-[120px] max-w-[420px] px-6 text-center" data-testid="initiative-empty">
             <p className="text-body text-faint">
               {initiatives.length === 0
                 ? t("No initiatives yet. Group projects under one objective to report progress upward.")
@@ -238,7 +238,7 @@ export function PlanningInitiatives({
           </div>
         ) : (
           <>
-            <div className={`${ROW_GRID} h-9 text-small text-faint max-[600px]:hidden`}>
+            <div className={`${ROW_GRID} h-9 text-meta font-medium text-faint max-[600px]:hidden`}>
               <span>{t("Name")}</span><span>{t("Projects")}</span><span>{t("Owner")}</span><span>{t("Target date")}</span><span className="text-right">{t("Progress")}</span>
             </div>
             {shown.map((initiative) => (
@@ -252,7 +252,7 @@ export function PlanningInitiatives({
                 {initiative.projects.length === 0 ? (
                   <span className="text-small text-faint max-[600px]:hidden">{t("No projects linked")}</span>
                 ) : (
-                  <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted max-[600px]:hidden">
+                  <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small tabular-nums text-muted max-[600px]:hidden">
                     {initiative.projects.slice(0, 3).map((project) => <ProjectIcon key={project.id} color={project.color} icon={project.icon} size={13} />)}
                     {initiative.projects.length === 1 ? t("1 project") : t("{count} projects", { count: initiative.projects.length })}
                   </span>
@@ -260,7 +260,7 @@ export function PlanningInitiatives({
                 <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted max-[600px]:hidden">
                   {initiative.ownerName ? <><AssigneeAvatar displayName={initiative.ownerName} avatar={initiative.ownerAvatar} size={20} /><span className="truncate">{firstName(initiative)}</span></> : <span className="text-faint">{t("No owner")}</span>}
                 </span>
-                <span className={`whitespace-nowrap text-small max-[600px]:hidden ${initiative.targetDate ? "text-muted" : "text-faint"}`}>
+                <span className={`whitespace-nowrap text-small tabular-nums max-[600px]:hidden ${initiative.targetDate ? "text-muted" : "text-faint"}`}>
                   {initiative.targetDate ? formatDay(initiative.targetDate, locale) : t("No target date")}
                 </span>
                 <span className={`text-right text-small tabular-nums ${initiative.projects.length ? "text-muted" : "text-faint"}`}>
@@ -295,7 +295,7 @@ export function PlanningInitiatives({
                 <X size={14} />
               </button>
             </div>
-            <div className="space-y-3 p-4">
+            <div className="space-y-4 p-4">
             {error && <div className="rounded border border-danger/40 p-2 text-small text-danger">{error}</div>}
             <label className="block space-y-1">
               <FieldLabel>{t("Name")}</FieldLabel>
@@ -364,17 +364,17 @@ export function PlanningInitiatives({
                   value={draft.targetDate}
                   onChange={(event) => setDraft({ ...draft, targetDate: event.target.value })}
                   aria-label={t("Target date")}
-                  className={COMPACT_FIELD}
+                  className={`${COMPACT_FIELD} tabular-nums`}
                 />
             </div>
             <div className="space-y-1">
               <FieldLabel>{t("Projects")}</FieldLabel>
-              <div className="max-h-40 divide-y divide-border overflow-y-auto rounded-lg border border-border" data-testid="initiative-projects">
+              <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-lg border border-border p-1" data-testid="initiative-projects">
                 {projects.length === 0 ? (
-                  <p className="text-small text-faint">{t("No projects yet.")}</p>
+                  <p className="px-3 py-2 text-small text-faint">{t("No projects yet.")}</p>
                 ) : (
                   projects.map((project) => (
-                    <label key={project.id} className="flex items-center gap-2 px-3 py-1.5 text-body hover:bg-elevated/50">
+                    <label key={project.id} className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-body hover:bg-elevated/50">
                       <input
                         type="checkbox"
                         data-testid="initiative-project"

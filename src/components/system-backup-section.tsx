@@ -123,8 +123,8 @@ export function SystemBackupSection({
     <section className="space-y-3" data-testid="system-backup">
       <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
-          <h2 className="text-title">{t("Backups")}</h2>
-          <p className="max-w-3xl text-body text-muted">
+          <h2 className="text-lead font-semibold text-text">{t("Backups")}</h2>
+          <p className="mt-1 max-w-[60ch] text-body leading-relaxed text-muted">
             {t(
               "A verified copy of the database and uploads. The daily timer keeps the newest {days} days.",
               { days: String(snapshot.retentionDays) }
@@ -151,7 +151,7 @@ export function SystemBackupSection({
           <p className="font-medium">{t("Backup restored.")}</p>
           <p className="mt-1">
             {t("Restart TaCos to finish:")}{" "}
-            <code className="rounded bg-bg px-1 py-0.5 font-mono">sudo systemctl restart tacos</code>{" "}
+            <code className="rounded bg-bg px-1 py-0.5 font-mono text-[0.875em]">sudo systemctl restart tacos</code>{" "}
             {t("on a server, or quit and reopen the desktop app.")}
           </p>
           <p className="mt-1">{t("Safety backup kept: {name}", { name: result.safetyName })}</p>
@@ -161,7 +161,7 @@ export function SystemBackupSection({
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-border p-3">
           <p className="text-small text-muted">{t("Last backup")}</p>
-          <p className="font-mono text-title tabular-nums">
+          <p className="mt-1 text-title font-semibold tabular-nums">
             {snapshot.health.backup.ageSeconds == null
               ? t("Never")
               : t("{age} ago", { age: formatAge(snapshot.health.backup.ageSeconds) })}
@@ -169,11 +169,11 @@ export function SystemBackupSection({
         </div>
         <div className="rounded-lg border border-border p-3">
           <p className="text-small text-muted">{t("Next scheduled backup")}</p>
-          <p className="font-mono text-title tabular-nums">{when(snapshot.health.backup.nextScheduledAt, locale)}</p>
+          <p className="mt-1 text-title font-semibold tabular-nums">{when(snapshot.health.backup.nextScheduledAt, locale)}</p>
         </div>
         <div className="rounded-lg border border-border p-3">
           <p className="text-small text-muted">{t("Backup folders")}</p>
-          <p className="font-mono text-title tabular-nums">{snapshot.health.backup.count}</p>
+          <p className="mt-1 text-title font-semibold tabular-nums">{snapshot.health.backup.count}</p>
         </div>
       </div>
 
@@ -206,7 +206,7 @@ export function SystemBackupSection({
             {t("The workspace owner sets retention.")}
           </p>
         )}
-        <p className="mt-2 text-small text-muted">
+        <p className="mt-2 max-w-[60ch] text-small leading-relaxed text-muted">
           {t("Older backup folders are deleted after this many days. A new backup is always kept.")}
         </p>
       </div>
@@ -221,15 +221,15 @@ export function SystemBackupSection({
         {snapshot.candidates.length === 0 ? (
           <p className="text-small text-muted">{t("No backups yet. Run one before an upgrade.")}</p>
         ) : (
-          <ul className="divide-y divide-border rounded-lg border border-border">
+          <ul className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
             {snapshot.candidates.slice(0, 12).map((candidate) => (
               <li
                 key={candidate.name}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-small"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3 py-2 text-small transition-colors hover:bg-surface"
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block font-mono text-body tabular-nums">{when(candidate.createdAt, locale)}</span>
-                  <span className="block text-muted">
+                  <span className="block text-body font-medium tabular-nums">{when(candidate.createdAt, locale)}</span>
+                  <span className="mt-0.5 block tabular-nums text-muted">
                     {formatBytes(candidate.dbBytes)} · {t("version {version}", {
                       version: candidate.version ?? t("unknown"),
                     })}{" "}
@@ -291,7 +291,7 @@ export function SystemBackupSection({
           <ul className="mt-2 space-y-1 text-small">
             {snapshot.backups.slice(0, 12).map((run) => (
               <li key={run.id} className="flex flex-wrap gap-x-2">
-                <span className="w-44 shrink-0 font-mono tabular-nums">{when(run.startedAt, locale)}</span>
+                <span className="w-44 shrink-0 font-mono text-meta tabular-nums">{when(run.startedAt, locale)}</span>
                 <span className="w-24 shrink-0">{t(KIND_LABEL[run.kind] ?? run.kind)}</span>
                 <span className={run.status === "failed" ? "text-danger" : "text-muted"}>
                   {t(STATE_LABEL[run.status] ?? run.status)}
@@ -315,7 +315,7 @@ export function SystemBackupSection({
         {target && (
           <div className="space-y-3" data-testid="restore-dialog">
             <h2 className="text-title font-semibold">{t("Restore this backup?")}</h2>
-            <div className="text-body text-muted">
+            <div className="space-y-1.5 text-body text-muted">
               <p>{t("A safety backup is created automatically before anything is replaced.")}</p>
               <p>{t("The server must be restarted after the restore.")}</p>
             </div>

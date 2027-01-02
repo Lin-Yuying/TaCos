@@ -98,7 +98,7 @@ export function SearchHitLabel({
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
           {hit.ref && (
-            <span className="max-w-[140px] shrink-0 truncate font-mono text-small text-faint">
+            <span className="max-w-[140px] shrink-0 truncate font-mono text-meta tabular-nums text-faint">
               {hit.ref}
             </span>
           )}
@@ -107,12 +107,12 @@ export function SearchHitLabel({
           </span>
         </span>
         {hit.snippet && (
-          <span className="block truncate text-small text-faint">
+          <span className="mt-0.5 block truncate text-small text-faint">
             <Highlight text={hit.snippet} query={query} />
           </span>
         )}
         {meta.length > 0 && (
-          <span className="block truncate text-caption text-faint">{meta.join(" · ")}</span>
+          <span className="mt-0.5 block truncate text-caption text-faint">{meta.join(" · ")}</span>
         )}
       </span>
       {trailing}

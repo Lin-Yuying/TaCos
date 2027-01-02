@@ -62,7 +62,7 @@ export function JoinInvite({
               <span className="grid size-10 shrink-0 place-items-center rounded-[10px] border border-border bg-surface"><WorkspaceMark icon={workspace.icon} className="size-7" /></span>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-body font-medium text-text">{workspace.name}</div>
-                <div className="mt-0.5 text-small text-muted">
+                <div className="mt-0.5 text-small tabular-nums text-muted">
                   {workspace.members === 1 ? t("1 member") : t("{n} members", { n: workspace.members })} · {workspace.agents === 1 ? t("1 agent") : t("{n} agents", { n: workspace.agents })}
                 </div>
               </div>

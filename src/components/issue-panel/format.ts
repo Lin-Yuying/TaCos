@@ -115,7 +115,7 @@ export function eventText(event: ActivityEvent, t: Translate, locale: Locale): s
       const to = event.data.to as number | null;
       return to === null
         ? t("cleared the effort")
-        : t("set the effort to {points} pts", { points: String(to) });
+        : t("set the effort to {points} pts", { points: String(to) }).replace(/ (?=(?:pts|点)$)/, "\u00A0");
     }
     case "cycle_changed": {
       const to = event.data.toName as string | null;

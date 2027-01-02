@@ -295,7 +295,7 @@ export function DocShareMenu({
                     <Lock size={14} className="mt-0.5 shrink-0" aria-hidden />
                     <span className="min-w-0 flex-1">
                       <span className="block font-medium text-text">{t("Private")}</span>
-                      <span className="block text-caption text-faint">
+                      <span className="mt-0.5 block text-caption text-faint">
                         {t("Only you can see this document")}
                       </span>
                     </span>
@@ -326,7 +326,7 @@ export function DocShareMenu({
                       <span className="block font-medium text-text">
                         {projectName ? t("Project shared") : t("Workspace shared")}
                       </span>
-                      <span className="block text-caption text-faint">
+                      <span className="mt-0.5 block text-caption text-faint">
                         {projectName
                           ? t("Members of {project} can see this document", { project: projectName })
                           : t("Every member can see this document")}
@@ -447,7 +447,7 @@ export function DocShareMenu({
                   </span>
                 )}
               </div>
-              <p className="px-1.5 pb-0.5 text-caption leading-relaxed text-faint">
+              <p className="mt-0.5 px-1.5 pb-0.5 text-caption leading-relaxed text-faint">
                 {agentDescription}
               </p>
             </div>
@@ -596,7 +596,7 @@ export function DocReadersMenu({
                         <div className="flex items-center gap-1.5">
                           <span className="truncate text-small text-text">{name}</span>
                           {isAgent && (
-                            <span className="shrink-0 rounded bg-surface px-1 py-px text-[10px] text-faint">
+                            <span className="shrink-0 rounded bg-surface px-1 py-px text-caption text-faint">
                               {t("Agent")}
                             </span>
                           )}

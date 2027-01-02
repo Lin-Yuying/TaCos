@@ -7,7 +7,7 @@ import { DailyPaperFigureContext } from "@/components/daily-paper-figure";
 import { Markdown } from "@/components/markdown";
 import type { DailyPaperEntry } from "@/lib/daily-papers";
 
-const MAX_PREVIEW = 78;
+const MAX_PREVIEW = 84;
 
 export function DailyPaperCard({ entry, actions, preprint, articleUrl, paperHref, linked, chinese }: {
   entry: DailyPaperEntry; actions?: ReactNode; preprint?: boolean; articleUrl: string | null;
@@ -53,7 +53,7 @@ export function DailyPaperCard({ entry, actions, preprint, articleUrl, paperHref
   const height = !hasBody ? 0 : open ? sizes.full : sizes.preview;
   return <article ref={card} data-testid="daily-paper-card" data-paper-date={entry.date}
     className="min-w-0 rounded-xl border border-border bg-surface px-5 py-4">
-    <div className="mb-2 flex items-center justify-between gap-2">
+    <div className="mb-3 flex items-center justify-between gap-2">
     <div className="flex min-w-0 flex-wrap items-center gap-x-3">
     <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(value => !value)}
       className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-meta font-medium tabular-nums text-muted hover:bg-elevated hover:text-text focus-visible:outline-2">
@@ -62,10 +62,10 @@ export function DailyPaperCard({ entry, actions, preprint, articleUrl, paperHref
     </button>
     {chinese && <div role="group" aria-label="Paper language" className="flex shrink-0 items-center gap-1 text-caption text-muted">
       <button type="button" aria-pressed={language === "en"} aria-label="English" onClick={() => setLanguage("en")}
-        className="rounded px-1.5 py-0.5 hover:bg-elevated aria-pressed:bg-elevated aria-pressed:font-semibold aria-pressed:text-text">ENG</button>
+        className="rounded px-1.5 py-0.5 tracking-[0.08em] hover:bg-elevated aria-pressed:bg-elevated aria-pressed:font-semibold aria-pressed:text-text">ENG</button>
       <span aria-hidden="true">|</span>
       <button type="button" aria-pressed={language === "zh"} aria-label="中文" onClick={() => setLanguage("zh")}
-        className="rounded px-1.5 py-0.5 hover:bg-elevated aria-pressed:bg-elevated aria-pressed:font-semibold aria-pressed:text-text">CH</button>
+        className="rounded px-1.5 py-0.5 tracking-[0.08em] hover:bg-elevated aria-pressed:bg-elevated aria-pressed:font-semibold aria-pressed:text-text">CH</button>
     </div>}
     </div>
     <div className="flex shrink-0 items-center gap-1">
@@ -77,10 +77,10 @@ export function DailyPaperCard({ entry, actions, preprint, articleUrl, paperHref
       </button>
     </div>
     </div>
-    <h2 className="min-w-0 break-words text-lead font-semibold text-text">{entry.title}{preprint && <span className="ml-2 rounded border border-border px-1.5 py-0.5 text-caption font-normal text-muted">Preprint</span>}</h2>
+    <h2 className="min-w-0 max-w-[680px] break-words text-lead font-semibold text-text">{entry.title}{preprint && <span className="ml-2 inline-block whitespace-nowrap align-middle rounded border border-border px-1.5 py-0.5 text-caption font-normal text-muted">Preprint</span>}</h2>
     <div className="relative overflow-hidden transition-[height] duration-200 ease-out motion-reduce:transition-none" style={{ height }}>
       <div id={bodyId} ref={details} aria-hidden={!open || undefined} inert={!open || undefined}
-        className={`flow-root max-w-[680px] pt-2 transition-opacity duration-150 motion-reduce:transition-none ${open ? "opacity-100" : "opacity-0"}`}>
+        className={`flow-root max-w-[680px] pt-1.5 [&>div>:first-child]:mt-0 transition-opacity duration-150 motion-reduce:transition-none ${open ? "opacity-100" : "opacity-0"}`}>
         {articleUrl && <a className="text-small text-accent hover:underline" href={articleUrl} target="_blank" rel="noreferrer">
           {articleUrl.startsWith("https://doi.org/") ? "DOI" : "Original paper"}
         </a>}
@@ -88,7 +88,7 @@ export function DailyPaperCard({ entry, actions, preprint, articleUrl, paperHref
       </div>
       <div aria-hidden="true" inert className={`pointer-events-none absolute inset-x-0 top-0 max-w-[680px] overflow-hidden text-muted transition-opacity duration-150 motion-reduce:transition-none ${open ? "opacity-0" : "opacity-100"}`}
         style={{ maxHeight: MAX_PREVIEW, maskImage: sizes.fading ? "linear-gradient(to bottom, black 30%, transparent 100%)" : undefined }}>
-        <div ref={preview} className="flow-root pt-2"><Markdown source={section.preview} prose /></div>
+        <div ref={preview} className="flow-root pt-1.5 [&>div>:first-child]:mt-0"><Markdown source={section.preview} prose /></div>
       </div>
     </div>
   </article>;

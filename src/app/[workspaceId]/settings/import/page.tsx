@@ -1,4 +1,4 @@
-import { PAGE_INSET } from "@/lib/page-chrome";
+import { PAGE_INSET, SETTINGS_TITLE } from "@/lib/page-chrome";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { Suspense } from "react";
 import Link from "next/link";
@@ -23,8 +23,8 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
   } catch {
     return (
       <div className={`min-w-0 flex-1 overflow-auto py-6 ${PAGE_INSET}`}>
-        <div className="mx-auto max-w-4xl space-y-3" data-testid="import-page">
-          <h1 className="text-heading font-semibold">{t("Import workspace")}</h1>
+        <div className="mx-auto max-w-[640px] space-y-3" data-testid="import-page">
+          <h1 className={SETTINGS_TITLE}>{t("Import workspace")}</h1>
           <p className="text-body text-muted">
             {t("Only the workspace owner or an admin can import workspace data.")}
           </p>

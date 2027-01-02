@@ -136,8 +136,8 @@ export function AuthForm({ mode, invite, addAccountBackHref }: {
 /** A red line with an alert icon under a field (design-final p18/03, p18/05). */
 export function FieldError({ id, children }: { id?: string; children: React.ReactNode }) {
   return (
-    <p id={id} role="alert" className="mt-2.5 flex items-center gap-1.5 text-small text-danger">
-      <CircleAlert size={14} aria-hidden className="shrink-0" />{children}
+    <p id={id} role="alert" className="mt-1.5 flex items-start gap-1.5 text-small text-danger">
+      <CircleAlert size={14} aria-hidden className="mt-[3px] shrink-0" />{children}
     </p>
   );
 }

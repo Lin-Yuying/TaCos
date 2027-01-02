@@ -38,15 +38,15 @@ export function WorkspaceTrashList({ items }: { items: DeletedWorkspace[] }) {
     <section className="space-y-3">
       <div className="flex items-baseline gap-2">
         <h2 className="text-body font-semibold">{t("Deleted workspaces")}</h2>
-        <span className="text-caption text-faint">{t("Restorable for 30 days")}</span>
+        <span className="text-small tabular-nums text-faint">{t("Restorable for 30 days")}</span>
       </div>
-      <div className="divide-y divide-border rounded-lg border border-border">
+      <div className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
         {items.map((item) => (
-          <div key={item.id} className="flex items-center gap-3 px-4 py-3">
+          <div key={item.id} className="flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-surface">
             <WorkspaceMark icon={item.icon} className="h-6 w-6 shrink-0" />
             <div className="min-w-0 flex-1">
               <div className="truncate text-body font-medium">{item.name}</div>
-              <div className="text-caption text-faint">
+              <div className="mt-0.5 text-meta tabular-nums text-faint">
                 {t("deleted {date}", { date: friendlyDate(item.deletedAt, locale) })} ·{" "}
                 {item.daysLeft === 0
                   ? t("Expires today")

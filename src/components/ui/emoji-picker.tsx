@@ -80,7 +80,7 @@ export function EmojiPickerPanel({
                 title={t(category.label)}
                 aria-label={t(category.label)}
                 onClick={() => setCategoryId(category.id)}
-                className={`flex h-7 flex-1 items-center justify-center rounded-lg text-base transition-colors ${
+                className={`flex h-7 flex-1 items-center justify-center rounded-lg text-lead transition-colors ${
                   active ? "bg-reaction-mine" : "hover:bg-surface"
                 }`}
               >
@@ -120,8 +120,8 @@ export function EmojiPickerPanel({
 
       <div className="mt-1.5 flex h-7 items-center justify-between border-t border-border-soft px-1 pt-1 text-caption text-faint">
         {hovered ? (
-          <span className="flex min-w-0 items-center gap-1.5 truncate text-muted">
-            <span className="text-base leading-none">{hovered.emoji}</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-muted">
+            <span className="text-lead leading-none">{hovered.emoji}</span>
             <span className="truncate font-medium">{t(hovered.label)}</span>
           </span>
         ) : (

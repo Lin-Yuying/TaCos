@@ -49,7 +49,7 @@ export function EditorCommandMenu<T extends EditorCommand>({ items, selected, re
     else if (row.top < bounds.top) panel.scrollTop -= bounds.top - row.top;
   }, [items, selected]);
   return <SuggestionMenu rect={rect} context={context} testId="editor-block-commands">
-    <div className="px-2 pb-1 pt-1 text-meta font-medium text-faint">{t("Basic blocks")}</div>
+    <div className="px-2 pb-1 pt-1.5 text-meta font-medium text-faint">{t("Basic blocks")}</div>
     <div ref={list}>
       {items.map((entry, index) => <button key={entry.id} type="button" role="option"
         data-command-index={index} data-editor-command={entry.id}

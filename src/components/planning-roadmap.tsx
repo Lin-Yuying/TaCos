@@ -80,7 +80,7 @@ export function PlanningRoadmap({ workspaceId, projects, members, tabs }: {
           </span>
         }
       />
-      <div className="grid min-h-0 flex-1 grid-cols-[240px_1fr] overflow-hidden" data-testid="roadmap">
+      <div className="grid min-h-0 flex-1 grid-cols-[240px_1fr] overflow-hidden max-[600px]:grid-cols-[132px_1fr]" data-testid="roadmap">
         <div className="min-h-0 overflow-y-auto border-r border-border">
           <div className="flex items-center border-b border-border px-5 text-small text-faint" style={{ height: HEAD }}>{t("Projects")}</div>
           {projects.length === 0 && <p className="px-5 py-4 text-small text-faint">{t("No projects yet.")}</p>}
@@ -99,7 +99,9 @@ export function PlanningRoadmap({ workspaceId, projects, members, tabs }: {
         <div className="relative min-w-0 overflow-hidden">
           <div className="flex border-b border-border" style={{ height: HEAD }}>
             {months.map((month, index) => (
-              <span key={month} className={`flex flex-1 items-center px-2.5 text-small text-faint ${index ? "border-l border-border" : ""}`}>{label(month)}</span>
+              <span key={month} className={`flex min-w-0 flex-1 items-center whitespace-nowrap px-2.5 text-small tabular-nums text-faint ${index ? "border-l border-border" : ""}`}>
+                <span className="truncate">{label(month)}</span>
+              </span>
             ))}
           </div>
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex" style={{ top: HEAD }} aria-hidden>

@@ -60,11 +60,11 @@ export function DesktopUpdateDetails() {
   if (!present) {
     return (
       <div className="rounded-lg border border-border p-3 text-small text-muted" data-testid="desktop-update">
-        <p className="font-medium text-body">{t("Desktop app")}</p>
-        <p className="mt-1">
+        <h3 className="text-body font-medium text-text">{t("Desktop app")}</h3>
+        <p className="mt-1 max-w-[65ch]">
           {t("Open TaCos from the desktop app to read its update channel, release notes and signature state.")}
         </p>
-        <p className="mt-1">
+        <p className="mt-1 max-w-[65ch]">
           {t("Unsigned builds open the GitHub download page; code signing stays with the owner.")}
         </p>
       </div>
@@ -114,17 +114,17 @@ export function DesktopUpdateDetails() {
   return (
     <div className="rounded-lg border border-border p-3" data-testid="desktop-update">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="text-body font-medium">{t("Desktop app")}</p>
+        <h3 className="text-body font-medium text-text">{t("Desktop app")}</h3>
         <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border border-border text-caption text-muted">
           {unsigned == null ? t("Not packaged") : unsigned ? t("Unsigned build") : t("Signed build")}
         </span>
         <span className="text-small text-muted">{t("Stable channel")}</span>
       </div>
-      <dl className="mt-2 grid gap-x-6 gap-y-1 text-small sm:grid-cols-[minmax(120px,auto)_1fr]">
+      <dl className="mt-2 grid items-baseline gap-x-6 gap-y-1 text-small sm:grid-cols-[minmax(120px,auto)_1fr]">
         <dt className="text-muted">{t("Current version")}</dt>
-        <dd className="font-mono tabular-nums">{status?.currentVersion || "—"}</dd>
+        <dd className="font-mono text-meta tabular-nums">{status?.currentVersion || "—"}</dd>
         <dt className="text-muted">{t("Available version")}</dt>
-        <dd className="font-mono tabular-nums">{status?.availableVersion || t("None")}</dd>
+        <dd className="font-mono text-meta tabular-nums">{status?.availableVersion || t("None")}</dd>
         {status?.releaseDate && (
           <>
             <dt className="text-muted">{t("Released")}</dt>
@@ -155,19 +155,19 @@ export function DesktopUpdateDetails() {
       </div>
       {status?.releaseNotes && (
         <div className="mt-2">
-          <p className="text-small font-medium">{t("Release notes")}</p>
-          <p className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-small text-muted">
+          <h4 className="text-small font-medium text-text">{t("Release notes")}</h4>
+          <p className="mt-1 max-h-40 max-w-[65ch] overflow-auto whitespace-pre-wrap text-small text-muted">
             {status.releaseNotes}
           </p>
         </div>
       )}
-      <p className="mt-2 text-small text-muted">
+      <p className="mt-2 max-w-[65ch] text-small text-muted">
         {t(
           "If an update fails, retry from the update pill in the tab bar. If it keeps failing, install the previous release from GitHub."
         )}
       </p>
       {unsigned === true && (
-        <p className="mt-1 text-small text-update-text">
+        <p className="mt-1 max-w-[65ch] text-small text-update-text">
           {t("This build is not signed. Updates open the GitHub download page instead of installing in place.")}
         </p>
       )}

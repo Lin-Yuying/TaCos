@@ -140,7 +140,7 @@ export function OnboardingForm({
                 key={notice.id}
                 className="flex items-start gap-2 rounded-lg border border-border bg-elevated/50 px-3 py-2 text-small leading-relaxed text-muted"
               >
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0 flex-1 text-pretty">
                   {notice.data?.workspaceName
                     ? t("{name} deleted the workspace “{workspace}”", {
                         name: notice.data.ownerName ?? t("The owner"),
@@ -172,12 +172,16 @@ export function OnboardingForm({
             void create();
           }}
         >
-          <label className="block">
-            <span className={GATE_LABEL}>{t("Workspace name")}</span>
-            <input autoFocus spellCheck={false} value={wsName} onChange={(e) => setWsName(e.target.value)} className={GATE_INPUT} placeholder={t("e.g. Acme Inc")} />
-          </label>
-          <p className="text-small leading-relaxed text-faint">{t("Each project gets its own task prefix, like CORE-1. You choose it when you create the project.")}</p>
-          {error && <FieldError>{error}</FieldError>}
+          <div>
+            <div className="space-y-1.5">
+              <label className="block">
+                <span className={GATE_LABEL}>{t("Workspace name")}</span>
+                <input autoFocus spellCheck={false} value={wsName} onChange={(e) => setWsName(e.target.value)} className={GATE_INPUT} placeholder={t("e.g. Acme Inc")} />
+              </label>
+              <p className="text-small leading-relaxed text-faint">{t("Each project gets its own task prefix, like CORE-1. You choose it when you create the project.")}</p>
+            </div>
+            {error && <FieldError>{error}</FieldError>}
+          </div>
           <div className="flex items-center gap-4">
             <p className="min-w-0 flex-1 text-small leading-relaxed text-faint">
               {t("Wrong account? Switch back from the avatar menu at the top right.")}
@@ -214,8 +218,8 @@ function Choice({ on = false, icon, title, body, onClick }: { on?: boolean; icon
       className={`flex flex-col items-start rounded-xl border bg-bg px-3.5 pb-3.5 pt-3 text-left transition-colors ${on ? "border-border-strong shadow-[0_1px_3px_rgba(0,0,0,0.08)]" : "border-border hover:border-border-strong"}`}
     >
       <span className="mb-2.5 grid size-8 place-items-center rounded-lg border border-border bg-surface text-muted [&>svg]:size-4" aria-hidden>{icon}</span>
-      <span className="text-body font-medium text-text">{title}</span>
-      <span className="mt-1 text-small leading-normal tracking-[-0.005em] text-muted">{body}</span>
+      <span className="text-balance text-body font-medium text-text">{title}</span>
+      <span className="mt-1 text-pretty text-small leading-normal text-muted">{body}</span>
     </button>
   );
 }
@@ -252,7 +256,7 @@ function CodeBoxes({ value, onChange, invalid, labelledBy }: { value: string; on
       inputMode="text"
       autoComplete="off"
       maxLength={2}
-      className={`h-11 w-full min-w-0 rounded-[9px] border border-border bg-bg text-center text-lead font-semibold uppercase text-text focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)] focus:outline-none`}
+      className={`h-11 w-full min-w-0 rounded-[9px] border border-border bg-bg text-center font-mono text-lead font-semibold uppercase tabular-nums text-text focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)] focus:outline-none`}
       data-testid="join-code-box"
     />
   );

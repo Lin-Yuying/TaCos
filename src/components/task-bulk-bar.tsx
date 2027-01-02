@@ -140,7 +140,7 @@ export function TaskBulkBar({
   return (
     <div data-task-bulk role="toolbar" aria-label={t("Select tasks")} style={center !== null ? { left: center } : undefined} className="fixed bottom-6 left-1/2 max-[600px]:bottom-[72px] max-[600px]:w-[calc(100vw-32px)] z-40 flex min-h-11 w-max max-w-[calc(100vw-32px)] -translate-x-1/2 flex-wrap items-center gap-1 rounded-xl border border-border bg-bg py-1 pr-1.5 pl-3.5 text-body shadow-[0_8px_24px_rgba(0,0,0,.08)]">
       <span ref={anchor} hidden />
-      <span className="font-medium text-text">
+      <span className="font-medium tabular-nums text-text">
         {selected.length > 0 ? t("{count} selected", { count: selected.length }) : t("Select tasks to change them")}
       </span>
       {selected.length > 0 && <>
@@ -212,27 +212,24 @@ export function TaskBulkBar({
       <Menu width={200} triggerClassName={triggerClass} ariaLabel={t("More bulk changes")} trigger={<Ellipsis />}>
         {(close) => (
           <>
-            <div className="px-2 pt-1 pb-0.5 text-caption text-faint">{t("Priority")}</div>
+            <div className="px-2 pt-1 pb-0.5 text-meta font-medium text-faint">{t("Priority")}</div>
             {([4, 3, 2, 1, 0] as Priority[]).map((priority) => (
               <MenuItem key={priority} onSelect={() => { close(); void apply({ priority }); }}>{t(PRIORITY_NAMES[priority])}</MenuItem>
             ))}
-            <div className="my-1 border-t border-border" />
-            <div className="px-2 pt-1 pb-0.5 text-caption text-faint">{t("Project")}</div>
+            <div className="mt-2.5 px-2 pt-1 pb-0.5 text-meta font-medium text-faint">{t("Project")}</div>
             {projects.map((project) => (
               <MenuItem key={project.id} onSelect={() => { close(); void apply({ projectId: project.id }); }}>{project.name}</MenuItem>
             ))}
             {labels.length > 0 && <>
-              <div className="my-1 border-t border-border" />
-              <div className="px-2 pt-1 pb-0.5 text-caption text-faint">{t("Remove label")}</div>
+              <div className="mt-2.5 px-2 pt-1 pb-0.5 text-meta font-medium text-faint">{t("Remove label")}</div>
               {labels.map((label) => (
                 <MenuItem key={label.id} onSelect={() => { close(); void apply({ labelRemove: [label.name] }); }}>{label.name}</MenuItem>
               ))}
             </>}
-            <div className="my-1 border-t border-border" />
-            <div className="flex items-center gap-1.5 px-2 pt-1 pb-0.5 text-caption text-faint"><CalendarDays size={12} aria-hidden />{t("Due date")}</div>
+            <div className="mt-2.5 flex items-center gap-1.5 px-2 pt-1 pb-0.5 text-meta font-medium text-faint"><CalendarDays size={12} aria-hidden />{t("Due date")}</div>
             <div className="space-y-1.5 p-1">
               <input type="date" data-bulk-due aria-label={t("Due date")} value={due} onChange={(event) => setDue(event.target.value)}
-                className="h-[30px] w-full rounded-lg border border-border-strong bg-bg px-2.5 text-body text-text" />
+                className="h-[30px] w-full rounded-lg border border-border-strong bg-bg px-2.5 text-body tabular-nums text-text" />
               <div className="flex items-center gap-2">
                 <button type="button" disabled={!due || busy} onClick={() => { close(); void apply({ dueDate: due }); }}
                   className="inline-flex h-[30px] items-center rounded-lg border border-border bg-bg px-2.5 text-small text-text hover:bg-active disabled:opacity-40">{t("Apply")}</button>
@@ -248,7 +245,7 @@ export function TaskBulkBar({
         <X />
       </button>
       {summary ? (
-        <span role="status" className="text-small text-muted">
+        <span role="status" className="text-small tabular-nums text-muted">
           {summary}
         </span>
       ) : null}

@@ -248,7 +248,7 @@ export function RailItem({ href, onClick, icon, label, active, dot, testId }: {
     <>
       {icon}
       {dot && <i data-rail-dot={dot} className={`absolute right-[5px] top-1 size-[7px] rounded-full shadow-[0_0_0_2px_var(--color-surface)] ${dot === "unread" ? "bg-text" : dot === "running" ? "bg-[#f2c94c]" : "bg-[#f2994a]"}`} />}
-      <span role="tooltip" className="pointer-events-none absolute left-[calc(100%+16px)] top-1/2 z-30 hidden h-7 -translate-y-1/2 items-center whitespace-nowrap rounded-[7px] bg-text px-2.5 text-small text-bg group-hover/rail:flex group-focus-visible/rail:flex">{label}</span>
+      <span role="tooltip" className="pointer-events-none absolute left-[calc(100%+16px)] top-1/2 z-30 hidden h-7 -translate-y-1/2 items-center whitespace-nowrap rounded-[7px] bg-text px-2.5 text-small tabular-nums text-bg group-hover/rail:flex group-focus-visible/rail:flex">{label}</span>
     </>
   );
   return href

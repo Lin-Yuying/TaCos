@@ -56,7 +56,7 @@ export function DocLinksPanel({
         <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border px-3 text-body font-medium text-text">
           <Link2 size={13} />
           {t("Linked from")}
-          {links && <span className="text-small text-faint">{links.length}</span>}
+          {links && <span className="text-small tabular-nums text-faint">{links.length}</span>}
           <button
             type="button"
             onClick={onClose}
@@ -81,7 +81,7 @@ export function DocLinksPanel({
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-body text-text">{link.title}</span>
-                  {link.path && link.path !== link.title && <span className="block truncate text-caption text-faint">{link.path}</span>}
+                  {link.path && link.path !== link.title && <span className="mt-0.5 block truncate text-caption text-faint">{link.path}</span>}
                 </span>
               </>
             );

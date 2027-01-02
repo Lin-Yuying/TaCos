@@ -93,14 +93,14 @@ export function HarnessSubscription({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-small" data-testid={`subscription-${harnessId}`}>
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-small tabular-nums" data-testid={`subscription-${harnessId}`}>
       {!info ? (
         <span className="text-faint">{t("Checking plan usage…")}</span>
       ) : info.windows.length > 0 ? (
         info.windows.map((window) => (
           <span key={window.id} className="flex items-center gap-1.5">
             <span>{window.label}</span>
-            <span className="font-variant-numeric tabular-nums text-text">
+            <span className="text-text">
               {t("{percent}% left", { percent: String(Math.round(window.remainingPercent)) })}
             </span>
             {window.resetsAt && <span className="text-caption text-faint">{resetText(t, window.resetsAt)}</span>}

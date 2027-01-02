@@ -37,7 +37,7 @@ export const SEARCH_FIELD = "search-field flex h-[30px] min-w-0 items-center gap
 export const PROJECT_TOOLBAR_SEARCH = `${SEARCH_FIELD} !h-[34px] w-[clamp(118px,23cqw,240px)] min-w-0`;
 export const SEGMENTED = "inline-flex shrink-0 gap-px rounded-lg bg-elevated p-0.5";
 export const segment = (on: boolean) => `inline-flex h-[26px] items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-[9px] text-small transition-[color,background-color,box-shadow,scale] duration-150 ease-out active:enabled:scale-[0.97] ${on ? "bg-bg text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)]" : "text-muted hover:text-text"}`;
-export const KBD = "rounded border border-border-strong bg-bg px-1 text-caption text-muted";
+export const KBD = "rounded border border-border-strong bg-bg px-1 font-mono text-caption tabular-nums text-muted";
 
 // List vocabulary: proximity-first borderless rounded rows inside a crisp outer card.
 export const LINE_NO_DIVIDER = "flex min-h-10 items-center gap-2.5 rounded-[9px] px-3.5 py-2 text-body transition-colors hover:bg-surface";

@@ -70,9 +70,9 @@ function junkPath(filePath: string): boolean {
 
 function formatBytes(bytes: number | undefined): string {
   if (!bytes || bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024) return `${bytes}\u00A0B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}\u00A0KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)}\u00A0MB`;
 }
 
 function fileIcon(name: string, mime?: string) {
@@ -547,11 +547,11 @@ export function ProjectDocuments({
           <div className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-elevated/70 px-3 py-2 text-small">
             <div className="min-w-0 flex-1">
               {progress && (
-                <span role="status" className="text-muted">
+                <span role="status" className="tabular-nums text-muted">
                   {t("Importing {done}/{total}", { done: progress.done + 1, total: progress.total })}
                 </span>
               )}
-              {!progress && importNote && <span className="text-text">{importNote}</span>}
+              {!progress && importNote && <span className="tabular-nums text-text">{importNote}</span>}
               {importError && <span className="ml-2 text-danger">{importError}</span>}
             </div>
             {!progress && (
@@ -605,7 +605,7 @@ export function ProjectDocuments({
           <div className="pb-8 pt-3">
             {shown.length > 0 && (
               <>
-                <div aria-hidden className="flex h-[30px] items-center gap-2.5 pl-[44px] pr-[52px] text-small text-faint">
+                <div aria-hidden className="flex h-[30px] items-center gap-2.5 pl-[44px] pr-[52px] text-meta font-medium text-faint max-[600px]:hidden">
                   <span className="min-w-0 flex-1">{t("Name")}</span>
                   <span className="w-[200px] shrink-0">{t("Owner")}</span>
                   <span className="w-[100px] shrink-0 text-right">{t("Edited")}</span>
@@ -649,7 +649,7 @@ export function ProjectDocuments({
                               <BotOff size={12} aria-label={t("Agents blocked")} />
                             </span>
                           )}
-                          <span className="flex w-[200px] shrink-0 items-center gap-2 truncate text-small text-muted">
+                          <span className="flex w-[200px] shrink-0 items-center gap-2 text-small text-muted max-[600px]:hidden">
                             {editor && (
                               <>
                                 {editor.agent ? (
@@ -680,14 +680,14 @@ export function ProjectDocuments({
             )}
 
             {shownFiles.length > 0 && (
-              <section className={shown.length > 0 ? "mt-6" : ""} data-testid="project-files-section">
-                <div className="flex h-[30px] items-center gap-2.5 px-3 text-small font-medium text-faint">
-                  <span className="min-w-0 flex-1">{t("Project files")}</span>
-                  <span className="w-[90px] shrink-0 text-right">{t("Size")}</span>
-                  <span className="w-[100px] shrink-0 text-right">{t("Uploaded")}</span>
-                  <span className="w-[68px] shrink-0" />
+              <section className={shown.length > 0 ? "mt-7" : ""} data-testid="project-files-section">
+                <div className="mb-1 flex h-[30px] items-center gap-2.5 px-3 text-meta font-medium text-faint">
+                  <h2 className="m-0 min-w-0 flex-1 text-meta font-medium text-faint">{t("Project files")}</h2>
+                  <span className="w-[90px] shrink-0 text-right max-[600px]:hidden">{t("Size")}</span>
+                  <span className="w-[100px] shrink-0 text-right max-[600px]:hidden">{t("Uploaded")}</span>
+                  <span className="w-[68px] shrink-0 max-[600px]:hidden" />
                 </div>
-                <div className="mt-1 flex flex-col">
+                <div className="flex flex-col">
                   {shownFiles.map((file) => {
                     const artifactId =
                       file.artifactId ?? (file.id.startsWith("artifact:") ? file.id.slice(9) : file.id);
@@ -710,7 +710,7 @@ export function ProjectDocuments({
                         >
                           {file.title}
                         </a>
-                        <span className="w-[90px] shrink-0 text-right text-small tabular-nums text-faint">
+                        <span className="w-[90px] shrink-0 whitespace-nowrap text-right text-small tabular-nums text-faint max-[600px]:hidden">
                           {formatBytes(file.sizeBytes)}
                         </span>
                         <time

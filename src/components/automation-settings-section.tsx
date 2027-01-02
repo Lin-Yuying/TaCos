@@ -301,7 +301,7 @@ export function AutomationSettingsSection({
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <p className="min-w-0 flex-1 text-small leading-relaxed text-faint">
+        <p className="min-w-0 max-w-[58ch] flex-1 text-small leading-relaxed text-faint">
           {t("You see enabled rules and the runs your own actions triggered. The owner or an admin manages rules.")}
         </p>
         {canManage && (
@@ -322,7 +322,7 @@ export function AutomationSettingsSection({
                       className="block w-full rounded-[6px] px-2 py-1.5 text-left transition-colors hover:bg-elevated"
                     >
                       <span className="block text-small text-text">{t(template.name)}</span>
-                      <span className="block text-caption text-faint">{t(template.description)}</span>
+                      <span className="mt-0.5 block text-caption text-faint">{t(template.description)}</span>
                     </button>
                   ))
                 }
@@ -352,23 +352,23 @@ export function AutomationSettingsSection({
         </div>
       )}
 
-      <h3 className="text-body font-semibold">{t("{count} rules", { count: String(rules.length) })}</h3>
-      <div className="overflow-hidden rounded-xl border border-border bg-bg">
+      <h3 className="text-body font-semibold tabular-nums">{t("{count} rules", { count: String(rules.length) })}</h3>
+      <div className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
         {rules.length === 0 && (
-          <p className="px-4 py-3 text-small text-faint">{t("No rules yet.")}</p>
+          <p className="px-3 py-2.5 text-small text-faint">{t("No rules yet.")}</p>
         )}
-        {rules.map((rule, index) => (
+        {rules.map((rule) => (
           <div
             key={rule.id}
             data-testid="automation-row"
             data-rule-id={rule.id}
-            className={`flex flex-wrap items-center gap-2 px-4 py-2.5 ${index > 0 ? "border-t border-border" : ""}`}
+            className="flex flex-wrap items-center gap-2 rounded-lg px-3 py-2.5 transition-colors hover:bg-surface"
           >
             <div className="min-w-0 flex-1">
               <div className="truncate text-body" data-testid="automation-rule-name">
                 {rule.name}
               </div>
-              <p className="text-small text-faint">
+              <p className="mt-1 text-small tabular-nums text-faint">
                 {t(triggerSummary(rule.trigger).key, triggerSummary(rule.trigger).params)}
                 {" · "}
                 {t("{count} actions", { count: String(rule.actions.length) })}
@@ -580,7 +580,7 @@ export function AutomationSettingsSection({
             <div className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 flex-1 basis-40 text-body">
                 {t("Dry run")}
-                <span className="block text-small text-faint">
+                <span className="mt-1 block text-small text-faint">
                   {t("Nothing is executed; this only shows whether the rule matches.")}
                 </span>
               </span>
@@ -637,7 +637,7 @@ export function AutomationSettingsSection({
                 {dryRun.actions.length > 0 && (
                   <ul className="space-y-1">
                     {dryRun.actions.map((action, index) => (
-                      <li key={index} className="text-muted">
+                      <li key={index} className="tabular-nums text-muted">
                         {index + 1}. {t(action.key, action.params)}
                       </li>
                     ))}
@@ -678,9 +678,9 @@ export function AutomationSettingsSection({
         {runs.length === 0 ? (
           <p className="text-small text-faint">{t("No runs yet.")}</p>
         ) : (
-          <div className="divide-y divide-border rounded-lg border border-border">
+          <div className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
             {runs.map((run) => (
-              <div key={run.id} data-testid="automation-run" className="flex items-start gap-2 px-4 py-2">
+              <div key={run.id} data-testid="automation-run" className="flex items-start gap-2 rounded-lg px-3 py-2 transition-colors hover:bg-surface">
                 <span
                   className={`mt-0.5 shrink-0 rounded-full border px-1.5 text-caption ${
                     run.status === "failed" ? "border-danger/30 text-danger" : "border-border text-muted"
@@ -691,12 +691,12 @@ export function AutomationSettingsSection({
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-body">{run.ruleName}</div>
-                  <p className="text-caption text-faint">
+                  <p className="mt-0.5 text-caption tabular-nums text-faint">
                     {[
                       t(triggerShortSummary(run.trigger).key, triggerShortSummary(run.trigger).params),
                       run.issueIdentifier,
                       run.triggeredByName,
-                      `${run.durationMs} ms`,
+                      `${run.durationMs}\u00A0ms`,
                       ...run.actionResults.map(
                         (result) =>
                           `${result.index + 1}. ${t(result.status === "ok" ? "ok" : result.status === "skipped" ? "skipped" : "failed")}`
@@ -711,7 +711,7 @@ export function AutomationSettingsSection({
                     </p>
                   )}
                 </div>
-                <span className="shrink-0 text-small text-faint">{timeAgo(run.createdAt, locale)}</span>
+                <span className="shrink-0 text-small tabular-nums text-faint">{timeAgo(run.createdAt, locale)}</span>
               </div>
             ))}
           </div>
@@ -721,11 +721,11 @@ export function AutomationSettingsSection({
       {canManage && audit.length > 0 && (
         <div className="space-y-2" data-testid="automation-audit">
           <h3 className="text-body font-semibold">{t("Rule changes")}</h3>
-          <ul className="divide-y divide-border rounded-lg border border-border">
+          <ul className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
             {audit.map((row) => (
-              <li key={row.id} className="flex items-center gap-2 px-4 py-2">
+              <li key={row.id} className="flex items-center gap-2 rounded-lg px-3 py-2 transition-colors hover:bg-surface">
                 <span className="min-w-0 flex-1 truncate text-body">{row.ruleName}</span>
-                <span className="shrink-0 text-small text-faint">
+                <span className="shrink-0 text-small tabular-nums text-faint">
                   {auditActionLabel(row.action, t)} · {row.actorName} · {timeAgo(row.createdAt, locale)}
                 </span>
               </li>

@@ -89,7 +89,7 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
           meta={state.insights ? installedLine("insights") : t("Adds a page")}
           actions={installed(state.insights, "insights")} />
       </div>
-      <p className="mt-3 flex items-center gap-2 text-small text-faint"><User size={14} aria-hidden />{t("Only you see a plugin you install here. It doesn’t change shared tasks or documents.")}</p>
+      <p className="mt-3 flex max-w-[58ch] items-start gap-2 text-small leading-relaxed text-faint"><User size={14} className="mt-0.5 shrink-0" aria-hidden />{t("Only you see a plugin you install here. It doesn’t change shared tasks or documents.")}</p>
 
       <h2 className="mb-2 mt-8 text-small font-semibold text-muted">{t("For this workspace")}</h2>
       <div className="space-y-1 rounded-xl border border-border bg-bg p-2">
@@ -104,7 +104,7 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
             <button type="button" onClick={() => void turnOn()} className={SETTINGS_PRIMARY_BTN} data-testid="plugin-on-planning">{t("Turn on")}</button>
           )} />
       </div>
-      <p className="mt-3.5 flex items-center gap-2 text-small text-faint"><Users size={14} aria-hidden />
+      <p className="mt-3.5 flex max-w-[58ch] items-start gap-2 text-small leading-relaxed text-faint"><Users size={14} className="mt-0.5 shrink-0" aria-hidden />
         {canManage ? t("Workspace plugins add fields to shared tasks, so they are on or off for everyone. Only you and co-admins can change them.")
           : t("Only the workspace owner or a co-admin can turn workspace plugins on or off.")}
       </p>
@@ -152,7 +152,7 @@ export function PluginsSettings({ workspaceId, view }: { workspaceId: string; vi
                       {counts.papers > 0 && (
                         <label className="flex cursor-pointer items-start gap-2.5 rounded-[10px] border border-border px-3 py-2.5">
                           <input type="checkbox" checked={deleteData} onChange={(event) => setDeleteData(event.target.checked)} className="mt-1 size-4 accent-[var(--color-text)]" data-testid="plugin-delete-data" />
-                          <span><span className="block">{t("Also delete my {papers}", { papers })}</span><span className="block text-small text-faint">{t("This can’t be undone.")}</span></span>
+                          <span><span className="block">{t("Also delete my {papers}", { papers })}</span><span className="mt-0.5 block text-small text-faint">{t("This can’t be undone.")}</span></span>
                         </label>
                       )}
                     </>

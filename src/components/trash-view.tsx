@@ -104,9 +104,9 @@ export function TrashView({
         <span className="flex w-5 shrink-0 justify-center text-muted [&>svg]:size-3.5">{icon}</span>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-baseline gap-2 text-body text-text">{title}</div>
-          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-small text-faint">{meta}</div>
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-small tabular-nums text-faint">{meta}</div>
         </div>
-        <span className={`shrink-0 pr-2 text-meta tabular-nums ${days === 0 ? "text-[#f2994a]" : "text-faint"}`}>
+        <span className={`shrink-0 whitespace-nowrap pr-2 text-meta tabular-nums ${days === 0 ? "text-[#f2994a]" : "text-faint"}`}>
           {days === 0 ? t("Expires today") : days === 1 ? t("1 day left") : t("{n} days left", { n: days })}
         </span>
         {restore ? (
@@ -129,14 +129,14 @@ export function TrashView({
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHead
         title={t("Trash")}
-        actions={<span className="text-small text-faint">{t("Restorable for {n} days", { n: TRASH_DAYS })}</span>}
+        actions={<span className="text-small tabular-nums text-faint">{t("Restorable for {n} days", { n: TRASH_DAYS })}</span>}
         tabs={TABS.map(([value, label]) => ({ label: t(label), href: value === "all" ? "?" : `?tab=${value}`, on: tab === value }))}
       />
       <div className="min-h-0 flex-1 overflow-y-auto pb-10">
         {Object.entries(errors).filter(([, message]) => message).map(([id, message]) => <p role="alert" key={id} className="px-5 pt-3 text-small text-danger">{t(message)}</p>)}
         {listed === 0 && (
           <EmptyState className="pt-[172px]" icon={<Trash2 size={18} />} title={t("Trash is empty.")}
-            hint={<span className="block max-w-[420px] text-balance text-body">{t("Deleted tasks, documents and projects stay here for {n} days.", { n: TRASH_DAYS })}</span>} />
+            hint={<span className="block max-w-[420px] text-pretty text-body tabular-nums">{t("Deleted tasks, documents and projects stay here for {n} days.", { n: TRASH_DAYS })}</span>} />
         )}
         {issues.length > 0 && shown("tasks") && section(t("Tasks"), byExpiry(issues).map((issue) => row(
           issue.id,

@@ -442,7 +442,7 @@ export function SearchPageView({
                             data-active={index === active || undefined}
                             onClick={() => openHit(hit)}
                             onMouseEnter={() => setCursor(index)}
-                            className={`-mx-3 flex w-[calc(100%+24px)] items-start gap-2.5 rounded-lg px-3 text-left text-body leading-5 transition-colors ${hit.snippet && hit.kind !== "task" ? "py-2.5" : "py-[10.5px]"} ${index === active ? "bg-active" : ""}`}
+                            className={`-mx-3 flex w-[calc(100%+24px)] items-start gap-2.5 rounded-lg px-3 text-left text-body transition-colors ${hit.snippet && hit.kind !== "task" ? "py-2.5" : "py-[10.5px]"} ${index === active ? "bg-active" : ""}`}
                           >
                             <SearchRow hit={hit} query={query} locale={locale} />
                           </button>
@@ -496,13 +496,13 @@ function SearchRow({ hit, query, locale }: { hit: SearchHit; query: string; loca
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="min-w-0 truncate text-text">{comment ? title : <Highlight text={title} query={query} />}</span>
-          {hit.kind === "task" && hit.ref && <span className="shrink-0 text-small text-faint">{hit.ref}</span>}
+          {hit.kind === "task" && hit.ref && <span className="shrink-0 font-mono text-meta tabular-nums text-faint">{hit.ref}</span>}
         </span>
         {hit.snippet && hit.kind !== "task" && (
-          <span className="mt-0.5 block truncate text-muted"><Highlight text={hit.snippet} query={query} /></span>
+          <span className="mt-0.5 block truncate text-small text-muted"><Highlight text={hit.snippet} query={query} /></span>
         )}
       </span>
-      <span suppressHydrationWarning className="shrink-0 pt-px text-small text-faint">{meta}</span>
+      <span suppressHydrationWarning className="shrink-0 pt-px text-small tabular-nums text-faint">{meta}</span>
     </>
   );
 }
@@ -570,11 +570,11 @@ function SearchIdle({
                 <SearchKindIcon kind={item.kind} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{item.title || t("Untitled")}</span>
-                  <span className={`block truncate ${LINE_SUB}`}>
+                  <span className={`mt-0.5 block truncate ${LINE_SUB}`}>
                     {item.ref || item.context || t(GROUP_LABELS[KIND_GROUP[item.kind]])}
                   </span>
                 </span>
-                <span suppressHydrationWarning className={`shrink-0 ${LINE_SUB}`}>{timeAgo(item.at, locale)}</span>
+                <span suppressHydrationWarning className={`shrink-0 tabular-nums ${LINE_SUB}`}>{timeAgo(item.at, locale)}</span>
               </button>
             ))}
             <div className="flex min-h-11 items-center justify-end px-5 py-2">

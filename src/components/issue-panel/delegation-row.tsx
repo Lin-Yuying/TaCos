@@ -39,7 +39,7 @@ const TEXT_BTN =
 const PILL =
   "inline-flex h-[19px] shrink-0 items-center rounded-[5px] px-1.5 text-caption font-medium";
 const TAG =
-  "inline-flex h-[18px] items-center rounded-[5px] bg-elevated px-1.5 whitespace-nowrap text-caption text-faint";
+  "inline-flex h-[18px] items-center rounded-[5px] bg-elevated px-1.5 whitespace-nowrap text-caption tabular-nums text-faint";
 const buttonClass = OUTLINE_BTN;
 const selectClass = "rounded-md border border-border bg-bg px-1.5 py-1 text-small text-text";
 
@@ -348,7 +348,7 @@ export function DelegationRow({
         <div key={card.requestId} className="flex flex-col gap-1 rounded-md border border-border p-2" data-delegation-card>
           <span className="text-text">{translateApprovalMessage(card.message, t)}</span>
           {card.params !== undefined && (
-            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-caption text-muted">
+            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-caption leading-[1.5] text-muted">
               {JSON.stringify(card.params, null, 2)}
             </pre>
           )}
@@ -453,7 +453,7 @@ export function DelegationRow({
                   {t(STATE_PILL[state])}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-body leading-snug text-text">{phrase}</p>
+                  <p className="text-body text-text">{phrase}</p>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-faint">
                     <span className="inline-flex min-w-0 items-center gap-1">
                       <Bot size={11} className="shrink-0" />
@@ -478,7 +478,7 @@ export function DelegationRow({
                     )}
                     {run?.model && <span className="font-mono">{run.model}</span>}
                     {usage && usage.totalTokens > 0 && (
-                      <span className="font-variant-numeric tabular-nums" data-testid="delegation-tokens">
+                      <span className="tabular-nums" data-testid="delegation-tokens">
                         {t("{count} tokens", { count: usage.totalTokens.toLocaleString() })}
                       </span>
                     )}

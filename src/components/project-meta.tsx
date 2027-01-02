@@ -451,7 +451,7 @@ export function ProjectMeta({
   const resourceMeta = (resource: ProjectResource) => {
     if (resource.kind === "artifact") {
       const sz = typeof resource.sizeBytes === "number"
-        ? (resource.sizeBytes < 1024 ? `${resource.sizeBytes} B` : resource.sizeBytes < 1024 * 1024 ? `${(resource.sizeBytes / 1024).toFixed(1)} KB` : `${(resource.sizeBytes / 1024 / 1024).toFixed(2)} MB`)
+        ? (resource.sizeBytes < 1024 ? `${resource.sizeBytes}\u00A0B` : resource.sizeBytes < 1024 * 1024 ? `${(resource.sizeBytes / 1024).toFixed(1)}\u00A0KB` : `${(resource.sizeBytes / 1024 / 1024).toFixed(2)}\u00A0MB`)
         : "";
       const parts = [resource.agentLabel, sz].filter(Boolean);
       return parts.join(" · ");
@@ -500,7 +500,7 @@ export function ProjectMeta({
             <DuePicker label={t("Target date")} showReminder={false} value={properties.targetDate} reminder={null}
               onSave={(date) => changeProperty("targetDate", date)} triggerClassName={plain}
               triggerContent={targetText ? <span className="tabular-nums" title={t("Target")}>{targetText}</span> : setNamed(t("Target"))} />
-          ) : targetText ? <time dateTime={properties.targetDate ?? undefined}>{targetText}</time> : <span className="text-faint">—</span>}
+          ) : targetText ? <time dateTime={properties.targetDate ?? undefined} className="tabular-nums">{targetText}</time> : <span className="text-faint">—</span>}
         </span>
         <span className={key}>{t("Priority")}</span>
         <span className={cell}>
@@ -528,14 +528,14 @@ export function ProjectMeta({
             {() => <div data-testid="project-overview-access">
               <OptionSearch value={personQuery} onChange={setPersonQuery} selected={assigned.length} />
               {lead && matchesOption(personQuery, lead.displayName, lead.username) &&
-                <div className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-body text-muted">
+                <div className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-small text-muted">
                   <AssigneeAvatar displayName={lead.displayName} avatar={lead.avatar} size={16} />
                   <span className="min-w-0 flex-1 truncate">{lead.displayName}</span>
                   <span className="shrink-0 text-caption text-faint">{t("Project lead")} · {roleLabel(lead.id)}</span>
                 </div>}
               {roster.filter((person) => matchesOption(personQuery, person.displayName)).map((person) =>
                 access.manage ? personMenu(person, true) : (
-                  <div key={person.id} className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-body">
+                  <div key={person.id} className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-small">
                     <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={16} />
                     <span className="min-w-0 flex-1 truncate">{person.displayName}</span>
                     <span className="shrink-0 text-caption text-faint">{roleLabel(person.id)}</span>
@@ -543,8 +543,7 @@ export function ProjectMeta({
                 )
               )}
               {access.manage && candidates.some((person) => matchesOption(personQuery, person.displayName, person.username)) && <>
-                <div className="my-1 border-t border-border" />
-                <p className="px-2 pt-1 text-caption text-faint">{t("Add project member")}</p>
+                <p className="px-2 pb-0.5 pt-2.5 text-caption font-medium text-balance text-faint">{t("Add project member")}</p>
                 {candidates.filter((person) => matchesOption(personQuery, person.displayName, person.username)).map((person) => personMenu(person, false))}
               </>}
               {error && <p role="alert" className="px-2 py-1 text-caption text-danger">{t(error)}</p>}
@@ -594,7 +593,7 @@ export function ProjectMeta({
           const icon = resource.kind === "link" ? <Link2 size={16} className="shrink-0 text-muted" aria-hidden />
             : page?.icon ? <span className="w-4 shrink-0 text-center text-body leading-none">{page.icon}</span>
             : <FileText size={16} className="shrink-0 text-muted" aria-hidden />;
-          const label = <><span className="min-w-0 truncate">{title}</span><span className="ml-auto shrink-0 text-meta tabular-nums text-faint">{resourceMeta(resource)}</span></>;
+          const label = <><span className="min-w-0 truncate">{title}</span><span className="ml-auto shrink-0 whitespace-nowrap text-meta tabular-nums text-faint">{resourceMeta(resource)}</span></>;
           return (
             <div key={resource.id} data-testid="project-resource" className={rowClass}>
               {icon}
@@ -633,8 +632,7 @@ export function ProjectMeta({
                 </MenuItem>
                 {attachableDocs.length > 0 && (
                   <>
-                    <div className="my-1 border-t border-border" />
-                    <div className="px-2 py-1 text-caption font-medium text-faint">{t("Project documents")}</div>
+                    <div className="px-2 pb-0.5 pt-2.5 text-caption font-medium text-balance text-faint">{t("Project documents")}</div>
                     {attachableDocs.map((page) => (
                       <MenuItem key={page.id} onSelect={() => { close(); void attachDocument(page.id); }}>
                         {page.icon ? <span className="text-body leading-none">{page.icon}</span> : <FileText size={13} className="text-muted" />}

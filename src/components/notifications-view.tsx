@@ -284,7 +284,7 @@ function snoozePresets(t: T) {
 }
 
 function Kbd({ children }: { children: ReactNode }) {
-  return <span className="mr-1 inline-grid h-4 min-w-4 place-items-center rounded border border-border px-[3px] text-caption text-faint">{children}</span>;
+  return <span className="mr-1 inline-grid h-4 min-w-4 place-items-center rounded border border-border px-[3px] font-mono text-caption tabular-nums text-faint">{children}</span>;
 }
 
 export function NotificationsView({
@@ -837,7 +837,7 @@ export function NotificationsView({
           {tabs}
           <div className="flex flex-1 flex-col items-center pt-[150px] text-center max-[600px]:px-6 max-[600px]:pt-16" data-inbox-zero>
             <OtterMark className="mb-4 size-[72px] opacity-90" />
-            <p className="m-0 mb-1.5 text-lead font-semibold">{t("You’re all caught up")}</p>
+            <h2 className="m-0 mb-1.5 text-lead font-semibold">{t("You’re all caught up")}</h2>
             <p className="m-0 mb-4 max-w-[360px] text-body leading-[1.6] text-muted">{t("Agents show up here when they need a decision or a review. Turn on proactive mode and My agent sends suggestions too.")}</p>
             <button type="button" onClick={() => go("all")} className={GHOST}>{t("See everything")}</button>
           </div>
@@ -847,7 +847,7 @@ export function NotificationsView({
           <div className="border-b border-border">{tabs}</div>
           <div className="flex flex-1 flex-col items-center pt-[176px] text-center max-[600px]:px-6 max-[600px]:pt-16" data-inbox-review-empty>
             <OtterMark className="mb-4 size-[72px] opacity-90" />
-            <p className="m-0 mb-1.5 text-lead font-semibold">{t("No tasks wait for review")}</p>
+            <h2 className="m-0 mb-1.5 text-lead font-semibold">{t("No tasks wait for review")}</h2>
             <p className="m-0 max-w-[360px] text-body leading-[1.6] text-muted">{t("When a task you assigned, or an agent you manage, finishes a run, it lands here with the result.")}</p>
           </div>
         </>
@@ -856,7 +856,7 @@ export function NotificationsView({
           <div className="border-b border-border">{tabs}</div>
           <div className="flex flex-1 flex-col items-center pt-[176px] text-center max-[600px]:px-6 max-[600px]:pt-16" data-inbox-all-empty>
             <OtterMark className="mb-4 size-[72px] opacity-90" />
-            <p className="m-0 mb-1.5 text-lead font-semibold">{t("No notifications yet")}</p>
+            <h2 className="m-0 mb-1.5 text-lead font-semibold">{t("No notifications yet")}</h2>
             <p className="m-0 max-w-[360px] text-body leading-[1.6] text-muted">{t("Mentions, assignments, reviews, and agent updates will show up here.")}</p>
           </div>
         </>
@@ -913,7 +913,7 @@ export function NotificationsView({
             <h2 className="m-0 text-lead font-semibold text-text">{t("Notification preferences")}</h2>
             <button type="button" aria-label={t("Close")} onClick={() => setPrefsOpen(false)} className={ICON}><X /></button>
           </div>
-          <div className="flex flex-col gap-3 px-4 py-3.5 text-body">
+          <div className="flex flex-col gap-5 px-4 py-4 text-body">
             {eventGroups.map((group) => (
               <label key={group.id} className="flex cursor-pointer items-start gap-2.5 text-text">
                 <input
@@ -925,7 +925,7 @@ export function NotificationsView({
                 <span className="min-w-0 flex-1">
                   <span className="block text-body text-text">{t(group.label)}</span>
                   {PREF_DESCRIPTIONS[group.id] && (
-                    <span className="block text-caption leading-snug text-faint">{t(PREF_DESCRIPTIONS[group.id])}</span>
+                    <span className="mt-1 block text-small leading-relaxed text-faint">{t(PREF_DESCRIPTIONS[group.id])}</span>
                   )}
                 </span>
               </label>
@@ -940,21 +940,21 @@ export function NotificationsView({
             <h2 className="m-0 text-lead font-semibold text-text">{t("Muted tasks and documents")}</h2>
             <button type="button" aria-label={t("Close")} onClick={() => setMutedOpen(false)} className={ICON}><X /></button>
           </div>
-          <div className="max-h-[60dvh] divide-y divide-border overflow-y-auto">
+          <div className="max-h-[60dvh] space-y-0.5 overflow-y-auto p-2">
             {mutes.length === 0 ? (
-              <p className="m-0 px-4 py-4 text-body text-faint">{t("Nothing muted.")}</p>
+              <p className="m-0 px-2.5 py-2 text-body text-faint">{t("Nothing muted.")}</p>
             ) : empty && view === "all" && show === "everything" && !initialQuery ? (
         <>
           <div className="border-b border-border">{tabs}</div>
           <div className="flex flex-1 flex-col items-center pt-[176px] text-center max-[600px]:px-6 max-[600px]:pt-16" data-inbox-all-empty>
             <OtterMark className="mb-4 size-[72px] opacity-90" />
-            <p className="m-0 mb-1.5 text-lead font-semibold">{t("No notifications yet")}</p>
+            <h2 className="m-0 mb-1.5 text-lead font-semibold">{t("No notifications yet")}</h2>
             <p className="m-0 max-w-[360px] text-body leading-[1.6] text-muted">{t("Mentions, assignments, reviews, and agent updates will show up here.")}</p>
           </div>
         </>
       ) : (
               mutes.map((muteRow) => (
-                <div key={`${muteRow.scopeType}:${muteRow.scopeId}`} className="flex items-center gap-2 px-4 py-2">
+                <div key={`${muteRow.scopeType}:${muteRow.scopeId}`} className="flex items-center gap-2 rounded-lg px-2.5 py-2 transition-colors hover:bg-surface">
                   <span className="min-w-0 flex-1 truncate text-body text-text">{muteRow.label || muteRow.scopeId}</span>
                   <button type="button" onClick={() => void unmute(muteRow)} className={GHOST}>{t("Unmute")}</button>
                 </div>
@@ -1012,13 +1012,13 @@ export function NotificationsView({
       >
         <Face face={face} size={32} kind={kindIcon(item.type)} />
         <div className="min-w-0">
-          <div className={`truncate text-small leading-5 ${unread ? "text-text" : "text-muted"}`}>
+          <div className={`truncate text-small ${unread ? "text-text" : "text-muted"}`}>
             {head.actor && <span className={unread ? "font-semibold" : "font-medium"}>{head.actor} </span>}{head.rest}
           </div>
-          <div className="mt-0.5 truncate text-meta leading-[18px] text-faint">{subline(item, t)}{muted ? ` · ${t("Muted")}` : ""}</div>
+          <div className="mt-0.5 truncate text-meta text-faint">{subline(item, t)}{muted ? ` · ${t("Muted")}` : ""}</div>
         </div>
         <div className="relative flex items-start">
-          <span className="text-caption leading-5 tabular-nums text-faint group-hover:invisible" suppressHydrationWarning>{rowTime(item.createdAt, t)}</span>
+          <span className="text-caption tabular-nums text-faint group-hover:invisible" suppressHydrationWarning>{rowTime(item.createdAt, t)}</span>
           <div className="absolute top-[-4px] right-[-6px] hidden group-hover:block" onClick={(event) => event.stopPropagation()}>
             <Menu width={200} align="right" ariaLabel={t("Notification options")} triggerClassName="grid size-7 place-items-center rounded-md text-faint hover:bg-elevated hover:text-text [&>svg]:size-4" trigger={<Ellipsis />}>
               {(close) => (
@@ -1057,10 +1057,10 @@ export function NotificationsView({
         </button>
         <Face face={{ ...review.actor, avatar: review.actor.agent ? null : review.actor.avatar ?? faces[review.actor.name] ?? null }} size={32} kind={<Eye />} />
         <div className="min-w-0">
-          <div className="truncate text-small leading-5 text-text"><span className="font-semibold">{review.actor.name}</span> · {review.title}</div>
-          <div className="mt-0.5 truncate text-meta leading-[18px] text-faint">{review.identifier} · {reason}</div>
+          <div className="truncate text-small text-text"><span className="font-semibold">{review.actor.name}</span> · {review.title}</div>
+          <div className="mt-0.5 truncate text-meta text-faint">{review.identifier} · {reason}</div>
         </div>
-        <span className="text-caption leading-5 tabular-nums text-faint" suppressHydrationWarning>{waited(review.since, t)}</span>
+        <span className="text-caption tabular-nums text-faint" suppressHydrationWarning>{waited(review.since, t)}</span>
       </div>
     );
   }
@@ -1070,7 +1070,7 @@ export function NotificationsView({
       return (
         <div className="flex min-w-0 flex-1 flex-col items-center justify-center px-10 text-center text-small text-faint">
           <OtterMark className="mb-3 size-12 opacity-40" />
-          <p className="m-0 max-w-[34ch] text-balance leading-relaxed">{t("Agents show up here when they need a decision or a review. Turn on proactive mode and My agent sends suggestions too.")}</p>
+          <p className="m-0 max-w-[44ch] text-pretty leading-relaxed">{t("Agents show up here when they need a decision or a review. Turn on proactive mode and My agent sends suggestions too.")}</p>
         </div>
       );
     }
@@ -1140,9 +1140,9 @@ export function NotificationsView({
       return (
         <div key={event.id} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
           <Face face={event.face} size={28} />
-          <div className="text-small leading-7 text-muted">
+          <div className="pt-1 text-small leading-[1.5] text-muted">
             <span className="font-medium text-text">{who}</span> {t(event.text)} {event.target && <span className="font-medium text-text">{event.target === "you" ? t("you") : event.target}</span>}
-            <span className="ml-3 text-faint" suppressHydrationWarning>{paneTime(event.at, t)}</span>
+            <span className="ml-3 tabular-nums text-faint" suppressHydrationWarning>{paneTime(event.at, t)}</span>
           </div>
         </div>
       );
@@ -1155,7 +1155,7 @@ export function NotificationsView({
             <span><span className="font-semibold">{who}</span> {t(event.verb)}</span>
             <span className="ml-0.5 text-meta tabular-nums text-faint" suppressHydrationWarning>{paneTime(event.at, t)}</span>
           </div>
-          <div className="text-prose leading-[1.68] text-text [&_p]:m-0"><Markdown source={event.body} prose /></div>
+          <div className="text-prose text-text [&_p]:m-0 [&_p+p]:mt-2.5"><Markdown source={event.body} prose /></div>
         </div>
       </div>
     );
@@ -1201,7 +1201,7 @@ export function NotificationsView({
     if (card.kind === "published") {
       return (
         <div className="ml-10 overflow-hidden rounded-xl border border-border" data-inbox-card="published">
-          <div className="px-4 py-3.5 text-prose leading-[1.68] [&_p]:m-0">{card.description.trim() ? <Markdown source={card.description} prose /> : <span className="text-faint">{t("No description.")}</span>}</div>
+          <div className="px-4 py-3.5 text-prose [&_p]:m-0 [&_p+p]:mt-2.5">{card.description.trim() ? <Markdown source={card.description} prose /> : <span className="text-faint">{t("No description.")}</span>}</div>
           <div className="flex items-center gap-2 border-t border-border-soft bg-surface py-2.5 pr-3 pl-4">
             <span className="text-meta text-faint">{t("Published by {name} through an agent · approving puts it in the pool", { name: card.publisherName })}</span>
             <span className="flex-1" />
@@ -1222,7 +1222,7 @@ export function NotificationsView({
           </div>
           {card.kind === "review" ? (
             <div className="mt-2 overflow-hidden rounded-xl border border-border" data-inbox-card="review">
-              <div className="px-4 py-3.5 text-prose leading-[1.68] [&_p]:m-0">{card.body.trim() ? <Markdown source={card.body} prose /> : <span className="text-faint">{t("The run left no reply.")}</span>}</div>
+              <div className="px-4 py-3.5 text-prose [&_p]:m-0 [&_p+p]:mt-2.5">{card.body.trim() ? <Markdown source={card.body} prose /> : <span className="text-faint">{t("The run left no reply.")}</span>}</div>
               <div className="flex items-center gap-2 border-t border-border-soft bg-surface py-2.5 pr-3 pl-4">
                 <span className="text-meta tabular-nums text-faint">
                   {[t("Ran {n} min", { n: card.minutes }), card.managerName ? t("managed by {name}", { name: card.managerName === "you" ? t("you") : card.managerName }) : null, t("approving sets Done")].filter(Boolean).join(" · ")}
@@ -1260,7 +1260,7 @@ export function NotificationsView({
                     )}
                   </div>
                   <div className="flex items-center gap-2 border-t border-border bg-surface py-2.5 pr-3 pl-4">
-                    <span className="text-small text-faint">{request.tool}</span>
+                    <span className="font-mono text-meta text-faint">{request.tool}</span>
                     <span className="flex-1" />
                     <button type="button" onClick={() => void answer(request.requestId, false)} disabled={busySet.has(`answer:${request.requestId}`)} className={GHOST}>{t("Deny")}</button>
                     <button type="button" onClick={() => void answer(request.requestId, true)} disabled={busySet.has(`answer:${request.requestId}`)} className={PRIMARY}><Check />{t("Allow")}</button>

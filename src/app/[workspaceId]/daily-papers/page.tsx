@@ -144,11 +144,11 @@ async function Papers({ params, searchParams }: Props) {
               <span className="mb-3.5 grid size-8 place-items-center rounded-lg bg-surface text-muted shadow-[inset_0_0_0_1px_var(--color-border)]" aria-hidden>
                 {archive ? <Archive size={16} strokeWidth={1.75} /> : <FileText size={16} strokeWidth={1.75} />}
               </span>
-              <p className="m-0 mb-1.5 text-lead font-semibold text-text">
+              <h2 className="m-0 mb-1.5 text-lead font-semibold text-text">
                 {archive ? t("The archive is empty.") : t("No papers in the last seven days.")}
-              </p>
+              </h2>
               {!archive && (
-                <p className="m-0 max-w-[400px] text-balance text-body leading-[1.6] text-muted">
+                <p className="m-0 max-w-[400px] text-body text-muted">
                   {t("Click + in the top right to paste Markdown notes or a TaCos document link.")}
                 </p>
               )}

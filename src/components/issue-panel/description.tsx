@@ -235,7 +235,7 @@ export function DescriptionSection({workspaceId,issueId,projectId,description,on
       onBlockMove={() => requestAnimationFrame(() => void saveRef.current())}
       onTextSelection={setTextSelection} onBlockSelection={setBlockSelection}
       onUndo={() => stepHistory(false)} onRedo={() => stepHistory(true)}
-      allowStandaloneBulletIndent reserveTrailingSpace={false} ref={editor} value={doc ?? description} issues={issues}
+      allowStandaloneBulletIndent reserveTrailingSpace={false} prose ref={editor} value={doc ?? description} issues={issues}
       onChange={(next) => setContent(next, false)} placeholder="" />
     {selection && <MarkdownSelectionToolbar editorRoot={box} selectionKey={selection} role="toolbar"
       aria-label={t("Selection formatting")} data-task-markdown-toolbar onMouseDown={(event) => event.preventDefault()}

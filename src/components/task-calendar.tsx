@@ -34,7 +34,7 @@ const locales = [zhLocale];
 const traySelector = "[data-unscheduled-task]";
 
 function CalendarTodayNumber({ number }: { number: string }) {
-  return <span data-calendar-today-number className="inline-grid size-6 place-items-center rounded-full bg-text font-medium text-bg">{number}</span>;
+  return <span data-calendar-today-number className="inline-grid size-6 place-items-center rounded-full bg-text font-medium tabular-nums text-bg">{number}</span>;
 }
 
 /** Tasks without dates stay within reach while the month scrolls above them. */
@@ -180,7 +180,7 @@ export default function TaskCalendar({ workspaceId, issues }: { workspaceId: str
           dayMaxEvents={false}
           dayMaxEventRows={false}
           eventContent={({ event }) => (
-            <span className="block w-full min-w-0 truncate" title={event.title}>{event.title}</span>
+            <span className="block w-full min-w-0 truncate text-meta leading-[1.45]" title={event.title}>{event.title}</span>
           )}
           droppable
           dropAccept={traySelector}

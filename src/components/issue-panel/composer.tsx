@@ -122,7 +122,7 @@ export function TaskComposer({
                     className={`flex h-8 w-full items-center gap-2.5 whitespace-nowrap rounded-[6px] px-2 text-left transition-colors duration-75 ${at === pick ? "bg-active" : ""} ${choice.dim ? "text-muted" : "text-text"}`}>
                     {candidate.kind === "agent" ? <AgentFace size={20} /> : <AssigneeAvatar displayName={candidate.name} avatar={candidate.avatar} size={20} />}
                     <span className="min-w-0 truncate">{translateCandidateName(candidate, t)}</span>
-                    {candidate.note && <span className="ml-auto pl-3 text-small text-faint">{translateCandidateNote(candidate.note, t)}</span>}
+                    {candidate.note && <span className="ml-auto min-w-0 truncate pl-3 text-meta text-faint">{translateCandidateNote(candidate.note, t)}</span>}
                   </button>
                 );
               })}
@@ -174,7 +174,7 @@ export function TaskComposer({
               if (value.trim() && !busy) onSubmit();
             }
           }}
-          className="max-h-[180px] min-h-7 flex-1 resize-none self-center bg-transparent py-[3px] text-body leading-[1.55] text-text placeholder:text-faint focus:outline-none"
+          className="max-h-[180px] min-h-7 flex-1 resize-none self-center bg-transparent py-[3px] text-prose leading-[1.6] text-text placeholder:text-faint focus:outline-none"
         />
         <button type="button" aria-label={t("Send comment")} title={t("Send")} disabled={!value.trim() || busy} onClick={onSubmit}
           className="grid size-7 shrink-0 place-items-center rounded-lg bg-elevated text-muted transition-[color,background-color,scale] duration-120 ease-out hover:text-text active:enabled:scale-[0.95] disabled:cursor-default disabled:opacity-60 enabled:hover:bg-active">

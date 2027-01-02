@@ -51,7 +51,7 @@ function JumpRow({
     <Link href={href} className={`${LINE} text-text`}>
       <span className="flex w-4 shrink-0 items-center justify-center text-muted">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{title}</span>
-      {meta ? <span className={`shrink-0 ${LINE_SUB}`} suppressHydrationWarning>{meta}</span> : null}
+      {meta ? <span className={`shrink-0 tabular-nums ${LINE_SUB}`} suppressHydrationWarning>{meta}</span> : null}
     </Link>
   );
 }

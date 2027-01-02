@@ -64,7 +64,7 @@ export function PanelHeader({
       <nav data-testid="task-breadcrumb" aria-label={t("Breadcrumb")} className="mr-1.5 flex min-w-0 items-center gap-1.5 text-small text-faint">
         <span className="max-w-[160px] truncate">{detail.projectName}</span>
         <ChevronRight size={12} aria-hidden className="shrink-0" />
-        <span className="shrink-0 tabular-nums">{detail.identifier}</span>
+        <span className="shrink-0 font-mono text-meta tabular-nums">{detail.identifier}</span>
       </nav>
       {navigation}
       <span className="flex-1" />

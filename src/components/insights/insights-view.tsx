@@ -255,12 +255,12 @@ export function InsightsView({
                     <label className="flex min-w-0 flex-col gap-0.5 text-caption text-faint">
                       {t("From")}
                       <input type="date" value={filters.from} onChange={(event) => patch({ from: event.target.value || filters.from })}
-                        className="h-[30px] min-w-0 rounded-lg border border-border bg-bg px-1.5 text-small text-text" data-testid="insight-date-from" />
+                        className="h-[30px] min-w-0 rounded-lg border border-border bg-bg px-1.5 text-small tabular-nums text-text" data-testid="insight-date-from" />
                     </label>
                     <label className="flex min-w-0 flex-col gap-0.5 text-caption text-faint">
                       {t("To")}
                       <input type="date" value={filters.to} onChange={(event) => patch({ to: event.target.value || filters.to })}
-                        className="h-[30px] min-w-0 rounded-lg border border-border bg-bg px-1.5 text-small text-text" data-testid="insight-date-to" />
+                        className="h-[30px] min-w-0 rounded-lg border border-border bg-bg px-1.5 text-small tabular-nums text-text" data-testid="insight-date-to" />
                     </label>
                   </div>
                   <p className="px-2 pb-1 text-caption text-faint" data-testid="insight-timezone">{t("Days use {zone}", { zone: data.range.timeZone })}</p>
@@ -393,7 +393,7 @@ export function InsightsView({
               <TaskTable rows={data.rows} rowTotal={data.rowTotal} onPickProject={(id) => patch({ projectId: id })} />
             </Section>
             <Section title={t("Agents")} caption={t("Delegation, runs and reported tokens")} testId="insight-agents-section"><AgentPanel panel={data.agents} /></Section>
-            <p className="text-caption text-faint">
+            <p className="max-w-[65ch] text-small leading-relaxed text-faint">
               {t("Sub-tasks are counted as separate tasks. Lead time runs from creation, cycle time from the first In Progress, and canceled tasks are left out of both.")}
             </p>
             {data.rows.length === 0 && !empty ? <EmptyNote testId="insight-table-note">{t("No task rows to list.")}</EmptyNote> : null}
@@ -468,16 +468,16 @@ export function InsightsView({
   );
 }
 
-const KPI_GRID = "grid grid-cols-4 rounded-xl border border-border-soft";
-const KPI_CELL = "border-l border-border-soft px-4 py-3.5 first:border-l-0";
+const KPI_GRID = "grid grid-cols-2 lg:grid-cols-4 rounded-xl border border-border-soft";
+const KPI_CELL = "border-l border-border-soft px-4 py-3.5 first:border-l-0 max-lg:[&:nth-child(odd)]:border-l-0 max-lg:[&:nth-child(n+3)]:border-t";
 const PANEL = "flex flex-col gap-2.5 rounded-xl border border-border-soft px-4 py-3.5";
 
 function Kpi({ label, value, unit, caption, testId }: { label: string; value: string; unit?: string; caption: string; testId: string }) {
   return (
     <div className={KPI_CELL} data-testid={testId}>
       <div className="text-meta font-medium text-faint">{label}</div>
-      <div className="mt-1 text-heading font-semibold leading-[1.3] tabular-nums">{value}{unit && value !== "—" ? <small className="ml-0.5 text-body font-normal text-muted">{unit}</small> : null}</div>
-      <div className="mt-0.5 text-meta text-muted">{caption}</div>
+      <div className="mt-1 whitespace-nowrap text-heading font-semibold tabular-nums">{value}{unit && value !== "—" ? <small className={`${unit === "%" || unit === "K" || unit === "M" ? "ml-0.5" : "ml-1"} text-body font-normal text-muted`}>{unit}</small> : null}</div>
+      <div className="mt-0.5 text-meta tabular-nums text-muted">{caption}</div>
     </div>
   );
 }
@@ -499,8 +499,8 @@ function OverviewTab({ data, empty, previousCompleted, rangeLabel, currentUserId
   if (empty) {
     return (
       <div className="mx-auto mt-[170px] max-w-[420px] px-6 text-center" data-testid="insight-empty">
-        <p className="text-lead font-semibold text-text">{t("No tasks match this range and filter.")}</p>
-        <p className="mt-1.5 text-balance text-body text-muted">{t("Widen the date range, clear a filter, or reset to the last eight weeks.")}</p>
+        <h2 className="text-lead font-semibold text-text">{t("No tasks match this range and filter.")}</h2>
+        <p className="mt-1.5 text-pretty text-body text-muted">{t("Widen the date range, clear a filter, or reset to the last eight weeks.")}</p>
         <button type="button" onClick={onReset} className="mt-4 h-[30px] rounded-lg px-2.5 text-small text-muted hover:bg-active hover:text-text" data-testid="insight-empty-reset">{t("Reset filters")}</button>
       </div>
     );
@@ -524,7 +524,7 @@ function OverviewTab({ data, empty, previousCompleted, rangeLabel, currentUserId
       </div>
       <div className="grid grid-cols-[1.4fr_1fr] gap-4">
         <section className={PANEL} data-testid="insight-weekly">
-          <h2 className="flex items-center gap-2 text-body font-semibold">{t("Completed per week")}<span className="ml-auto text-small font-normal text-faint">{t("This week {count}", { count: weeks.at(-1)?.completed ?? 0 })}</span></h2>
+          <h2 className="flex items-center gap-2 text-body font-semibold">{t("Completed per week")}<span className="ml-auto text-small font-normal tabular-nums text-faint">{t("This week {count}", { count: weeks.at(-1)?.completed ?? 0 })}</span></h2>
           <div className="flex h-[190px] items-end gap-2.5 border-b border-border pt-2">
             {weeks.map((week, index) => (
               <div key={week.weekStart} className="flex h-full flex-1 flex-col items-center justify-end gap-1" title={t("{count} completed in the week of {date}", { count: week.completed, date: formatDay(week.weekStart, locale) })}>
@@ -557,7 +557,7 @@ function OverviewTab({ data, empty, previousCompleted, rangeLabel, currentUserId
               ))}
             </div>
           )}
-          {unsized > 0 && <p className="mt-auto text-small text-faint">{t("{count} active tasks have no effort set", { count: unsized })}</p>}
+          {unsized > 0 && <p className="mt-auto text-small tabular-nums text-faint">{t("{count} active tasks have no effort set", { count: unsized })}</p>}
         </section>
       </div>
     </div>
@@ -575,8 +575,8 @@ function AgentsTab({ data, currentUserId, rangeLabel, onReset }: { data: Insight
   if (panel.table.length === 0) {
     return (
       <div className="mx-auto mt-[170px] max-w-[420px] px-6 text-center" data-testid="insight-agents-empty">
-        <p className="text-lead font-semibold text-text">{t("No agent runs or token usage in this range")}</p>
-        <p className="mt-1.5 text-balance text-body text-muted">{t("Assign a task to a shared agent and its runs show up here the next day.")}</p>
+        <h2 className="text-lead font-semibold text-text">{t("No agent runs or token usage in this range")}</h2>
+        <p className="mt-1.5 text-pretty text-body text-muted">{t("Assign a task to a shared agent and its runs show up here the next day.")}</p>
         <button type="button" onClick={onReset} className="mt-4 h-[30px] rounded-lg px-2.5 text-small text-muted hover:bg-active hover:text-text" data-testid="insight-agents-reset">{t("Reset filters")}</button>
       </div>
     );
@@ -585,7 +585,7 @@ function AgentsTab({ data, currentUserId, rangeLabel, onReset }: { data: Insight
   const median = minutes(panel.medianDurationMs);
   const TH = "h-10 px-2.5 text-left text-meta font-medium text-faint";
   const TD = "h-11 border-t border-border-soft px-2.5 text-body";
-  const NUM = `${TD} text-right tabular-nums`;
+  const NUM = `${TD} whitespace-nowrap text-right tabular-nums`;
   return (
     <div className="flex max-w-[1160px] flex-col gap-4 px-6 pb-8 pt-5" data-testid="insight-agents">
       <div className={KPI_GRID} data-testid="insight-agent-metrics">
@@ -633,7 +633,7 @@ function AgentsTab({ data, currentUserId, rangeLabel, onReset }: { data: Insight
           </tbody>
         </table>
       </div>
-      <p className="text-small text-faint">
+      <p className="max-w-[65ch] text-small leading-relaxed text-faint">
         {t("Personal agents are counted together; only each person sees their own runs. Automations are not listed. Tokens are what each harness reports. Runs on desktop runners that are offline are counted when they reconnect.")}
       </p>
     </div>

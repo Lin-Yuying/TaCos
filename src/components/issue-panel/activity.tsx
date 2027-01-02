@@ -15,7 +15,8 @@ const LIVE = new Set(["queued", "running"]);
 
 function minutes(from: string, to: string | null, t: ReturnType<typeof useT>): string {
   const value = Math.max(1, Math.round(((to ? new Date(to).getTime() : Date.now()) - new Date(from).getTime()) / 60_000));
-  return value < 60 ? t("{n} min", { n: value }) : t("{n} h", { n: Math.round(value / 60) });
+  const label = value < 60 ? t("{n} min", { n: value }) : t("{n} h", { n: Math.round(value / 60) });
+  return label.replace(/ (?=\S+$)/, "\u00A0");
 }
 
 /** One line of Activity that is not a comment: a 28px face, then the sentence (`.ev` + `.evline`). */
@@ -23,8 +24,8 @@ function Line({ face, children, at }: { face: ReactNode; children: ReactNode; at
   return (
     <div className="grid grid-cols-[28px_1fr] gap-x-3" data-activity-line>
       {face}
-      <div className="min-w-0 text-small leading-7 text-muted [&_b]:font-medium [&_b]:text-text">
-        {children}{at && <span className="ml-3 text-faint">{at}</span>}
+      <div className="min-w-0 pt-[4px] text-small text-muted [&_b]:font-medium [&_b]:text-text">
+        {children}{at && <span className="ml-2 text-meta tabular-nums text-faint">{at}</span>}
       </div>
     </div>
   );
@@ -88,11 +89,11 @@ export function useActivity({ runs, comments, workspaceId, currentUserId, assign
     return <>
       <div className="mt-1.5 ml-10 flex items-center gap-2 rounded-[10px] border border-border px-2.5 py-2 text-small text-muted" data-comment-run={run.status}>
         {live && <LoaderCircle size={14} aria-hidden className="shrink-0 animate-spin" style={{ color: RUNNING }} />}
-        <span className="min-w-0 truncate">{before}<b className="font-medium text-text">{run.agentName}</b>{after} · {minutes(run.createdAt, run.finishedAt, t)}</span>
+        <span className="min-w-0 truncate">{before}<b className="font-medium text-text">{run.agentName}</b>{after} · <span className="whitespace-nowrap tabular-nums">{minutes(run.createdAt, run.finishedAt, t)}</span></span>
         <span className="flex-1" />
         <Link href={href} className="inline-flex h-6 shrink-0 items-center rounded-[7px] px-2 text-small text-muted hover:bg-elevated hover:text-text">{t("Open run")}</Link>
       </div>
-      {live && <p className="mt-1.5 ml-10 flex items-start gap-1.5 text-small leading-[1.5] text-faint" data-comment-run-note>
+      {live && <p className="mt-1.5 ml-10 flex items-start gap-1.5 text-small text-faint" data-comment-run-note>
         <Info size={13} aria-hidden className="mt-[3px] shrink-0" />
         <span>
           {assignees ? t("{assignees} stays the assignee.", { assignees }) + " " : ""}

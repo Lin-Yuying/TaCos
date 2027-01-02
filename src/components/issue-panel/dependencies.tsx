@@ -39,12 +39,12 @@ export function Dependencies({
   }
 
   return (
-    <div className="space-y-2" data-testid="task-dependencies" tabIndex={-1}>
-      {dependencies.length > 0 && <div className="flex items-center gap-2 text-small font-medium text-muted">
+    <div data-testid="task-dependencies" tabIndex={-1}>
+      {dependencies.length > 0 && <div className="mb-1.5 flex items-center gap-2 text-meta font-medium text-muted">
         <span>{t("Dependencies")}</span>
         <span className="text-faint tabular-nums">{dependencies.length}</span>
         {blocked ? (
-          <span data-testid="task-blocked" className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap bg-elevated text-caption text-danger">
+          <span data-testid="task-blocked" className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap bg-elevated text-caption font-medium text-danger">
             {t("Blocked")}
           </span>
         ) : null}
@@ -62,23 +62,27 @@ export function Dependencies({
           </button>
         )}
       </div>}
-      {dependencies.map((item) => (
-        <div key={item.id} className="flex items-center gap-2 text-small">
-          <span className="shrink-0 text-faint">{item.identifier}</span>
-          <span className="min-w-0 flex-1 truncate text-text">{item.title}</span>
-          <span className="shrink-0 text-faint">{t(STATUS_META[item.status].label)}</span>
-          {canEdit && <button
-            type="button"
-            aria-label={t("no longer blocked by {task}", { task: item.identifier })}
-            onClick={() => void onRemove(item.identifier)}
-            className="shrink-0 rounded p-1 text-faint hover:text-text"
-          >
-            <X size={12} />
-          </button>}
+      {dependencies.length > 0 && (
+        <div className="space-y-1">
+          {dependencies.map((item) => (
+            <div key={item.id} className="flex items-center gap-2 text-small">
+              <span className="shrink-0 font-mono text-meta tabular-nums text-faint">{item.identifier}</span>
+              <span className="min-w-0 flex-1 truncate text-text">{item.title}</span>
+              <span className="shrink-0 text-faint">{t(STATUS_META[item.status].label)}</span>
+              {canEdit && <button
+                type="button"
+                aria-label={t("no longer blocked by {task}", { task: item.identifier })}
+                onClick={() => void onRemove(item.identifier)}
+                className="shrink-0 rounded p-1 text-faint hover:text-text"
+              >
+                <X size={12} />
+              </button>}
+            </div>
+          ))}
         </div>
-      ))}
+      )}
       {canEdit && adding && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={`flex flex-wrap items-center gap-2${dependencies.length > 0 ? " mt-2" : ""}`}>
           <input
             autoFocus
             value={identifier}
@@ -96,7 +100,7 @@ export function Dependencies({
                 setIdentifier("");
               }
             }}
-            className="min-w-0 flex-1 bg-transparent text-small text-text placeholder:text-faint"
+            className="min-w-0 flex-1 bg-transparent font-mono text-small tabular-nums text-text placeholder:font-sans placeholder:text-faint"
           />
           <button
             type="button"

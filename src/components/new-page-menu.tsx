@@ -144,7 +144,7 @@ export function TemplateChoices({
       <MenuItem disabled={busy} onSelect={() => onPick()}>
         <FileText size={13} /> {t("Blank document")}
       </MenuItem>
-      <div className="px-2 pb-1 pt-2 text-caption uppercase tracking-wide text-faint">
+      <div className="px-2 pb-1 pt-2 text-caption font-medium text-faint">
         {t("From a template")}
       </div>
       {templates === null && <div className="px-2 py-1 text-small text-faint">{t("Loading…")}</div>}
@@ -153,14 +153,14 @@ export function TemplateChoices({
       )}
       {templates?.map((template) => (
         <MenuItem key={template.id} disabled={busy} onSelect={() => onPick(template.id)}>
-          <span className="flex w-5 shrink-0 justify-center text-lead">
+          <span className="flex w-5 shrink-0 justify-center text-lead leading-none">
             {template.icon || <FileText size={13} />}
           </span>
           <span className="min-w-0">
             <span className="block truncate" data-page-template-option={template.id}>
               {template.name}
             </span>
-            <span className="block truncate text-caption text-faint">{template.title}</span>
+            <span className="mt-0.5 block truncate text-caption text-faint">{template.title}</span>
           </span>
         </MenuItem>
       ))}

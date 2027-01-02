@@ -146,8 +146,8 @@ export function AgentSettingsSection({ workspaceId, viewerId, agents: initial, t
     <section data-testid="agent-settings">
       <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
-          <h1 className="mb-1 text-title font-semibold">{t("Shared agents")}</h1>
-          <p className={`mb-5 text-body text-muted ${isAdmin ? "" : "max-w-[640px]"}`}>{isAdmin ? t("Shared agents are members of this workspace. Assign them a task or @ them in a comment; each run ends in review by a person.")
+          <h1 className="mb-1.5 text-title font-semibold">{t("Shared agents")}</h1>
+          <p className="mb-7 max-w-[58ch] text-body leading-[1.58] text-muted">{isAdmin ? t("Shared agents are members of this workspace. Assign them a task or @ them in a comment; each run ends in review by a person.")
             : t("Shared agents are members of this workspace. Each one has a manager who answers for its work.")}</p>
         </div>
         {isAdmin && (
@@ -155,19 +155,20 @@ export function AgentSettingsSection({ workspaceId, viewerId, agents: initial, t
         )}
       </div>
       {isAdmin ? (<>
-      <div className={`${ROW_GRID} pb-2 text-small text-faint`}>
+      <div className={`${ROW_GRID} px-3 pb-2 text-meta font-medium text-faint`}>
         <span /><span className="truncate">{t("Agent")}</span><span className="truncate">{t("Managed by")}</span><span className="truncate">{t("Approval")}</span><span className="truncate">{t("Status")}</span><span />
       </div>
-      {agents.length === 0 && <p className="border-t border-border py-3 text-body text-faint">{t("No shared agents yet.")}</p>}
+      {agents.length === 0 && <p className="px-3 py-3 text-body text-faint">{t("No shared agents yet.")}</p>}
+      <div className="space-y-0.5">
       {agents.map((agent) => {
         const manager = agent.managerId ? people.get(agent.managerId) : undefined;
         const info = live.get(agent.id);
         return (
-          <div key={agent.id} className={`${ROW_GRID} border-b border-border py-3 text-body`} data-testid="agent-row" data-agent-id={agent.id}>
+          <div key={agent.id} className={`${ROW_GRID} rounded-lg px-3 py-3 text-body transition-colors hover:bg-surface`} data-testid="agent-row" data-agent-id={agent.id}>
             <AgentFace size={28} />
             <div className="min-w-0">
               <Link href={`/${workspaceId}/team/agents/${agent.id}`} className="block truncate font-medium hover:underline">{agent.name}</Link>
-              <div className="truncate text-small text-faint" title={agent.availabilityHint ? t(agent.availabilityHint) : undefined}>{line(agent)}</div>
+              <div className="mt-0.5 truncate text-small text-faint" title={agent.availabilityHint ? t(agent.availabilityHint) : undefined}>{line(agent)}</div>
             </div>
             <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-muted">
               {manager ? <><AssigneeAvatar displayName={manager.displayName} avatar={manager.avatar} size={20} /><span className="truncate">{manager.id === viewerId ? t("You") : manager.displayName}</span></>
@@ -191,6 +192,7 @@ export function AgentSettingsSection({ workspaceId, viewerId, agents: initial, t
           </div>
         );
       })}
+      </div>
       <p className="mt-3.5 flex items-center gap-2 text-small text-faint"><Lock size={14} aria-hidden />{t("Personal agents are not listed. Each member manages their own under Personal › My agent.")}</p>
       </>) : (
         // design-final p19/05: a member sees who manages each agent; only their own has a menu.
@@ -200,12 +202,13 @@ export function AgentSettingsSection({ workspaceId, viewerId, agents: initial, t
             <span>{t("Only an agent’s manager or a workspace admin can change it.")}{mine.length > 0 && <> {t("You manage {names}.", { names: mine.join(", ") })}</>}</span>
           </p>
           {agents.length === 0 && <p className="py-3 text-body text-faint">{t("No shared agents yet.")}</p>}
+          <div className="space-y-0.5">
           {agents.map((agent) => (
-            <div key={agent.id} className="grid grid-cols-[28px_1fr_auto] items-center gap-3 border-b border-border py-3 last:border-b-0" data-testid="agent-row" data-agent-id={agent.id}>
+            <div key={agent.id} className="grid grid-cols-[28px_1fr_auto] items-center gap-3 rounded-lg px-3 py-3 transition-colors hover:bg-surface" data-testid="agent-row" data-agent-id={agent.id}>
               <AgentFace size={28} />
               <div className="min-w-0">
                 <Link href={`/${workspaceId}/team/agents/${agent.id}`} className="block truncate text-body font-medium hover:underline">{agent.name}</Link>
-                <div className="truncate text-small text-muted">
+                <div className="mt-0.5 truncate text-small text-muted">
                   {line(agent)} · {agent.managerId === viewerId ? t("managed by you") : agent.managerName ? t("managed by {name}", { name: agent.managerName }) : t("No manager")}
                 </div>
               </div>
@@ -224,6 +227,7 @@ export function AgentSettingsSection({ workspaceId, viewerId, agents: initial, t
               )}
             </div>
           ))}
+          </div>
         </div>
       )}
       {!draft && error && <p className="mt-2 text-small text-danger">{t(error)}</p>}
@@ -231,8 +235,8 @@ export function AgentSettingsSection({ workspaceId, viewerId, agents: initial, t
       {draft && (
         <Modal open onClose={() => setDraft(null)} title={draft.id ? t("Edit agent") : t("New agent")} className="!top-[72px] max-w-[580px]" bare>
           <div data-testid="agent-form">
-            <div className="flex h-12 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
-              <span>{draft.id ? t("Edit agent") : t("New agent")}</span>
+            <div className="flex h-12 items-center gap-1.5 pl-5 pr-2.5">
+              <h2 className="text-lead font-semibold text-text">{draft.id ? t("Edit agent") : t("New agent")}</h2>
               <button type="button" aria-label={t("Close")} onClick={() => setDraft(null)} className={`${ICON_BTN} ml-auto`}><X size={16} /></button>
             </div>
             <div className="flex flex-col gap-3.5 px-5 pb-4">

@@ -16,7 +16,7 @@ export function LoadError({ title, hint, error, onRetry, testId, retryTestId }: 
   const detail = error?.split("\n")[0]?.trim();
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid={testId}>
-      <EmptyState boxed className="flex-none pt-[150px]" icon={<CloudOff />} title={title} hint={<span className="text-body">{hint}</span>}>
+      <EmptyState boxed className="flex-none pt-[150px]" icon={<CloudOff />} title={title} hint={hint}>
         <button type="button" onClick={() => window.location.reload()} className="inline-flex h-[30px] items-center rounded-lg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text">
           {t("Reload")}
         </button>
@@ -24,7 +24,7 @@ export function LoadError({ title, hint, error, onRetry, testId, retryTestId }: 
           <RefreshCw aria-hidden />{t("Retry")}
         </button>
         {detail ? (
-          <p className="mt-2 w-full max-w-[460px] truncate font-mono text-small text-faint" title={error}>{detail} · {at}</p>
+          <p className="mt-2 w-full max-w-[460px] truncate font-mono text-meta tabular-nums text-faint" title={error}>{detail} · {at}</p>
         ) : null}
       </EmptyState>
     </div>

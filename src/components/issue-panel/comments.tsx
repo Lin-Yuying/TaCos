@@ -121,7 +121,7 @@ export function CommentsSection({
         data-testid={`comment-${item.id}`}
         data-comment-state={item.deletedAt ? "deleted" : item.resolvedAt ? "resolved" : "open"}
         tabIndex={-1}
-        className={`group grid gap-x-3 ${isReply ? "mt-3 grid-cols-[20px_1fr] pl-10" : "grid-cols-[28px_1fr]"}`}
+        className={`group grid gap-x-3 ${isReply ? "mt-2.5 grid-cols-[20px_1fr] pl-10" : "grid-cols-[28px_1fr]"}`}
       >
         {item.author ? (
           <AssigneeAvatar displayName={item.author.displayName} avatar={item.author.avatar} size={isReply ? 20 : 28} />
@@ -129,8 +129,8 @@ export function CommentsSection({
           <AgentFace size={isReply ? 20 : 28} />
         )}
         <div className="min-w-0">
-        <div className={`flex items-center gap-2 text-small ${isReply ? "h-5" : "h-7"}`}>
-          <span className="truncate"><b className="font-semibold">{authorName(item)}</b>
+        <div className={`flex items-center gap-2 text-small ${isReply ? "min-h-5" : "min-h-7"}`}>
+          <span className="truncate"><b className="font-medium">{authorName(item)}</b>
             {" "}{isReply ? t("replied") : t("commented")}</span>
           <span suppressHydrationWarning className="ml-0.5 shrink-0 text-meta tabular-nums text-faint" title={item.createdAt}>
             {activityTime(item.createdAt, locale)}
@@ -143,7 +143,7 @@ export function CommentsSection({
           {item.reviewState && (
             <span
               data-testid="comment-review-badge"
-              className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border text-caption ${
+              className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border text-caption font-medium ${
                 item.reviewState === "approve"
                   ? "border-transparent bg-[#e8f5ee] text-[#17694a]"
                   : "border-[#f2994a]/50 text-[#f2994a]"
@@ -153,7 +153,7 @@ export function CommentsSection({
             </span>
           )}
           {!isReply && item.resolvedAt && (
-            <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border border-border text-caption text-faint">
+            <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border border-border text-caption font-medium text-faint">
               {t("Resolved")}
             </span>
           )}
@@ -266,13 +266,13 @@ export function CommentsSection({
             <button
               type="button"
               onClick={() => setEditing(null)}
-              className="mt-1 text-caption text-faint hover:text-text"
+              className="mt-1 text-small text-muted hover:text-text"
             >
               {t("Cancel")}
             </button>
           </div>
         ) : (
-          <div className="text-prose leading-[1.68] text-text" data-testid="comment-body">
+          <div className="text-prose text-text" data-testid="comment-body">
             {item.body ? (
               <Markdown source={item.body} prose />
             ) : item.reviewState ? (
@@ -323,14 +323,14 @@ export function CommentsSection({
   ].sort((a, b) => a.at.localeCompare(b.at));
 
   return (
-    <div data-testid="task-comments" className="flex flex-col gap-4">
+    <div data-testid="task-comments" className="flex flex-col gap-5">
       {entries.map((entry) => <Fragment key={entry.key}>{entry.node}</Fragment>)}
       {resolved.length > 0 && (
         <button
           type="button"
           onClick={() => setShowResolved((current) => !current)}
           data-testid="toggle-resolved-comments"
-          className="self-start pl-10 text-small text-faint hover:text-text"
+          className="self-start pl-10 text-small tabular-nums text-faint hover:text-text"
         >
           {showResolved
             ? t("Hide {count} resolved", { count: resolved.length })

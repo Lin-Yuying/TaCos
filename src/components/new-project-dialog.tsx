@@ -89,18 +89,23 @@ export function NewProjectDialog({ workspaceId, members, currentUserId, membersS
     router.push(`/${workspaceId}/projects/${result.data.id}`);
   }
 
+  const renderExample = (template: string, example: string) => {
+    const [before, after = ""] = template.split("\u0000");
+    return <>{before}<span className="font-mono tabular-nums whitespace-nowrap">{example}</span>{after}</>;
+  };
+
   const footer = <>
     <span data-testid="new-project-prefix" className="flex min-w-0 items-center gap-2 text-small text-faint">
       {customKey === null ? <>
-        <span>{t("Task prefix")} <b className="font-medium text-text">{key}</b>{t(", like {example}", { example: `${key}-1` })}</span>
+        <span>{t("Task prefix")} <b className="font-mono font-medium tabular-nums whitespace-nowrap text-text">{key}</b>{renderExample(t(", like {example}", { example: "\u0000" }), `${key}-1`)}</span>
         <button type="button" onClick={() => setCustomKey(key)} className={DIALOG_TEXT_BTN}><Pencil aria-hidden />{t("Customize")}</button>
       </> : <>
         <label className="flex items-center gap-1.5">{t("Task prefix")}
           <input autoFocus aria-label={t("Task prefix")} value={customKey} maxLength={10}
             onChange={(event) => setCustomKey(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
-            className="h-7 w-[104px] rounded-[7px] border border-border-strong bg-bg px-2 text-small font-semibold text-text outline-none" />
+            className="h-7 w-[104px] rounded-[7px] border border-border-strong bg-bg px-2 font-mono text-small font-semibold tabular-nums whitespace-nowrap text-text outline-none" />
         </label>
-        {keyProblem ? <span role="alert" className="truncate text-danger">{t(keyProblem)}</span> : <span className="text-faint">{t("like {example}", { example: `${customKey}-1` })}</span>}
+        {keyProblem ? <span role="alert" className="truncate text-danger">{t(keyProblem)}</span> : <span className="text-faint">{renderExample(t("like {example}", { example: "\u0000" }), `${customKey}-1`)}</span>}
       </>}
     </span>
     <span className="flex-1" />
@@ -126,7 +131,7 @@ export function NewProjectDialog({ workspaceId, members, currentUserId, membersS
             className="min-w-0 flex-1 bg-transparent text-title font-semibold text-text outline-none placeholder:text-faint" />
         </div>
         <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={2} placeholder={t("Add a short summary…")} aria-label={t("Summary")}
-          className="mx-5 mb-2 min-h-[52px] resize-none bg-transparent text-body leading-[1.7] text-text outline-none placeholder:text-faint" />
+          className="mx-5 mb-2 min-h-[52px] resize-none bg-transparent text-body text-text outline-none placeholder:text-faint" />
         <div className="flex flex-wrap items-center gap-1.5 px-5 pb-3.5">
           <Menu ariaLabel={t("Project status")} width={180} triggerClassName={CHIP}
             trigger={<><ProjectStatusGlyph status={status} />{t(PROJECT_PHASES[status])}</>}>
@@ -146,7 +151,7 @@ export function NewProjectDialog({ workspaceId, members, currentUserId, membersS
             ))}
           </Menu>
           <Menu ariaLabel={t("Members")} width={220} triggerClassName={CHIP}
-            trigger={chosen.length ? <><span className="flex -space-x-1">{chosen.slice(0, 3).map((person) => <AssigneeAvatar key={person.id} displayName={person.displayName} avatar={person.avatar} size={16} />)}</span>{chosen.length}</> : <><Users aria-hidden />{t("Members")}</>}>
+            trigger={chosen.length ? <><span className="flex -space-x-1">{chosen.slice(0, 3).map((person) => <AssigneeAvatar key={person.id} displayName={person.displayName} avatar={person.avatar} size={16} />)}</span><span className="tabular-nums">{chosen.length}</span></> : <><Users aria-hidden />{t("Members")}</>}>
             {() => members.filter((person) => person.id !== currentUserId).map((person) => {
               const on = memberIds.includes(person.id);
               return (
@@ -158,7 +163,7 @@ export function NewProjectDialog({ workspaceId, members, currentUserId, membersS
               );
             })}
           </Menu>
-          <DuePicker label={t("Target date")} showReminder={false} value={targetDate} reminder={null} triggerClassName={CHIP}
+          <DuePicker label={t("Target date")} showReminder={false} value={targetDate} reminder={null} triggerClassName={`${CHIP} tabular-nums`}
             onSave={async (date) => { setTargetDate(date); return true; }} />
           {/* Who can see a project follows the workspace's setting; a project has no visibility of its own yet. */}
           {/* Plain text, not a chip: there is nothing to choose yet, so it must not look clickable. */}

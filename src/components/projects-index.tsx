@@ -99,10 +99,10 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
                   </Link>
                 )}
               </div>
-              <span className="flex min-w-0 items-center gap-1.5 text-small text-text">
+              <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-text">
                 <ProjectStatusGlyph status={project.status} />{project.status ? t(PROJECT_PHASES[project.status]) : <span className="text-faint">{t("No status")}</span>}
               </span>
-              <span className={`flex items-center gap-1.5 text-small ${WIDE} ${project.health ? HEALTH_TEXT[project.health] : "text-faint"}`}>
+              <span className={`flex items-center gap-1.5 whitespace-nowrap text-small ${WIDE} ${project.health ? HEALTH_TEXT[project.health] : "text-faint"}`}>
                 {project.health ? <><i aria-hidden className="inline-block size-1.5 rounded-full" style={{ background: HEALTH_DOT[project.health] }} />{t(PROJECT_HEALTH[project.health])}</> : t("No update")}
               </span>
               <span className={`flex items-center gap-2 text-meta tabular-nums text-faint ${WIDE}`} data-project-progress>
@@ -123,7 +123,7 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
   const filterAndSort = (
     <>
       <Menu ariaLabel={t("Filter")} width={220} align="right" triggerClassName={`${TOOL} ${filters ? "bg-elevated text-text" : "text-muted"}`}
-        trigger={<><ListFilter aria-hidden />{t("Filter")}{filters > 0 && <span className="text-caption text-accent">{filters}</span>}</>}>
+        trigger={<><ListFilter aria-hidden />{t("Filter")}{filters > 0 && <span className="text-caption tabular-nums text-accent">{filters}</span>}</>}>
         {(close) => <>
           <div className="px-2 py-1 text-caption font-medium text-faint">{t("Health")}</div>
           {([...Object.keys(PROJECT_HEALTH), "none"] as (ProjectHealth | "none")[]).map((value) => (
@@ -131,14 +131,13 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
               {value === "none" ? t("No update") : t(PROJECT_HEALTH[value])}
             </MenuItem>
           ))}
-          <div className="my-1 border-t border-border" />
-          <div className="px-2 py-1 text-caption font-medium text-faint">{t("Lead")}</div>
+          <div className="mt-2.5 px-2 py-1 text-caption font-medium text-faint">{t("Lead")}</div>
           {leads.map((person) => (
             <MenuItem key={person.id} active={leadFilter === person.id} onSelect={() => { setLeadFilter(leadFilter === person.id ? null : person.id); close(); }}>
               <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={16} />{person.displayName}
             </MenuItem>
           ))}
-          {filters > 0 && <><div className="my-1 border-t border-border" /><MenuItem onSelect={() => { setLeadFilter(null); setHealthFilter(null); close(); }}>{t("Clear filters")}</MenuItem></>}
+          {filters > 0 && <div className="mt-2.5"><MenuItem onSelect={() => { setLeadFilter(null); setHealthFilter(null); close(); }}>{t("Clear filters")}</MenuItem></div>}
         </>}
       </Menu>
       <Menu ariaLabel={t("Sort")} width={200} align="right" triggerClassName={`${TOOL} text-muted`}

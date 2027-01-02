@@ -1,7 +1,7 @@
 "use client";
 
-import { createContext, Fragment, useContext, useEffect, useMemo, type ReactNode } from "react";
-import { translator, type Locale, type Translate } from "@/lib/i18n";
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
+import { LOCALE_COOKIE, translator, type Locale, type Translate } from "@/lib/i18n";
 
 type I18n = { locale: Locale; t: Translate };
 
@@ -9,11 +9,22 @@ type I18n = { locale: Locale; t: Translate };
 // wired up yet still works.
 const I18nContext = createContext<I18n>({ locale: "en", t: translator("en") });
 
+const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 export function I18nProvider({ locale, children }: { locale: Locale; children: ReactNode }) {
   const value = useMemo(() => ({ locale, t: translator(locale) }), [locale]);
-  // The root layout is static and ships lang="en"; the real language is per account.
-  useEffect(() => {
+  // Keep documentElement.lang and the locale cookie aligned synchronously before paint
+  // so subsequent loads avoid Inter -> PingFang SC FOUT and tracking shifts.
+  useIsoLayoutEffect(() => {
     document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+    try {
+      const current = document.cookie.match(new RegExp(`(?:^|; )${LOCALE_COOKIE}=(zh|en)(?:;|$)`))?.[1];
+      if (current !== locale) {
+        document.cookie = `${LOCALE_COOKIE}=${locale}; Path=/; Max-Age=31536000; SameSite=Lax`;
+      }
+    } catch {
+      // Ignore restricted cookie contexts.
+    }
   }, [locale]);
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

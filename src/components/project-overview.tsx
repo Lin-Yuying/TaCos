@@ -1415,7 +1415,7 @@ export function ProjectOverview({
     return (
       <div>
         {group.anchor.quote && (
-          <p className="text-small leading-snug text-muted">“{group.anchor.quote}”</p>
+          <p className="text-small text-muted">“{group.anchor.quote}”</p>
         )}
         {editedAway && (
           <p className="mt-0.5 text-caption text-faint">{t("The highlighted text has changed.")}</p>
@@ -1434,11 +1434,11 @@ export function ProjectOverview({
                   <span className="truncate text-small font-medium text-text">
                     {comment.author?.displayName ?? t("Unknown")}
                   </span>
-                  <span className="shrink-0 text-caption text-faint">
+                  <span className="shrink-0 text-caption tabular-nums text-faint">
                     {timeAgo(comment.createdAt, locale)}
                   </span>
                 </div>
-                <p className="whitespace-pre-wrap text-small leading-relaxed text-text">
+                <p className="whitespace-pre-wrap text-small text-text">
                   {comment.body}
                 </p>
                 {comment.reactions?.length > 0 && (
@@ -1507,12 +1507,12 @@ export function ProjectOverview({
       <div ref={scrollRef} className={`@container h-full overflow-y-auto ${commentsOpen ? "@min-[800px]:pr-[420px]" : ""}`}>
         {/* design-final p03/01: one 760 px column, every block on the same left edge, 28 px apart;
             "On this page" sits in the 160 px beside it. */}
-        <div data-reading-sheet="overview" className="relative pb-12 pl-14 pr-8 pt-7 @min-[1100px]:pr-[216px]" style={{ minHeight: descriptionFolded ? foldedScrollFloor : undefined }}>
-          <div className="flex max-w-[760px] flex-col gap-8">
+        <div data-reading-sheet="overview" className="relative pb-12 pl-14 pr-8 pt-7 @min-[1100px]:pr-[216px] max-[600px]:px-4" style={{ minHeight: descriptionFolded ? foldedScrollFloor : undefined }}>
+          <div className="flex max-w-[680px] flex-col gap-8">
           {cover}
           <header className="min-w-0">
             <h1 data-testid="project-overview-title" className="m-0 flex min-w-0 items-center gap-2.5 break-words text-heading font-semibold text-text">
-              <ProjectIcon color={project.color} icon={project.icon} size={22} />{project.name}
+              <ProjectIcon color={project.color} icon={project.icon} size={22} /><span className="min-w-0 text-balance">{project.name}</span>
             </h1>
             {metadata}
           </header>
@@ -1612,7 +1612,7 @@ export function ProjectOverview({
                             setComposer(null);
                           }}
                           style={{ top: pin.top, left: pin.left }}
-                          className="absolute z-20 flex h-[22px] min-w-[22px] items-center justify-center gap-0.5 rounded-full border border-border bg-overlay px-1 text-caption font-medium text-muted shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition-colors hover:border-border-strong hover:bg-elevated hover:text-text"
+                          className="absolute z-20 flex h-[22px] min-w-[22px] items-center justify-center gap-0.5 rounded-full border border-border bg-overlay px-1 text-caption font-medium tabular-nums text-muted shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition-colors hover:border-border-strong hover:bg-elevated hover:text-text"
                         >
                           <MessageSquare size={11} />
                           {count > 1 && <span>{count}</span>}
@@ -1689,14 +1689,14 @@ export function ProjectOverview({
                 onKeyDown={(event) => { if (event.key === "Escape") setSpacingMenu(null); }}>
                 <label className="grid gap-0.5 text-small">
                   {locale === "zh" ? "行距" : "Line spacing"}
-                  <select className="rounded border border-border bg-surface px-1" value={spacingMenu.value.line}
+                  <select className="rounded border border-border bg-surface px-1 tabular-nums" value={spacingMenu.value.line}
                     onChange={(event) => setSpacingMenu({ ...spacingMenu, value: { ...spacingMenu.value, line: Number(event.target.value) } })}>
                     {OVERVIEW_LINE_HEIGHTS.map((n) => <option key={n} value={n}>{n}×</option>)}
                   </select>
                 </label>
                 {(["before", "after"] as const).map((side) => <label key={side} className="grid gap-0.5 text-small">
                   {locale === "zh" ? (side === "before" ? "段前 (pt)" : "段后 (pt)") : (side === "before" ? "Before (pt)" : "After (pt)")}
-                  <input type="number" min={0} max={48} step={0.5} className="w-16 rounded border border-border bg-surface px-1"
+                  <input type="number" min={0} max={48} step={0.5} className="w-16 rounded border border-border bg-surface px-1 tabular-nums"
                     value={spacingMenu.value[side]} onChange={(event) => setSpacingMenu({ ...spacingMenu, value: { ...spacingMenu.value, [side]: Number(event.target.value) } })} />
                 </label>)}
                 <button disabled={spacingSaving} className="rounded px-2 py-0.5 text-small hover:bg-elevated" type="submit">{t("Apply")}</button>
@@ -1818,7 +1818,7 @@ export function ProjectOverview({
                 {threadBody(group)}
               </div>
             ))}
-            {orphanThreads.length > 0 && <p className="pt-2 text-small text-faint">{t("Comments on changed text")}</p>}
+            {orphanThreads.length > 0 && <h3 className="pt-4 pb-0.5 text-meta font-medium text-faint">{t("Comments on changed text")}</h3>}
             {orphanThreads.map((group) => (
               <div
                 key={anchorKey(group.anchor)}

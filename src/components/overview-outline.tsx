@@ -109,7 +109,7 @@ export function OverviewOutline({ content, scroll, dockOpen = false }: {
   return <>
   {!dockOpen && <nav aria-label={t("On this page")} data-testid="overview-toc"
     className="absolute right-8 top-9 z-20 hidden w-40 flex-col gap-0.5 pt-1 text-small text-faint @min-[1100px]:flex">
-    <b className="mb-1.5 font-medium text-muted">{t("On this page")}</b>
+    <h2 className="mb-1.5 text-small font-medium text-muted">{t("On this page")}</h2>
     {headings.map(({ element, title, level }, index) => (
       <button key={index} type="button" title={title} aria-current={active === index ? "location" : undefined}
         style={{ paddingInlineStart: 10 + (level - base) * 10 }}

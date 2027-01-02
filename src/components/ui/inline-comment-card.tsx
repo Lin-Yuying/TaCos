@@ -123,7 +123,7 @@ export function InlineCommentLine({ author, createdAt, children, body, onEdit, o
         <button type="button" onClick={() => void submit()} disabled={saving || !value.trim()} className="rounded px-1.5 py-0.5 text-accent hover:bg-elevated disabled:opacity-50">{t("Save")}</button>
         <button type="button" onClick={() => setEditing(false)} disabled={saving} className="rounded px-1.5 py-0.5 text-muted hover:bg-elevated">{t("Cancel")}</button>
       </div>
-    </div> : <div className="break-words leading-relaxed">{children}</div>}
+    </div> : <div className="mt-0.5 break-words text-pretty leading-relaxed">{children}</div>}
     {reactions && reactions.length > 0 && onToggleReaction && !editing && !confirming && (
       <ReactionBar reactions={reactions} onToggle={onToggleReaction} compact />
     )}

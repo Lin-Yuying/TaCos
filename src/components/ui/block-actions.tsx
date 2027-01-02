@@ -47,7 +47,7 @@ export function BlockActions({ anchor, mode, onClose, onType, onDuplicate, onDel
     initialFocus="button" testId={testId} className="z-[90] w-44 overflow-y-auto rounded-lg border border-border bg-overlay p-1 shadow-xl">
     <div data-md-block-menu role="dialog" aria-label={t(mode === "insert" ? "Insert block" : "Block actions")}>
       {types ? <>
-        <div className="mb-1 flex min-h-6 items-center gap-1 border-b border-border px-1 pb-1 text-small text-muted">
+        <div className={`mb-1 flex min-h-6 items-center gap-1 border-b border-border-soft pb-1 pt-1.5 text-meta font-medium text-faint ${mode === "actions" ? "px-1" : "px-2"}`}>
           {mode === "actions" && <button type="button" aria-label={t("Back")} onClick={() => setTypes(false)} className="rounded p-1 hover:bg-elevated"><ChevronLeft size={12} /></button>}
           {t(mode === "insert" ? "Insert block" : "Turn into")}
         </div>

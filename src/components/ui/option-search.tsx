@@ -20,7 +20,7 @@ export function OptionSearch({
         className="h-[34px] rounded-lg px-2.5 w-full border border-border-strong bg-bg text-body"
       />
       {selected !== undefined && (
-        <p className="text-caption text-faint">
+        <p className="text-caption tabular-nums text-faint">
           {t("{count} selected", { count: selected })}
         </p>
       )}

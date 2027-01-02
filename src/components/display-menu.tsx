@@ -46,7 +46,7 @@ const SELECT = "h-[30px] w-[178px] rounded-lg border border-border bg-bg px-2.5 
 
 function Toggle({ on, onChange, label, data }: { on: boolean; onChange: (next: boolean) => void; label: string; data: string }) {
   return (
-    <label className="flex h-[30px] cursor-pointer items-center justify-between gap-3 text-body text-text">
+    <label className="flex h-[30px] cursor-pointer items-center justify-between gap-3 text-small text-text">
       {label}
       <input type="checkbox" role="switch" {...{ [data]: "" }} checked={on} onChange={(event) => onChange(event.target.checked)} className="peer sr-only" />
       <span aria-hidden className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${on ? "bg-control-accent" : "bg-border-strong"}`}>
@@ -92,8 +92,8 @@ export function DisplayOptions({
     });
   const save = activeView ? (activeView.canManage ? onSaveForEveryone : onSavePersonal) : null;
   return (
-    <div data-task-display className="text-body">
-      <div className="space-y-2 border-b border-border-soft px-2 py-2">
+    <div data-task-display className="space-y-3.5 px-2 py-2 text-small">
+      <div className="space-y-2">
         <label className="flex items-center justify-between gap-3">
           <span className="text-small text-muted">{t("Group by")}</span>
           <select data-display-grouping value={display.grouping} onChange={(event) => onChange({ ...display, grouping: event.target.value as ViewGrouping })} className={SELECT}>
@@ -107,13 +107,13 @@ export function DisplayOptions({
           </select>
         </label>
       </div>
-      <div className="border-b border-border-soft px-2 py-1.5">
+      <div>
         <Toggle data="data-display-closed" label={t("Show closed tasks")} on={display.showClosed} onChange={(showClosed) => onChange({ ...display, showClosed })} />
         <Toggle data="data-display-empty" label={t("Show empty groups")} on={display.showEmptyGroups} onChange={(showEmptyGroups) => onChange({ ...display, showEmptyGroups })} />
         <Toggle data="data-display-subissues" label={t("Show sub-issues")} on={display.subIssues} onChange={(subIssues) => onChange({ ...display, subIssues })} />
       </div>
-      <div className="border-b border-border-soft px-2 py-2">
-        <div className="pb-1.5 text-small text-muted">{t("Columns")}</div>
+      <div>
+        <div className="pb-1.5 text-meta font-medium text-faint">{t("Columns")}</div>
         <div className="flex flex-wrap gap-1.5">
           {COLUMNS.filter(({ property }) => !hideProject || property !== "project").map(({ property, label }) => {
             const on = display.properties.includes(property);
@@ -126,7 +126,7 @@ export function DisplayOptions({
           })}
         </div>
       </div>
-      <div className="flex items-center justify-end gap-1.5 px-2 pt-2 pb-1">
+      <div className="flex items-center justify-end gap-1.5 pt-0.5">
         {error && <p role="alert" className="mr-auto text-small text-danger">{t(error)}</p>}
         <button type="button" data-display-reset disabled={saving} onClick={() => void onResetPersonal()} className="h-[30px] rounded-lg px-2.5 text-small text-muted hover:bg-elevated hover:text-text disabled:opacity-40">{t("Reset")}</button>
         <button type="button" data-display-save disabled={saving || !save} title={save ? undefined : t("Open a saved view to save its display")} onClick={() => save && void save()}

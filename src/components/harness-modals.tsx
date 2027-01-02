@@ -8,7 +8,9 @@ import type { HarnessStatus } from "@/lib/harness/types";
 import { useT } from "@/components/i18n-context";
 import { Modal, MODAL_BODY, MODAL_FOOT, MODAL_HEAD, MODAL_TITLE } from "@/components/ui/modal";
 import { Switch } from "@/components/ui/switch";
-import { SETTINGS_GHOST_BTN, SETTINGS_INPUT, SETTINGS_PRIMARY_BTN } from "@/components/settings-parts";
+import { SETTINGS_GHOST_BTN, SETTINGS_PRIMARY_BTN } from "@/components/settings-parts";
+
+const MONO_INPUT = "h-9 w-full min-w-0 rounded-[9px] border border-border bg-bg px-3 font-mono text-small text-text placeholder:text-faint focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)] focus:outline-none disabled:text-muted";
 
 function InlineCopyButton({ text }: { text: string }) {
   const t = useT();
@@ -89,7 +91,7 @@ export function HarnessLoginModal({
                 href={launch.url}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 break-all font-mono text-small text-muted underline hover:text-text"
+                className="inline-flex items-center gap-1 break-all font-mono text-meta text-muted underline hover:text-text"
               >
                 {launch.url}
                 <ExternalLink size={12} aria-hidden />
@@ -98,7 +100,7 @@ export function HarnessLoginModal({
             {launch?.code && (
               <div className="flex items-center gap-2 text-small text-muted">
                 <span>{t("Code:")}</span>
-                <code className="rounded bg-elevated px-1.5 py-0.5 font-mono text-text">{launch.code}</code>
+                <code className="rounded bg-elevated px-1.5 py-0.5 font-mono text-[0.9em] tracking-[0.04em] tabular-nums text-text">{launch.code}</code>
               </div>
             )}
           </div>
@@ -192,7 +194,7 @@ export function HarnessConfigModal({
                 onChange={(e) => setCustomBinary(e.target.value)}
                 placeholder={t("Leave empty for auto-detect")}
                 spellCheck={false}
-                className={`${SETTINGS_INPUT} font-mono text-small`}
+                className={MONO_INPUT}
               />
               {customBinary && (
                 <button type="button" onClick={() => setCustomBinary("")} className={SETTINGS_GHOST_BTN}>
@@ -221,17 +223,17 @@ export function HarnessConfigModal({
         )}
 
         {meta.id === "claude" && (
-          <p className="border-t border-border-soft pt-3 text-small leading-relaxed text-faint">
+          <p className="text-small leading-relaxed text-faint">
             {t("Claude Code runs only with your Anthropic-format API key. TaCos never drives a Claude subscription.")}
           </p>
         )}
         {meta.id === "pi" && (
-          <p className="border-t border-border-soft pt-3 text-small leading-relaxed text-faint">
+          <p className="text-small leading-relaxed text-faint">
             {t("Pi runs only with your own API key from Settings → Model API.")}
           </p>
         )}
         {meta.id === "agy" && (
-          <p className="border-t border-border-soft pt-3 text-small leading-relaxed text-faint">
+          <p className="text-small leading-relaxed text-faint">
             {t("Antigravity uses its own Google sign-in only and updates with agy update.")}
           </p>
         )}
@@ -316,7 +318,7 @@ export function HarnessAcpDisclosure({
               </span>
               <div className="min-w-0">
                 <div className="text-body font-medium text-text">{t("ACP agent")}</div>
-                <div className="truncate font-mono text-small text-faint">
+                <div className="truncate font-mono text-meta text-faint">
                   {activePath || t("Not configured (set TACOS_ACP_BIN or a custom path)")}
                 </div>
               </div>
@@ -347,7 +349,7 @@ export function HarnessAcpDisclosure({
                 placeholder="/usr/local/bin/my-acp-agent"
                 spellCheck={false}
                 aria-label={t("Custom binary path")}
-                className={`${SETTINGS_INPUT} min-w-0 flex-1 font-mono text-small`}
+                className={`${MONO_INPUT} flex-1`}
               />
               <button
                 type="button"

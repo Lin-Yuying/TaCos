@@ -2,7 +2,7 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import { Check, Search, X } from "lucide-react";
-import { MenuItem } from "@/components/menu";
+import { MenuItem, MenuSeparator } from "@/components/menu";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { MODAL_BODY, MODAL_HEAD, MODAL_TITLE, Modal } from "@/components/ui/modal";
 import { claimIssueAction, releaseIssueAction, transferClaimAction } from "@/app/actions";
@@ -120,7 +120,7 @@ export function ClaimActions({
             void act(() => claimIssueAction(workspaceId, detail.id));
           }}>{t("Claim")}</MenuItem>
         )}
-        <div className="my-1 border-t border-border" />
+        <MenuSeparator />
       </div>
     );
   }
@@ -166,21 +166,21 @@ export function ClaimActions({
               className="h-[34px] w-full rounded-lg border border-border-strong bg-bg pl-8 pr-2.5 text-body outline-none placeholder:text-faint focus:border-border-strong focus-visible:outline-none"
             />
           </div>
-          <div className="overflow-hidden rounded-lg border border-border" data-testid="hand-over-members">
+          <div className="space-y-0.5 rounded-lg border border-border p-1" data-testid="hand-over-members">
             {candidates.map((member) => (
               <button
                 key={member.id}
                 type="button"
                 disabled={busy}
                 onClick={() => void handOver(member.id)}
-                className="flex h-10 w-full items-center gap-2.5 border-b border-border px-3 text-left text-body text-text transition-colors last:border-b-0 hover:bg-elevated disabled:opacity-50"
+                className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-body text-text transition-colors hover:bg-elevated disabled:opacity-50"
               >
                 <AssigneeAvatar displayName={member.displayName} avatar={member.avatar} size={20} />
                 <span className="min-w-0 flex-1 truncate">{member.displayName}</span>
               </button>
             ))}
             {candidates.length === 0 && (
-              <p className="px-3 py-2 text-small text-faint">{t("No matches.")}</p>
+              <p className="px-2.5 py-2 text-small text-faint">{t("No matches.")}</p>
             )}
           </div>
         </div>

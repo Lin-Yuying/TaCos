@@ -41,7 +41,7 @@ export function ThroughputChart({ weeks }: { weeks: InsightWeekPoint[] }) {
           );
         })}
       </div>
-      <div className="flex justify-between pt-1 text-caption text-faint">
+      <div className="flex justify-between pt-1 text-caption tabular-nums text-faint">
         <span>{formatDay(weeks[0].weekStart, locale)}</span>
         <span>{formatDay(weeks[weeks.length - 1].weekStart, locale)}</span>
       </div>
@@ -72,7 +72,7 @@ export function ScatterChart({ rows }: { rows: InsightTaskRow[] }) {
   for (const row of points) projects.set(row.projectId, { name: row.projectName, color: row.projectColor });
   return (
     <div data-testid="insight-scatter-chart">
-      <div className="mb-1 flex items-center justify-between text-caption text-faint">
+      <div className="mb-1 flex items-center justify-between text-caption tabular-nums text-faint">
         <span>{t("Lead time →")}</span>
         <span>{t("max {days}", { days: formatInsightDays(maxY) })}</span>
       </div>
@@ -125,7 +125,7 @@ export function ScatterChart({ rows }: { rows: InsightTaskRow[] }) {
           </circle>
         ))}
       </svg>
-      <div className="flex items-center justify-between text-caption text-faint">
+      <div className="flex items-center justify-between text-caption tabular-nums text-faint">
         <span>{t("Cycle time →")}</span>
         <span>{formatInsightDays(maxX)}</span>
       </div>
@@ -202,9 +202,9 @@ export function BurnupChart({ points }: { points: InsightBurnupPoint[] }) {
           />
         ))}
       </svg>
-      <div className="flex items-center justify-between text-caption text-faint">
+      <div className="flex items-center justify-between text-caption tabular-nums text-faint">
         <span>{formatDay(points[0].day, locale)}</span>
-        <span className="flex flex-wrap items-center gap-3 text-muted">
+        <span className="flex flex-wrap items-center gap-3 tabular-nums text-muted">
           {series.map((item) => (
             <span key={item.key} className="inline-flex items-center gap-1">
               <span className="h-0.5 w-4" style={{ backgroundColor: item.color }} />
@@ -230,7 +230,7 @@ export function WorkloadChart({ rows }: { rows: InsightWorkloadRow[] }) {
         <div key={row.assigneeId ?? "unassigned"} role="listitem" data-testid={`insight-workload-${row.assigneeId ?? "unassigned"}`}>
           <div className="flex items-baseline justify-between gap-2 text-small">
             <span className="min-w-0 truncate text-text">{row.name}</span>
-            <span className="shrink-0 font-variant-numeric tabular-nums text-caption text-muted">
+            <span className="shrink-0 tabular-nums text-caption text-muted">
               {t("{active} active · {completed} completed", {
                 active: row.active,
                 completed: row.completed,
@@ -253,7 +253,7 @@ export function WorkloadChart({ rows }: { rows: InsightWorkloadRow[] }) {
               title={t("{count} completed in range", { count: row.completed })}
             />
           </div>
-          <div className="mt-0.5 text-caption text-faint">
+          <div className="mt-0.5 text-caption tabular-nums text-faint">
             {row.estimateActive !== null
               ? t("{points} pts active", { points: row.estimateActive })
               : row.active > 0

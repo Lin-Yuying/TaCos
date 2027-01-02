@@ -341,7 +341,7 @@ function IssuePanel({
       <div ref={scrollRef} className="@container min-h-0 flex-1 overflow-y-auto">
         <div data-reading-sheet="task" className="mx-auto flex min-h-full w-full max-w-[680px] flex-col px-5 pt-2 pb-6">
         {error && <div role="alert" className="mb-2 text-small text-danger">{t(error)} <button onClick={()=>setAttempt((n)=>n+1)}>{t("Retry")}</button></div>}
-        <div className="mb-4"><EditableTitle id={`task.${id}`} value={detail.title} onSave={(title)=>update({title})} /></div>
+        <div className="mb-3"><EditableTitle id={`task.${id}`} value={detail.title} onSave={(title)=>update({title})} /></div>
         <SourceChatRow workspaceId={workspaceId} threadId={detail.sourceThreadId} />
         <PropertiesGrid
           detail={detail}
@@ -377,7 +377,7 @@ function IssuePanel({
           </>}
         />
 
-        <div className="mt-4">
+        <div className="mt-6">
           <DescriptionSection
             workspaceId={workspaceId}
             issueId={id}
@@ -392,7 +392,7 @@ function IssuePanel({
         </div>
 
         {(detail.children.length > 0 || detail.dependencies.length > 0 || addingRelation || blockerOpen || detail.events.some((event) => event.type === "blocker_reported")) && (
-          <section aria-label={t("Task details")} data-testid="task-relations" className="mt-3 shrink-0 space-y-3">
+          <section aria-label={t("Task details")} data-testid="task-relations" className="mt-6 shrink-0 space-y-4">
             {relationError && <p role="alert" className="text-small text-danger">{t(relationError)}</p>}
             {(detail.children.length > 0 || addingRelation === "subtask") && <Subtasks
               tasks={detail.children}
@@ -434,7 +434,7 @@ function IssuePanel({
               <div key={card.requestId} className="flex flex-col gap-2 rounded-md border border-border bg-bg p-2.5 text-small">
                 <span className="text-text">{translateApprovalMessage(card.message, t)}</span>
                 {card.params !== undefined && (
-                  <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded bg-surface p-2 text-caption text-muted">
+                  <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded bg-surface p-2 font-mono text-caption leading-[1.5] text-muted">
                     {JSON.stringify(card.params, null, 2)}
                   </pre>
                 )}
@@ -496,8 +496,8 @@ function IssuePanel({
           </div>
         )}
 
-        <section aria-label={t("Activity")} className="mt-7 shrink-0 border-t border-border-soft pt-5" data-task-activity>
-          <h3 className="mb-3.5 text-meta font-medium text-faint">{t("Activity")}</h3>
+        <section aria-label={t("Activity")} className="mt-8 shrink-0 border-t border-border-soft pt-5" data-task-activity>
+          <h3 className="mb-3.5 text-meta font-medium text-muted">{t("Activity")}</h3>
           <CommentsSection
             workspaceId={workspaceId}
             issueId={detail.id}
@@ -513,17 +513,19 @@ function IssuePanel({
         </section>
         </div>
       </div>
-      <TaskComposer
-        workspaceId={workspaceId}
-        members={members}
-        value={comment}
-        busy={busy}
-        replyTo={replyTo?.name ?? null}
-        onCancelReply={() => setReplyTo(null)}
-        onChange={setComment}
-        onSubmit={() => void submitComment()}
-        focusOn={composerFocus || undefined}
-      />
+      <div className="mx-auto w-full max-w-[680px] shrink-0">
+        <TaskComposer
+          workspaceId={workspaceId}
+          members={members}
+          value={comment}
+          busy={busy}
+          replyTo={replyTo?.name ?? null}
+          onCancelReply={() => setReplyTo(null)}
+          onChange={setComment}
+          onSubmit={() => void submitComment()}
+          focusOn={composerFocus || undefined}
+        />
+      </div>
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { Bot, Copy, Ellipsis, Lock, Pause, Play, Plus, Search, UserPlus } from "
 import { useMemo, useState, type ReactNode } from "react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { InviteDialog } from "@/components/invite-dialog";
-import { useT } from "@/components/i18n-context";
+import { useLocale, useT } from "@/components/i18n-context";
 import { Menu, MenuItem } from "@/components/menu";
 import { ICON_BTN, PRIMARY_BTN, PageHead, type PageTab } from "@/components/ui/page-head";
 import { ROLE_LABEL } from "@/lib/org/roles";
@@ -58,20 +58,20 @@ function sameDay(a: Date, b: Date) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
-function dayLabel(at: Date, now: Date, t: ReturnType<typeof useT>): string | null {
+function dayLabel(at: Date, now: Date, locale: string, t: ReturnType<typeof useT>): string | null {
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
   if (sameDay(at, yesterday)) return t("Yesterday");
-  if (!sameDay(at, now)) return at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  if (!sameDay(at, now)) return at.toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric" });
   return null;
 }
 
 /** People: Now while online, then "2h ago", Yesterday, a date. */
-function personLastActive(person: TeamPerson, now: Date, t: ReturnType<typeof useT>): string {
+function personLastActive(person: TeamPerson, now: Date, locale: string, t: ReturnType<typeof useT>): string {
   if (person.online) return t("Now");
   if (!person.lastSeenAt) return "—";
   const at = new Date(person.lastSeenAt);
-  const day = dayLabel(at, now, t);
+  const day = dayLabel(at, now, locale, t);
   if (day) return day;
   const minutes = Math.max(1, Math.round((now.getTime() - at.getTime()) / 60_000));
   return minutes < 60 ? t("{n}m ago", { n: minutes }) : t("{n}h ago", { n: Math.floor(minutes / 60) });
@@ -124,6 +124,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
   skills?: SkillsList;
 }) {
   const t = useT();
+  const locale = useLocale();
   const { toast } = useUI();
   const router = useRouter();
   const [searching, setSearching] = useState(false);
@@ -144,7 +145,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
         <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={32} />
         <span className="min-w-0">
           <span className="block truncate text-body text-text">{person.displayName}</span>
-          <span className="block truncate text-meta text-faint">
+          <span className="mt-0.5 block truncate text-meta text-faint">
             {person.email ?? ""}
             <span className="hidden max-[600px]:inline">
               {person.email ? ` · ${t(ROLE_LABEL[person.role])}` : t(ROLE_LABEL[person.role])}
@@ -154,7 +155,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
       </span>
       <span className={`${CELL} max-[600px]:hidden`}>{t(ROLE_LABEL[person.role])}</span>
       <span className={CELL}><Dot on={person.online} />{person.online ? t("Online") : t("Away")}</span>
-      <span className={`${CELL} text-meta tabular-nums max-[600px]:hidden`}>{personLastActive(person, now, t)}</span>
+      <span className="flex items-center gap-1.5 whitespace-nowrap text-meta tabular-nums text-muted max-[600px]:hidden">{personLastActive(person, now, locale, t)}</span>
       <RowMenu label={t("More for {name}", { name: person.displayName })}>
         {() => (
           <>
@@ -173,7 +174,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
       <AgentFace size={28} />
       <span className="min-w-0">
         <span className="block truncate text-body text-text">{agent.name}</span>
-        <span className="block truncate text-meta text-faint">{agentLine(agent, viewerId, serverMode, t)}</span>
+        <span className="mt-0.5 block truncate text-meta tabular-nums text-faint">{agentLine(agent, viewerId, serverMode, t)}</span>
         <span className="mt-0.5 hidden max-[600px]:flex"><AgentStatus agent={agent} t={t} /></span>
       </span>
       <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[600px]:hidden">
@@ -265,7 +266,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
             )}
             {agents.map(sharedRow)}
             {agents.length === 0 && (
-              <p className="px-3 py-8 text-small leading-relaxed text-faint">
+              <p className="max-w-[58ch] px-3 py-8 text-small leading-relaxed text-faint">
                 {needle
                   ? t("No matching shared agents.")
                   : t("No shared agents yet. Share an agent running on your computer so teammates can assign tasks to it or copy its skills to My agent.")}

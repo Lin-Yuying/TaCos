@@ -170,7 +170,7 @@ export function SystemView({
         <header className="flex flex-wrap items-center gap-3">
           <div className="min-w-0">
             <h1 className={SETTINGS_TITLE}>{t("System")}</h1>
-            <p className="text-small text-muted">{t("Instance health, backups, updates and runners.")}</p>
+            <p className="mt-1.5 text-body text-muted">{t("Instance health, backups, updates and runners.")}</p>
           </div>
           <span
             className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border text-caption ${STATE_BADGE[health.status]}`}
@@ -213,17 +213,17 @@ export function SystemView({
                   {stateLabel(stat.state, t)}
                 </span>
               </div>
-              <p className="mt-1 break-all font-mono text-title tabular-nums">{stat.value}</p>
-              <p className="text-small text-muted">{stat.detail}</p>
+              <p className={stat.id === "update" ? "mt-1 break-words font-mono text-lead font-semibold tabular-nums" : "mt-1 text-title font-semibold tabular-nums"}>{stat.value}</p>
+              <p className="mt-1 text-meta tabular-nums text-muted">{stat.detail}</p>
             </div>
           ))}
         </section>
 
         <section className="space-y-2" data-testid="system-checks">
-          <h2 className="text-title">{t("Health checks")}</h2>
-          <ul className="divide-y divide-border rounded-lg border border-border">
+          <h2 className="text-lead font-semibold text-text">{t("Health checks")}</h2>
+          <ul className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
             {checks.map((item) => (
-              <li key={item.id} className="flex flex-wrap items-start gap-x-3 gap-y-1 px-3 py-2">
+              <li key={item.id} className="flex flex-wrap items-start gap-x-3 gap-y-1 rounded-lg px-3 py-2 transition-colors hover:bg-surface">
                 <span
                   className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap mt-0.5 shrink-0 border text-caption ${STATE_BADGE[item.state]}`}
                 >
@@ -231,7 +231,7 @@ export function SystemView({
                 </span>
                 <span className="min-w-0 flex-1 text-body">
                   <span className="font-medium">{item.label}</span>
-                  <span className="block break-words text-small text-muted">{item.detail}</span>
+                  <span className="mt-0.5 block break-words text-small tabular-nums text-muted">{item.detail}</span>
                 </span>
               </li>
             ))}
@@ -256,8 +256,8 @@ export function SystemView({
         <SystemRunnerSection snapshot={data} />
 
         <section className="space-y-2" data-testid="system-diagnostics">
-          <h2 className="text-title">{t("Diagnostics")}</h2>
-          <p className="max-w-3xl text-body text-muted">
+          <h2 className="text-lead font-semibold text-text">{t("Diagnostics")}</h2>
+          <p className="max-w-[60ch] text-body leading-relaxed text-muted">
             {t(
               "Exports redacted configuration, the schema version, the server log and recent Agent turn logs. It contains no tasks, documents, accounts or API keys, and is capped at {size}.",
               { size: formatBytes(DIAGNOSTICS_MAX_BYTES) }
@@ -278,31 +278,31 @@ export function SystemView({
           </summary>
           <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-small sm:grid-cols-[minmax(140px,auto)_1fr]">
             <dt className="text-muted">{t("Database file")}</dt>
-            <dd className="break-all font-mono">{health.database.path}</dd>
+            <dd className="break-all font-mono text-meta tabular-nums">{health.database.path}</dd>
             <dt className="text-muted">{t("Database size")}</dt>
-            <dd className="font-mono tabular-nums">{formatBytes(health.database.sizeBytes)}</dd>
+            <dd className="font-mono text-meta tabular-nums">{formatBytes(health.database.sizeBytes)}</dd>
             <dt className="text-muted">{t("WAL")}</dt>
-            <dd className="font-mono tabular-nums">{formatBytes(health.database.walBytes)}</dd>
+            <dd className="font-mono text-meta tabular-nums">{formatBytes(health.database.walBytes)}</dd>
             <dt className="text-muted">{t("Schema version")}</dt>
-            <dd className="font-mono tabular-nums">
+            <dd className="font-mono text-meta tabular-nums">
               {health.database.schemaVersion} · {t("{count} tables", { count: String(health.database.tables) })}
             </dd>
             <dt className="text-muted">{t("Uploads")}</dt>
-            <dd className="font-mono tabular-nums">
+            <dd className="font-mono text-meta tabular-nums">
               {formatBytes(health.uploads.bytes)} · {t("{count} files", { count: String(health.uploads.files) })}
             </dd>
             <dt className="text-muted">{t("Data directory")}</dt>
-            <dd className="break-all font-mono">{health.disk.path}</dd>
+            <dd className="break-all font-mono text-meta tabular-nums">{health.disk.path}</dd>
             <dt className="text-muted">{t("Node")}</dt>
-            <dd className="font-mono">{health.nodeVersion}</dd>
+            <dd className="font-mono text-meta tabular-nums">{health.nodeVersion}</dd>
             <dt className="text-muted">{t("SQLite")}</dt>
-            <dd className="font-mono">{health.sqliteVersion}</dd>
+            <dd className="font-mono text-meta tabular-nums">{health.sqliteVersion}</dd>
             <dt className="text-muted">{t("Started")}</dt>
-            <dd className="font-mono tabular-nums">{health.startedAt}</dd>
+            <dd className="font-mono text-meta tabular-nums">{health.startedAt}</dd>
             <dt className="text-muted">{t("Backup folders")}</dt>
-            <dd className="font-mono tabular-nums">{health.backup.count}</dd>
+            <dd className="font-mono text-meta tabular-nums">{health.backup.count}</dd>
             <dt className="text-muted">{t("Next scheduled backup")}</dt>
-            <dd className="font-mono tabular-nums">{health.backup.nextScheduledAt}</dd>
+            <dd className="font-mono text-meta tabular-nums">{health.backup.nextScheduledAt}</dd>
           </dl>
         </details>
       </div>

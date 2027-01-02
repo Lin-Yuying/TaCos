@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { ArrowLeft, CircleHelp, LogOut, ShieldCheck, UserPlus } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
-import { Menu, MenuItem } from "@/components/menu";
+import { Menu, MenuItem, MenuSeparator } from "@/components/menu";
 import { listSwitchableUsersAction, switchUserAction, type SwitchUser } from "@/app/admin-actions";
 import { beginAddAccountAction, signOutAction } from "@/app/auth-actions";
 import { stopUserRunner } from "@/components/runner-bridge";
@@ -135,8 +135,8 @@ export function UserMenu({
 
           {people && people.length > 0 && (
             <>
-              <div className="my-1 border-t border-border" />
-              <div className="px-2 pb-1 pt-1 text-caption uppercase tracking-wider text-faint">
+              <MenuSeparator />
+              <div className="px-2 pb-1 pt-1.5 text-caption font-medium text-faint">
                 {t("Switch user")}
               </div>
               <div className="max-h-52 overflow-y-auto">
@@ -147,7 +147,7 @@ export function UserMenu({
                       avatar={person.avatar}
                       size={18}
                     />
-                    <span className="min-w-0 flex-1 truncate">
+                    <span className="min-w-0 flex-1">
                       <span className="block truncate">
                         {person.displayName}
                         <span className="text-faint"> @{person.username}</span>
@@ -179,7 +179,7 @@ export function UserMenu({
 
           {adminUrl && (
             <>
-              <div className="my-1 border-t border-border" />
+              <MenuSeparator />
               <MenuItem
                 onSelect={() => {
                   close();
@@ -191,7 +191,7 @@ export function UserMenu({
             </>
           )}
 
-          <div className="my-1 border-t border-border" />
+          <MenuSeparator />
           <MenuItem
             onSelect={() => {
               close();

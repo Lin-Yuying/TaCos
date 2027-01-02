@@ -61,7 +61,7 @@ function formatMemorySource(source: MemoryRowView["source"], t: ReturnType<typeo
 const SECTION_LABEL = "text-small text-faint";
 const INPUT = "flex h-9 w-full items-center gap-2 rounded-[9px] border border-border bg-bg px-3 text-body text-text outline-none focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)]";
 const LIST = "shrink-0 space-y-0.5 rounded-[12px] border border-border p-1.5";
-const GROUP_HEAD = "-mb-1.5 mt-2 flex shrink-0 items-center gap-2 text-small font-semibold text-muted";
+const GROUP_HEAD = "-mb-3 mt-1 flex shrink-0 items-center gap-2 text-small font-semibold text-muted";
 
 const APPROVALS = [
   { id: "ask", label: "Every write asks", note: "You allow each change" },
@@ -157,11 +157,11 @@ export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: s
                 >
                   {item.icon}
                   {item.label}
-                  {item.note && <span className="ml-auto text-small text-faint">{item.note}</span>}
+                  {item.note && <span className="ml-auto text-meta tabular-nums text-faint">{item.note}</span>}
                 </button>
               ))}
             </nav>
-            <div className="flex min-w-0 flex-col gap-3.5 overflow-y-auto px-6 pb-5 pt-4 max-[640px]:px-4 [&>*]:shrink-0">
+            <div className="flex min-w-0 flex-col gap-5 overflow-y-auto px-6 pb-5 pt-4 max-[640px]:px-4 [&>*]:shrink-0">
               {error ? (
                 <div role="alert" className="flex items-center gap-3 text-body text-[#d93025]">
                   <span>{t(error)}</span>
@@ -299,7 +299,7 @@ function General({ workspaceId, engines, data, onChange }: {
           }} />
         </div>
       </div>
-      <p className="-mt-1.5 text-small text-faint">{t("New chats and handed-off tasks start with these. A chat can switch for itself.")}</p>
+      <p className="-mt-3 text-small text-faint">{t("New chats and handed-off tasks start with these. A chat can switch for itself.")}</p>
       <div>
         <p className={`mb-1.5 ${SECTION_LABEL}`}>{t("Approval")}</p>
         <div role="radiogroup" aria-label={t("Approval")} className="flex flex-col gap-1.5">
@@ -321,7 +321,7 @@ function General({ workspaceId, engines, data, onChange }: {
                 className={`grid grid-cols-[18px_1fr] items-start gap-2.5 rounded-[10px] border px-3 py-[9px] text-left transition-[border-color,background-color,box-shadow,scale] duration-120 ease-out active:scale-[0.995] ${on ? "border-control-accent/30 bg-[#f6f9ff] shadow-[0_0_0_2px_rgba(36,91,219,0.08)]" : "border-border hover:bg-elevated"}`}
               >
                 <i className={`mt-0.5 size-4 rounded-full ${on ? "border-[5px] border-control-accent" : "border-[1.5px] border-border-strong"}`} />
-                <span><b className="text-body font-medium text-text">{t(option.label)}</b><span className="ml-1.5 text-small text-faint">{t(option.note)}</span></span>
+                <span className="min-w-0"><b className="block text-body font-medium text-text">{t(option.label)}</b><span className="mt-0.5 block text-small text-faint">{t(option.note)}</span></span>
               </button>
             );
           })}
@@ -385,7 +385,7 @@ function ModelSelect({ workspaceId, engine, available, model, effort, onPick }: 
                 <div role="radiogroup" aria-label={t("Reasoning effort")} className="mx-1 mb-1 flex flex-wrap gap-1 rounded-[8px] bg-[#f5f5f5] p-1">
                   {efforts.map((level) => (
                     <button key={level.id} type="button" role="radio" aria-checked={level.id === effort} onClick={() => onPick(model, level.id)}
-                      className={`h-6 rounded-[6px] px-2 text-meta leading-none transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.06]" : "text-muted hover:bg-bg/70 hover:text-text"}`}>
+                      className={`inline-flex h-6 items-center rounded-[6px] px-2 text-meta transition-colors ${level.id === effort ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.06]" : "text-muted hover:bg-bg/70 hover:text-text"}`}>
                       {level.label}
                     </button>
                   ))}
@@ -422,9 +422,9 @@ function Instructions({ workspaceId, data, onChange }: { workspaceId: string; da
         onChange={(event) => setText(event.target.value)}
         onBlur={() => { if (text.trim() === data.instructions) return; onChange({ instructions: text.trim() }); void save({ instructions: text }); }}
         placeholder={t("For example: write task comments in English, under 120 words.")}
-        className="min-h-[200px] resize-none rounded-[12px] border border-border bg-bg px-4 py-3 text-body leading-[1.75] text-text outline-none placeholder:text-faint focus:border-border-strong"
+        className="min-h-[200px] resize-none rounded-[12px] border border-border bg-bg px-4 py-3 text-body leading-[1.6] text-text outline-none placeholder:text-faint focus:border-border-strong"
       />
-      <p className="text-small text-faint">{t("Changes apply to the next run. What it learns on its own goes to Memory, not here.")}</p>
+      <p className="-mt-3 text-small text-faint">{t("Changes apply to the next run. What it learns on its own goes to Memory, not here.")}</p>
     </>
   );
 }
@@ -694,7 +694,7 @@ function RuleRow({ title, note, tools, children }: { title: string; note: string
     <div className="grid grid-cols-[1fr_auto] items-center gap-4 rounded-[9px] py-2.5 pl-3 pr-2.5 transition-colors hover:bg-surface">
       <div className="min-w-0">
         <span className="block text-body text-text">{title}</span>
-        <span className="mt-0.5 block text-small text-faint">{note} · <code className="font-mono text-meta text-muted">{tools}</code></span>
+        <span className="mt-0.5 block text-small text-faint">{note} · <code className="font-mono text-[0.875em] text-muted">{tools}</code></span>
       </div>
       {children}
     </div>
@@ -730,8 +730,7 @@ function Proactive({ workspaceId, value, onChange }: { workspaceId: string; valu
           <Switch checked={value.on} onChange={(on) => void set({ on })} label={t("Proactive mode")} />
           <div><div className="text-body text-text">{t("Proactive mode")}</div><div className="mt-0.5 text-small text-faint">{t("Runs while this computer is online. Pauses when it sleeps.")}</div></div>
         </div>
-        <div className="-mx-4 h-px bg-border-soft" />
-        <p className={SECTION_LABEL}>{t("Wake it when")}</p>
+        <p className={`mt-2 ${SECTION_LABEL}`}>{t("Wake it when")}</p>
         {box(value.onInbox, t("A new notification lands in your Inbox"), "onInbox")}
         {box(value.onTasks, t("A task assigned to you changes"), "onTasks")}
         {box(value.onProjects, t("Projects or documents you follow are updated"), "onProjects")}
@@ -806,7 +805,7 @@ function Automations({ workspaceId, list, onChange }: { workspaceId: string; lis
             </Menu>
             <span className="text-small text-muted">{t("at")}</span>
             <input type="time" aria-label={t("Time")} value={at} onChange={(event) => setAt(event.target.value)}
-              className="h-[26px] rounded-lg border border-border bg-bg px-2 text-small text-text outline-none focus:border-border-strong" />
+              className="h-[26px] rounded-lg border border-border bg-bg px-2 text-small tabular-nums text-text outline-none focus:border-border-strong" />
             <span className="flex-1" />
             <button type="button" onClick={() => setAdding(false)} className="h-[30px] rounded-lg px-3 text-small text-muted hover:bg-active">{t("Cancel")}</button>
             <button type="submit" disabled={busy || !name.trim()} className="h-[30px] rounded-lg border border-border-strong px-3 text-small font-medium text-text disabled:opacity-45">{t("Add")}</button>
@@ -817,7 +816,7 @@ function Automations({ workspaceId, list, onChange }: { workspaceId: string; lis
         {list.map((one) => (
           <div key={one.id} data-testid="personal-automation" className="group grid grid-cols-[1fr_auto] items-center gap-3 rounded-[9px] py-2.5 pl-3 pr-2.5 transition-colors hover:bg-surface">
             <div className="min-w-0">
-              <span className="block truncate text-body text-text">{title(one)}</span>
+              <span className="block truncate text-body tabular-nums text-text">{title(one)}</span>
               <span className="mt-0.5 block text-small text-faint">{detailText(one) ? `${detailText(one)} · ` : ""}{t(one.template ? "Template" : "Added by you")}</span>
             </div>
             <span className="flex items-center gap-1">

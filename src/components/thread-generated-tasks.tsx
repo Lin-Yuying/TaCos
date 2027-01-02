@@ -46,7 +46,7 @@ export function ThreadGeneratedTasks({ workspaceId, threadId, busy }: {
         {(close) => tasks.map((task) => (
           <MenuItem key={task.id} onSelect={() => { close(); openIssue(task.id); }}>
             <span className="shrink-0"><StatusIcon status={task.status} size={12} /></span>
-            <span className="max-w-[34%] shrink-0 truncate text-small text-muted" title={task.ref}>{task.ref}</span>
+            <span className="max-w-[34%] shrink-0 truncate font-mono text-meta tabular-nums text-faint" title={task.ref}>{task.ref}</span>
             <span className="min-w-0 break-words">{task.title}</span>
           </MenuItem>
         ))}

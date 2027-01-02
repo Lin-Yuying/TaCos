@@ -287,7 +287,7 @@ export function ProjectBoard({
             onClick={() => onOpenTask?.(issue.id)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-surface px-2 py-0.5 text-caption text-muted transition-colors hover:bg-elevated hover:text-text"
           >
-            <span className="font-mono font-medium text-text">{issue.identifier}</span>
+            <span className="font-mono font-medium tabular-nums whitespace-nowrap text-text">{issue.identifier}</span>
             <span className="max-w-[220px] truncate">{issue.title}</span>
           </button>
         ))}
@@ -317,12 +317,12 @@ export function ProjectBoard({
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-small font-semibold text-text">{msg.author.name}</span>
             {msg.author.isAgent && (
-              <span className="rounded-full bg-reaction-mine px-1.5 py-px text-micro font-medium text-reaction-mine-text">
+              <span className="rounded-full bg-reaction-mine px-1.5 py-px text-caption font-medium text-reaction-mine-text">
                 {t("Agent")}
               </span>
             )}
             {msg.pinnedAt && (
-              <span className="inline-flex items-center gap-0.5 rounded-full bg-surface px-1.5 py-px text-micro text-muted">
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-surface px-1.5 py-px text-caption text-muted">
                 <Pin size={10} aria-hidden />
                 {t("Pinned")}
               </span>
@@ -376,7 +376,7 @@ export function ProjectBoard({
               </div>
             </div>
           ) : (
-            <div className="mt-0.5 text-prose leading-[1.6] text-text [&_p]:my-0.5">
+            <div className="mt-0.5 max-w-[680px] text-pretty text-prose text-text [&_p]:my-0.5">
               <Markdown source={msg.body} prose />
             </div>
           )}
@@ -413,12 +413,12 @@ export function ProjectBoard({
               type="button"
               data-board-thread-trigger={msg.id}
               onClick={() => setActiveThreadId(msg.id)}
-              className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-caption font-medium text-reaction-mine-text transition-colors hover:bg-reaction-mine"
+              className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-caption font-medium tabular-nums text-reaction-mine-text transition-colors hover:bg-reaction-mine"
             >
               <MessageSquare size={12} aria-hidden />
-              <span>{t("{count} replies", { count: String(msg.replyCount) })}</span>
+              <span className="tabular-nums">{t("{count} replies", { count: String(msg.replyCount) })}</span>
               {msg.lastReplyAt && (
-                <span className="font-normal text-faint">· {activityTime(msg.lastReplyAt, locale)}</span>
+                <span className="font-normal tabular-nums text-faint">· {activityTime(msg.lastReplyAt, locale)}</span>
               )}
               <ChevronRight size={12} aria-hidden />
             </button>
@@ -499,6 +499,7 @@ export function ProjectBoard({
         {/* Collapsible Pinned Banner */}
         {view.pinned.length > 0 && (
           <div className="shrink-0 border-b border-border bg-surface/65 px-4 py-2 sm:px-6" data-testid="board-pinned-banner">
+            <div className="mx-auto max-w-[744px]">
             <button
               type="button"
               onClick={() => setPinnedOpen((v) => !v)}
@@ -519,9 +520,9 @@ export function ProjectBoard({
                     className="rounded-xl border border-border-soft bg-bg px-3 py-2 text-small"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 text-pretty text-small">
                         <span className="font-medium text-text">{pin.author.name}</span>
-                        <span className="ml-2 text-body text-text">{pin.body}</span>
+                        <span className="ml-2 text-text">{pin.body}</span>
                       </div>
                       {canManage && (
                         <button
@@ -544,18 +545,19 @@ export function ProjectBoard({
                 ))}
               </div>
             )}
+            </div>
           </div>
         )}
 
         {/* Main Flat Message Stream */}
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
-          <div className="mx-auto max-w-[820px] space-y-1">
+          <div className="mx-auto max-w-[744px] space-y-1">
             {view.messages.length === 0 ? (
               <div className="py-16 text-center">
                 <MessageSquare size={26} className="mx-auto text-faint" aria-hidden />
-                <p className="mt-3 text-body font-medium text-text">
+                <h2 className="mt-3 text-lead font-semibold text-text">
                   {t("{name} message board", { name: projectName })}
-                </p>
+                </h2>
                 <p className="mx-auto mt-1 max-w-[44ch] text-small text-faint">
                   {t("Share updates, discuss findings, @mention teammates or agents, or pin key rules for the project.")}
                 </p>
@@ -567,12 +569,10 @@ export function ProjectBoard({
                 return (
                   <div key={msg.id}>
                     {showDate && (
-                      <div className="my-4 flex items-center gap-3">
-                        <div className="h-px flex-1 bg-border-soft" />
-                        <span className="text-caption font-medium text-faint">
+                      <div className={`${index === 0 ? "mt-1" : "mt-6"} mb-1.5 px-3`}>
+                        <span className="text-caption font-medium tabular-nums text-faint">
                           {formatDayLabel(dayKey(msg.createdAt), locale)}
                         </span>
-                        <div className="h-px flex-1 bg-border-soft" />
                       </div>
                     )}
                     {renderMessage(msg, false)}
@@ -586,7 +586,7 @@ export function ProjectBoard({
         {/* Bottom Composer */}
         {canComment && (
         <div className="shrink-0 border-t border-border bg-bg px-4 py-3 sm:px-6">
-          <div className="relative mx-auto max-w-[820px]">
+          <div className="relative mx-auto max-w-[744px]">
             {mentionQuery && mentionSuggestions.length > 0 && (
               <div className="absolute inset-x-0 bottom-full z-40 mb-2 overflow-hidden rounded-xl bg-overlay p-1 shadow-[var(--shadow-popover)]">
                 {mentionSuggestions.map((item) => (
@@ -599,7 +599,7 @@ export function ProjectBoard({
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-small hover:bg-elevated"
                   >
-                    <span className="font-medium text-text">{item.label}</span>
+                    <span className={mentionQuery.kind === "#" ? "font-mono font-medium tabular-nums whitespace-nowrap text-text" : "font-medium text-text"}>{item.label}</span>
                     <span className="truncate text-caption text-faint">{item.sub}</span>
                   </button>
                 ))}
@@ -699,7 +699,7 @@ export function ProjectBoard({
           <aside className="flex h-full min-h-0 flex-col border-l border-border bg-bg" data-testid="board-thread-panel">
             <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
               <div className="flex items-center gap-1.5">
-                <span className="text-body font-semibold text-text">{t("Thread")}</span>
+                <h2 className="text-body font-semibold text-text">{t("Thread")}</h2>
                 <span className="text-caption tabular-nums text-faint">
                   {t("{count} replies", { count: String(activeThreadReplies.length) })}
                 </span>

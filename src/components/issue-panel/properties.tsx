@@ -3,7 +3,7 @@ import { OptionSearch,matchesOption } from "@/components/ui/option-search";
 
 import { Fragment, useState, type ReactNode } from "react";
 import { Users } from "lucide-react";
-import { Menu, MenuItem } from "@/components/menu";
+import { Menu, MenuItem, MenuSeparator } from "@/components/menu";
 import { LabelPill, PRIORITY_META, PriorityIcon, STATUS_META, StatusIcon } from "@/components/icons";
 import { AssigneeAvatar, AssigneeStack } from "@/components/issue-table";
 import { AgentFace } from "@/components/team-view";
@@ -19,10 +19,12 @@ import { useLocale, useT } from "@/components/i18n-context";
 const VALUE = "flex min-h-7 min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-body text-text transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
 
 function Field({ name, children }: { name: string; children: ReactNode }) {
-  return <>
-    <span className="text-small text-faint">{name}</span>
-    <div className="-ml-1.5 flex min-h-7 min-w-0 items-center">{children}</div>
-  </>;
+  return (
+    <div className="grid min-w-0 grid-cols-[68px_minmax(0,1fr)] items-center gap-x-2">
+      <span className="truncate text-small text-faint">{name}</span>
+      <div className="-ml-1.5 flex min-h-7 min-w-0 items-center">{children}</div>
+    </div>
+  );
 }
 
 function dueText(date: string, locale: string): string {
@@ -92,7 +94,7 @@ export function PropertiesGrid({
     : [];
 
   return (
-    <div className="group/props relative grid grid-cols-[64px_minmax(0,1fr)_64px_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5" data-testid="task-toolbar">
+    <div className="group/props relative grid grid-cols-1 gap-x-6 gap-y-1.5 @[380px]:grid-cols-2" data-testid="task-toolbar">
       <Field name={t("Status")}>
         {canChangeStatus ? (
           <Menu width={180} className="min-w-0" triggerClassName={VALUE} trigger={status}>
@@ -137,12 +139,12 @@ export function PropertiesGrid({
                 }}>
                   <Users size={14} className="text-muted" /> {t("Everyone")}
                 </MenuItem>
-                <div className="my-1 border-t border-border" />
+                <MenuSeparator />
                 <OptionSearch value={memberQuery} onChange={setMemberQuery} selected={detail.assignees.length}/>
                 {assigneeCandidates ? (
                   candidateGroups.map((group, index) => (
                     <Fragment key={group.title}>
-                      {index > 0 && <div className="my-1 border-t border-border-soft" />}
+                      {index > 0 && <MenuSeparator />}
                       <div className="px-2 pt-1.5 pb-1 text-meta font-medium text-faint">{group.title}</div>
                       {group.picks.map((candidate) => {
                         const on = detail.assignees.some((one) => one.id === candidate.id);
@@ -159,7 +161,7 @@ export function PropertiesGrid({
                               {translateCandidateName(candidate, t)}
                             </span>
                             {candidate.note && (
-                              <span className="ml-auto max-w-[130px] shrink-0 truncate pl-2 text-caption text-faint">
+                              <span className="ml-auto max-w-[130px] shrink-0 truncate pl-2 text-meta text-faint">
                                 {translateCandidateNote(candidate.note, t)}
                               </span>
                             )}
@@ -196,7 +198,7 @@ export function PropertiesGrid({
             {detail.labels.slice(0, 2).map((label) => (
               <LabelPill key={label.id} name={label.name} color={label.color} small maxWidth={120} />
             ))}
-            {detail.labels.length > 2 && <span className="text-small text-faint">+{detail.labels.length - 2}</span>}
+            {detail.labels.length > 2 && <span className="text-caption tabular-nums text-faint">+{detail.labels.length - 2}</span>}
           </div>
         </Field>
       )}

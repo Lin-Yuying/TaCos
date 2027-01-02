@@ -56,7 +56,7 @@ export function SelectionFormatActions({ onFormat, onTurn, onLink, linkControl, 
     {menu && <div onKeyDown={(event) => { if (event.key === "Escape") setMenu(null); }}
       className={`absolute top-full mt-1 min-w-36 rounded-md border border-border bg-overlay p-1 shadow-lg ${menu === "type" ? "left-0" : "right-0"}`}>
       {TURNS[menu].map(([value, label]) => <button key={value} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => turn(value)}
-        className="block w-full rounded px-2 py-1 text-left text-small hover:bg-elevated focus-visible:bg-elevated">{t(label)}</button>)}
+        className="block w-full whitespace-nowrap rounded px-2 py-1 text-left text-body hover:bg-elevated focus-visible:bg-elevated">{t(label)}</button>)}
     </div>}
   </>;
 }

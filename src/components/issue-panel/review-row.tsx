@@ -82,7 +82,7 @@ export function ReviewRow({
         <ShieldCheck size={13} className="text-faint" />
         <span className="text-muted">{t("Review status")}</span>
         <span
-          className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border text-caption ${
+          className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border text-caption font-medium ${
             status === "approved"
               ? "border-transparent bg-[#e8f5ee] text-[#17694a]"
               : status === "pending"
@@ -136,7 +136,7 @@ export function ReviewRow({
               setMode(null);
               setBody("");
             }}
-            className="mt-1 text-caption text-faint hover:text-text"
+            className="mt-1 text-small text-muted hover:text-text"
           >
             {t("Cancel")}
           </button>

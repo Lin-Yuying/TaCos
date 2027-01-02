@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/modal";
-import { useT } from "@/components/i18n-context";
+import { useLocale, useT } from "@/components/i18n-context";
 import { useUI } from "@/components/ui-context";
 import {
   createTaskFieldAction,
@@ -22,6 +22,7 @@ const TYPE_LABEL: Record<FieldType, string> = {
 };
 export function TaskFieldManager({ workspaceId, open, onOpenChange: setOpen }: { workspaceId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const t = useT(),
+    locale = useLocale(),
     router = useRouter(),
     { confirm } = useUI();
   const [fields, setFields] = useState<TaskField[]>([]),
@@ -136,8 +137,8 @@ export function TaskFieldManager({ workspaceId, open, onOpenChange: setOpen }: {
           if (!busy) setOpen(false);
         }}
       >
-        <h2 className="text-title">{t("Manage fields")}</h2>
-        <p className="my-2 text-small text-muted">
+        <h2 className="text-title font-semibold text-text">{t("Manage fields")}</h2>
+        <p className="mt-1 mb-4 text-small leading-relaxed text-muted">
           {t("Disabled fields and removed options keep their existing values.")}
         </p>
         {error && (
@@ -160,7 +161,7 @@ export function TaskFieldManager({ workspaceId, open, onOpenChange: setOpen }: {
                     aria-label={t("Field name")}
                     value={edit.name}
                     onChange={(e) => setEdit({ ...edit, name: e.target.value })}
-                    className="h-[34px] rounded-lg px-2.5 w-full border border-border-strong bg-bg p-1 text-body"
+                    className="h-[34px] w-full rounded-lg border border-border-strong bg-bg px-2.5 text-body"
                   />
                   {field.type === "select" && (
                     <textarea
@@ -169,7 +170,7 @@ export function TaskFieldManager({ workspaceId, open, onOpenChange: setOpen }: {
                       onChange={(e) =>
                         setEdit({ ...edit, options: e.target.value })
                       }
-                      className="mt-2 w-full rounded-lg border border-border-strong bg-bg p-1"
+                      className="mt-2 w-full rounded-lg border border-border-strong bg-bg px-2.5 py-1.5 text-small"
                     />
                   )}
                   <div className="mt-2 flex gap-3 text-small">
@@ -186,10 +187,10 @@ export function TaskFieldManager({ workspaceId, open, onOpenChange: setOpen }: {
                       {field.name}
                       {field.disabledAt ? ` · ${t("Disabled")}` : ""}
                     </div>
-                    <div className="truncate text-small text-faint">
+                    <div className="mt-0.5 truncate text-small text-faint">
                       {t(TYPE_LABEL[field.type])}
                       {field.type === "select" && field.options.length > 0
-                        ? ` · ${field.options.join("、")}`
+                        ? ` · ${field.options.join(locale === "zh" ? "、" : ", ")}`
                         : ""}
                     </div>
                   </div>

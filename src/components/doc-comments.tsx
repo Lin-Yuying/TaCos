@@ -147,10 +147,10 @@ export function DocCommentsPanel({
           </div>
           {comment.deletedAt ? <p className="text-muted">{t("Deleted comment")}</p>
             : editId === comment.id ? <div onClick={(event) => event.stopPropagation()}>
-              <textarea disabled={pending} aria-label={t("Edit comment")} value={editBody} onChange={(event) => setEditBody(event.target.value)} className="w-full rounded-lg border border-border-strong bg-bg p-2" />
-              <div className="flex gap-3 text-small"><button type="button" disabled={pending} onClick={() => void change(() => editPageCommentAction(workspaceId, pageId, comment.id, editBody))}>{t("Save")}</button><button type="button" onClick={() => setEditId(null)}>{t("Cancel")}</button></div>
+              <textarea disabled={pending} aria-label={t("Edit comment")} value={editBody} onChange={(event) => setEditBody(event.target.value)} className="mt-1.5 w-full rounded-lg border border-border-strong bg-bg p-2 text-body" />
+              <div className="mt-1.5 flex gap-3 text-small"><button type="button" disabled={pending} onClick={() => void change(() => editPageCommentAction(workspaceId, pageId, comment.id, editBody))}>{t("Save")}</button><button type="button" onClick={() => setEditId(null)}>{t("Cancel")}</button></div>
             </div>
-            : comment.bodyLoaded ? <div className="text-prose [&_p]:m-0"><Markdown source={comment.body} prose /></div> : <span className="text-muted">{t("Loading…")}</span>}
+            : comment.bodyLoaded ? <div className="text-body [&_p]:m-0 [&_p+p]:mt-2"><Markdown source={comment.body} /></div> : <span className="text-muted">{t("Loading…")}</span>}
           {!comment.deletedAt && comment.reactions?.length > 0 && (
             <ReactionBar
               reactions={comment.reactions}
@@ -225,7 +225,7 @@ export function DocCommentsPanel({
   const content = (
     <aside data-doc-comments className={`flex min-h-0 flex-col bg-bg ${compact ? "w-full" : "w-full shrink-0 border-l border-border"}`}>
       <div className="flex h-[59px] shrink-0 items-center gap-1.5 px-4 pt-[5px] text-body font-semibold text-text">
-        {t("Comments")}<span className="text-small font-normal text-faint">{threads.filter((root) => !root.resolvedAt).length}</span>
+        {t("Comments")}<span className="text-small font-normal tabular-nums text-faint">{threads.filter((root) => !root.resolvedAt).length}</span>
         {loading && <span className="text-caption font-normal text-faint">{t("Loading…")}</span>}
         <button type="button" onClick={() => onClose()} aria-label={t("Close comments")} title={t("Close comments")}
           className="ml-auto grid size-7 place-items-center rounded-md text-muted hover:bg-elevated hover:text-text"><X size={15} /></button>
@@ -237,7 +237,7 @@ export function DocCommentsPanel({
         className="min-h-0 shrink overflow-y-auto px-4 pt-0.5" />
       <div className="shrink-0 px-4 pb-4 pt-1">
         {!loading && !loadError && comments.length === 0 && !composing && <p className="pb-2 text-small text-faint">{t("No comments yet.")}</p>}
-        {resolved.length > 0 && <button type="button" onClick={() => setShowResolved((value) => !value)} className="block pb-2 text-left text-small text-faint hover:text-text">{t(showResolved ? "Hide {count} resolved" : "Show {count} resolved", { count: resolved.length })}</button>}
+        {resolved.length > 0 && <button type="button" onClick={() => setShowResolved((value) => !value)} className="block pb-2 text-left text-small tabular-nums text-faint hover:text-text">{t(showResolved ? "Hide {count} resolved" : "Show {count} resolved", { count: resolved.length })}</button>}
         {composing ? (
           <div data-doc-comment-composer className="flex flex-col gap-2 rounded-xl border border-border-strong p-3">
             {draftAnchor && (

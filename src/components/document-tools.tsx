@@ -202,7 +202,7 @@ export function DocumentTools({
     Math.abs(option.width - width) < Math.abs(best.width - width) ? option : best);
   return (
     <Menu
-      width={230}
+      width={260}
       align="right"
       triggerClassName="flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-text"
       trigger={
@@ -273,7 +273,7 @@ export function DocumentTools({
                 type="button"
                 aria-pressed={option === nearest}
                 onClick={() => onWidth(option.width)}
-                className={`flex-1 rounded px-2 py-0.5 text-small transition-colors ${option === nearest ? "bg-elevated font-medium text-text" : "text-muted hover:text-text"}`}
+                className={`flex-1 whitespace-nowrap rounded px-1.5 py-0.5 text-caption transition-colors ${option === nearest ? "bg-elevated font-medium text-text" : "text-muted hover:text-text"}`}
               >
                 {t(option.label)}
               </button>

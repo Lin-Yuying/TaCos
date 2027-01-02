@@ -158,7 +158,7 @@ export function ReactionBar({
             >
               <span className={`text-body leading-none ${isBurst ? "tacos-rx-wiggle" : ""}`}>{reaction.emoji}</span>
               <span aria-hidden className="h-3 w-px shrink-0 bg-current opacity-20" />
-              <span className="tacos-rx-name-in max-w-[260px] truncate text-caption leading-none">
+              <span className="tacos-rx-name-in max-w-[260px] truncate text-caption leading-[1.36] tabular-nums">
                 {namesText || reaction.count}
               </span>
               {isBurst && (
@@ -187,8 +187,8 @@ export function ReactionBar({
               >
                 <span className="shrink-0 text-title leading-none">{reaction.emoji}</span>
                 <div className="min-w-0">
-                  <div className="break-words leading-snug text-white/95">{fullRoster}</div>
-                  <div className="text-micro text-white/60">
+                  <div className="break-words text-pretty leading-snug text-white/95">{fullRoster}</div>
+                  <div className="text-caption text-white/60">
                     {t(reaction.mine ? "Click to remove" : "Click to react")}
                   </div>
                 </div>

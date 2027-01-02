@@ -12,6 +12,7 @@ import { WorkspaceMark } from "@/components/icons";
 import type { Member } from "@/lib/issues";
 import { interpolate, useT } from "@/components/i18n-context";
 import { ROLE_LABEL, workspaceRole } from "@/lib/org/roles";
+import { BOX } from "@/lib/page-chrome";
 
 const NO_SUBSCRIBE = () => () => {};
 
@@ -127,12 +128,12 @@ export function WorkspaceAdminConsole({
           {error && <div className="text-small text-danger">{t(error)}</div>}
 
           <section className="space-y-3">
-            <h2 className="text-body font-semibold">{t("Members ({count})", { count: members.length })}</h2>
-            <div className="divide-y divide-border rounded-lg border border-border">
+            <h2 className="text-body font-semibold tabular-nums">{t("Members ({count})", { count: members.length })}</h2>
+            <div className={BOX}>
               {members.map((member) => {
                 const isSelf = member.id === currentUser.id;
                 return (
-                  <div key={member.id} className="flex items-center gap-3 px-5 py-2">
+                  <div key={member.id} className="flex items-center gap-3 rounded-[8px] px-3.5 py-2 transition-colors hover:bg-surface">
                     <AssigneeAvatar
                       displayName={member.displayName}
                       avatar={member.avatar}
@@ -177,7 +178,7 @@ export function WorkspaceAdminConsole({
                 );
               })}
             </div>
-            <p className="text-small leading-relaxed text-faint">
+            <p className="max-w-[65ch] text-small leading-relaxed text-faint">
               {t(
                 "Removing someone drops their assignments here and their access to this workspace. A workspace always keeps at least one admin."
               )}
@@ -186,11 +187,11 @@ export function WorkspaceAdminConsole({
 
           <section className="space-y-3">
             <h2 className="text-body font-semibold">{t("Invite teammates")}</h2>
-            <p className="text-small leading-relaxed text-faint">
+            <p className="max-w-[65ch] text-small leading-relaxed text-faint">
               {interpolate(
                 t("Share this join code — anyone can register at {url} and join {workspace} with it."),
                 {
-                  url: <code className="font-mono text-caption">{origin}/register</code>,
+                  url: <code className="rounded bg-surface px-1 py-0.5 font-mono text-[0.875em] text-text">{origin}/register</code>,
                   workspace: workspace.name,
                 }
               )}
@@ -200,7 +201,7 @@ export function WorkspaceAdminConsole({
                 readOnly
                 aria-label={t("Join code")}
                 value={code ?? t("No active code")}
-                className="h-[34px] rounded-lg px-2.5 min-w-[180px] flex-1 border border-border-strong bg-bg text-body text-text focus:outline-none"
+                className={`h-[34px] rounded-lg px-2.5 min-w-[180px] flex-1 border border-border-strong bg-bg text-body text-text focus:outline-none ${code ? "font-mono tabular-nums tracking-[0.06em]" : ""}`}
               />
               {code && <CopyButton text={code} />}
               <button
@@ -214,11 +215,13 @@ export function WorkspaceAdminConsole({
             </div>
           </section>
 
-          <section className="text-small leading-relaxed text-faint">
-            {t(
-              "This console covers {workspace} only. Site-wide accounts — creating users, resetting passwords, switching accounts — are handled by a site admin.",
-              { workspace: workspace.name }
-            )}
+          <section>
+            <p className="max-w-[65ch] text-small leading-relaxed text-faint">
+              {t(
+                "This console covers {workspace} only. Site-wide accounts — creating users, resetting passwords, switching accounts — are handled by a site admin.",
+                { workspace: workspace.name }
+              )}
+            </p>
           </section>
         </div>
       </main>

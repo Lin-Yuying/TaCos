@@ -154,8 +154,8 @@ export function AiEditPanel({
     >
       <div className="mb-2 flex items-center gap-1.5">
         <Sparkles size={13} className="text-accent" />
-        <span className="text-small font-semibold text-text">{t("AI assistant")}</span>
-        <span className="truncate text-caption text-faint">
+        <span className="text-body font-semibold text-text">{t("AI assistant")}</span>
+        <span className="truncate text-meta text-faint">
           {t(target.mode === "selection" ? "· selected passage" : "· whole document")}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -205,7 +205,7 @@ export function AiEditPanel({
 
       {tooLong ? (
         <div className="space-y-2 rounded-lg border border-border bg-elevated/30 px-2.5 py-2">
-          <p className="text-small leading-relaxed text-muted">
+          <p className="text-small tabular-nums leading-relaxed text-muted">
             {t("{count} characters is past the {limit}-character limit for a one-shot rewrite.", {
               count: target.text.length.toLocaleString(),
               limit: AI_EDIT_CHAR_LIMIT.toLocaleString(),
@@ -304,7 +304,7 @@ export function AiEditPanel({
             onChange={(event) => setResult(event.target.value)}
             rows={7}
             aria-label={t("AI result")}
-            className="w-full resize-y rounded-lg border border-border-strong bg-bg px-2 py-1.5 text-small leading-relaxed text-text focus:border-border-strong focus:outline-none"
+            className="w-full resize-y rounded-lg border border-border-strong bg-bg px-2.5 py-2 text-body leading-[1.6] text-text focus:border-border-strong focus:outline-none"
           />
           {busy && (
             <div className="mt-1 flex items-center gap-1 text-caption text-faint">
@@ -332,7 +332,7 @@ export function AiEditPanel({
               type="button"
               disabled={busy || !result.trim()}
               onClick={() => onAccept(result.trim(), action ?? "custom",sourceRef.current)}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white disabled:opacity-40 hover:bg-accent-hover"
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small tabular-nums bg-accent font-medium text-white disabled:opacity-40 hover:bg-accent-hover"
             >
               <Check size={11} /> {target.acceptLabel}
             </button>
@@ -443,7 +443,7 @@ export function AiTaskDialog({
       >
         <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
           <Sparkles size={14} className="text-accent" />
-          <span className="text-lead font-semibold">{t("Generate tasks with AI")}</span>
+          <h2 className="m-0 text-lead font-semibold">{t("Generate tasks with AI")}</h2>
           <button
             type="button"
             onClick={onClose}
@@ -468,7 +468,7 @@ export function AiTaskDialog({
               type="button"
               onClick={() => void generate()}
               disabled={!prompt.trim() || busy || creating}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white disabled:opacity-40 hover:bg-accent-hover"
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small tabular-nums bg-accent font-medium text-white disabled:opacity-40 hover:bg-accent-hover"
             >
               {busy ? <LoaderCircle size={12} className="animate-spin" /> : <Sparkles size={12} />}
               {busy ? t("Thinking…") : t(tasks ? "Regenerate" : "Generate")}
@@ -479,14 +479,14 @@ export function AiTaskDialog({
           {error && <div className="text-small text-danger">{t(error)}</div>}
 
           {tasks && (
-            <div className="divide-y divide-border rounded-lg border border-border">
+            <div className="space-y-1 rounded-lg border border-border p-1.5">
               {tasks.map((task, index) => {
                 const on = picked.has(index);
                 return (
                   <label
                     key={`${task.title}-${index}`}
-                    className={`flex cursor-pointer items-start gap-2.5 px-3 py-2.5 transition-colors ${
-                      on ? "bg-elevated/40" : ""
+                    className={`flex cursor-pointer items-start gap-2.5 rounded-md px-2.5 py-2 transition-colors ${
+                      on ? "bg-elevated/40" : "hover:bg-surface"
                     }`}
                   >
                     <input
@@ -532,7 +532,7 @@ export function AiTaskDialog({
             type="button"
             onClick={() => void create()}
             disabled={creating || picked.size === 0}
-            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small bg-accent font-medium text-white disabled:opacity-40 hover:bg-accent-hover"
+            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small tabular-nums bg-accent font-medium text-white disabled:opacity-40 hover:bg-accent-hover"
           >
             {creating
               ? t("Creating…")

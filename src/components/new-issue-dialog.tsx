@@ -312,7 +312,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
   const assigneeChip: ReactNode = chosen.length === 1
     ? <><Face candidate={chosen[0]} size={18} /><span className="truncate">{translateCandidateName(chosen[0], t)}</span></>
     : chosen.length > 1
-      ? <><Users size={13} className={CHIP_ICON} /><span className="truncate">{t("{count} assignees", { count: chosen.length })}</span></>
+      ? <><Users size={13} className={CHIP_ICON} /><span className="truncate tabular-nums">{t("{count} assignees", { count: chosen.length })}</span></>
       : <><User size={13} className={CHIP_ICON} />{t("Assignee")}</>;
 
   return (
@@ -436,7 +436,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
               }}
               aria-label={t("Task title")}
               placeholder={t("Task title")}
-              className="mb-2 block w-full bg-transparent text-title font-semibold leading-[1.4] text-text placeholder:font-medium placeholder:text-faint focus:outline-none"
+              className="mb-2 block w-full bg-transparent text-title font-semibold text-text placeholder:font-normal placeholder:text-faint focus:outline-none"
             />
             {projectsLoaded && projects.length === 0 && (
               <div role="status" className="mb-2">
@@ -452,7 +452,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
               aria-label={t("Description")}
               placeholder={t("Add a description…")}
               rows={3}
-              className="block min-h-[72px] w-full resize-none bg-transparent text-body leading-[1.7] text-text placeholder:text-faint focus:outline-none [field-sizing:content] max-h-[40vh]"
+              className="block min-h-[72px] w-full resize-none bg-transparent text-prose leading-[1.6] text-text placeholder:text-faint focus:outline-none [field-sizing:content] max-h-[40vh]"
             />
           </div>
 
@@ -536,7 +536,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
                   {groups.map((group, index) => (
                     <Fragment key={group.title}>
                       {index > 0 && <MenuSeparator />}
-                      <div className="px-2 pt-1.5 pb-1 text-small text-faint">{group.title}</div>
+                      <div className="px-2 pt-1.5 pb-1 text-meta font-medium text-faint">{group.title}</div>
                       {group.picks.map((candidate) => {
                         const on = assigneeIds.includes(candidate.id);
                         return (
@@ -546,7 +546,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
                           }}>
                             <span className="-mx-0.5 flex"><Face candidate={candidate} size={20} /></span>
                             <span className="shrink-0">{translateCandidateName(candidate, t)}</span>
-                            {candidate.note && <span className="ml-auto min-w-0 truncate pl-3 text-small text-faint">{translateCandidateNote(candidate.note, t)}</span>}
+                            {candidate.note && <span className="ml-auto min-w-0 truncate pl-3 text-meta text-faint">{translateCandidateNote(candidate.note, t)}</span>}
                           </MenuItem>
                         );
                       })}
@@ -566,7 +566,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
             <Menu width={220} triggerClassName={CHIP} ariaLabel={t("Labels")} onOpenChange={(open) => { if (!open) setLabelQuery(""); }}
               trigger={<>
                 <Tag size={13} className={CHIP_ICON} />
-                {labelNames.length === 0 ? t("Labels") : <span className="truncate">{labelNames.length === 1 ? labelNames[0] : t("{count} labels", { count: labelNames.length })}</span>}
+                {labelNames.length === 0 ? t("Labels") : <span className="truncate tabular-nums">{labelNames.length === 1 ? labelNames[0] : t("{count} labels", { count: labelNames.length })}</span>}
               </>}>
               {() => (
                 <>
@@ -605,11 +605,11 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
             <div className="mx-5 mb-3.5 grid grid-cols-2 gap-x-3 gap-y-2 text-small text-muted" data-testid="new-task-more-properties">
               <label className="flex flex-col gap-1">{t("Effort (points)")}
                 <input aria-label={t("Effort (points)")} placeholder={t("e.g. 1 ≈ an hour, 3 ≈ a day")} data-task-estimate type="number" min="0" step="1" value={estimate} onChange={event=>setEstimate(event.target.value)}
-                  className="h-[30px] rounded-lg border border-border bg-bg px-2.5 text-body text-text focus:border-border-strong focus:outline-none"/>
+                  className="h-[30px] rounded-lg border border-border bg-bg px-2.5 text-body tabular-nums text-text focus:border-border-strong focus:outline-none"/>
               </label>
               {fields.map(field=><label key={field.id} className="flex flex-col gap-1">{field.name}{field.type==="select"
                 ?<select disabled={busy} value={fieldValues[field.id]??""} onChange={e=>setFieldValues(old=>({...old,[field.id]:e.target.value}))} className="h-[30px] rounded-lg border border-border bg-bg px-2 text-body text-text"><option value=""/>{field.options.map(option=><option key={option}>{option}</option>)}</select>
-                :<input disabled={busy} type={field.type==="checkbox"?"checkbox":field.type==="number"?"number":field.type==="date"?"date":"text"} checked={fieldValues[field.id]==="1"} value={fieldValues[field.id]??""} onChange={e=>setFieldValues(old=>({...old,[field.id]:field.type==="checkbox"?(e.target.checked?"1":""):e.target.value}))} className={field.type==="checkbox"?"size-4 self-start":"h-[30px] rounded-lg border border-border bg-bg px-2.5 text-body text-text"}/>}</label>)}
+                :<input disabled={busy} type={field.type==="checkbox"?"checkbox":field.type==="number"?"number":field.type==="date"?"date":"text"} checked={fieldValues[field.id]==="1"} value={fieldValues[field.id]??""} onChange={e=>setFieldValues(old=>({...old,[field.id]:field.type==="checkbox"?(e.target.checked?"1":""):e.target.value}))} className={field.type==="checkbox"?"size-4 self-start":`h-[30px] rounded-lg border border-border bg-bg px-2.5 text-body text-text${field.type==="number"||field.type==="date"?" tabular-nums":""}`}/>}</label>)}
             </div>
           )}
           {Object.keys(fieldValues).some(id=>!fields.some(field=>field.id===id))&&<p role="alert" className="mx-5 mb-2 text-small text-danger">{t("Some saved properties are no longer available.")} <button type="button" onClick={()=>setFieldValues(old=>Object.fromEntries(Object.entries(old).filter(([id])=>fields.some(field=>field.id===id))))} className="underline">{t("Remove unavailable properties")}</button></p>}

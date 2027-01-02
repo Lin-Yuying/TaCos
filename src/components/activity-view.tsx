@@ -259,7 +259,7 @@ export function ActivityView({
         {item.objectType === "task" ? (
           <>
             {isStatus(item.status) && <StatusIcon status={item.status} size={13} />}
-            {item.identifier && <span className="text-small text-faint">{item.identifier}</span>}
+            {item.identifier && <span className="font-mono text-meta tabular-nums text-faint">{item.identifier}</span>}
           </>
         ) : (
           <FileText size={13} className="shrink-0 text-muted" aria-hidden />
@@ -289,7 +289,7 @@ export function ActivityView({
         return {
           text: <>{t("finished")} {obj}{reviewer && <> {t("and asked {name} for review", { name: reviewer })}</>}</>,
           extra: minutes !== null && (
-            <div className="mt-1 flex items-center gap-1.5 text-small text-muted [&>svg]:size-3 [&>svg]:text-faint">
+            <div className="mt-1 flex items-center gap-1.5 whitespace-nowrap text-small tabular-nums text-muted [&>svg]:size-3 [&>svg]:text-faint">
               <Clock />{minutes === 1 ? t("1 min") : t("{n} min", { n: minutes })}
             </div>
           ),
@@ -602,7 +602,7 @@ export function ActivityView({
 
         {items.length === 0 && !loading && !error && (
           <div className="mx-auto mt-[162px] flex max-w-[360px] flex-col items-center text-center" data-testid="activity-empty">
-            <p className="m-0 mb-1.5 text-lead font-semibold text-text">{filtered ? t("No activity matches these filters") : t("No activity yet")}</p>
+            <h2 className="m-0 mb-1.5 text-lead font-semibold text-text">{filtered ? t("No activity matches these filters") : t("No activity yet")}</h2>
             <p className="m-0 mb-4 text-body leading-[1.6] text-muted">{filtered ? emptyHint : t("Changes to tasks, documents and projects show up here.")}</p>
             {filtered && <button type="button" onClick={() => change(NO_FILTERS)} className={BTN_GHOST}>{t("Clear filters")}</button>}
           </div>
@@ -632,7 +632,7 @@ export function ActivityView({
                           type="button"
                           aria-expanded={expanded}
                           onClick={() => setOpen((keys) => (expanded ? keys.filter((key) => key !== entry.key) : [...keys, entry.key]))}
-                          className="ml-10 inline-flex items-center gap-1 text-small text-faint hover:text-text"
+                          className="ml-10 inline-flex items-center gap-1 text-small tabular-nums text-faint hover:text-text"
                         >
                           {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                           {entry.bundle.map((task) => task.identifier ?? task.title).join(", ")}

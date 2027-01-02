@@ -22,7 +22,7 @@ export default function WorkspaceNotFound() {
         className="flex-none pt-[170px]"
         icon={<FileQuestion />}
         title={t("This page could not be found")}
-        hint={<span className="block max-w-[360px] text-body">{t("It may have been deleted, the link may be wrong, or it may not be shared with you.")}</span>}
+        hint={t("It may have been deleted, the link may be wrong, or it may not be shared with you.")}
       >
         <Link href={`/${workspaceId}/trash`} className="inline-flex h-[30px] items-center gap-1.5 rounded-lg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text [&>svg]:size-3.5">
           <Trash2 aria-hidden />{t("Open Trash")}

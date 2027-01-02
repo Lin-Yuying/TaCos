@@ -71,7 +71,7 @@ export function DocOutlinePanel({
             title={title}
             aria-current={active === -1 ? "location" : undefined}
             style={{ paddingLeft: 8 }}
-            className={`min-w-0 w-full truncate rounded-md px-1 py-1.5 text-left text-body transition-colors hover:bg-elevated/60 hover:text-text ${active === -1 && headings.length > 0 ? "bg-elevated text-text" : "text-text"}`}
+            className={`min-w-0 w-full truncate rounded-md px-1 py-1.5 text-left text-body font-medium transition-colors hover:bg-elevated/60 hover:text-text ${active === -1 && headings.length > 0 ? "bg-elevated text-text" : "text-text"}`}
           >
             {title}
           </button>
@@ -152,7 +152,7 @@ export function DocOutlineColumn({ headings, onSelect }: { headings: DocHeading[
   const top = Math.min(...headings.map((heading) => heading.level));
   return (
     <nav ref={root} data-doc-outline-column aria-label={t("Outline")} className="flex min-h-0 w-[200px] shrink-0 flex-col overflow-y-auto pl-5 pr-3 pt-7 text-small text-faint">
-      <b className="mb-1.5 font-medium text-muted">{t("Outline")}</b>
+      <h2 className="mb-1.5 text-balance font-medium text-muted">{t("Outline")}</h2>
       {headings.map((heading, index) => {
         const on = active === index || (active === -1 && index === 0);
         return (

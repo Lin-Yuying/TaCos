@@ -20,13 +20,13 @@ export function SystemRunnerSection({ snapshot }: { snapshot: SystemSnapshot }) 
   return (
     <section className="space-y-3" data-testid="system-runners">
       <div>
-        <h2 className="text-title">{t("Runners")}</h2>
-        <p className="max-w-3xl text-body text-muted">
+        <h2 className="text-lead font-semibold text-text">{t("Runners")}</h2>
+        <p className="mt-1 max-w-[60ch] text-body leading-relaxed text-muted">
           {t(
             "Read-only. Each member's computer runs Agent work and reaches the server through the SSH tunnel; TaCos never restarts a runner or a tunnel."
           )}
         </p>
-        <p className="text-small text-muted" data-testid="runners-summary">
+        <p className="mt-1.5 text-small tabular-nums text-muted" data-testid="runners-summary">
           {t("{online} of {total} computers online", {
             online: String(connected),
             total: String(rows.length),
@@ -36,13 +36,13 @@ export function SystemRunnerSection({ snapshot }: { snapshot: SystemSnapshot }) 
       {rows.length === 0 ? (
         <p className="text-small text-muted">{t("No members are in this workspace yet.")}</p>
       ) : (
-        <ul className="divide-y divide-border rounded-lg border border-border">
+        <ul className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
           {rows.map((row) => (
             <RunnerItem key={row.userId} row={row} />
           ))}
         </ul>
       )}
-      <p className="text-small text-muted">
+      <p className="max-w-[60ch] text-small leading-relaxed text-muted">
         {t(
           "If a computer is offline, open TaCos on that computer and check its SSH tunnel. There is no remote restart."
         )}
@@ -55,7 +55,7 @@ function RunnerItem({ row }: { row: RunnerAdminRow }) {
   const t = useT();
   const seen = lastSeen(row.lastSeenAgeSeconds);
   return (
-    <li className="space-y-1 px-3 py-2" data-testid={`runner-${row.userId}`}>
+    <li className="space-y-1 rounded-lg px-3 py-2 transition-colors hover:bg-surface" data-testid={`runner-${row.userId}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-body font-medium">{row.displayName}</span>
         <span className="text-caption text-muted">@{row.username}</span>
@@ -66,7 +66,7 @@ function RunnerItem({ row }: { row: RunnerAdminRow }) {
         >
           {row.online ? t("Online") : t("Offline")}
         </span>
-        <span className="text-small text-muted">
+        <span className="text-small tabular-nums text-muted">
           {seen === "never"
             ? t("Never connected")
             : t("Last seen {age} ago", { age: seen })}
@@ -78,7 +78,7 @@ function RunnerItem({ row }: { row: RunnerAdminRow }) {
             <span
               key={harness.id}
               title={harness.error ?? undefined}
-              className={`rounded border px-1.5 py-0.5 ${
+              className={`rounded border px-1.5 py-0.5 tabular-nums ${
                 harness.ready ? "border-border text-muted" : "border-danger text-danger"
               }`}
             >
@@ -93,13 +93,13 @@ function RunnerItem({ row }: { row: RunnerAdminRow }) {
       )}
       {row.recentErrors.length > 0 && (
         <details className="text-small">
-          <summary className="cursor-pointer text-muted">
+          <summary className="cursor-pointer tabular-nums text-muted">
             {t("Recent run errors ({count})", { count: String(row.recentErrors.length) })}
           </summary>
           <ul className="mt-1 space-y-1">
             {row.recentErrors.map((error) => (
               <li key={error.id} className="break-words text-danger">
-                <span className="text-muted">
+                <span className="font-mono tabular-nums text-muted">
                   {error.status} · {error.finishedAt?.slice(0, 19).replace("T", " ") ?? ""} ·{" "}
                 </span>
                 {error.error}

@@ -25,7 +25,7 @@ export function ConfirmDialog({ message, options, onFinish }: { message: string 
       </div>
       <h2 className="px-5 text-lead font-semibold text-text">{message}</h2>
       {options.body && <p className="whitespace-pre-line px-5 pb-4 pt-2 text-body leading-relaxed text-muted">{options.body}</p>}
-      <div className="flex justify-end gap-2 border-t border-border py-3 pl-5 pr-4">
+      <div className="flex justify-end gap-2 border-t border-border-soft py-3 pl-5 pr-4">
         <button type="button" autoFocus onClick={() => onFinish(false)} className="inline-flex h-[30px] items-center whitespace-nowrap rounded-lg px-2.5 text-small text-muted transition-colors hover:bg-active hover:text-text">{t("Cancel")}</button>
         <button type="button" onClick={() => onFinish(true)} className={`inline-flex h-[30px] items-center whitespace-nowrap rounded-lg px-3 text-small font-medium text-white transition-opacity hover:opacity-90 ${options.tone === "primary" ? "bg-accent" : "bg-danger"}`}>{options.action ?? t("Confirm")}</button>
       </div>
@@ -33,14 +33,14 @@ export function ConfirmDialog({ message, options, onFinish }: { message: string 
   );
   return (
     <Modal open={message !== null} title={message ?? t("Confirm")} className="max-w-[420px] !p-0" onClose={() => onFinish(false)}>
-      <div className="flex items-start gap-2 px-4 pb-3 pt-3.5">
+      <div className={`flex items-start gap-2 px-4 pt-3.5 ${options?.body ? "pb-1.5" : "pb-4"}`}>
         <h2 className="min-w-0 flex-1 text-lead font-semibold text-text">{message}</h2>
         <button type="button" aria-label={t("Close")} onClick={() => onFinish(false)} className="rounded-md p-1 text-faint transition-colors hover:bg-elevated hover:text-text">
           <X size={14} />
         </button>
       </div>
-      {options?.body && <p className="whitespace-pre-line px-4 pb-3 text-body text-muted">{options.body}</p>}
-      <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
+      {options?.body && <p className="whitespace-pre-line px-4 pb-4 text-body leading-relaxed text-muted">{options.body}</p>}
+      <div className="flex justify-end gap-2 border-t border-border-soft px-4 py-3">
         <button type="button" autoFocus onClick={() => onFinish(false)} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors bg-bg text-text hover:bg-active">
           {t("Cancel")}
         </button>

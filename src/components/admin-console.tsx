@@ -18,6 +18,7 @@ import { AssigneeAvatar } from "@/components/issue-table";
 import { OtterMark } from "@/components/icons";
 import type { SiteMember } from "@/lib/admin";
 import { formatDate } from "@/lib/format";
+import { BOX } from "@/lib/page-chrome";
 import { useLocale, useT } from "@/components/i18n-context";
 
 const inputClass =
@@ -138,14 +139,14 @@ export function AdminConsole({
           )}
 
           <section className="space-y-3">
-            <h2 className="text-body font-semibold">{t("Members ({count})", { count: members.length })}</h2>
-            <div className="divide-y divide-border rounded-lg border border-border">
+            <h2 className="text-body font-semibold tabular-nums">{t("Members ({count})", { count: members.length })}</h2>
+            <div className={BOX}>
               {members.map((member) => {
                 const isSelf = member.id === currentUser.id;
                 const isBuiltIn = member.username === builtInAdminUsername;
                 const rowEditing = editing?.id === member.id ? editing : null;
                 return (
-                  <div key={member.id} className="px-5 py-2">
+                  <div key={member.id} className="rounded-[8px] px-3.5 py-2 transition-colors hover:bg-surface">
                     <div className="flex flex-wrap items-center gap-3">
                       <AssigneeAvatar
                         displayName={member.displayName}
@@ -157,7 +158,7 @@ export function AdminConsole({
                           {member.displayName}
                           {isSelf && <span className="ml-1 text-caption text-faint">{t("(you)")}</span>}
                         </div>
-                        <div className="text-caption text-faint">
+                        <div className="text-caption tabular-nums text-faint">
                           @{member.username} ·{" "}
                           {t(
                             member.workspaceCount === 1
@@ -265,7 +266,7 @@ export function AdminConsole({
                 );
               })}
             </div>
-            <p className="text-small leading-relaxed text-faint">
+            <p className="max-w-[65ch] text-small leading-relaxed text-faint">
               {t(
                 "Site admins can manage every account on this server and switch into any of them from the avatar menu. Per-workspace roles are still handled in workspace settings."
               )}
@@ -313,7 +314,7 @@ export function AdminConsole({
                 {t("Create")}
               </button>
             </div>
-            <p className="text-small leading-relaxed text-faint">
+            <p className="max-w-[65ch] text-small leading-relaxed text-faint">
               {t(
                 "New accounts join the server but start with no workspaces — hand them a join code from workspace settings, or open their workspace as this member and add them there."
               )}

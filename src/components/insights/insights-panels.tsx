@@ -62,13 +62,13 @@ export function ProjectPanel({
                   <span className="truncate">{row.name}</span>
                 </button>
               </td>
-              <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">{row.created}</td>
-              <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">{row.completed}</td>
-              <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">{row.active}</td>
-              <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">
+              <td className="py-1.5 pr-2 text-right tabular-nums text-muted">{row.created}</td>
+              <td className="py-1.5 pr-2 text-right tabular-nums text-muted">{row.completed}</td>
+              <td className="py-1.5 pr-2 text-right tabular-nums text-muted">{row.active}</td>
+              <td className="py-1.5 pr-2 text-right tabular-nums text-muted">
                 {formatInsightDays(row.leadTimeDays)}
               </td>
-              <td className="py-1.5 text-right font-variant-numeric tabular-nums text-muted">
+              <td className="py-1.5 text-right tabular-nums text-muted">
                 {formatInsightDays(row.cycleTimeDays)}
               </td>
             </tr>
@@ -97,10 +97,10 @@ export function CyclePanel({ rows }: { rows: InsightCycleRow[] }) {
           <div key={cycle.id} className="rounded-md border border-border px-3 py-2" data-testid={`insight-cycle-${cycle.id}`}>
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <span className="text-small font-medium text-text">{cycle.name}</span>
-              <span className="text-caption text-faint">
+              <span className="text-caption tabular-nums text-faint">
                 {formatDayRange(cycle.startsAt, cycle.endsAt, locale)}
               </span>
-              <span className="ml-auto text-caption text-muted">
+              <span className="ml-auto text-caption tabular-nums text-muted">
                 {t("{done} of {total} done", { done: cycle.doneNow, total: Math.max(0, countable) })}
               </span>
             </div>
@@ -108,7 +108,7 @@ export function CyclePanel({ rows }: { rows: InsightCycleRow[] }) {
               className="mt-1.5"
               percent={countable > 0 ? (cycle.doneNow / countable) * 100 : 100}
             />
-            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-caption text-faint">
+            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-caption tabular-nums text-faint">
               <span>{t("{count} completed in range", { count: cycle.completed })}</span>
               <span>{t("{count} active", { count: cycle.active })}</span>
               <span>
@@ -161,12 +161,12 @@ export function MilestonePanel({ rows }: { rows: InsightMilestoneRow[] }) {
               <td className="py-1.5 pr-2 text-muted">
                 {row.targetDate ? formatDay(row.targetDate, locale, true) : t("No date")}
               </td>
-              <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">
+              <td className="py-1.5 pr-2 text-right tabular-nums text-muted">
                 {row.doneNow}/{row.tasks}
               </td>
-              <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">{row.active}</td>
+              <td className="py-1.5 pr-2 text-right tabular-nums text-muted">{row.active}</td>
               <td
-                className={`py-1.5 text-right font-variant-numeric tabular-nums ${
+                className={`py-1.5 text-right tabular-nums ${
                   row.overdue > 0 ? "text-danger" : "text-muted"
                 }`}
               >
@@ -235,10 +235,10 @@ export function AgentPanel({ panel }: { panel: InsightAgentPanel }) {
               {panel.byAgent.map((row) => (
                 <tr key={row.agentId ?? "direct"} className="border-t border-border-soft" data-testid={`insight-agent-${row.agentId ?? "direct"}`}>
                   <td className="py-1.5 pr-2 text-text">{row.agentName}</td>
-                  <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">{row.runs}</td>
-                  <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">{formatTokens(row.inputTokens)}</td>
-                  <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">{formatTokens(row.outputTokens)}</td>
-                  <td className="py-1.5 text-right font-variant-numeric tabular-nums text-text">{formatTokens(row.totalTokens)}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums text-muted">{row.runs}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums text-muted">{formatTokens(row.inputTokens)}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums text-muted">{formatTokens(row.outputTokens)}</td>
+                  <td className="py-1.5 text-right tabular-nums text-text">{formatTokens(row.totalTokens)}</td>
                 </tr>
               ))}
             </tbody>
@@ -248,13 +248,13 @@ export function AgentPanel({ panel }: { panel: InsightAgentPanel }) {
       {panel.byModel.length > 0 ? (
         <div className="flex flex-wrap gap-1.5" data-testid="insight-agent-models">
           {panel.byModel.map((row) => (
-            <span key={`${row.engine}|${row.model}`} className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border border-border text-caption text-muted">
+            <span key={`${row.engine}|${row.model}`} className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border border-border text-caption tabular-nums text-muted">
               {row.engine} · {row.model} · {formatTokens(row.totalTokens)}
             </span>
           ))}
         </div>
       ) : null}
-      <p className="text-caption text-faint">
+      <p className="max-w-[65ch] text-caption leading-relaxed text-faint">
         {t("Usage is observe-only: TaCos shows reported tokens, never a price or a budget.")}
       </p>
     </div>
@@ -309,7 +309,7 @@ export function AutomationPanel({ panel }: { panel: InsightAutomationPanel }) {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[360px] text-small" data-testid="insight-automation-table">
             <thead>
-              <tr className="text-left text-caption uppercase tracking-[0.06em] text-faint">
+              <tr className="text-left text-meta font-medium text-faint">
                 <th className="pb-1.5 pr-2 font-medium">{t("Rule")}</th>
                 <th className="pb-1.5 pr-2 text-right font-medium">{t("Runs")}</th>
                 <th className="pb-1.5 pr-2 text-right font-medium">{t("Success")}</th>
@@ -318,11 +318,11 @@ export function AutomationPanel({ panel }: { panel: InsightAutomationPanel }) {
             </thead>
             <tbody>
               {panel.byRule.map((row) => (
-                <tr key={row.ruleId} className="border-t border-border" data-testid={`insight-automation-${row.ruleId}`}>
+                <tr key={row.ruleId} className="border-t border-border-soft" data-testid={`insight-automation-${row.ruleId}`}>
                   <td className="max-w-[280px] truncate py-1.5 pr-2 text-text">{row.ruleName}</td>
-                  <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">{row.runs}</td>
-                  <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">{row.success}</td>
-                  <td className="py-1.5 text-right font-variant-numeric tabular-nums text-muted">{row.failures}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums text-muted">{row.runs}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums text-muted">{row.success}</td>
+                  <td className="py-1.5 text-right tabular-nums text-muted">{row.failures}</td>
                 </tr>
               ))}
             </tbody>
@@ -357,7 +357,7 @@ export function TaskTable({
       <div className="max-h-[560px] overflow-auto">
         <table className="w-full min-w-[760px] text-small">
           <thead className="sticky top-0 z-10 bg-bg">
-            <tr className="text-left text-caption uppercase tracking-[0.06em] text-faint">
+            <tr className="text-left text-meta font-medium text-faint">
               <th className="py-1.5 pr-2 font-medium">{t("Task")}</th>
               <th className="py-1.5 pr-2 font-medium">{t("Status")}</th>
               <th className="py-1.5 pr-2 font-medium">{t("Project")}</th>
@@ -373,7 +373,7 @@ export function TaskTable({
             {rows.map((row) => (
               <tr
                 key={row.id}
-                className="border-t border-border align-top hover:bg-elevated/40"
+                className="border-t border-border-soft align-top hover:bg-elevated/40"
                 data-testid={`insight-row-${row.identifier}`}
               >
                 <td className="min-w-[220px] py-1.5 pr-2">
@@ -382,7 +382,7 @@ export function TaskTable({
                     onClick={() => openIssue(row.id)}
                     className="flex max-w-[340px] items-baseline gap-2 text-left"
                   >
-                    <span className="shrink-0 text-caption text-faint">{row.identifier}</span>
+                    <span className="shrink-0 font-mono text-meta tabular-nums text-faint">{row.identifier}</span>
                     <span className="truncate text-text">{row.title}</span>
                   </button>
                 </td>
@@ -424,10 +424,10 @@ export function TaskTable({
                 <td className="whitespace-nowrap py-1.5 pr-2 text-right text-muted">
                   {row.completedDay ? formatDay(row.completedDay, locale) : "—"}
                 </td>
-                <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">
+                <td className="py-1.5 pr-2 text-right tabular-nums text-muted">
                   {formatInsightDays(row.leadDays)}
                 </td>
-                <td className="py-1.5 pr-2 text-right font-variant-numeric tabular-nums text-muted">
+                <td className="py-1.5 pr-2 text-right tabular-nums text-muted">
                   {formatInsightDays(row.cycleDays)}
                 </td>
                 <td className="max-w-[140px] truncate py-1.5 text-muted">
@@ -438,7 +438,7 @@ export function TaskTable({
           </tbody>
         </table>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-caption text-faint">
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-caption tabular-nums text-faint">
         <span>
           {t("Showing {shown} of {total} tasks", { shown: rows.length, total: rowTotal })}
         </span>

@@ -752,7 +752,7 @@ export function DocPageView({
       {moving && <MoveDocument workspaceId={workspaceId} id={page.id} onClose={() => setMoving(false)} />}
       <Modal open={!!proposal} title={t("Review changes")} className="max-w-[620px]" onClose={()=>setProposal(null)}>
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-title">{t("Review changes")}</h2>
+          <h2 className="text-title font-semibold text-text">{t("Review changes")}</h2>
           <button type="button" aria-label={t("Close")} title={t("Close")} onClick={()=>setProposal(null)} className="rounded p-1 text-muted hover:bg-elevated hover:text-text"><X size={14}/></button>
         </div>
         {error&&<p role="alert" className="mt-2 text-small text-danger">{t(error)}</p>}
@@ -952,8 +952,8 @@ export function DocPageView({
               )}
             </Menu>
             ) : <span className="text-display">{icon}</span>)}
-            <div className={`relative min-w-0 max-w-full shrink rounded-md font-semibold text-text ${compact ? "text-[26px] leading-[1.2] tracking-[-0.026em]" : "text-display"}`}>
-              <span aria-hidden="true" className="invisible block min-w-0 overflow-hidden whitespace-pre">{(title === "Untitled" ? "" : title) || t("Untitled")}</span>
+            <div className={`relative -my-0.5 min-w-0 max-w-full shrink rounded-md font-semibold text-text ${compact ? "text-heading" : "text-display"}`}>
+              <span aria-hidden="true" className="invisible block min-w-0 overflow-hidden whitespace-pre py-0.5">{(title === "Untitled" ? "" : title) || t("Untitled")}</span>
               <input
                 value={title === "Untitled" ? "" : title}
                 onChange={(event) => setTitle(event.target.value)}
@@ -965,7 +965,7 @@ export function DocPageView({
                 }}
                 readOnly={!canEdit}
                 aria-label={t("Document title")}
-                className="absolute inset-0 min-w-0 w-full rounded-md bg-transparent font-[inherit] placeholder:text-faint hover:bg-elevated/40 focus:bg-bg focus:outline-none"
+                className="absolute inset-0 min-w-0 w-full rounded-md bg-transparent py-0.5 font-[inherit] placeholder:text-faint hover:bg-elevated/40 focus:bg-bg focus:outline-none"
                 placeholder={t("Untitled")}
               />
             </div>

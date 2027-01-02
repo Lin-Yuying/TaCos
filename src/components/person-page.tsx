@@ -6,7 +6,7 @@ import { Ellipsis, MessageSquare } from "lucide-react";
 import { openPeerThreadAction } from "@/app/my-agent-actions";
 import { ProjectIcon } from "@/components/icons";
 import { AssigneeAvatar, IssueTable } from "@/components/issue-table";
-import { useT } from "@/components/i18n-context";
+import { useLocale, useT } from "@/components/i18n-context";
 import { Menu, MenuItem } from "@/components/menu";
 import { AgentFace } from "@/components/team-view";
 import { useUI } from "@/components/ui-context";
@@ -47,13 +47,14 @@ export function PersonPage({
   tab: PersonTab;
 }) {
   const t = useT();
+  const locale = useLocale();
   const router = useRouter();
   const { toast } = useUI();
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [openingPeer, setOpeningPeer] = useState(false);
   const base = `/${workspaceId}/people/${person.id}`;
   const issues = tab === "created" ? created : assigned;
-  const joined = profile.joinedAt ? new Date(profile.joinedAt).toLocaleDateString("en-US", { month: "short", year: "numeric" }) : "—";
+  const joined = profile.joinedAt ? new Date(profile.joinedAt).toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", { month: "short", year: "numeric" }) : "—";
 
   async function openPeerChat() {
     if (openingPeer) return;
@@ -120,15 +121,15 @@ export function PersonPage({
           <div className="mb-0.5 flex items-center gap-3.5">
             <AssigneeAvatar displayName={person.displayName} avatar={person.avatar} size={48} />
             <span className="min-w-0">
-              <b className="block truncate text-title font-semibold text-text">{person.displayName}</b>
-              <span className="flex items-center gap-1 text-small text-faint">
+              <h2 className="m-0 block truncate text-title font-semibold text-text">{person.displayName}</h2>
+              <span className="mt-0.5 flex items-center gap-1 text-small text-faint">
                 {profile.online
                   ? <><i className="inline-block size-[7px] rounded-full bg-[#4cb782]" aria-hidden />{t("Online")}</>
                   : <><i className="inline-block size-[7px] rounded-full border-[1.5px] border-border-strong" aria-hidden />{t("Away")}</>}
               </span>
             </span>
           </div>
-          <dl className="m-0 grid grid-cols-[96px_minmax(0,1fr)] items-center gap-y-2.5 text-body">
+          <dl className="m-0 grid grid-cols-[96px_minmax(0,1fr)] items-baseline gap-y-2.5 text-body">
             <dt className="text-small text-faint">{t("Role")}</dt><dd className="m-0">{t(workspaceRole)}</dd>
             <dt className="text-small text-faint">{t("Email")}</dt><dd className="m-0 truncate">{person.email ?? "—"}</dd>
             <dt className="text-small text-faint">{t("Projects")}</dt>
@@ -140,7 +141,7 @@ export function PersonPage({
                 </>
               ) : <span className="text-faint">—</span>}
             </dd>
-            <dt className="text-small text-faint">{t("Joined")}</dt><dd className="m-0">{joined}</dd>
+            <dt className="text-small text-faint">{t("Joined")}</dt><dd className="m-0 tabular-nums">{joined}</dd>
             {profile.manages.length > 0 && (
               <>
                 <dt className="text-small text-faint">{t("Manages")}</dt>
@@ -154,8 +155,8 @@ export function PersonPage({
           </dl>
           {profile.cycleTasks !== null && (
             <div>
-              <div className="mb-2 text-small text-faint">{t("This cycle")}</div>
-              <div className="text-body">{profile.cycleTasks === 1 ? t("1 task") : t("{n} tasks", { n: profile.cycleTasks })}</div>
+              <div className="mb-1 text-small text-faint">{t("This cycle")}</div>
+              <div className="text-body tabular-nums">{profile.cycleTasks === 1 ? t("1 task") : t("{n} tasks", { n: profile.cycleTasks })}</div>
             </div>
           )}
         </aside>

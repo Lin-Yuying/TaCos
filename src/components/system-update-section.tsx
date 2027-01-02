@@ -110,8 +110,8 @@ export function SystemUpdateSection({
   return (
     <section className="space-y-3" data-testid="system-updates">
       <div>
-        <h2 className="text-title">{t("Updates")}</h2>
-        <p className="max-w-3xl text-body text-muted">
+        <h2 className="text-lead font-semibold text-text">{t("Updates")}</h2>
+        <p className="mt-1 max-w-[60ch] text-body leading-relaxed text-muted">
           {t(
             "Server upgrades use a release tarball and deploy/install.sh. The installer checks disk, takes a pre-upgrade backup, keeps the previous app in app.old and restarts the service."
           )}
@@ -121,19 +121,19 @@ export function SystemUpdateSection({
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-border p-3">
           <p className="text-small text-muted">{t("Current version")}</p>
-          <p className="font-mono text-title tabular-nums">{upgrade.currentVersion}</p>
+          <p className="mt-1 font-mono text-lead font-semibold tabular-nums">{upgrade.currentVersion}</p>
         </div>
         <div className="rounded-lg border border-border p-3">
           <p className="text-small text-muted">{t("Channel")}</p>
-          <p className="text-title">{t("Stable")}</p>
-          <p className="text-small text-muted">{t("Insider builds are not part of this release.")}</p>
+          <p className="mt-1 text-title font-semibold">{t("Stable")}</p>
+          <p className="mt-1 text-small text-muted">{t("Insider builds are not part of this release.")}</p>
         </div>
         <div className="rounded-lg border border-border p-3">
           <p className="text-small text-muted">{t("Rollback")}</p>
-          <p className="text-title">
+          <p className="mt-1 text-title font-semibold">
             {upgrade.rollbackAvailable ? t("Available") : t("Not available")}
           </p>
-          <p className="text-small text-muted">
+          <p className="mt-1 text-small tabular-nums text-muted">
             {upgrade.previousVersion
               ? t("Previous version {version}", { version: upgrade.previousVersion })
               : t("No previous app")}
@@ -173,9 +173,9 @@ export function SystemUpdateSection({
             </button>
           </div>
         </div>
-        <ul className="divide-y divide-border rounded-lg border border-border">
+        <ul className="space-y-0.5 rounded-xl border border-border bg-bg p-1.5">
           {checks.map((item) => (
-            <li key={item.id} className="flex flex-wrap items-start gap-x-3 gap-y-1 px-3 py-2">
+            <li key={item.id} className="flex flex-wrap items-start gap-x-3 gap-y-1 rounded-lg px-3 py-2 transition-colors hover:bg-surface">
               <span
                 className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap mt-0.5 shrink-0 border text-caption ${STATE_BADGE[item.state]}`}
               >
@@ -183,13 +183,13 @@ export function SystemUpdateSection({
               </span>
               <span className="min-w-0 flex-1 text-body">
                 <span className="font-medium">{item.label}</span>
-                <span className="block break-words text-small text-muted">{item.detail}</span>
+                <span className="mt-0.5 block break-words text-small tabular-nums text-muted">{item.detail}</span>
               </span>
             </li>
           ))}
         </ul>
         {upgrade.latestPreUpgradeAt && (
-          <p className="text-small text-muted">
+          <p className="text-small tabular-nums text-muted">
             {t("Last pre-upgrade backup: {time}", {
               time: new Date(upgrade.latestPreUpgradeAt).toLocaleString(locale === "zh" ? "zh-CN" : "en-US"),
             })}
@@ -204,18 +204,18 @@ export function SystemUpdateSection({
             <pre className="mt-1 overflow-x-auto rounded-md border border-border bg-bg px-2 py-1.5 font-mono text-small" data-testid="rollback-command">
               {upgrade.rollbackCommand}
             </pre>
-            <p className="mt-1 text-small text-muted">
+            <p className="mt-2 max-w-[60ch] text-small leading-relaxed text-muted">
               {t(
                 "Rollback restores the previous app and its newest pre-upgrade backup. It stops the service, verifies the backup, and starts the service again. Uploaded files are not replaced."
               )}
             </p>
           </>
         ) : (
-          <p className="mt-1 text-small text-muted">
+          <p className="mt-1.5 max-w-[60ch] text-small leading-relaxed text-muted">
             {t("Server rollback applies to the Linux server. The desktop app updates from GitHub on the stable channel.")}
           </p>
         )}
-        <p className="mt-1 text-small text-muted">
+        <p className="mt-2 max-w-[60ch] text-small leading-relaxed text-muted">
           {t("Code signing stays with the owner. Unsigned desktop builds open the GitHub download page instead of updating in place.")}
         </p>
       </div>

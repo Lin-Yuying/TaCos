@@ -481,7 +481,7 @@ export function IssueLayout({
         <EmptyState
           className="flex-none pt-[150px]"
           title={t("No tasks match this filter")}
-          hint={<span className="text-body">{t("No tasks have been created for this filter yet.")}</span>}
+          hint={t("No tasks have been created for this filter yet.")}
         >
           {view.filters.length > 0 && (
             <button type="button" onClick={() => setView({ ...view, filters: [] })} className="mt-2 rounded-md px-2 py-1 text-small text-muted transition-colors hover:bg-active hover:text-text">
@@ -504,7 +504,7 @@ export function IssueLayout({
           columnsSlot={columnsSlot}
         />
       ) : (
-        <>{headSlot !== undefined && <div aria-hidden className="h-2 shrink-0" />}{listNote && <p data-task-list-note className="mx-5 mt-3 mb-1 text-small text-faint">{t(listNote)}</p>}
+        <>{headSlot !== undefined && <div aria-hidden className="h-2 shrink-0" />}{listNote && <p data-task-list-note className="mx-5 mt-3 mb-1 max-w-[65ch] text-small text-faint">{t(listNote)}</p>}
         <IssueTable issues={shown} groups={groups} properties={visibleProperties} selection={selection}
           variant={listVariant} needsYou={needsYouSet} asks={asksSet} workspaceId={workspaceId}
           collapsedStatuses={collapsedStatuses}

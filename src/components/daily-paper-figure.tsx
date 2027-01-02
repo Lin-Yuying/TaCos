@@ -67,7 +67,7 @@ export function DailyPaperFigure({ src, alt }: {src: string; alt: string}) {
         <Dialog.Title className="sr-only">{title}</Dialog.Title>
         <div className="flex shrink-0 justify-end gap-1 pb-2">
           <button type="button" className={TOOL} aria-label="Zoom out" disabled={zoom<=1} onClick={()=>adjust(zoom-.5)}><Minus size={18} /></button>
-          <button type="button" className="min-w-14 rounded-md px-2 text-small hover:bg-white/20" aria-label="Reset zoom" title="Reset zoom" onClick={()=>adjust(1)}>{Math.round(zoom*100)}%</button>
+          <button type="button" className="min-w-14 rounded-md px-2 text-small tabular-nums hover:bg-white/20" aria-label="Reset zoom" title="Reset zoom" onClick={()=>adjust(1)}>{Math.round(zoom*100)}%</button>
           <button type="button" className={TOOL} aria-label="Zoom in" disabled={zoom>=4} onClick={()=>adjust(zoom+.5)}><Plus size={18} /></button>
           <Dialog.Close className={TOOL} aria-label="Close image"><X size={18} /></Dialog.Close>
         </div>
