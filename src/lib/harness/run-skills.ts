@@ -70,6 +70,25 @@ export function skillsBrief(skills: { slug: string; description: string }[]): st
   ].join("\n");
 }
 
+/** Explicitly @-mentioned skills for a turn: injected cleanly so every harness honors @skill. */
+export function mentionedSkillsPrompt(skills: RunSkill[], limit = 24_000): string {
+  if (!skills.length) return "";
+  const parts = ["The user explicitly invoked these skills for this turn. Follow their instructions:"];
+  let used = 0;
+  for (const skill of skills) {
+    const body = skill.files.find((file) => file.path === "SKILL.md")?.body ?? "";
+    if (!body.trim()) continue;
+    const clipped = body.length > 10_000 ? `${body.slice(0, 10_000)}\n…(truncated; read .agents/skills/${skill.slug}/SKILL.md for full details)` : body.trim();
+    if (used + clipped.length > limit) {
+      parts.push(`- @${skill.slug} (${skill.name}): read .agents/skills/${skill.slug}/SKILL.md`);
+      continue;
+    }
+    used += clipped.length;
+    parts.push(`\n<skill name="${skill.slug}" title="${skill.name}">\n${clipped}\n</skill>`);
+  }
+  return parts.join("\n");
+}
+
 /** For the built-in API loop, which has no files to read: the SKILL.md texts themselves. */
 export function skillsInline(skills: RunSkill[], limit = 20_000): string {
   if (!skills.length) return "";

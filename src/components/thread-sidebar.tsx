@@ -722,7 +722,6 @@ export function ThreadSidebar({
       <div className="shrink-0 px-1 pb-0.5 pt-1">
         <Link
           href={settingsHref(workspaceId, "general")}
-          scroll={false}
           onClick={onNavigate}
           data-testid="my-agent-settings-open"
           className="flex h-8 w-full items-center gap-2 rounded-[7px] px-2.5 text-small text-muted transition-colors hover:bg-elevated hover:text-text"

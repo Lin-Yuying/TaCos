@@ -1007,6 +1007,15 @@ CREATE TABLE IF NOT EXISTS agent_skills (
   PRIMARY KEY (agent_id, skill_id)
 );
 CREATE INDEX IF NOT EXISTS agent_skills_skill ON agent_skills (skill_id);
+-- Personal always-on (pinned) local machine skills per user & workspace.
+CREATE TABLE IF NOT EXISTS personal_local_skills (
+  workspace_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, user_id, slug)
+);
 -- The skill page's History (design-final p23/06): who created or changed it, and when.
 CREATE TABLE IF NOT EXISTS skill_history (
   id TEXT PRIMARY KEY,

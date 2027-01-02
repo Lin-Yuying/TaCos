@@ -47,6 +47,8 @@ export type TurnPayload = {
   nativeSessionId?: string | null;
   /** Plan item 22: the agent's mounted, turned-on skills as they were when this run started. */
   mountedSkills?: RunSkill[];
+  /** Personal local machine skill slugs pinned as always-on by this user. */
+  pinnedLocalSkills?: string[];
   /** Plan item 11: a run nobody watches stops when it is stuck (start, idle, tool clocks), not after a total time. */
   watchdog?: boolean;
   /** Plan item 11: a proactive run; TaCos refuses every write except the person's memory and suggestions. */
@@ -117,7 +119,14 @@ export type HarnessUpdatesPayload = {
   force: boolean;
 };
 
-export type RunPayload = TurnPayload | EditPayload | DelegationPayload | ApiDelegationPayload | ProactivePayload | HarnessRecipePayload | HarnessUpdatesPayload;
+/** On a server, skill operations (refresh/read/write/install) run on the member's own computer. */
+export type SkillOpPayload =
+  | { kind: "skill-op"; op: "refresh" }
+  | { kind: "skill-op"; op: "read"; name: string }
+  | { kind: "skill-op"; op: "write"; slug?: string; name: string; description: string; files: { path: string; body: string }[] }
+  | { kind: "skill-op"; op: "install"; source: string; name?: string };
+
+export type RunPayload = TurnPayload | EditPayload | DelegationPayload | ApiDelegationPayload | ProactivePayload | HarnessRecipePayload | HarnessUpdatesPayload | SkillOpPayload;
 
 export type ClaimedRun = {
   id: string;

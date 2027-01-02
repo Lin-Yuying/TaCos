@@ -41,9 +41,12 @@ import {
   type HarnessProbeResult,
   type HarnessRunnerStatusView,
 } from "@/app/ai-actions";
-import type { AiSettingsView, ModelKeysView } from "@/lib/ai-constants";
+import type { AgentHarnessOption, AiSettingsView, ModelKeysView } from "@/lib/ai-constants";
 import { SettingsPanel, useSettingsPage } from "@/components/settings-shell";
 import { Segmented, SettingsField, SettingsGroup, SettingsRow, SETTINGS_GHOST_BTN, SETTINGS_INPUT, SETTINGS_PRIMARY_BTN } from "@/components/settings-parts";
+import { MyAgentSettingsInline } from "@/components/my-agent-settings";
+import { SettingsSkillsSection } from "@/components/settings-skills-section";
+import type { SkillsList } from "@/lib/org/skill-page";
 import { Modal } from "@/components/ui/modal";
 import { Menu, MenuItem } from "@/components/menu";
 import { useUI } from "@/components/ui-context";
@@ -256,6 +259,8 @@ export function SettingsView({
   agents,
   teamAgents,
   skills,
+  skillsData,
+  agentEngines,
   agentUsage,
   automations,
   cycleSettings,
@@ -288,6 +293,8 @@ export function SettingsView({
   agents: AgentView[];
   teamAgents: TeamAgent[];
   skills: SkillChoice[];
+  skillsData: SkillsList;
+  agentEngines: AgentHarnessOption[];
   agentUsage: AgentUsageSummary;
   automations: AutomationSettingsView;
   cycleSettings: CycleSettings;
@@ -1023,6 +1030,14 @@ export function SettingsView({
         {localeError && <div className="text-small text-danger">{t(localeError)}</div>}
         </SettingsPanel>
 
+        <SettingsPanel
+          id="my-agent"
+          title={t("My agent")}
+          description={t("Default harness, standing instructions, memory, permission rules, and proactive checks for your personal assistant.")}
+        >
+          <MyAgentSettingsInline workspaceId={workspace.id} engines={agentEngines} />
+        </SettingsPanel>
+
         <SettingsPanel id="general" title={t("General")} description={t("Basics and icon for this workspace.")}>
         <div>
           <SettingsField label={t("Workspace icon")}>
@@ -1734,6 +1749,14 @@ export function SettingsView({
           isAdmin={isAdmin}
           serverMode={serverMode}
         />
+        </SettingsPanel>
+
+        <SettingsPanel
+          id="skills"
+          title={t("Skills")}
+          description={t("Ask your Agent in chat to create or install a skill, or manage skills already installed on your computer below. Every local skill works on demand via @skill; toggle Always on only for skills you want loaded in every chat.")}
+        >
+          <SettingsSkillsSection workspaceId={workspace.id} data={skillsData} />
         </SettingsPanel>
 
         <SettingsPanel id="plugins" title={t("Plugins")} description={t("Extra features on top of tasks and agents. Only official TaCos plugins for now.")}>

@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AgentSkill } from "@/lib/ai-constants";
-import { codexDefaults, listCodexSkills, openCliStream, skillsInText } from "@/lib/cli-agents";
+import { codexDefaults, invalidateLocalSkillsCache, listLocalSkills, openCliStream, skillMentionTokens, skillsInText } from "@/lib/cli-agents";
 import { clearHarnessDetectCache, getCustomHarnessBins, warmHarnessDetectCache } from "@/lib/harness/detect-bin";
 import { readyWithKeys, signedInHarnesses } from "@/lib/harness/gate";
 import { listComposerModels, resolveTurnModel, type ModelAccess } from "@/lib/harness/models";
@@ -19,12 +19,14 @@ import { acpAdapter } from "@/lib/harness/adapters/acp";
 import { resolveProjectWorkdir } from "@/lib/harness/project-workdir";
 import { prepareSharedAgentWorkdir } from "@/lib/harness/sandbox";
 import { attachTurnFiles, fileName, type TurnFile } from "@/lib/harness/turn-files";
-import { writeRunSkills } from "@/lib/harness/run-skills";
+import { mentionedSkillsPrompt, skillsBrief, writeRunSkills } from "@/lib/harness/run-skills";
 import { turnTimer, writeTurnTiming, type TurnTimer } from "@/lib/harness/turn-timing";
 import type { TurnEvent } from "@/lib/harness/types";
 import { BACKGROUND_LIMITS, guardTurn, NO_TOTAL_LIMIT_MS } from "@/lib/harness/watchdog";
 import { isAnthropicHost, keysForHarness, proxiedEndpointFetch } from "@/lib/model-endpoint";
-import type { ClaimedRun, EditPayload, HarnessRecipePayload, HarnessUpdatesPayload, RunnerCapabilities, TurnPayload } from "@/lib/runner/protocol";
+import type { RunSkill } from "@/lib/org/skills";
+import type { ClaimedRun, EditPayload, HarnessRecipePayload, HarnessUpdatesPayload, RunnerCapabilities, SkillOpPayload, TurnPayload } from "@/lib/runner/protocol";
+import { installExternalSkillToLocal, localSkillToRunSkill, readLocalSkillFolder, shortenHomePath, writeLocalSkillFolder } from "@/lib/skill-files";
 import { readConfig } from "./keys";
 
 const SERVER = (process.env.TACOS_RUNNER_URL ?? "").replace(/\/+$/, "");
@@ -70,7 +72,10 @@ async function capabilities(): Promise<RunnerCapabilities> {
     keyed,
     signedIn: signedInHarnesses(),
     models: await listComposerModels(ready, accessFor(keysForHarness(config.endpoints, "pi"))),
-    skills: await listCodexSkills(),
+    skills: (await listLocalSkills()).map((skill) => ({
+      ...skill,
+      path: shortenHomePath(skill.path),
+    })),
     commands: discoverAllHarnessCommands(ready),
     maxConcurrentRuns: configuredMaxRuns(),
     editModel: config.editProvider ? config.editModel : null,
@@ -239,21 +244,103 @@ async function* turnEvents(
     });
     cwd = workdir.cwd;
   }
-  // Plan item 22: the agent's mounted skills, and none it no longer has.
-  const mounted = writeRunSkills(cwd, payload.mountedSkills ?? []);
+  // Plan item 22 + v3.1.32: resolve team mounted skills, personal pinned local skills, and explicit @skill mentions for ALL harnesses.
+  const baseTeamSkills = payload.mountedSkills ?? [];
+  const existingSlugs = new Set(baseTeamSkills.map((s) => s.slug.toLowerCase()));
+  const allLocalSkills = payload.sharedSandbox ? [] : await listLocalSkills();
+  const pinnedLocalRunSkills: RunSkill[] = [];
+  if (!payload.sharedSandbox && payload.pinnedLocalSkills?.length) {
+    for (const slug of payload.pinnedLocalSkills) {
+      if (existingSlugs.has(slug.toLowerCase())) continue;
+      const runSkill = localSkillToRunSkill(slug);
+      if (runSkill && !existingSlugs.has(runSkill.slug.toLowerCase())) {
+        existingSlugs.add(runSkill.slug.toLowerCase());
+        pinnedLocalRunSkills.push(runSkill);
+      }
+    }
+  }
+  const mentionedLocal =
+    !payload.sharedSandbox && payload.message.includes("@") ? skillsInText(payload.message, allLocalSkills) : [];
+  const mentionedLocalRunSkills: RunSkill[] = [];
+  for (const item of mentionedLocal) {
+    const runSkill = localSkillToRunSkill(item.path);
+    if (!runSkill) continue;
+    mentionedLocalRunSkills.push(runSkill);
+    if (!existingSlugs.has(runSkill.slug.toLowerCase())) {
+      existingSlugs.add(runSkill.slug.toLowerCase());
+    }
+  }
+  const combinedRunSkills: RunSkill[] = [...baseTeamSkills, ...pinnedLocalRunSkills];
+  const combinedSlugs = new Set(combinedRunSkills.map((s) => s.slug.toLowerCase()));
+  for (const item of mentionedLocalRunSkills) {
+    if (!combinedSlugs.has(item.slug.toLowerCase())) {
+      combinedSlugs.add(item.slug.toLowerCase());
+      combinedRunSkills.push(item);
+    }
+  }
+  const mounted = writeRunSkills(cwd, combinedRunSkills);
+  const mentionTokens = new Set(skillMentionTokens(payload.message).map((t) => t.toLowerCase()));
+  const explicitlyMentionedRunSkills: RunSkill[] = [];
+  const seenMentionSlug = new Set<string>();
+  for (const skill of [...baseTeamSkills, ...mentionedLocalRunSkills]) {
+    const slugLower = skill.slug.toLowerCase();
+    const isHit =
+      mentionTokens.has(slugLower) ||
+      mentionTokens.has(skill.name.toLowerCase()) ||
+      mentionedLocalRunSkills.some((m) => m.slug.toLowerCase() === slugLower);
+    if (isHit && !seenMentionSlug.has(slugLower)) {
+      seenMentionSlug.add(slugLower);
+      explicitlyMentionedRunSkills.push(skill);
+    }
+  }
+  const extraSystemParts: string[] = [];
+  if (pinnedLocalRunSkills.length > 0) {
+    extraSystemParts.push(skillsBrief(pinnedLocalRunSkills));
+  }
+  if (payload.harness !== "codex" && explicitlyMentionedRunSkills.length > 0) {
+    const mentionedPrompt = mentionedSkillsPrompt(explicitlyMentionedRunSkills);
+    if (mentionedPrompt) extraSystemParts.push(mentionedPrompt);
+  }
+  const promptWithSkills =
+    extraSystemParts.length > 0
+      ? {
+          ...payload.prompt,
+          system: [payload.prompt.system, ...extraSystemParts].filter(Boolean).join("\n\n"),
+        }
+      : payload.prompt;
+
   const keys = keysForHarness(config.endpoints, payload.harness);
   const access = accessFor(keysForHarness(config.endpoints, "pi"));
   const turnModel = await resolveTurnModel(payload.harness, payload.model, payload.effort, access);
   let skills: AgentSkill[] = [];
-  if (payload.harness === "codex" && payload.message.includes("@")) {
-    skills = skillsInText(payload.message, await listCodexSkills());
+  if (payload.harness === "codex" && explicitlyMentionedRunSkills.length > 0) {
+    const bySlug = new Map(mounted.map((w) => [w.name.toLowerCase(), w]));
+    const seenPath = new Set<string>();
+    for (const item of mentionedLocal) {
+      if (!seenPath.has(item.path)) {
+        seenPath.add(item.path);
+        skills.push(item);
+      }
+    }
+    for (const item of explicitlyMentionedRunSkills) {
+      const written = bySlug.get(item.slug.toLowerCase());
+      if (written && !seenPath.has(written.path) && !skills.some((s) => s.name.toLowerCase() === item.slug.toLowerCase())) {
+        seenPath.add(written.path);
+        skills.push({
+          name: item.slug,
+          path: written.path,
+          description: item.description,
+          scope: "workspace",
+        });
+      }
+    }
   }
   const defaults = payload.harness === "codex" ? codexDefaults() : { model: "", effort: "" };
   let turnApproved = false;
 
   const fileDir = path.join(os.tmpdir(), `tacos-attached-${safeName(run.id, "run")}`);
   try {
-  const attached = attachTurnFiles(payload.harness, payload.prompt, await fetchTurnFiles(payload, fileDir, abort.signal));
+  const attached = attachTurnFiles(payload.harness, promptWithSkills, await fetchTurnFiles(payload, fileDir, abort.signal));
   yield* adapter.openTurn({
     sessionId: payload.threadId,
     cwd,
@@ -296,7 +383,7 @@ async function* turnEvents(
       ? mcpShim(
           run.toolToken,
           timingFile,
-          `v2:${payload.projectId ? 1 : 0}:${payload.readOnly ? 1 : 0}:${payload.sharedSandbox ? 0 : 1}`
+          `v3:${payload.projectId ? 1 : 0}:${payload.readOnly ? 1 : 0}:${payload.sharedSandbox ? 0 : 1}`
         )
       : null,
   });
@@ -413,6 +500,70 @@ async function* updateEvents(payload: HarnessUpdatesPayload): AsyncGenerator<Tur
   yield { type: "done" };
 }
 
+// Local skill operations requested by the server (refresh, share-read, write/install to ~/.agents/skills).
+async function* skillOpEvents(payload: SkillOpPayload): AsyncGenerator<TurnEvent> {
+  if (payload.op === "refresh") {
+    invalidateLocalSkillsCache();
+    const skills = await listLocalSkills({ force: true });
+    refresh();
+    yield { type: "delta", text: JSON.stringify({ count: skills.length }) };
+    yield { type: "done" };
+    return;
+  }
+  if (payload.op === "read") {
+    const folder = readLocalSkillFolder(payload.name);
+    if (!folder) {
+      yield { type: "error", message: `Local skill “${payload.name}” was not found on this computer.` };
+      return;
+    }
+    yield { type: "delta", text: JSON.stringify(folder) };
+    yield { type: "done" };
+    return;
+  }
+  if (payload.op === "write") {
+    const written = writeLocalSkillFolder({
+      name: payload.name,
+      slug: payload.slug,
+      description: payload.description,
+      files: payload.files,
+    });
+    invalidateLocalSkillsCache();
+    refresh();
+    yield {
+      type: "delta",
+      text: JSON.stringify({
+        slug: written.slug,
+        name: written.name,
+        description: written.description,
+        path: shortenHomePath(written.path),
+      }),
+    };
+    yield { type: "done" };
+    return;
+  }
+  if (payload.op === "install") {
+    const installed = await installExternalSkillToLocal({
+      source: payload.source,
+      name: payload.name,
+    });
+    invalidateLocalSkillsCache();
+    refresh();
+    yield {
+      type: "delta",
+      text: JSON.stringify({
+        slug: installed.slug,
+        name: installed.name,
+        description: installed.description,
+        path: shortenHomePath(installed.path),
+        sourceUrl: installed.sourceUrl,
+      }),
+    };
+    yield { type: "done" };
+    return;
+  }
+  yield { type: "error", message: "Unsupported skill operation." };
+}
+
 async function execute(run: ClaimedRun): Promise<void> {
   const abort = new AbortController();
   const timer = turnTimer();
@@ -433,7 +584,9 @@ async function execute(run: ClaimedRun): Promise<void> {
             ? recipeEvents(run.payload)
             : run.payload.kind === "harness-updates"
               ? updateEvents(run.payload)
-              : (async function* () {
+              : run.payload.kind === "skill-op"
+                ? skillOpEvents(run.payload)
+                : (async function* () {
               // A delegation payload is replaced by beginDelegation before it reaches a runner.
               yield { type: "error" as const, message: "This delegated run was not prepared on the server." };
             })();
@@ -446,6 +599,7 @@ async function execute(run: ClaimedRun): Promise<void> {
   } catch (err) {
     await sender.push({ type: "error", message: err instanceof Error ? err.message : "The run failed on this computer." });
   } finally {
+    if (run.payload.kind === "turn") invalidateLocalSkillsCache();
     stopWatching();
     await sender.flush();
     const harness = run.payload.kind === "turn" ? run.payload.harness : "";

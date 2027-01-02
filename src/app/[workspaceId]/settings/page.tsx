@@ -14,7 +14,7 @@ import {
   listLabelsWithCounts,
   listProjects,
 } from "@/lib/issues";
-import { getAiSettingsView } from "@/lib/ai";
+import { getAiSettingsView, listAgentHarnessOptions } from "@/lib/ai";
 import { getCustomHarnessBins, getHarnessAdapter, getHarnessSettingsView, getPersonalHarnessPrefs } from "@/lib/harness";
 import { getModelKeysView, harnessViewFor } from "@/lib/model-keys";
 import { runnerViewFor } from "@/lib/runner/hub";
@@ -26,6 +26,7 @@ import { getCycleSettings, listCycles, syncCycleLifecycle } from "@/lib/planning
 import { SettingsView } from "@/components/settings-view";
 import { teamOverview } from "@/lib/org/team";
 import { listSkills } from "@/lib/org/skills";
+import { skillsList } from "@/lib/org/skill-page";
 import { pluginSettingsView } from "@/lib/plugins";
 
 export default async function SettingsPage({
@@ -67,7 +68,7 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
         platform: runnerView?.capabilities?.platform ?? null,
       }
     : null;
-  const [members, projects, labels, keys, joinCode, allWorkspaces, seeAll, ai, harness, modelKeys, pageTemplates, agents, usage, automations, cycleSettings, cycles] =
+  const [members, projects, labels, keys, joinCode, allWorkspaces, seeAll, ai, harness, modelKeys, pageTemplates, agents, usage, automations, cycleSettings, cycles, skillsData, agentEngines] =
     await Promise.all([
       listMembers(workspaceId, ws.user.id),
       listProjects(workspaceId, user.id),
@@ -85,6 +86,8 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
       getAutomationSettingsView(workspaceId, ws.user.id),
       getCycleSettings(workspaceId),
       listCycles(workspaceId, ws.user.id),
+      skillsList(workspaceId, ws.user.id),
+      listAgentHarnessOptions(workspaceId, ws.user.id),
     ]);
   // Where deleting this workspace lands you: the next team you belong to, or the
   // create/join screen when it was your last one.
@@ -121,6 +124,8 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
       agents={agents}
       teamAgents={teamOverview(workspaceId, new Date(), ws.user.id).agents}
       skills={listSkills(workspaceId).map((skill) => ({ id: skill.id, name: skill.name, agentIds: skill.mounts.filter((mount) => mount.enabled).map((mount) => mount.agentId) }))}
+      skillsData={skillsData}
+      agentEngines={agentEngines}
       agentUsage={usage}
       automations={automations}
       cycleSettings={cycleSettings}

@@ -26,7 +26,7 @@ import {
   type AgentHarnessOption,
   type CodexModel,
 } from "@/lib/ai-constants";
-import { codexDefaults } from "@/lib/cli-agents";
+import { codexDefaults, listLocalSkills } from "@/lib/cli-agents";
 import {
   getAgentThreadPage,
   listAgentThreads,
@@ -60,6 +60,15 @@ async function AgentContent({
   const user = await getSessionUser();
   if (!user) redirect("/login");
   await requireWorkspace(workspaceId);
+  const sp = await searchParams;
+  if (typeof sp.settings === "string") {
+    const reqSec = sp.settings.trim();
+    if (reqSec === "skills") redirect(`/${workspaceId}/settings#skills`);
+    if (["instructions", "memory", "rules", "proactive"].includes(reqSec)) {
+      redirect(`/${workspaceId}/settings#my-agent-${reqSec}`);
+    }
+    redirect(`/${workspaceId}/settings#my-agent`);
+  }
   const ai = await getAiSettingsView(workspaceId);
   const gate = getPersonalHarnessGate(...(await harnessViewFor(user.id)), await getPersonalHarnessPrefs(user.id));
 
@@ -76,7 +85,6 @@ async function AgentContent({
 
   // On a server these belong to this person's computer, which reported them.
   const computer = isServerMode() ? (await runnerViewFor(user.id)).capabilities : undefined;
-  const sp = await searchParams;
   const threadId = typeof sp.thread === "string" ? sp.thread : "";
   const [projects, threads, apiModels, active, memories, pages, workspaceIssues] = await Promise.all([
     listProjects(workspaceId, user.id),
@@ -131,9 +139,10 @@ async function AgentContent({
     updatedAt: skill.updatedAt,
   }));
   const teamSlugs = new Set(teamSkillItems.map((s) => s.name.toLowerCase()));
+  const localMachineSkills = isServerMode() ? (computer?.skills ?? []) : await listLocalSkills();
   const initialSkills = [
     ...teamSkillItems,
-    ...(computer?.skills ?? []).filter((s) => !teamSlugs.has(s.name.toLowerCase())),
+    ...localMachineSkills.filter((s) => !teamSlugs.has(s.name.toLowerCase())),
   ];
   return (
     <AgentWorkspace

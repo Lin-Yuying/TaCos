@@ -1,17 +1,33 @@
 import { getDb } from "@/db/client";
 import type { AgentSkill } from "@/lib/ai-constants";
-import { listCodexSkills } from "@/lib/cli-agents";
+import { listLocalSkills } from "@/lib/cli-agents";
 import { canManageAgent } from "@/lib/org/managers";
-import { getSkill, listSkills, type SkillDetail, type SkillSummary } from "@/lib/org/skills";
+import {
+  getSkill,
+  listPinnedLocalSkills,
+  listSkills,
+  type SkillDetail,
+  type SkillSummary,
+} from "@/lib/org/skills";
 import { runnerViewFor } from "@/lib/runner/hub";
 import { isServerMode } from "@/lib/server-mode";
+import { safeLocalSkillSlug, shortenHomePath } from "@/lib/skill-files";
 import { ensurePersonalAgent } from "@/lib/workspace-agents";
 
 /**
- * Team › Skills (design-final-20261204 p23/04-07): the workspace library, the skills on the
- * viewer's own computer (read only), and one skill's page with the agents it can go on.
+ * Skills data shared by Settings › Skills and Team › Skills: workspace library, local skills
+ * on the viewer's own computer (across ~/.agents/skills, ~/.claude/skills, ~/.codex/skills),
+ * and one skill's detail page with mountable agents.
  */
-export type MachineSkill = { name: string; path: string; updatedAt: string | null };
+export type MachineSkill = {
+  name: string;
+  description: string;
+  path: string;
+  sourceRoot: string;
+  updatedAt: string | null;
+  pinned: boolean;
+  sharedSkillId: string | null;
+};
 
 /** A shared agent as a skill page and New skill offer it. */
 export type SkillAgent = {
@@ -26,22 +42,36 @@ export type SkillAgent = {
   enabled: boolean;
 };
 
-/** "~/.codex/skills/pdf": the home folder of whoever's computer it is, shortened. */
-function shortPath(file: string): string {
-  const dir = file.replace(/\/SKILL\.md$/, "");
-  return dir.replace(/^(\/Users|\/home)\/[^/]+/, "~").replace(/^[A-Za-z]:\\Users\\[^\\]+/, "~");
+function inferSourceRoot(shortDir: string, explicit?: string): string {
+  if (explicit) return explicit;
+  if (shortDir.includes("/.agents/skills")) return "~/.agents/skills";
+  if (shortDir.includes("/.claude/skills")) return "~/.claude/skills";
+  if (shortDir.includes("/.codex/skills")) return "~/.codex/skills";
+  return "~/.agents/skills";
 }
 
 /**
- * Plain skill folders on the viewer's computer (~/.codex/skills, ~/.agents/skills). On a server
- * they come from the viewer's runner; plugin, system and repo skills are not listed.
+ * Plain skill folders on the viewer's computer (~/.agents/skills, ~/.claude/skills, ~/.codex/skills).
+ * On a server they come from the viewer's runner; plugin, system and repo skills are not listed.
  */
 export async function machineSkills(viewerId: string): Promise<MachineSkill[]> {
   let skills: AgentSkill[];
   if (isServerMode()) skills = (await runnerViewFor(viewerId)).capabilities?.skills ?? [];
-  else skills = await listCodexSkills();
-  return skills.filter((skill) => skill.managed)
-    .map((skill) => ({ name: skill.name, path: shortPath(skill.path), updatedAt: skill.updatedAt ?? null }))
+  else skills = await listLocalSkills();
+  return skills
+    .filter((skill) => skill.managed)
+    .map((skill) => {
+      const shortDir = shortenHomePath(skill.path);
+      return {
+        name: skill.name,
+        description: skill.description || skill.name,
+        path: shortDir,
+        sourceRoot: inferSourceRoot(shortDir, skill.sourceRoot),
+        updatedAt: skill.updatedAt ?? null,
+        pinned: false,
+        sharedSkillId: null,
+      };
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -65,14 +95,56 @@ function mountableAgents(workspaceId: string, viewerId: string, skillId: string 
   }));
 }
 
-export type SkillsList = { skills: SkillSummary[]; machine: MachineSkill[]; agents: SkillAgent[] };
+export type SkillsList = {
+  skills: SkillSummary[];
+  machine: MachineSkill[];
+  agents: SkillAgent[];
+  runnerOnline: boolean;
+  serverMode: boolean;
+};
 
 export async function skillsList(workspaceId: string, viewerId: string): Promise<SkillsList> {
   await ensurePersonalAgent(workspaceId, viewerId).catch(() => {});
+  const teamSkills = listSkills(workspaceId, viewerId);
+  const pinnedSet = new Set(listPinnedLocalSkills(workspaceId, viewerId).map((s) => s.toLowerCase()));
+  const teamBySlug = new Map<string, string>();
+  for (const skill of teamSkills) {
+    teamBySlug.set(skill.slug.toLowerCase(), skill.id);
+    teamBySlug.set(skill.name.toLowerCase(), skill.id);
+  }
+  const serverMode = isServerMode();
+  let runnerOnline = true;
+  let rawSkills: AgentSkill[];
+  if (serverMode) {
+    const view = await runnerViewFor(viewerId);
+    runnerOnline = view.online;
+    rawSkills = view.capabilities?.skills ?? [];
+  } else {
+    rawSkills = await listLocalSkills();
+  }
+  const machine: MachineSkill[] = rawSkills
+    .filter((skill) => skill.managed)
+    .map((skill) => {
+      const shortDir = shortenHomePath(skill.path);
+      const lower = skill.name.toLowerCase();
+      const slug = safeLocalSkillSlug(skill.name).toLowerCase();
+      return {
+        name: skill.name,
+        description: skill.description || skill.name,
+        path: shortDir,
+        sourceRoot: inferSourceRoot(shortDir, skill.sourceRoot),
+        updatedAt: skill.updatedAt ?? null,
+        pinned: pinnedSet.has(lower) || pinnedSet.has(slug),
+        sharedSkillId: teamBySlug.get(lower) ?? teamBySlug.get(slug) ?? null,
+      };
+    })
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name));
   return {
-    skills: listSkills(workspaceId, viewerId),
-    machine: await machineSkills(viewerId),
+    skills: teamSkills,
+    machine,
     agents: mountableAgents(workspaceId, viewerId, null),
+    runnerOnline,
+    serverMode,
   };
 }
 

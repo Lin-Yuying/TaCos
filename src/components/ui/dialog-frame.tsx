@@ -70,7 +70,7 @@ export function Switch({ checked, onChange, label, disabled = false }: { checked
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-[background-color,scale] duration-150 ease-out active:enabled:scale-[0.96] disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${checked ? "bg-control-accent" : "bg-border-strong"}`}
+      className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-[background-color,scale] duration-150 ease-out active:enabled:scale-[0.96] disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${checked ? "bg-accent" : "bg-border-strong"}`}
     >
       <span className={`absolute left-[2px] top-[2px] size-[14px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,.2)] transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${checked ? "translate-x-[12px]" : "translate-x-0"}`} />
     </button>

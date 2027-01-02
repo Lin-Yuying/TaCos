@@ -1,20 +1,34 @@
 "use server";
 
-import fs from "node:fs";
-import path from "node:path";
 import { revalidatePath } from "next/cache";
-import { requireAdmin, requireWorkspace } from "@/lib/auth";
+import { requireWorkspace } from "@/lib/auth";
 import { isServerMode } from "@/lib/server-mode";
-import { listCodexSkills } from "@/lib/cli-agents";
-import { createSkill, deleteSkill, setSkillOnAgent, updateSkill, type SkillFile } from "@/lib/org/skills";
+import { invalidateLocalSkillsCache, listLocalSkills } from "@/lib/cli-agents";
+import {
+  createSkill,
+  deleteSkill,
+  getSkill,
+  setLocalSkillPinned,
+  setSkillOnAgent,
+  updateSkill,
+  upsertWorkspaceSkill,
+  type SkillFile,
+} from "@/lib/org/skills";
+import { runSkillOpOnRunner } from "@/lib/runner/hub";
+import {
+  installExternalSkillToLocal,
+  readLocalSkillFolder,
+  shortenHomePath,
+  writeLocalSkillFolder,
+} from "@/lib/skill-files";
 import { ensurePersonalAgent } from "@/lib/workspace-agents";
 import { TacosError } from "@/lib/tacos-error";
 import type { ActionResult } from "./actions";
 
 /**
- * Team › Skills (design-final-20261204 p23/04-07). Anyone in the workspace adds a skill; only its
- * creator or an admin changes or deletes it; only an agent's manager (or an admin) mounts it.
- * The libraries enforce all three.
+ * Workspace & personal local skills actions (Settings › Skills and Team › Skills).
+ * Anyone in the workspace can add or share a skill; only its creator or an admin edits/deletes it;
+ * only an agent's manager (or an admin) mounts it.
  */
 async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
   try {
@@ -26,6 +40,8 @@ async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
 
 function refresh(workspaceId: string) {
   revalidatePath(`/${workspaceId}/team`, "layout");
+  revalidatePath(`/${workspaceId}/settings`, "page");
+  revalidatePath(`/${workspaceId}/agent`, "page");
 }
 
 export type SkillDraft = { name: string; description: string; files: SkillFile[]; note?: string };
@@ -63,48 +79,171 @@ export async function setSkillOnAgentAction(workspaceId: string, skillId: string
     const { user } = await requireWorkspace(workspaceId);
     setSkillOnAgent(workspaceId, user.id, agentId, skillId, on);
     refresh(workspaceId);
-    revalidatePath(`/${workspaceId}/agent`, "page");
     return null;
   });
 }
 
-/** Share a read-only local machine skill folder into the workspace Team › Skills library. */
+/** Pin or unpin a local machine skill as "Always on" for this user's My agent in this workspace. */
+export async function toggleLocalSkillPinAction(
+  workspaceId: string,
+  slug: string,
+  enabled: boolean
+): Promise<ActionResult<{ pinned: boolean }>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    setLocalSkillPinned(workspaceId, user.id, slug, enabled);
+    refresh(workspaceId);
+    return { pinned: enabled };
+  });
+}
+
+/** Rescan local skill folders (~/.agents/skills, ~/.claude/skills, ~/.codex/skills) on this computer (or connected runner). */
+export async function refreshMachineSkillsAction(workspaceId: string): Promise<ActionResult<{ count: number }>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    if (isServerMode()) {
+      const res = await runSkillOpOnRunner<{ count: number }>(workspaceId, user.id, { kind: "skill-op", op: "refresh" });
+      if (!res.ok) throw new TacosError(res.error, 400);
+      refresh(workspaceId);
+      return { count: res.data?.count ?? 0 };
+    }
+    invalidateLocalSkillsCache();
+    const list = await listLocalSkills({ force: true });
+    refresh(workspaceId);
+    return { count: list.length };
+  });
+}
+
+/** Share a local machine skill folder into the workspace Team › Skills library (works in both local & server mode). */
 export async function shareMachineSkillAction(workspaceId: string, skillName: string): Promise<ActionResult<{ id: string }>> {
   return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    let folder: { slug: string; name: string; description: string; files: SkillFile[] } | null = null;
     if (isServerMode()) {
-      throw new TacosError("Sharing local machine skills is only available in local desktop mode", 403);
+      const res = await runSkillOpOnRunner<{ slug: string; name: string; description: string; files: SkillFile[] }>(
+        workspaceId,
+        user.id,
+        { kind: "skill-op", op: "read", name: skillName }
+      );
+      if (!res.ok || !res.data) {
+        throw new TacosError(res.ok ? "Could not read this local skill on your computer" : res.error, 400);
+      }
+      folder = res.data;
+    } else {
+      folder = readLocalSkillFolder(skillName);
     }
-    const { user } = await requireAdmin(workspaceId);
-    const localSkills = await listCodexSkills();
-    const match = localSkills.find((s) => s.managed && s.name === skillName);
-    if (!match || !match.path || !fs.existsSync(match.path)) {
+    if (!folder) {
       throw new TacosError("Could not read this local skill on this computer", 404);
     }
-    const rawSkillMd = fs.readFileSync(match.path, "utf8");
-    const descMatch = /^---\r?\n[\s\S]*?^description:\s*(.+)$/m.exec(rawSkillMd);
-    const rawDesc = descMatch?.[1]?.trim().replace(/^["']|["']$/g, "") || `Shared from ${match.name}`;
-    const files: SkillFile[] = [{ path: "SKILL.md", body: rawSkillMd }];
-    // Include up to 10 small sibling text/markdown/script files from the skill folder if present.
-    const dir = path.dirname(match.path);
-    try {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true }).slice(0, 12)) {
-        if (!entry.isFile() || entry.name === "SKILL.md" || entry.name.startsWith(".")) continue;
-        const full = path.join(dir, entry.name);
-        const stat = fs.statSync(full);
-        if (stat.size > 100_000) continue;
-        files.push({ path: entry.name, body: fs.readFileSync(full, "utf8") });
-      }
-    } catch {
-      // SKILL.md alone is sufficient.
-    }
     const mine = await ensurePersonalAgent(workspaceId, user.id);
-    const created = createSkill(
+    const created = upsertWorkspaceSkill(
       workspaceId,
       user.id,
-      { name: match.name, description: rawDesc.slice(0, 280), files },
+      {
+        name: folder.name,
+        slug: folder.slug,
+        description: folder.description.slice(0, 280),
+        files: folder.files,
+      },
       [mine.id]
     );
     refresh(workspaceId);
     return { id: created.id };
+  });
+}
+
+/** Install a workspace Team skill onto the viewer's own computer (~/.agents/skills/<slug>/). */
+export async function installTeamSkillLocallyAction(
+  workspaceId: string,
+  skillId: string
+): Promise<ActionResult<{ slug: string; path: string }>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const skill = getSkill(workspaceId, user.id, skillId);
+    if (isServerMode()) {
+      const res = await runSkillOpOnRunner<{ slug: string; path: string }>(workspaceId, user.id, {
+        kind: "skill-op",
+        op: "write",
+        slug: skill.slug,
+        name: skill.name,
+        description: skill.description,
+        files: skill.files,
+      });
+      if (!res.ok || !res.data) {
+        throw new TacosError(res.ok ? "Could not install this skill on your computer" : res.error, 400);
+      }
+      refresh(workspaceId);
+      return { slug: res.data.slug, path: res.data.path };
+    }
+    const written = writeLocalSkillFolder({
+      name: skill.name,
+      slug: skill.slug,
+      description: skill.description,
+      files: skill.files,
+    });
+    invalidateLocalSkillsCache();
+    refresh(workspaceId);
+    return { slug: written.slug, path: shortenHomePath(written.path) };
+  });
+}
+
+/** Install an external SKILL.md (https URL or GitHub owner/repo[@skill]) onto the viewer's computer. */
+export async function installExternalSkillAction(
+  workspaceId: string,
+  source: string,
+  shareToTeam = false
+): Promise<ActionResult<{ slug: string; name: string; path: string; teamSkillId: string | null }>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const cleanSource = source.trim();
+    if (!cleanSource) throw new TacosError("Enter a SKILL.md URL or GitHub owner/repo", 400);
+    let slug = "";
+    let name = "";
+    let description = "";
+    let localPath = "";
+    let files: SkillFile[] | null = null;
+    if (isServerMode()) {
+      const res = await runSkillOpOnRunner<{ slug: string; name: string; description: string; path: string }>(
+        workspaceId,
+        user.id,
+        { kind: "skill-op", op: "install", source: cleanSource }
+      );
+      if (!res.ok || !res.data) {
+        throw new TacosError(res.ok ? "Could not install skill from that source" : res.error, 400);
+      }
+      slug = res.data.slug;
+      name = res.data.name;
+      description = res.data.description;
+      localPath = res.data.path;
+      if (shareToTeam) {
+        const readRes = await runSkillOpOnRunner<{ files: SkillFile[] }>(workspaceId, user.id, {
+          kind: "skill-op",
+          op: "read",
+          name: slug,
+        });
+        if (readRes.ok && readRes.data?.files) files = readRes.data.files;
+      }
+    } else {
+      const installed = await installExternalSkillToLocal({ source: cleanSource });
+      invalidateLocalSkillsCache();
+      slug = installed.slug;
+      name = installed.name;
+      description = installed.description;
+      localPath = shortenHomePath(installed.path);
+      files = installed.files;
+    }
+    let teamSkillId: string | null = null;
+    if (shareToTeam && files?.length) {
+      const mine = await ensurePersonalAgent(workspaceId, user.id);
+      const saved = upsertWorkspaceSkill(
+        workspaceId,
+        user.id,
+        { name, slug, description: description.slice(0, 280), files },
+        [mine.id]
+      );
+      teamSkillId = saved.id;
+    }
+    refresh(workspaceId);
+    return { slug, name, path: localPath, teamSkillId };
   });
 }

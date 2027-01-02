@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { getDb } from "@/db/client";
 import { canManageAgent } from "@/lib/org/managers";
 import { isWorkspaceAdmin, workspaceRole } from "@/lib/org/roles";
@@ -42,7 +43,7 @@ export type SkillDetail = SkillSummary & {
 /** What a run takes with it: the skill as it was when the run started. */
 export type RunSkill = { slug: string; name: string; description: string; files: SkillFile[] };
 
-export type SkillInput = { name: string; description: string; files: SkillFile[]; note?: string };
+export type SkillInput = { name: string; slug?: string; description: string; files: SkillFile[]; note?: string };
 
 const now = () => new Date().toISOString();
 
@@ -80,9 +81,29 @@ function assertCanEdit(workspaceId: string, userId: string, skill: SkillRow) {
   }
 }
 
-/** "Route by task kind" → "route-by-task-kind". */
-export function skillSlug(name: string): string {
-  return name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/, "");
+/** "Route by task kind" → "route-by-task-kind"; Chinese/non-ASCII names get a stable collision-free ASCII slug. */
+export function skillSlug(name: string, explicitSlug?: string): string {
+  const manual = (explicitSlug ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64)
+    .replace(/-+$/, "");
+  if (SLUG.test(manual)) return manual;
+  const trimmed = name.trim();
+  const ascii = trimmed
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 54)
+    .replace(/-+$/, "");
+  const hasNonAscii = /[^\x00-\x7f]/.test(trimmed);
+  if (!hasNonAscii && SLUG.test(ascii)) return ascii;
+  const hash = crypto.createHash("sha256").update(trimmed || "skill").digest("hex").slice(0, 6);
+  const combined = ascii ? `${ascii}-${hash}` : `skill-${hash}`;
+  return combined.slice(0, 64).replace(/-+$/, "");
 }
 
 /** A relative path inside the skill folder: no absolute paths, no "..", no hidden folders. */
@@ -112,7 +133,7 @@ function cleanInput(input: SkillInput): { name: string; slug: string; descriptio
   const name = input.name.trim();
   if (!name) throw new TacosError("Name the skill", 400);
   if (name.length > 80) throw new TacosError("Keep the name under 80 characters", 400);
-  const slug = skillSlug(name);
+  const slug = skillSlug(name, input.slug);
   if (!SLUG.test(slug)) throw new TacosError("Use letters or numbers in the name", 400);
   const description = input.description.trim();
   if (!description) throw new TacosError("Say what the skill is for: agents choose skills by their description", 400);
@@ -338,6 +359,63 @@ export function skillsForRun(agentId: string | null | undefined): RunSkill[] {
     WHERE m.agent_id = ? AND m.enabled = 1 ORDER BY s.slug`).all(agentId) as { id: string; slug: string; name: string; description: string }[];
   const files = sqlite().prepare("SELECT path, body FROM skill_files WHERE skill_id = ? ORDER BY path");
   return rows.map((row) => ({ slug: row.slug, name: row.name, description: row.description, files: files.all(row.id) as SkillFile[] }));
+}
+
+/** Workspace skills explicitly mentioned via @slug or @name in a turn message (even if not pinned). */
+export function skillsForMention(workspaceId: string, tokens: string[]): RunSkill[] {
+  const wanted = new Set(tokens.map((t) => t.trim().toLowerCase()).filter(Boolean));
+  if (!wanted.size) return [];
+  const rows = sqlite().prepare(`SELECT id, slug, name, description FROM skills WHERE workspace_id = ?`).all(workspaceId) as {
+    id: string; slug: string; name: string; description: string;
+  }[];
+  const matched = rows.filter((row) => wanted.has(row.slug.toLowerCase()) || wanted.has(row.name.toLowerCase()));
+  if (!matched.length) return [];
+  const files = sqlite().prepare("SELECT path, body FROM skill_files WHERE skill_id = ? ORDER BY path");
+  return matched.map((row) => ({ slug: row.slug, name: row.name, description: row.description, files: files.all(row.id) as SkillFile[] }));
+}
+
+/** Local machine skills the user pinned as "Always on" for My agent in this workspace. */
+export function listPinnedLocalSkills(workspaceId: string, userId: string): string[] {
+  const rows = sqlite()
+    .prepare("SELECT slug FROM personal_local_skills WHERE workspace_id = ? AND user_id = ? AND enabled = 1 ORDER BY slug")
+    .all(workspaceId, userId) as { slug: string }[];
+  return rows.map((r) => r.slug);
+}
+
+export function setLocalSkillPinned(workspaceId: string, userId: string, slug: string, enabled: boolean): string[] {
+  requirePerson(workspaceId, userId);
+  const clean = slug.trim();
+  if (!clean || clean.length > 80) throw new TacosError("Invalid skill name", 400);
+  const at = now();
+  if (enabled) {
+    sqlite()
+      .prepare(
+        "INSERT INTO personal_local_skills (workspace_id, user_id, slug, enabled, updated_at) VALUES (?, ?, ?, 1, ?) ON CONFLICT(workspace_id, user_id, slug) DO UPDATE SET enabled = 1, updated_at = ?"
+      )
+      .run(workspaceId, userId, clean, at, at);
+  } else {
+    sqlite()
+      .prepare("DELETE FROM personal_local_skills WHERE workspace_id = ? AND user_id = ? AND slug = ?")
+      .run(workspaceId, userId, clean);
+  }
+  return listPinnedLocalSkills(workspaceId, userId);
+}
+
+/** Create or update a workspace team skill cleanly (used by agent save_skill / sharing). */
+export function upsertWorkspaceSkill(workspaceId: string, actorId: string, input: SkillInput, mountOn: string[] = []): SkillDetail {
+  requirePerson(workspaceId, actorId);
+  const clean = cleanInput(input);
+  const existing = sqlite()
+    .prepare("SELECT id, created_by FROM skills WHERE workspace_id = ? AND slug = ?")
+    .get(workspaceId, clean.slug) as { id: string; created_by: string } | undefined;
+  if (existing && canEditSkill(workspaceId, actorId, existing)) {
+    const updated = updateSkill(workspaceId, actorId, existing.id, input);
+    for (const agentId of mountOn) {
+      try { setSkillOnAgent(workspaceId, actorId, agentId, existing.id, true); } catch {}
+    }
+    return updated;
+  }
+  return createSkill(workspaceId, actorId, input, mountOn);
 }
 
 /** An agent is gone: so are its mounts. */

@@ -159,10 +159,11 @@ export type AgentSkill = {
   path: string;
   description: string;
   scope: "user" | "repo" | "system" | "admin" | "workspace";
-  // True when the skill is a plain folder in ~/.codex/skills or ~/.agents/skills, which is
-  // what the Skill dialog may delete. Plugin, system and repo skills are read-only here.
+  // True when the skill is a plain folder in ~/.agents/skills, ~/.claude/skills or ~/.codex/skills.
   managed?: boolean;
-  /** When its SKILL.md last changed, for "Updated" under Team › Skills › On this machine. */
+  /** Short source root label such as "~/.agents/skills" or "~/.claude/skills". */
+  sourceRoot?: string;
+  /** When its SKILL.md last changed, for "Updated" under Settings › Skills. */
   updatedAt?: string;
 };
 

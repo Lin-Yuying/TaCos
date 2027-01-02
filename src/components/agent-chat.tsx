@@ -39,6 +39,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
+  BookOpen,
   Bot,
   Check,
   ChevronDown,
@@ -62,6 +63,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  Share2,
   Shield,
   Sparkles,
   Square,
@@ -130,6 +132,7 @@ import { formatPersonalAutomationTitle } from "@/lib/org/personal-automation-tex
 import { formatAgentStep, groupAgentSteps, type GroupedStepItem, type StepIconKind } from "@/lib/agent-step-format";
 import type { Status } from "@/lib/issues";
 import { addRunInstructionAction, dismissSuggestionAction, forgetMemoryAction, letItDoItAction, stopAgentRunAction } from "@/app/my-agent-actions";
+import { shareMachineSkillAction } from "@/app/skill-actions";
 import { interpolate, useLocale, useT } from "@/components/i18n-context";
 import { MyAgentSettingsDialog, useMyAgentSettingsHref } from "@/components/my-agent-settings";
 
@@ -607,6 +610,7 @@ const StepContext = createContext<{
   pages?: PageContext;
   issues?: IssueContext;
   artifacts?: ArtifactContext;
+  onRefreshSkills?: (force?: boolean) => void;
 } | null>(null);
 function TurnStatus({ inline = false, startedAt }: { inline?: boolean; startedAt?: number }) {
   const t = useT();
@@ -1763,6 +1767,180 @@ function RememberCard({ step }: { step: AgentStepFrame }) {
   );
 }
 
+type SkillToolResult = {
+  ok: true;
+  kind: "skill_saved" | "skill_installed";
+  slug: string;
+  name: string;
+  description: string;
+  target: "local" | "team" | "both";
+  localPath: string | null;
+  teamSkillId: string | null;
+  pinned: boolean;
+};
+
+function asSkillToolResult(value: unknown, depth = 0): SkillToolResult | null {
+  if (depth > 8 || value == null) return null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    try {
+      return asSkillToolResult(JSON.parse(trimmed), depth + 1);
+    } catch {
+      return null;
+    }
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = asSkillToolResult(item, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (typeof value !== "object") return null;
+  const obj = value as Record<string, unknown>;
+  if (
+    obj.ok === true &&
+    (obj.kind === "skill_saved" || obj.kind === "skill_installed") &&
+    typeof obj.slug === "string" &&
+    obj.slug.trim() &&
+    typeof obj.name === "string" &&
+    obj.name.trim()
+  ) {
+    const rawTarget = obj.target;
+    const teamSkillId = typeof obj.teamSkillId === "string" && obj.teamSkillId.trim() ? obj.teamSkillId.trim() : null;
+    const localPath = typeof obj.localPath === "string" && obj.localPath.trim() ? obj.localPath.trim() : null;
+    const target: "local" | "team" | "both" =
+      rawTarget === "local" || rawTarget === "team" || rawTarget === "both"
+        ? rawTarget
+        : teamSkillId && localPath
+          ? "both"
+          : teamSkillId
+            ? "team"
+            : "local";
+    return {
+      ok: true,
+      kind: obj.kind,
+      slug: obj.slug.trim(),
+      name: obj.name.trim(),
+      description: typeof obj.description === "string" ? obj.description.trim() : "",
+      target,
+      localPath,
+      teamSkillId,
+      pinned: obj.pinned === true,
+    };
+  }
+  for (const key of ["result", "output", "text", "content", "data"]) {
+    if (key in obj && obj[key] != null) {
+      const hit = asSkillToolResult(obj[key], depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function isSkillResultStep(step: AgentStepFrame): boolean {
+  if (step.status !== "done" || step.kind !== "tool") return false;
+  if (/(^|[._])(save_skill|install_skill)$/.test(step.title)) return true;
+  if (step.target === "save_skill" || step.target === "install_skill") return true;
+  if (step.detail && asSkillToolResult(step.detail)) return true;
+  return false;
+}
+
+function SkillResultCard({ step }: { step: AgentStepFrame }) {
+  const t = useT();
+  const context = useContext(StepContext);
+  const { toast } = useUI();
+  const [loadedDetail, setLoadedDetail] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [sharedSkillId, setSharedSkillId] = useState<string | null>(null);
+  const rawDetail = step.detail ?? loadedDetail;
+
+  useEffect(() => {
+    if (rawDetail || !step.detailAvailable || !context) return;
+    let cancelled = false;
+    void loadAgentStepDetailAction(context.workspaceId, context.threadId, step.key).then((res) => {
+      if (!cancelled && res.ok) setLoadedDetail(res.data);
+    });
+    return () => { cancelled = true; };
+  }, [rawDetail, step.detailAvailable, step.key, context]);
+
+  const result = useMemo(() => asSkillToolResult(rawDetail), [rawDetail]);
+  if (!result || !context) return null;
+
+  const effectiveTeamSkillId = sharedSkillId ?? result.teamSkillId;
+  const scopeLabel =
+    effectiveTeamSkillId && (result.localPath || result.target === "both" || result.target === "local")
+      ? t("Local & Team")
+      : effectiveTeamSkillId || result.target === "team"
+        ? t("Team")
+        : t("Local");
+  const manageHref = effectiveTeamSkillId
+    ? `/${context.workspaceId}/team/skills/${effectiveTeamSkillId}`
+    : `/${context.workspaceId}/settings#skills`;
+
+  return (
+    <div
+      data-testid="skill-result-card"
+      className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-[10px] border border-border bg-bg px-3 py-2.5"
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+        <BookOpen size={14} className="mt-0.5 shrink-0 text-muted" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate font-medium text-small text-text">{result.name}</span>
+            <span className="shrink-0 rounded-full border border-border bg-surface px-1.5 py-px text-caption text-muted">
+              {scopeLabel}
+            </span>
+            <span className="shrink-0 font-mono text-caption text-faint">@{result.slug}</span>
+          </div>
+          {result.description && (
+            <p className="mt-0.5 truncate text-meta text-muted" title={result.description}>
+              {result.description}
+            </p>
+          )}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {!effectiveTeamSkillId ? (
+          <button
+            type="button"
+            disabled={sharing}
+            onClick={async () => {
+              if (sharing) return;
+              setSharing(true);
+              const res = await shareMachineSkillAction(context.workspaceId, result.slug);
+              setSharing(false);
+              if (!res.ok) {
+                toast(t(res.error));
+                return;
+              }
+              setSharedSkillId(res.data.id);
+              toast(t("Shared to team"));
+              context.onRefreshSkills?.(false);
+            }}
+            className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-bg px-2 text-meta text-text transition-colors hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Share2 size={12} aria-hidden />
+            {t("Share to team")}
+          </button>
+        ) : sharedSkillId ? (
+          <span className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-surface px-2 text-meta text-muted">
+            <Check size={12} aria-hidden />
+            {t("Shared")}
+          </span>
+        ) : null}
+        <Link
+          href={manageHref}
+          className="inline-flex h-7 items-center whitespace-nowrap rounded-md border border-border bg-bg px-2 text-meta text-text transition-colors hover:bg-elevated"
+        >
+          {t("Manage")}
+        </Link>
+      </div>
+    </div>
+  );
+}
+
 // design-final p04/05: a temporary chat is still with My agent, without its memory or sidebar history.
 function TemporaryToggle({ value, onChange, disabled }: { value: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
   const t = useT();
@@ -2257,6 +2435,7 @@ function Composer({
   onLocalCommand,
   canFork = false,
   skills,
+  onSkillsMenuOpen,
   engine,
   queueWhileBusy,
   temporary,
@@ -2280,8 +2459,10 @@ function Composer({
   onLocalCommand?: (command: string) => boolean;
   /** Whether /fork is available in the current composer context (active conversation with messages). */
   canFork?: boolean;
-  // Skills this machine's Codex can load; typing "@" or "/" lists them.
+  // Local and team skills available to invoke via "@" or the "+" menu.
   skills?: AgentSkill[];
+  /** Refresh skills when the "+" menu opens if the cached list is stale. */
+  onSkillsMenuOpen?: () => void;
   /** Currently selected engine; typing "/" at start lists its native, RPC, custom, and local commands. */
   engine?: AgentEngineId;
   // Workspace admins may add and delete the skill folders Codex reads on this machine.
@@ -2758,6 +2939,9 @@ function Composer({
                 width={260}
                 align="left"
                 ariaLabel={t("Attach files or skills")}
+                onOpenChange={(open) => {
+                  if (open) onSkillsMenuOpen?.();
+                }}
                 triggerClassName="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.94] max-[600px]:h-9 max-[600px]:w-9"
                 trigger={<Plus size={15} />}
               >
@@ -2772,12 +2956,11 @@ function Composer({
                       <Paperclip size={13} /> {t("Attach files…")}
                     </MenuItem>
                     <MenuSeparator />
-                    {/* Skills are made and changed under Team › Skills (design-final p23/04); this
-                        computer's skill folders are read only. Kept above the long list. */}
+                    {/* Skills are managed under Settings › Skills (both local and team skills). */}
                     <MenuItem
                       onSelect={() => {
                         close();
-                        router.push(`/${workspaceId}/team?tab=skills`);
+                        router.push(`/${workspaceId}/settings#skills`);
                       }}
                     >
                       <Wrench size={13} /> {t("Workspace skills…")}
@@ -2865,6 +3048,7 @@ function StartComposer({
   models,
   defaultModel,
   skills,
+  onSkillsMenuOpen,
   projectId,
   engine,
   model,
@@ -2891,6 +3075,7 @@ function StartComposer({
   models: CodexModel[];
   defaultModel: string;
   skills: AgentSkill[];
+  onSkillsMenuOpen?: () => void;
   projectId: string;
   engine: AgentEngineId;
   model: string;
@@ -2973,7 +3158,8 @@ function StartComposer({
                 }
                 return onLocalCommand(cmd);
               }}
-              skills={engine === "codex" ? skills : []}
+              skills={skills}
+              onSkillsMenuOpen={onSkillsMenuOpen}
               engine={engine}
               temporary={temporary}
               actions={
@@ -3102,21 +3288,68 @@ export function AgentWorkspace({
   const t = useT();
   const router = useRouter();
   const [localSkills, setLocalSkills] = useState<AgentSkill[] | null>(null);
+  const [prevInitialSkills, setPrevInitialSkills] = useState(initialSkills);
+  if (initialSkills !== prevInitialSkills) {
+    setPrevInitialSkills(initialSkills);
+    if (localSkills !== null) setLocalSkills(null);
+  }
   const skills = localSkills ?? initialSkills;
-  const refreshSkills = useCallback(async (signal?: AbortSignal) => {
-    if (!loadLocalSkills) return;
-    try {
-      const result = await readJson(`/api/internal/${workspaceId}/agent/choices?skills=1`,
-        (data): data is { skills: AgentSkill[] } => !!data && typeof data === "object" && "skills" in data && Array.isArray(data.skills),
-        signal);
-      if (!signal?.aborted) setLocalSkills(result.skills);
-    } catch { /* The existing composer need not wait for optional skills. */ }
-  }, [loadLocalSkills, workspaceId]);
-  useEffect(() => {
+  const lastSkillsRefreshRef = useRef<number>(0);
+  const skillsInFlightRef = useRef<AbortController | null>(null);
+  const refreshSkills = useCallback(async (force = false) => {
+    skillsInFlightRef.current?.abort();
     const controller = new AbortController();
-    void refreshSkills(controller.signal);
-    return () => controller.abort();
+    skillsInFlightRef.current = controller;
+    try {
+      const url = `/api/internal/${workspaceId}/agent/choices?skills=1${force ? "&refresh=1" : ""}`;
+      const result = await readJson(
+        url,
+        (data): data is { skills: AgentSkill[] } =>
+          !!data && typeof data === "object" && "skills" in data && Array.isArray(data.skills),
+        controller.signal
+      );
+      if (!controller.signal.aborted) {
+        setLocalSkills(result.skills);
+        lastSkillsRefreshRef.current = Date.now();
+      }
+    } catch {
+      /* The existing composer need not wait for optional skills. */
+    } finally {
+      if (skillsInFlightRef.current === controller) skillsInFlightRef.current = null;
+    }
+  }, [workspaceId]);
+  const refreshSkillsIfStale = useCallback(() => {
+    if (Date.now() - lastSkillsRefreshRef.current > 5_000) {
+      void refreshSkills(false);
+    }
   }, [refreshSkills]);
+  useEffect(() => {
+    if (!loadLocalSkills) {
+      lastSkillsRefreshRef.current = Date.now();
+      return;
+    }
+    const controller = new AbortController();
+    skillsInFlightRef.current = controller;
+    void readJson(
+      `/api/internal/${workspaceId}/agent/choices?skills=1`,
+      (data): data is { skills: AgentSkill[] } =>
+        !!data && typeof data === "object" && "skills" in data && Array.isArray(data.skills),
+      controller.signal
+    )
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          setLocalSkills(result.skills);
+          lastSkillsRefreshRef.current = Date.now();
+        }
+      })
+      .catch(() => {
+        /* The existing composer need not wait for optional skills. */
+      });
+    return () => {
+      controller.abort();
+      if (skillsInFlightRef.current === controller) skillsInFlightRef.current = null;
+    };
+  }, [loadLocalSkills, workspaceId]);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [optimisticLaunch, setOptimisticLaunch] = useState<OptimisticLaunch | null>(null);
@@ -3503,6 +3736,8 @@ export function AgentWorkspace({
             options={options}
             modelsByEngine={modelsByEngine}
             skills={skills}
+            onRefreshSkills={refreshSkills}
+            onSkillsMenuOpen={refreshSkillsIfStale}
             codexDefault={codexDefault}
             defaultEngine={defaultEngine}
             codexReady={codexReady}
@@ -3655,6 +3890,7 @@ export function AgentWorkspace({
               models={modelsByEngine[draftEngine] ?? []}
               defaultModel={modelPref(draftEngine).model}
               skills={skills}
+              onSkillsMenuOpen={refreshSkillsIfStale}
               projectId={draftProject}
               engine={draftEngine}
               model={draftModel}
@@ -3708,6 +3944,8 @@ function Conversation({
   myAgent,
   modelsByEngine,
   skills,
+  onRefreshSkills,
+  onSkillsMenuOpen,
   codexDefault,
   defaultEngine,
   sidebarClosed = false,
@@ -3744,6 +3982,8 @@ function Conversation({
   options: AgentHarnessOption[];
   modelsByEngine: ModelsByEngine;
   skills: AgentSkill[];
+  onRefreshSkills?: (force?: boolean) => void;
+  onSkillsMenuOpen?: () => void;
   codexDefault: { model: string; effort: string };
   defaultEngine: AgentEngineId;
   codexReady: boolean;
@@ -3941,6 +4181,11 @@ function Conversation({
   const box = useRef<HTMLTextAreaElement | null>(null);
   const pendingSent = useRef(false);
   const syncNowRef = useRef<((force?: boolean) => Promise<void>) | null>(null);
+  const onRefreshSkillsRef = useRef(onRefreshSkills);
+  useEffect(() => {
+    onRefreshSkillsRef.current = onRefreshSkills;
+  }, [onRefreshSkills]);
+  const refreshedSkillStepKeysRef = useRef(new Set<string>());
 
   useEffect(() => {
     const shared = initialActive.visibility === "shared";
@@ -4209,6 +4454,16 @@ function Conversation({
         }));
         const prevLive = liveMessageRef.current;
         const stepsChanged = !prevLive || prevLive.steps !== current.liveMessage.steps;
+        if (stepsChanged) {
+          let shouldRefreshSkills = false;
+          for (const step of current.liveMessage.steps) {
+            if (isSkillResultStep(step) && !refreshedSkillStepKeysRef.current.has(step.key)) {
+              refreshedSkillStepKeysRef.current.add(step.key);
+              shouldRefreshSkills = true;
+            }
+          }
+          if (shouldRefreshSkills) void onRefreshSkillsRef.current?.(false);
+        }
         liveMessageRef.current = current.liveMessage;
         if (
           immediateSnap ||
@@ -4268,6 +4523,7 @@ function Conversation({
           setQueuePaused(false);
         }
         void syncNowRef.current?.(true);
+        void onRefreshSkillsRef.current?.(false);
         router.refresh();
         if (completed.status === "done") box.current?.focus();
         return;
@@ -4286,6 +4542,7 @@ function Conversation({
         setBusy(false);
         setApprovals([]);
         void syncNowRef.current?.(true);
+        void onRefreshSkillsRef.current?.(false);
         router.refresh();
       }
     };
@@ -4716,7 +4973,7 @@ function Conversation({
           )}
 
           {historyCursor&&<button disabled={loadingHistory} onClick={()=>void loadHistory()} className="text-small text-muted">{t(loadingHistory?"Loading…":"Load earlier messages")}</button>}
-          <MessageList messages={messages} live={false} visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} pages={pages} issues={issues} artifacts={artifacts} onFork={forkAt} onEdit={editMessage} onCopy={toast}
+          <MessageList messages={messages} live={false} visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} pages={pages} issues={issues} artifacts={artifacts} onFork={forkAt} onEdit={editMessage} onCopy={toast} onRefreshSkills={onRefreshSkills}
             system={historyCursor ? undefined : view?.kind === "task" && view.identifier
               ? <><User size={13} aria-hidden />{t("You assigned {task} to My agent", { task: view.identifier })} · <span suppressHydrationWarning className="tabular-nums">{clock(active.createdAt)}</span></>
               : view?.kind === "proactive" ? (
@@ -4726,7 +4983,7 @@ function Conversation({
                 </span>
               ) : undefined}/>
           {switchPending && answering !== lastReplyEngine && !liveMessage && <PendingHarnessDivider engine={answering} model={model} preview={preview} />}
-          {liveMessage&&<MessageList messages={[liveMessage]} live visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} pages={pages} issues={issues} artifacts={artifacts} onFork={forkAt} onEdit={editMessage} onCopy={toast}/>}
+          {liveMessage&&<MessageList messages={[liveMessage]} live visibility={active.visibility} forkBusy={forkBusy} workspaceId={workspaceId} threadId={active.id} busy={busy} pages={pages} issues={issues} artifacts={artifacts} onFork={forkAt} onEdit={editMessage} onCopy={toast} onRefreshSkills={onRefreshSkills}/>}
 
           {view?.kind === "proactive" && <SuggestionCards workspaceId={workspaceId} suggestions={view.suggestions} />}
           {approval && (
@@ -4852,7 +5109,8 @@ function Conversation({
                   return false;
               }
             }}
-            skills={engine === "codex" && !steerable ? skills : []}
+            skills={!steerable ? skills : []}
+            onSkillsMenuOpen={onSkillsMenuOpen}
             engine={!steerable ? engine : undefined}
             temporary={active.temporary}
             uploadsDisabled={steerable}
@@ -4941,7 +5199,7 @@ function Conversation({
   );
 }
 
-const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,workspaceId,threadId,busy,pages=[],issues=[],artifacts=[],onFork,onEdit,onCopy,system}:{messages:UiMessage[];live:boolean;visibility:string;forkBusy:string|null;workspaceId:string;threadId:string;busy:boolean;pages?:InspectorPageRef[];issues?:IssueRefEntry[];artifacts?:ArtifactRefEntry[];onFork:(id:string)=>void;onEdit:(text:string)=>void;onCopy:(text:string)=>void;
+const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,workspaceId,threadId,busy,pages=[],issues=[],artifacts=[],onFork,onEdit,onCopy,onRefreshSkills,system}:{messages:UiMessage[];live:boolean;visibility:string;forkBusy:string|null;workspaceId:string;threadId:string;busy:boolean;pages?:InspectorPageRef[];issues?:IssueRefEntry[];artifacts?:ArtifactRefEntry[];onFork:(id:string)=>void;onEdit:(text:string)=>void;onCopy:(text:string)=>void;onRefreshSkills?:(force?:boolean)=>void;
  /** design-final p04/02–03: the first message of a task run or a proactive check, as one line. */
  system?:ReactNode}){
  const t=useT();
@@ -4993,8 +5251,8 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
    return { lookup };
  }, [artifacts, messages]);
  const stepContext = useMemo(
-   () => ({ workspaceId, threadId, pages: pageCtx, issues: issueCtx, artifacts: artifactCtx }),
-   [workspaceId, threadId, pageCtx, issueCtx, artifactCtx]
+   () => ({ workspaceId, threadId, pages: pageCtx, issues: issueCtx, artifacts: artifactCtx, onRefreshSkills }),
+   [workspaceId, threadId, pageCtx, issueCtx, artifactCtx, onRefreshSkills]
  );
  const pageByLower = useMemo(() => {
    const map = new Map<string, InspectorPageRef>();
@@ -5202,6 +5460,11 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                       </button>
                     )}
                   </div>
+                )}
+                {message.steps.some(isSkillResultStep) && (
+                  <StepContext.Provider value={stepContext}>
+                    {message.steps.filter(isSkillResultStep).map((step) => <SkillResultCard key={step.key} step={step} />)}
+                  </StepContext.Provider>
                 )}
                 {message.steps.some((step) => /(^|\.)remember$/.test(step.title) && step.status === "done") && (
                   <StepContext.Provider value={stepContext}>

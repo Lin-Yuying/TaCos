@@ -71,6 +71,22 @@ import {
   type CommitmentStatus,
   type MemoryKind,
 } from "@/lib/org/memories";
+import { invalidateLocalSkillsCache, listLocalSkills } from "./cli-agents";
+import {
+  listPinnedLocalSkills,
+  setLocalSkillPinned,
+  upsertWorkspaceSkill,
+  type SkillFile,
+} from "./org/skills";
+import { runSkillOpOnRunner, runnerViewFor } from "./runner/hub";
+import { isServerMode } from "./server-mode";
+import {
+  installExternalSkillToLocal,
+  safeLocalSkillSlug,
+  shortenHomePath,
+  writeLocalSkillFolder,
+} from "./skill-files";
+import { ensurePersonalAgent } from "./workspace-agents";
 
 // Tools the Agent can call through the TaCos MCP bridge. Delete tools always wait for
 // a card, even when approval is Full (H-P3-19). Each call is scoped to the project the
@@ -375,11 +391,80 @@ const TOOLS: AgentToolSpec[] = [
   },
   {
     name: "list_skills",
-    description: "List reusable team skills available in this workspace.",
+    description:
+      "List reusable skills available to you: both workspace team skills and local machine skills (~/.agents/skills, ~/.claude/skills, ~/.codex/skills).",
     write: false,
     inputSchema: {
       type: "object",
       properties: { workspace: READ_WORKSPACE },
+    },
+  },
+  {
+    name: "save_skill",
+    description:
+      "Create or update a reusable Agent skill (SKILL.md + optional supporting files) from this conversation. Save to 'local' (~/.agents/skills/<slug>/, default), 'team' (workspace library), or 'both'.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Skill display name (Chinese or English, max 80 chars)" },
+        slug: { type: "string", description: "Optional lowercase ASCII slug (auto-derived if omitted)" },
+        description: {
+          type: "string",
+          description: "One-line trigger description explaining when Agents should use this skill (max 300 chars)",
+        },
+        body: {
+          type: "string",
+          description: "Markdown instructions body for SKILL.md (frontmatter is generated automatically)",
+        },
+        files: {
+          type: "array",
+          description: "Optional additional relative text files inside the skill folder (e.g. references/guide.md)",
+          items: {
+            type: "object",
+            properties: {
+              path: { type: "string", description: "Relative file path inside skill folder" },
+              body: { type: "string", description: "File text content" },
+            },
+            required: ["path", "body"],
+          },
+        },
+        target: {
+          type: "string",
+          enum: ["local", "team", "both"],
+          description: "Where to save: 'local' (user's computer, default), 'team' (workspace library), or 'both'",
+        },
+        pin: {
+          type: "boolean",
+          description: "Optional: pin this skill as always-on for My agent (default false; always invocable via @skill)",
+        },
+      },
+      required: ["name", "description", "body"],
+    },
+  },
+  {
+    name: "install_skill",
+    description:
+      "Download and install an external Agent skill from an https:// SKILL.md URL or GitHub reference (owner/repo, owner/repo@skill, or GitHub URL) into ~/.agents/skills/<slug>/, optionally also sharing it to the workspace team library.",
+    write: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        source: {
+          type: "string",
+          description: "HTTPS URL to SKILL.md or GitHub shorthand like owner/repo or owner/repo@skill-name",
+        },
+        name: { type: "string", description: "Optional custom display name override" },
+        shareToTeam: {
+          type: "boolean",
+          description: "Optional: also publish the installed skill to the workspace Team Skills library (default false)",
+        },
+        pin: {
+          type: "boolean",
+          description: "Optional: pin the installed skill as always-on for My agent (default false)",
+        },
+      },
+      required: ["source"],
     },
   },
   {
@@ -997,6 +1082,8 @@ const WORKSPACE_ONLY_WRITES = new Set([
   "create_label",
   "add_page_comment",
   "react",
+  "save_skill",
+  "install_skill",
 ]);
 
 // A write always says where it goes, so nothing lands in a workspace by assumption, and the
@@ -1077,6 +1164,8 @@ const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">>
   list_activity: "projects",
   list_members: "projects",
   list_skills: "projects",
+  save_skill: "projects",
+  install_skill: "projects",
   list_inbox: "projects",
   get_project_brief: "projects",
   list_project_updates: "projects",
@@ -1094,7 +1183,7 @@ const TOOL_CATEGORY_MAP: Record<string, Exclude<ProgressiveToolCategory, "all">>
 export const DISCOVER_TOOLS_SPEC: Pick<AgentToolSpec, "name" | "description" | "inputSchema"> = {
   name: "discover_tools",
   description:
-    "Load inputSchema details for additional TaCos tools before invoking them via call_tool. Categories — tasks: create_tasks, update_tasks, add_comment, claim_task, release_task, set_task_fields, report_blocker, add_dependency, remove_dependency, delete_task, restore_task, list_labels, create_label; board: list_board_messages, post_board_message, pin_board_message, react, list_peer_threads, send_peer_message; docs: create_doc, edit_doc, undo_doc_edit, list_page_comments, add_page_comment, get_overview, update_overview, list_overview_comments; artifacts: list_artifacts, fetch_artifact, publish_artifact; projects: list_workspaces, list_members, list_skills, list_project_updates, post_project_update, create_project, update_project, upsert_milestone, record_project_note, list_project_notes; memory: list_memories, remember, forget_memory.",
+    "Load inputSchema details for additional TaCos tools before invoking them via call_tool. Categories — tasks: create_tasks, update_tasks, add_comment, claim_task, release_task, set_task_fields, report_blocker, add_dependency, remove_dependency, delete_task, restore_task, list_labels, create_label; board: list_board_messages, post_board_message, pin_board_message, react, list_peer_threads, send_peer_message; docs: create_doc, edit_doc, undo_doc_edit, list_page_comments, add_page_comment, get_overview, update_overview, list_overview_comments; artifacts: list_artifacts, fetch_artifact, publish_artifact; projects: list_workspaces, list_members, list_skills, save_skill, install_skill, list_project_updates, post_project_update, create_project, update_project, upsert_milestone, record_project_note, list_project_notes; memory: list_memories, remember, forget_memory.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1739,7 +1828,14 @@ async function runAgentTool(
   // Reads say where they look through their own scope; every write below uses the named target.
   const ctx = spec.write && !spec.memory ? await writeScope(bound, name, args) : bound;
   if (spec.memory) await assertOwnAgentCall(ctx);
-  if (spec.write && !spec.memory && name !== "create_project" && ctx.projectId) {
+  if (
+    spec.write &&
+    !spec.memory &&
+    name !== "create_project" &&
+    name !== "save_skill" &&
+    name !== "install_skill" &&
+    ctx.projectId
+  ) {
     assertProjectNotPaused(ctx.workspaceId, ctx.projectId);
   }
 
@@ -1918,13 +2014,222 @@ async function runAgentTool(
     }
     case "list_skills": {
       const scope = await readScope(ctx, args);
-      const rows = getDb().$client
+      const teamRows = getDb().$client
         .prepare(
           `SELECT id, slug, name, description, updated_at AS updatedAt
            FROM skills WHERE workspace_id = ? ORDER BY name ASC LIMIT 100`
         )
-        .all(scope.workspaceId);
-      return { text: JSON.stringify({ count: rows.length, skills: rows }) };
+        .all(scope.workspaceId) as { id: string; slug: string; name: string; description: string; updatedAt: string }[];
+      let localSkills: { name: string; description: string; sourceRoot: string; path: string; pinned: boolean }[] = [];
+      let canReadLocal = false;
+      try {
+        await assertOwnAgentCall(ctx);
+        canReadLocal = true;
+      } catch {
+        canReadLocal = false;
+      }
+      if (canReadLocal && scope.workspaceId === ctx.workspaceId) {
+        const pinnedSet = new Set(listPinnedLocalSkills(ctx.workspaceId, ctx.userId).map((s) => s.toLowerCase()));
+        const rawLocal = isServerMode()
+          ? (await runnerViewFor(ctx.userId)).capabilities?.skills ?? []
+          : await listLocalSkills();
+        localSkills = rawLocal
+          .filter((s) => s.managed)
+          .slice(0, 120)
+          .map((s) => ({
+            name: s.name,
+            description: s.description || s.name,
+            sourceRoot: s.sourceRoot || "~/.agents/skills",
+            path: shortenHomePath(s.path),
+            pinned: pinnedSet.has(s.name.toLowerCase()),
+          }));
+      }
+      return {
+        text: JSON.stringify({
+          count: teamRows.length + localSkills.length,
+          workspaceCount: teamRows.length,
+          localCount: localSkills.length,
+          skills: teamRows,
+          teamSkills: teamRows,
+          localSkills,
+        }),
+      };
+    }
+    case "save_skill": {
+      const rawName = str(args.name);
+      const rawDesc = str(args.description);
+      const rawBody = typeof args.body === "string" ? args.body : "";
+      const explicitSlug = str(args.slug) || undefined;
+      const rawTarget = str(args.target) || "local";
+      if (rawTarget !== "local" && rawTarget !== "team" && rawTarget !== "both") {
+        throw new TacosError("target must be 'local', 'team', or 'both'", 400);
+      }
+      const target = rawTarget as "local" | "team" | "both";
+      if (!rawName) throw new TacosError("Skill name is required", 400);
+      if (!rawDesc) throw new TacosError("Skill description is required", 400);
+      if (!rawBody.trim()) throw new TacosError("Skill body is required", 400);
+      if (target === "local" || target === "both") {
+        await assertOwnAgentCall(ctx);
+      }
+      const extraFiles: SkillFile[] = [];
+      if (Array.isArray(args.files)) {
+        for (const item of args.files.slice(0, 20)) {
+          if (!item || typeof item !== "object") continue;
+          const filePath = str((item as Record<string, unknown>).path);
+          const fileBody = typeof (item as Record<string, unknown>).body === "string"
+            ? ((item as Record<string, unknown>).body as string)
+            : "";
+          if (!filePath || filePath === "SKILL.md") continue;
+          extraFiles.push({ path: filePath, body: fileBody });
+        }
+      }
+      const files: SkillFile[] = [{ path: "SKILL.md", body: rawBody }, ...extraFiles];
+      const derivedSlug = safeLocalSkillSlug(rawName, explicitSlug);
+      const shouldPin = args.pin === true;
+      let savedSlug = derivedSlug;
+      let localPath: string | null = null;
+      let teamSkillId: string | null = null;
+
+      if (target === "local" || target === "both") {
+        if (isServerMode()) {
+          const res = await runSkillOpOnRunner<{ slug: string; path: string }>(ctx.workspaceId, ctx.userId, {
+            kind: "skill-op",
+            op: "write",
+            slug: derivedSlug,
+            name: rawName,
+            description: rawDesc,
+            files,
+          });
+          if (!res.ok || !res.data) {
+            throw new TacosError(res.ok ? "Could not save skill on your computer" : res.error, 400);
+          }
+          savedSlug = res.data.slug;
+          localPath = res.data.path;
+        } else {
+          const written = writeLocalSkillFolder({
+            name: rawName,
+            slug: derivedSlug,
+            description: rawDesc,
+            files,
+          });
+          invalidateLocalSkillsCache();
+          savedSlug = written.slug;
+          localPath = shortenHomePath(written.path);
+        }
+        if (shouldPin) {
+          setLocalSkillPinned(ctx.workspaceId, ctx.userId, savedSlug, true);
+        }
+      }
+
+      if (target === "team" || target === "both") {
+        const mountIds = shouldPin ? [(await ensurePersonalAgent(ctx.workspaceId, ctx.userId)).id] : [];
+        const saved = upsertWorkspaceSkill(
+          ctx.workspaceId,
+          ctx.userId,
+          { name: rawName, slug: savedSlug, description: rawDesc.slice(0, 280), files },
+          mountIds
+        );
+        teamSkillId = saved.id;
+        savedSlug = saved.slug;
+      }
+
+      return {
+        text: JSON.stringify({
+          ok: true,
+          kind: "skill_saved",
+          target,
+          slug: savedSlug,
+          name: rawName,
+          description: rawDesc.slice(0, 280),
+          localPath,
+          teamSkillId,
+          pinned: shouldPin,
+        }),
+      };
+    }
+    case "install_skill": {
+      await assertOwnAgentCall(ctx);
+      const source = str(args.source);
+      if (!source) throw new TacosError("source is required (https:// SKILL.md URL or GitHub owner/repo[@skill])", 400);
+      const customName = str(args.name) || undefined;
+      const shareToTeam = args.shareToTeam === true;
+      const shouldPin = args.pin === true;
+      let slug = "";
+      let name = "";
+      let description = "";
+      let localPath = "";
+      let sourceUrl = "";
+      let files: SkillFile[] | null = null;
+
+      if (isServerMode()) {
+        const res = await runSkillOpOnRunner<{
+          slug: string;
+          name: string;
+          description: string;
+          path: string;
+          sourceUrl: string;
+        }>(ctx.workspaceId, ctx.userId, {
+          kind: "skill-op",
+          op: "install",
+          source,
+          ...(customName ? { name: customName } : {}),
+        });
+        if (!res.ok || !res.data) {
+          throw new TacosError(res.ok ? "Could not install skill on your computer" : res.error, 400);
+        }
+        slug = res.data.slug;
+        name = res.data.name;
+        description = res.data.description;
+        localPath = res.data.path;
+        sourceUrl = res.data.sourceUrl;
+        if (shareToTeam) {
+          const readRes = await runSkillOpOnRunner<{ files: SkillFile[] }>(ctx.workspaceId, ctx.userId, {
+            kind: "skill-op",
+            op: "read",
+            name: slug,
+          });
+          if (readRes.ok && readRes.data?.files) files = readRes.data.files;
+        }
+      } else {
+        const installed = await installExternalSkillToLocal({ source, name: customName });
+        invalidateLocalSkillsCache();
+        slug = installed.slug;
+        name = installed.name;
+        description = installed.description;
+        localPath = shortenHomePath(installed.path);
+        sourceUrl = installed.sourceUrl;
+        files = installed.files;
+      }
+
+      if (shouldPin) {
+        setLocalSkillPinned(ctx.workspaceId, ctx.userId, slug, true);
+      }
+      let teamSkillId: string | null = null;
+      if (shareToTeam && files?.length) {
+        const mountIds = shouldPin ? [(await ensurePersonalAgent(ctx.workspaceId, ctx.userId)).id] : [];
+        const saved = upsertWorkspaceSkill(
+          ctx.workspaceId,
+          ctx.userId,
+          { name, slug, description: description.slice(0, 280), files },
+          mountIds
+        );
+        teamSkillId = saved.id;
+      }
+
+      return {
+        text: JSON.stringify({
+          ok: true,
+          kind: "skill_installed",
+          target: teamSkillId ? "both" : "local",
+          slug,
+          name,
+          description: description.slice(0, 280),
+          localPath,
+          sourceUrl,
+          teamSkillId,
+          pinned: shouldPin,
+        }),
+      };
     }
     case "list_inbox": {
       await assertOwnAgentCall(ctx);

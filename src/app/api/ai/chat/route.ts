@@ -39,12 +39,15 @@ import { recordAgentUsage } from "@/lib/agent-usage";
 import { modelFor, type ApiChatMessage } from "@/lib/agent-api-client";
 import {
   codexDefaults,
-  listCodexSkills,
+  listLocalSkills,
   openCliStream,
+  skillMentionTokens,
   skillsInText,
 } from "@/lib/cli-agents";
-import { skillsForRun } from "@/lib/org/skills";
-import { skillsBrief, skillsInline, writeRunSkills } from "@/lib/harness/run-skills";
+import { listPinnedLocalSkills, skillsForMention, skillsForRun, type RunSkill } from "@/lib/org/skills";
+import { mentionedSkillsPrompt, skillsBrief, skillsInline, writeRunSkills } from "@/lib/harness/run-skills";
+import { localSkillToRunSkill } from "@/lib/skill-files";
+import type { AgentSkill } from "@/lib/ai-constants";
 import { recordPeerHumanIntervention } from "@/lib/org/peer-messaging";
 import { getHarnessAdapter, getPersonalHarnessPrefs, resolveTurnModel, turnEventsToSse } from "@/lib/harness";
 import { expandPromptSlashCommand, parseLeadingSlashCommand } from "@/lib/harness/commands";
@@ -419,7 +422,19 @@ export async function POST(request: Request) {
       if (isPeerThread) {
         void recordPeerHumanIntervention(workspaceId, threadId, actorId, message).catch(() => {});
       }
-      const mountedSkills = effectiveAgentId ? skillsForRun(effectiveAgentId) : [];
+      const baseMountedSkills = effectiveAgentId ? skillsForRun(effectiveAgentId) : [];
+      const mentionTokens = storedMessage.includes("@") ? skillMentionTokens(storedMessage) : [];
+      const mentionedTeamSkills = mentionTokens.length > 0 ? skillsForMention(workspaceId, mentionTokens) : [];
+      const mountedSkills: RunSkill[] = [...baseMountedSkills];
+      const mountedTeamSlugs = new Set(mountedSkills.map((s) => s.slug.toLowerCase()));
+      for (const s of mentionedTeamSkills) {
+        if (!mountedTeamSlugs.has(s.slug.toLowerCase())) {
+          mountedTeamSlugs.add(s.slug.toLowerCase());
+          mountedSkills.push(s);
+        }
+      }
+      const allowPersonalLocalSkills = !isSharedAgent && !isPeerThread && isAuthor;
+      const pinnedLocalSkills = allowPersonalLocalSkills ? listPinnedLocalSkills(workspaceId, actorId) : [];
       const mountedBriefText = skillsBrief(mountedSkills);
       const baseTurnPrompt = session ? session.prompt(flatPrompt) : flatPrompt;
       const turnPrompt = mountedBriefText
@@ -491,8 +506,41 @@ export async function POST(request: Request) {
           signal: request.signal,
         });
         const rawSystem = messages.find((entry) => entry.role === "system")?.content ?? "";
-        const inlineSkillsText = skillsInline(mountedSkills);
-        const system = inlineSkillsText ? `${rawSystem}\n\n${inlineSkillsText}` : rawSystem;
+        // Include team mounted skills, @-mentioned team skills, and (in local mode) pinned/mentioned local skills.
+        const apiSkillList: RunSkill[] = [...mountedSkills];
+        const apiExplicitMentioned: RunSkill[] = [...mentionedTeamSkills];
+        const apiSlugSeen = new Set(apiSkillList.map((s) => s.slug.toLowerCase()));
+        const apiMentionSeen = new Set(apiExplicitMentioned.map((s) => s.slug.toLowerCase()));
+        if (!isServerMode() && allowPersonalLocalSkills) {
+          const allLocal = await listLocalSkills();
+          for (const slug of pinnedLocalSkills) {
+            if (apiSlugSeen.has(slug.toLowerCase())) continue;
+            const localRun = localSkillToRunSkill(slug);
+            if (localRun && !apiSlugSeen.has(localRun.slug.toLowerCase())) {
+              apiSlugSeen.add(localRun.slug.toLowerCase());
+              apiSkillList.push(localRun);
+            }
+          }
+          if (mentionTokens.length > 0) {
+            for (const item of skillsInText(storedMessage, allLocal)) {
+              const localRun = localSkillToRunSkill(item.path);
+              if (!localRun) continue;
+              const lower = localRun.slug.toLowerCase();
+              if (!apiMentionSeen.has(lower)) {
+                apiMentionSeen.add(lower);
+                apiExplicitMentioned.push(localRun);
+              }
+              if (!apiSlugSeen.has(lower)) {
+                apiSlugSeen.add(lower);
+                apiSkillList.push(localRun);
+              }
+            }
+          }
+        }
+        const passiveApiSkills = apiSkillList.filter((s) => !apiMentionSeen.has(s.slug.toLowerCase()));
+        const inlineSkillsText = skillsInline(passiveApiSkills);
+        const mentionedApiText = mentionedSkillsPrompt(apiExplicitMentioned);
+        const system = [rawSystem, inlineSkillsText, mentionedApiText].filter(Boolean).join("\n\n");
         const apiMessages: ApiChatMessage[] = [{ role: "system", content: system }];
         if (prepared.summary) {
           apiMessages.push({
@@ -604,6 +652,7 @@ export async function POST(request: Request) {
             projectId: thread.projectId,
             prompt: turnPrompt,
             mountedSkills,
+            ...(pinnedLocalSkills.length ? { pinnedLocalSkills } : {}),
             message: storedMessage,
             model: thread.model,
             effort: thread.effort,
@@ -644,10 +693,43 @@ export async function POST(request: Request) {
         neverAutoApproveTools: AGENT_TOOLS.filter((tool) => tool.delete).map((tool) => tool.name),
       });
       pendingToken = grant.token;
-      // Only Codex has skills; "@name" tokens are matched against the skills this machine
-      // really has, so ordinary prose containing an @ sign is left alone.
-      const skills =
-        engine === "codex" && storedMessage.includes("@") ? skillsInText(storedMessage, await listCodexSkills()) : [];
+      // Resolve local skills (~/.agents/skills, ~/.claude/skills, ~/.codex/skills) for ALL harnesses:
+      // pinned local skills stay available as always-on, and @skill mentions work across every engine.
+      const allLocalSkills = allowPersonalLocalSkills ? await listLocalSkills() : [];
+      const mentionedLocal = allowPersonalLocalSkills && mentionTokens.length > 0 ? skillsInText(storedMessage, allLocalSkills) : [];
+      const localPinnedRunSkills: RunSkill[] = [];
+      const localMentionedRunSkills: RunSkill[] = [];
+      const runSkillSlugs = new Set(mountedSkills.map((s) => s.slug.toLowerCase()));
+      for (const slug of pinnedLocalSkills) {
+        if (runSkillSlugs.has(slug.toLowerCase())) continue;
+        const runSkill = localSkillToRunSkill(slug);
+        if (runSkill && !runSkillSlugs.has(runSkill.slug.toLowerCase())) {
+          runSkillSlugs.add(runSkill.slug.toLowerCase());
+          localPinnedRunSkills.push(runSkill);
+        }
+      }
+      for (const item of mentionedLocal) {
+        const runSkill = localSkillToRunSkill(item.path);
+        if (!runSkill) continue;
+        localMentionedRunSkills.push(runSkill);
+      }
+      const allRunSkills: RunSkill[] = [...mountedSkills, ...localPinnedRunSkills];
+      const allRunSlugs = new Set(allRunSkills.map((s) => s.slug.toLowerCase()));
+      for (const item of localMentionedRunSkills) {
+        if (!allRunSlugs.has(item.slug.toLowerCase())) {
+          allRunSlugs.add(item.slug.toLowerCase());
+          allRunSkills.push(item);
+        }
+      }
+      const explicitlyMentionedRunSkills: RunSkill[] = [];
+      const seenExplicitMention = new Set<string>();
+      for (const item of [...mentionedTeamSkills, ...localMentionedRunSkills]) {
+        const lower = item.slug.toLowerCase();
+        if (!seenExplicitMention.has(lower)) {
+          seenExplicitMention.add(lower);
+          explicitlyMentionedRunSkills.push(item);
+        }
+      }
       const reqUrl = new URL(request.url);
       const isLoopback = reqUrl.hostname === "127.0.0.1" || reqUrl.hostname === "localhost" || reqUrl.hostname === "::1" || reqUrl.hostname === "[::1]";
       const origin = isLoopback ? reqUrl.origin : `http://127.0.0.1:${reqUrl.port || (process.env.PORT || "3000")}`;
@@ -656,10 +738,45 @@ export async function POST(request: Request) {
       const cwd = path.join(DATA_DIR, "agent", workspaceId, thread.projectId || "general", threadId);
       // A missing cwd makes spawn report ENOENT for the binary, on every harness's first turn here.
       fs.mkdirSync(cwd, { recursive: true });
-      const writtenSkills = writeRunSkills(cwd, mountedSkills);
+      const writtenSkills = writeRunSkills(cwd, allRunSkills);
+      const extraSystemParts: string[] = [];
+      if (localPinnedRunSkills.length > 0) {
+        extraSystemParts.push(skillsBrief(localPinnedRunSkills));
+      }
+      if (engine !== "codex" && explicitlyMentionedRunSkills.length > 0) {
+        const mentionText = mentionedSkillsPrompt(explicitlyMentionedRunSkills);
+        if (mentionText) extraSystemParts.push(mentionText);
+      }
+      const promptForTurn =
+        extraSystemParts.length > 0
+          ? { ...turnPrompt, system: [turnPrompt.system, ...extraSystemParts].filter(Boolean).join("\n\n") }
+          : turnPrompt;
+      const skills: AgentSkill[] = [];
+      if (engine === "codex" && explicitlyMentionedRunSkills.length > 0) {
+        const writtenBySlug = new Map(writtenSkills.map((w) => [w.name.toLowerCase(), w]));
+        const seenPath = new Set<string>();
+        for (const item of mentionedLocal) {
+          if (!seenPath.has(item.path)) {
+            seenPath.add(item.path);
+            skills.push(item);
+          }
+        }
+        for (const item of explicitlyMentionedRunSkills) {
+          const written = writtenBySlug.get(item.slug.toLowerCase());
+          if (written && !seenPath.has(written.path) && !skills.some((s) => s.name.toLowerCase() === item.slug.toLowerCase())) {
+            seenPath.add(written.path);
+            skills.push({
+              name: item.slug,
+              path: written.path,
+              description: item.description,
+              scope: "workspace",
+            });
+          }
+        }
+      }
       const { prompt, images } = attachTurnFiles(
         engine,
-        turnPrompt,
+        promptForTurn,
         copyTurnFiles(turnFiles, fileDir)
       );
       const isTurnApproved = () =>
@@ -718,7 +835,7 @@ export async function POST(request: Request) {
                   env: {
                     TACOS_AGENT_URL: origin,
                     TACOS_AGENT_TOKEN: grant.token,
-                    TACOS_AGENT_TOOLS_SCOPE: `v2:${thread.projectId ? 1 : 0}:0:${!isSharedAgent && !isPeerThread && !threadMeta?.temporary ? 1 : 0}`,
+                    TACOS_AGENT_TOOLS_SCOPE: `v3:${thread.projectId ? 1 : 0}:0:${!isSharedAgent && !isPeerThread && !threadMeta?.temporary ? 1 : 0}`,
                     ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
                   },
                 },

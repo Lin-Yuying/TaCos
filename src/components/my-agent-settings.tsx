@@ -1,14 +1,15 @@
 "use client";
 
-import * as Dialog from "@radix-ui/react-dialog";
+import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
-  BookOpen, Bot, Brain, Check, ChevronDown, CircleDot, Ellipsis, FileText, Lock, MessageSquare, Pencil, Plus, Settings, ShieldCheck, X,
+  ArrowRight, Bot, Check, ChevronDown, CircleDot, Ellipsis, Lock, MessageSquare, Pencil, Plus, X,
 } from "lucide-react";
-import { AgentFace } from "@/components/team-view";
 import { Menu, MenuItem } from "@/components/menu";
 import { Switch } from "@/components/ui/dialog-frame";
+import { useSettingsHash, useSettingsPage } from "@/components/settings-shell";
+import { SETTINGS_GHOST_BTN, SETTINGS_PRIMARY_BTN } from "@/components/settings-parts";
 import { useLocale, useT } from "@/components/i18n-context";
 import { useUI } from "@/components/ui-context";
 import { useAgentModelChoices } from "@/lib/ui/agent-model-choices";
@@ -18,28 +19,29 @@ import type { ProactiveSettings } from "@/lib/org/proactive-choices";
 import type { MemoryRowView } from "@/lib/org/my-agent";
 import { formatAutomationSchedule, WEEKDAY_NAMES, type PersonalAutomation } from "@/lib/org/personal-automation-text";
 import {
-  addMemoryAction, addPersonalAutomationAction, forgetMemoryAction, removePersonalAutomationAction, setPersonalAutomationAction, myAgentSettingsAction, setMyAgentRuleAction, setMyProactiveAction, toggleMyAgentSkillAction, updateMemoryAction, updateMyAgentAction,
-  type MyAgentSettings, type MyAgentSkillRow, type RuleGroupView,
+  addMemoryAction, addPersonalAutomationAction, forgetMemoryAction, removePersonalAutomationAction, setPersonalAutomationAction, myAgentSettingsAction, setMyAgentRuleAction, setMyProactiveAction, updateMemoryAction, updateMyAgentAction,
+  type MyAgentSettings, type RuleGroupView,
 } from "@/app/my-agent-actions";
 
 /**
- * design-final p16/01–05: My agent's settings, one dialog with six sections. It opens from the
- * sliders button on the My agent page, from "Change the default in My agent settings" and from
- * "See memory", by putting ?settings=<section> on the URL.
+ * My agent's settings, rendered inline under Settings › My agent (#my-agent and #my-agent-<section>)
+ * with Skills living under Settings › Skills (#skills). Legacy /agent?settings=<section> links
+ * redirect seamlessly via the headless MyAgentSettingsDialog component.
  */
 export const MY_AGENT_SECTIONS = ["general", "instructions", "skills", "memory", "rules", "proactive"] as const;
 export type MyAgentSection = (typeof MY_AGENT_SECTIONS)[number];
 
-/** The link that opens the dialog on this page, keeping the open conversation. */
+type MyAgentInlineTab = "general" | "instructions" | "memory" | "rules" | "proactive";
+
+function myAgentSettingsHref(workspaceId: string, section: MyAgentSection) {
+  if (section === "skills") return `/${workspaceId}/settings#skills`;
+  if (section === "general") return `/${workspaceId}/settings#my-agent`;
+  return `/${workspaceId}/settings#my-agent-${section}`;
+}
+
+/** Builds deep links to Settings › My agent (or Settings › Skills). */
 export function useMyAgentSettingsHref() {
-  const pathname = usePathname();
-  const params = useSearchParams();
-  return (workspaceId: string, section: MyAgentSection) => {
-    const onAgentPage = pathname === `/${workspaceId}/agent`;
-    const next = new URLSearchParams(onAgentPage ? params.toString() : "");
-    next.set("settings", section);
-    return `/${workspaceId}/agent?${next.toString()}`;
-  };
+  return myAgentSettingsHref;
 }
 
 const prettyModel = (label: string) => label.replace(/-(?=[A-Za-z])/g, " ");
@@ -60,8 +62,8 @@ function formatMemorySource(source: MemoryRowView["source"], t: ReturnType<typeo
 
 const SECTION_LABEL = "text-small text-faint";
 const INPUT = "flex h-9 w-full items-center gap-2 rounded-[9px] border border-border bg-bg px-3 text-body text-text outline-none focus:border-border-strong focus:shadow-[0_0_0_3px_var(--color-active)]";
-const LIST = "shrink-0 space-y-0.5 rounded-[12px] border border-border p-1.5";
-const GROUP_HEAD = "-mb-3 mt-1 flex shrink-0 items-center gap-2 text-small font-semibold text-muted";
+const LIST = "shrink-0 space-y-0.5 rounded-[12px] border border-border bg-bg p-1.5";
+const GROUP_HEAD = "-mb-3 mt-1 flex flex-wrap shrink-0 items-center gap-x-2 gap-y-1 text-small font-semibold text-muted";
 
 const APPROVALS = [
   { id: "ask", label: "Every write asks", note: "You allow each change" },
@@ -69,123 +71,175 @@ const APPROVALS = [
   { id: "full", label: "Full access", note: "Only Ask rules and deletes ask" },
 ] as const;
 
-export function MyAgentSettingsDialog({ workspaceId, engines }: { workspaceId: string; engines: AgentHarnessOption[] }) {
+function parseMyAgentTab(hash: string): MyAgentInlineTab {
+  if (hash === "my-agent-instructions") return "instructions";
+  if (hash === "my-agent-memory") return "memory";
+  if (hash === "my-agent-rules") return "rules";
+  if (hash === "my-agent-proactive") return "proactive";
+  return "general";
+}
+
+/** Inline My agent settings rendered directly inside Settings › My agent. */
+export function MyAgentSettingsInline({ workspaceId, engines }: { workspaceId: string; engines: AgentHarnessOption[] }) {
   const t = useT();
   const router = useRouter();
-  const pathname = usePathname();
-  const params = useSearchParams();
-  const requested = params.get("settings");
-  const section = (MY_AGENT_SECTIONS as readonly string[]).includes(requested ?? "") ? requested as MyAgentSection : requested !== null ? "general" : null;
-  const [data, setData] = useState<MyAgentSettings | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const settingsPage = useSettingsPage();
+  const hash = useSettingsHash();
+  const active = settingsPage === "my-agent";
+  const activeTab = parseMyAgentTab(hash);
+
+  const [state, setState] = useState<{ workspaceId: string; data: MyAgentSettings | null; error: string | null }>({
+    workspaceId,
+    data: null,
+    error: null,
+  });
   const [reloadNonce, setReloadNonce] = useState(0);
-  const open = section !== null;
+  const data = state.workspaceId === workspaceId ? state.data : null;
+  const error = state.workspaceId === workspaceId ? state.error : null;
 
   useEffect(() => {
-    if (!open) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- clear stale state when dialog closes
-      setError(null);
-      setData(null);
-      return;
-    }
+    if (!active) return;
     let live = true;
-    setError(null);
     void myAgentSettingsAction(workspaceId)
       .then((result) => {
         if (!live) return;
         if (result.ok) {
-          setError(null);
-          setData(result.data);
+          setState({ workspaceId, data: result.data, error: null });
         } else {
-          setError(result.error);
+          setState((prev) => ({
+            workspaceId,
+            data: prev.workspaceId === workspaceId ? prev.data : null,
+            error: result.error,
+          }));
         }
       })
       .catch(() => {
-        if (live) setError("Could not load settings. Retry.");
+        if (live) {
+          setState((prev) => ({
+            workspaceId,
+            data: prev.workspaceId === workspaceId ? prev.data : null,
+            error: "Could not load settings. Retry.",
+          }));
+        }
       });
     return () => { live = false; };
-  }, [open, workspaceId, reloadNonce]);
+  }, [active, workspaceId, reloadNonce]);
 
-  const go = (next: MyAgentSection | null) => {
-    const query = new URLSearchParams(params.toString());
-    if (next) query.set("settings", next);
-    else query.delete("settings");
-    const text = query.toString();
-    router.replace(text ? `${pathname}?${text}` : pathname, { scroll: false });
+  const selectTab = (tab: MyAgentInlineTab) => {
+    const target = tab === "general" ? `/${workspaceId}/settings#my-agent` : `/${workspaceId}/settings#my-agent-${tab}`;
+    router.replace(target, { scroll: false });
   };
-  const patch = (next: Partial<MyAgentSettings>) => setData((current) => current ? { ...current, ...next } : current);
 
-  const nav: { id: MyAgentSection; label: string; icon: ReactNode; note?: string }[] = [
-    { id: "general", label: t("General"), icon: <Settings size={14} /> },
-    { id: "instructions", label: t("Instructions"), icon: <FileText size={14} /> },
-    { id: "skills", label: t("Skills"), icon: <BookOpen size={14} />, note: data ? String(data.skills.filter((s) => s.enabled).length) : undefined },
-    { id: "memory", label: t("Memory"), icon: <Brain size={14} />, note: data ? String(data.memories.length) : undefined },
-    { id: "rules", label: t("Rules"), icon: <ShieldCheck size={14} /> },
-    { id: "proactive", label: t("Proactive"), icon: <Bot size={14} />, note: data ? t(data.proactive.on ? "On" : "Off") : undefined },
+  const patch = (next: Partial<MyAgentSettings>) =>
+    setState((current) =>
+      current.workspaceId === workspaceId && current.data
+        ? { ...current, data: { ...current.data, ...next } }
+        : current
+    );
+
+  const tabs: { id: MyAgentInlineTab; label: string; count?: number }[] = [
+    { id: "general", label: t("General") },
+    { id: "instructions", label: t("Instructions") },
+    { id: "memory", label: t("Memory"), count: data && data.memories.length > 0 ? data.memories.length : undefined },
+    { id: "rules", label: t("Rules") },
+    { id: "proactive", label: t("Proactive") },
   ];
 
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => { if (!next) go(null); }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="tacos-scrim fixed inset-0 z-[60] bg-[var(--color-scrim)]" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          data-testid="my-agent-settings"
-          onEscapeKeyDown={(event) => event.stopPropagation()}
-          onOpenAutoFocus={(event) => event.preventDefault()}
-          className="tacos-dialog fixed left-1/2 top-12 z-[70] outline-none flex max-h-[calc(100dvh-72px)] w-[820px] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] bg-bg shadow-[var(--shadow-dialog)]"
+    <div data-testid="my-agent-settings" className="space-y-6">
+      <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+        <div
+          role="tablist"
+          aria-label={t("My agent settings")}
+          className="tacos-no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain"
         >
-          <div className="flex h-12 shrink-0 items-center gap-1.5 pl-5 pr-2.5 text-small text-muted">
-            <AgentFace size={20} />
-            <Dialog.Title className="m-0 text-small font-medium text-text">{t("My agent")}</Dialog.Title>
-            <span>· {t("settings")}</span>
-            <span className="flex-1" />
-            <Dialog.Close aria-label={t("Close")} className="grid size-[30px] place-items-center rounded-lg text-muted transition-colors hover:bg-active hover:text-text">
-              <X size={16} />
-            </Dialog.Close>
+          {tabs.map((item) => {
+            const on = item.id === activeTab;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                data-testid={`my-agent-settings-${item.id}`}
+                onClick={() => selectTab(item.id)}
+                className={`inline-flex h-[30px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2.5 text-small transition-colors ${
+                  on ? "bg-elevated font-medium text-text" : "text-muted hover:bg-surface hover:text-text"
+                }`}
+              >
+                <span>{item.label}</span>
+                {item.count !== undefined && (
+                  <span className="text-meta font-normal tabular-nums text-faint">{item.count}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <Link
+          href={`/${workspaceId}/settings#skills`}
+          onClick={(event) => {
+            if (event.metaKey || event.ctrlKey) return;
+            event.preventDefault();
+            router.push(`/${workspaceId}/settings#skills`, { scroll: false });
+          }}
+          className="inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-2 text-small text-muted transition-colors hover:bg-surface hover:text-text"
+        >
+          <span>{t("Skills")}</span>
+          <ArrowRight size={13} className="text-faint" aria-hidden />
+        </Link>
+      </div>
+
+      <div className="flex min-w-0 flex-col gap-5">
+        {error ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-[10px] border border-border bg-bg px-4 py-3 text-body text-danger">
+            <span>{t(error)}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setState((prev) => ({ ...prev, error: null }));
+                setReloadNonce((n) => n + 1);
+              }}
+              className={SETTINGS_GHOST_BTN}
+            >
+              {t("Retry")}
+            </button>
           </div>
-          <div className="grid min-h-[min(520px,calc(100dvh-140px))] flex-1 grid-cols-[180px_1fr] overflow-hidden border-t border-border max-[640px]:grid-cols-1 max-[640px]:grid-rows-[auto_1fr]">
-            <nav className="flex flex-col gap-px border-r border-border px-2 py-2.5 max-[640px]:flex-row max-[640px]:overflow-x-auto max-[640px]:border-b max-[640px]:border-r-0 max-[640px]:py-1.5" aria-label={t("My agent settings")}>
-              {nav.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid={`my-agent-settings-${item.id}`}
-                  aria-current={item.id === section ? "page" : undefined}
-                  onClick={() => go(item.id)}
-                  className={`flex h-8 shrink-0 items-center gap-2 rounded-[7px] px-2.5 text-body text-text transition-colors [&>svg]:text-muted ${item.id === section ? "bg-active" : "hover:bg-elevated"}`}
-                >
-                  {item.icon}
-                  {item.label}
-                  {item.note && <span className="ml-auto text-meta tabular-nums text-faint">{item.note}</span>}
-                </button>
-              ))}
-            </nav>
-            <div className="flex min-w-0 flex-col gap-5 overflow-y-auto px-6 pb-5 pt-4 max-[640px]:px-4 [&>*]:shrink-0">
-              {error ? (
-                <div role="alert" className="flex items-center gap-3 text-body text-[#d93025]">
-                  <span>{t(error)}</span>
-                  <button type="button" onClick={() => setReloadNonce((n) => n + 1)} className="rounded-lg border border-border bg-bg px-2.5 py-1 text-small text-text hover:bg-active">
-                    {t("Retry")}
-                  </button>
-                </div>
-              )
-                : !data ? <p role="status" className="text-small text-faint">{t("Loading…")}</p>
-                : section === "general" ? <General workspaceId={workspaceId} engines={engines} data={data} onChange={patch} />
-                : section === "instructions" ? <Instructions workspaceId={workspaceId} data={data} onChange={patch} />
-                : section === "skills" ? <MySkills workspaceId={workspaceId} skills={data.skills} onChange={(skills) => patch({ skills })} />
-                : section === "memory" ? <Memory workspaceId={workspaceId} memories={data.memories} onChange={(memories) => patch({ memories })} />
-                : section === "rules" ? <Rules workspaceId={workspaceId} rules={data.rules} approval={data.approval} onChange={(rules) => patch({ rules })} />
-                : <>
-                    <Proactive workspaceId={workspaceId} value={data.proactive} onChange={(proactive) => patch({ proactive })} />
-                    <Automations workspaceId={workspaceId} list={data.automations} onChange={(automations) => patch({ automations })} />
-                  </>}
-            </div>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        ) : !data ? (
+          <p role="status" className="text-small text-faint">{t("Loading…")}</p>
+        ) : activeTab === "general" ? (
+          <General workspaceId={workspaceId} engines={engines} data={data} onChange={patch} />
+        ) : activeTab === "instructions" ? (
+          <Instructions workspaceId={workspaceId} data={data} onChange={patch} />
+        ) : activeTab === "memory" ? (
+          <Memory workspaceId={workspaceId} memories={data.memories} onChange={(memories) => patch({ memories })} />
+        ) : activeTab === "rules" ? (
+          <Rules workspaceId={workspaceId} rules={data.rules} approval={data.approval} onChange={(rules) => patch({ rules })} />
+        ) : (
+          <>
+            <Proactive workspaceId={workspaceId} value={data.proactive} onChange={(proactive) => patch({ proactive })} />
+            <Automations workspaceId={workspaceId} list={data.automations} onChange={(automations) => patch({ automations })} />
+          </>
+        )}
+      </div>
+    </div>
   );
+}
+
+/** Headless redirect kept for backward compatibility with legacy /agent?settings=<sec> links. */
+export function MyAgentSettingsDialog({ workspaceId }: { workspaceId: string; engines?: AgentHarnessOption[] }) {
+  const router = useRouter();
+  const params = useSearchParams();
+  const requested = params.get("settings");
+
+  useEffect(() => {
+    if (requested === null) return;
+    const section: MyAgentSection = (MY_AGENT_SECTIONS as readonly string[]).includes(requested)
+      ? (requested as MyAgentSection)
+      : "general";
+    router.replace(myAgentSettingsHref(workspaceId, section));
+  }, [requested, router, workspaceId]);
+
+  return null;
 }
 
 function Head({ title, note, action }: { title: string; note: string; action?: ReactNode }) {
@@ -272,7 +326,9 @@ function General({ workspaceId, engines, data, onChange }: {
             triggerClassName={`${INPUT} justify-between`}
             trigger={<span data-testid="my-agent-harness" className="flex w-full items-center justify-between"><span className="truncate">{harnessLabel(harness, engine)}</span><ChevronDown size={14} className="text-faint" aria-hidden /></span>}
           >
-            {(close) => engines.map((entry) => (
+            {(close) => engines.length === 0 ? (
+              <p className="px-2 py-1.5 text-small text-faint">{t("Not set up")}</p>
+            ) : engines.map((entry) => (
               <MenuItem key={entry.id} active={entry.id === engine} disabled={!entry.available} onSelect={() => {
                 close();
                 if (entry.id === engine) return;
@@ -318,9 +374,9 @@ function General({ workspaceId, engines, data, onChange }: {
                   onChange({ approval: option.id });
                   void save({ approval: option.id }).then((ok) => { if (!ok) onChange({ approval: prev }); });
                 }}
-                className={`grid grid-cols-[18px_1fr] items-start gap-2.5 rounded-[10px] border px-3 py-[9px] text-left transition-[border-color,background-color,box-shadow,scale] duration-120 ease-out active:scale-[0.995] ${on ? "border-control-accent/30 bg-[#f6f9ff] shadow-[0_0_0_2px_rgba(36,91,219,0.08)]" : "border-border hover:bg-elevated"}`}
+                className={`grid grid-cols-[18px_1fr] items-start gap-2.5 rounded-[10px] border px-3 py-[9px] text-left transition-[border-color,background-color,scale] duration-120 ease-out active:scale-[0.995] ${on ? "border-border-strong bg-surface" : "border-border bg-bg hover:bg-surface/60"}`}
               >
-                <i className={`mt-0.5 size-4 rounded-full ${on ? "border-[5px] border-control-accent" : "border-[1.5px] border-border-strong"}`} />
+                <i className={`mt-0.5 size-4 rounded-full ${on ? "border-[5px] border-accent" : "border-[1.5px] border-border-strong"}`} />
                 <span className="min-w-0"><b className="block text-body font-medium text-text">{t(option.label)}</b><span className="mt-0.5 block text-small text-faint">{t(option.note)}</span></span>
               </button>
             );
@@ -422,57 +478,9 @@ function Instructions({ workspaceId, data, onChange }: { workspaceId: string; da
         onChange={(event) => setText(event.target.value)}
         onBlur={() => { if (text.trim() === data.instructions) return; onChange({ instructions: text.trim() }); void save({ instructions: text }); }}
         placeholder={t("For example: write task comments in English, under 120 words.")}
-        className="min-h-[200px] resize-none rounded-[12px] border border-border bg-bg px-4 py-3 text-body leading-[1.6] text-text outline-none placeholder:text-faint focus:border-border-strong"
+        className="min-h-[200px] w-full resize-none rounded-[12px] border border-border bg-bg px-4 py-3 text-body leading-[1.6] text-text outline-none placeholder:text-faint focus:border-border-strong"
       />
       <p className="-mt-3 text-small text-faint">{t("Changes apply to the next run. What it learns on its own goes to Memory, not here.")}</p>
-    </>
-  );
-}
-
-function MySkills({ workspaceId, skills, onChange }: { workspaceId: string; skills: MyAgentSkillRow[]; onChange: (next: MyAgentSkillRow[]) => void }) {
-  const t = useT();
-  const { toast } = useUI();
-  const router = useRouter();
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const toggle = async (skill: MyAgentSkillRow, on: boolean) => {
-    setBusyId(skill.id);
-    const result = await toggleMyAgentSkillAction(workspaceId, skill.id, on);
-    setBusyId(null);
-    if (!result.ok) { toast(t(result.error)); return; }
-    onChange(result.data);
-    router.refresh();
-  };
-  return (
-    <>
-      <Head
-        title={t("Skills")}
-        note={t("Team skills enabled here are available in My agent conversations and run on your own computer.")}
-        action={
-          <button type="button" onClick={() => router.push(`/${workspaceId}/team?tab=skills`)} className="inline-flex h-[30px] items-center gap-1.5 rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text">
-            {t("Manage team skills")}
-          </button>
-        }
-      />
-      {skills.length === 0 ? (
-        <p className="text-body text-muted">{t("No team skills yet. Add or share skills under Team › Skills.")}</p>
-      ) : (
-        <div className={LIST} data-testid="my-agent-skills">
-          {skills.map((skill) => (
-            <div key={skill.id} className="grid grid-cols-[1fr_auto] items-center gap-3 rounded-[9px] py-2.5 pl-3 pr-2.5 transition-colors hover:bg-surface">
-              <div className="min-w-0">
-                <span className="block truncate text-body text-text">{skill.name}</span>
-                <span className="mt-0.5 block truncate text-small text-faint">{skill.description}</span>
-              </div>
-              <Switch
-                checked={skill.enabled}
-                disabled={busyId === skill.id}
-                label={t("Use {name}", { name: skill.name })}
-                onChange={(on) => void toggle(skill, on)}
-              />
-            </div>
-          ))}
-        </div>
-      )}
     </>
   );
 }
@@ -547,18 +555,18 @@ function Memory({ workspaceId, memories, onChange }: { workspaceId: string; memo
       <Head
         title={t("Memory")}
         note={t("What My agent remembers about you here. Admins can’t see it.")}
-        action={<button type="button" data-testid="memory-add" onClick={() => setAdding(true)} className="inline-flex h-[30px] items-center gap-1.5 rounded-lg px-3 text-small text-muted transition-colors hover:bg-active hover:text-text"><Plus size={14} aria-hidden />{t("Add")}</button>}
+        action={<button type="button" data-testid="memory-add" onClick={() => setAdding(true)} className={SETTINGS_GHOST_BTN}><Plus size={14} aria-hidden />{t("Add")}</button>}
       />
       {adding && (
         <form
           data-testid="memory-add-form"
-          className="flex flex-col gap-2 rounded-[12px] border border-border-strong p-3"
+          className="flex flex-col gap-2 rounded-[12px] border border-border-strong bg-bg p-3"
           onSubmit={async (event) => {
             event.preventDefault();
             if (await apply(addMemoryAction(workspaceId, { kind, body }))) { setBody(""); setAdding(false); }
           }}
         >
-          <div role="radiogroup" aria-label={t("Kind")} className="flex w-fit gap-px rounded-lg bg-elevated p-0.5">
+          <div role="radiogroup" aria-label={t("Kind")} className="flex w-fit max-w-full flex-wrap gap-px rounded-lg bg-elevated p-0.5">
             {(["commitment", "preference", "fact"] as const).map((id) => (
               <button key={id} type="button" role="radio" aria-checked={kind === id} onClick={() => setKind(id)}
                 className={`h-[26px] rounded-[6px] px-2.5 text-small ${kind === id ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,.08)]" : "text-muted"}`}>
@@ -568,8 +576,8 @@ function Memory({ workspaceId, memories, onChange }: { workspaceId: string; memo
           </div>
           <input autoFocus value={body} onChange={(event) => setBody(event.target.value)} placeholder={t("One sentence, e.g. “Lead reports with the conclusion.”")} className={INPUT} />
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setAdding(false)} className="h-[30px] rounded-lg px-3 text-small text-muted hover:bg-active">{t("Cancel")}</button>
-            <button type="submit" disabled={busy || !body.trim()} className="h-[30px] rounded-lg border border-border-strong px-3 text-small font-medium text-text disabled:opacity-45">{t("Add")}</button>
+            <button type="button" onClick={() => setAdding(false)} className={SETTINGS_GHOST_BTN}>{t("Cancel")}</button>
+            <button type="submit" disabled={busy || !body.trim()} className={SETTINGS_PRIMARY_BTN}>{t("Add")}</button>
           </div>
         </form>
       )}
@@ -691,12 +699,12 @@ function Rules({ workspaceId, rules, approval, onChange }: { workspaceId: string
 
 function RuleRow({ title, note, tools, children }: { title: string; note: string; tools: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[1fr_auto] items-center gap-4 rounded-[9px] py-2.5 pl-3 pr-2.5 transition-colors hover:bg-surface">
+    <div className="grid grid-cols-[1fr_auto] items-center gap-4 rounded-[9px] py-2.5 pl-3 pr-2.5 transition-colors hover:bg-surface max-[540px]:grid-cols-1 max-[540px]:gap-2.5">
       <div className="min-w-0">
         <span className="block text-body text-text">{title}</span>
-        <span className="mt-0.5 block text-small text-faint">{note} · <code className="font-mono text-[0.875em] text-muted">{tools}</code></span>
+        <span className="mt-0.5 block break-words text-small text-faint">{note} · <code className="break-all font-mono text-[0.875em] text-muted">{tools}</code></span>
       </div>
-      {children}
+      <div className="justify-self-end max-[540px]:justify-self-start">{children}</div>
     </div>
   );
 }
@@ -716,7 +724,7 @@ function Proactive({ workspaceId, value, onChange }: { workspaceId: string; valu
   const box = (on: boolean, label: string, key: "onInbox" | "onTasks" | "onProjects" | "onPeerMessages") => (
     <label className="flex cursor-pointer items-center gap-2.5 text-body text-text">
       <input type="checkbox" className="peer sr-only" checked={on} onChange={(event) => void set({ [key]: event.target.checked })} />
-      <span className={`grid size-4 place-items-center rounded-[4px] border-[1.5px] peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${on ? "border-control-accent bg-control-accent text-white" : "border-border-strong"}`}>
+      <span className={`grid size-4 shrink-0 place-items-center rounded-[4px] border-[1.5px] peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${on ? "border-accent bg-accent text-white" : "border-border-strong"}`}>
         {on && <Check size={11} strokeWidth={3} aria-hidden />}
       </span>
       {label}
@@ -793,7 +801,7 @@ function Automations({ workspaceId, list, onChange }: { workspaceId: string; lis
         >
           <input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder={t("What My agent does, e.g. “draft my weekly update”")} className={INPUT} />
           <input value={detail} onChange={(event) => setDetail(event.target.value)} placeholder={t("How, e.g. “From tasks I closed this week”")} className={INPUT} />
-          <div className="flex items-center gap-2 text-body text-text">
+          <div className="flex flex-wrap items-center gap-2 text-body text-text">
             <Menu
               width={180}
               triggerClassName="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-[9px] text-small text-text"
@@ -807,8 +815,8 @@ function Automations({ workspaceId, list, onChange }: { workspaceId: string; lis
             <input type="time" aria-label={t("Time")} value={at} onChange={(event) => setAt(event.target.value)}
               className="h-[26px] rounded-lg border border-border bg-bg px-2 text-small tabular-nums text-text outline-none focus:border-border-strong" />
             <span className="flex-1" />
-            <button type="button" onClick={() => setAdding(false)} className="h-[30px] rounded-lg px-3 text-small text-muted hover:bg-active">{t("Cancel")}</button>
-            <button type="submit" disabled={busy || !name.trim()} className="h-[30px] rounded-lg border border-border-strong px-3 text-small font-medium text-text disabled:opacity-45">{t("Add")}</button>
+            <button type="button" onClick={() => setAdding(false)} className={SETTINGS_GHOST_BTN}>{t("Cancel")}</button>
+            <button type="submit" disabled={busy || !name.trim()} className={SETTINGS_PRIMARY_BTN}>{t("Add")}</button>
           </div>
         </form>
       )}

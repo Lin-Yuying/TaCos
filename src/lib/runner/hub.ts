@@ -168,6 +168,35 @@ export async function checkHarnessUpdatesOnRunner(
   }
 }
 
+/** Execute a local skill operation (refresh/read/write/install) on the member's connected computer. */
+export async function runSkillOpOnRunner<T = unknown>(
+  workspaceId: string,
+  userId: string,
+  payload: import("./protocol").SkillOpPayload
+): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  const { online } = await runnerViewFor(userId);
+  if (!online) {
+    return { ok: false, error: "Your computer is offline. Open TaCos on your computer and try again." };
+  }
+  let text = "";
+  let failure: string | null = null;
+  for await (const event of await startRun({ userId, workspaceId, payload })) {
+    if (event.type === "delta") text += event.text;
+    if (event.type === "error") failure = event.message;
+    if (event.type === "done" || event.type === "error") break;
+  }
+  if (failure) return { ok: false, error: failure };
+  // Give the runner's immediate post-op refresh poll a brief moment to land updated capabilities.
+  if (payload.op === "refresh" || payload.op === "write" || payload.op === "install") {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  try {
+    return { ok: true, data: (text ? JSON.parse(text) : null) as T };
+  } catch {
+    return { ok: false, error: "Invalid skill response from your computer." };
+  }
+}
+
 function wake(userId: string): void {
   const set = hub().waiters.get(userId);
   if (!set) return;

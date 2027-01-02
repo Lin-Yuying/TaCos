@@ -2,8 +2,8 @@ import { requireWorkspace } from "@/lib/auth";
 import { listAgentHarnessOptions } from "@/lib/ai";
 import { agentApiModels } from "@/lib/agent-api-config";
 import { AGENT_ENGINE_IDS, type AgentEngineId, type CodexModel } from "@/lib/ai-constants";
-import { listCodexSkills } from "@/lib/cli-agents";
-import { listSkills } from "@/lib/org/skills";
+import { listLocalSkills } from "@/lib/cli-agents";
+import { listPinnedLocalSkills, listSkills } from "@/lib/org/skills";
 import { HARNESS_META } from "@/lib/harness/meta";
 import { commandsForHarness } from "@/lib/harness/commands";
 import { discoverHarnessCommands, getRuntimeDiscoveredCommands } from "@/lib/harness/discover-commands";
@@ -11,7 +11,7 @@ import { harnessModelListStale, listComposerModels } from "@/lib/harness/models"
 import { getPersonalHarnessPrefs } from "@/lib/harness/prefs";
 import type { HarnessId } from "@/lib/harness/types";
 import { modelAccessFor } from "@/lib/model-keys";
-import { runnerViewFor } from "@/lib/runner/hub";
+import { runSkillOpOnRunner, runnerViewFor } from "@/lib/runner/hub";
 import { isServerMode } from "@/lib/server-mode";
 import { TacosError } from "@/lib/issues";
 
@@ -21,7 +21,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ work
     const { user } = await requireWorkspace(workspaceId);
     const search = new URL(request.url).searchParams;
     if (search.get("skills") === "1") {
-      const localSkills = isServerMode() ? (await runnerViewFor(user.id)).capabilities?.skills ?? [] : await listCodexSkills();
+      const forceRefresh = search.get("refresh") === "1";
+      if (isServerMode() && forceRefresh) {
+        await runSkillOpOnRunner(workspaceId, user.id, { kind: "skill-op", op: "refresh" }).catch(() => null);
+      }
+      const localSkills = isServerMode()
+        ? (await runnerViewFor(user.id)).capabilities?.skills ?? []
+        : await listLocalSkills({ force: forceRefresh });
       const teamSkills = listSkills(workspaceId, user.id).map((skill) => ({
         name: skill.slug,
         path: `workspace:${skill.id}`,
@@ -35,7 +41,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ work
         ...teamSkills,
         ...localSkills.filter((s) => !seen.has(s.name.toLowerCase())),
       ];
-      return Response.json({ skills: merged });
+      return Response.json({
+        skills: merged,
+        pinnedLocalSlugs: listPinnedLocalSkills(workspaceId, user.id),
+      });
     }
     const candidate = search.get("engine");
     if (!candidate || !(AGENT_ENGINE_IDS as readonly string[]).includes(candidate)) {

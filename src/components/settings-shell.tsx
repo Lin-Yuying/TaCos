@@ -6,11 +6,17 @@ import { rememberTabHash } from "@/lib/ui/tabs";
 import { useT } from "@/components/i18n-context";
 import { PageHead } from "@/components/ui/page-head";
 
-// Hash values double as deep links (#labels, #plugins, #page-templates).
-const SETTINGS_PAGES = ["profile", "general", "members", "labels", "page-templates", "plugins", "shared-agents", "agent", "model-api", "access", "usage", "advanced"] as const;
+// Hash values double as deep links (#labels, #plugins, #page-templates, #my-agent, #skills).
+const SETTINGS_PAGES = ["profile", "my-agent", "general", "members", "labels", "page-templates", "plugins", "shared-agents", "skills", "agent", "model-api", "access", "usage", "advanced"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 // Sections and common hash aliases that map to a settings page.
 const SECTION_PAGE: Record<string, SettingsPage> = {
+  "my-agent-general": "my-agent",
+  "my-agent-instructions": "my-agent",
+  "my-agent-memory": "my-agent",
+  "my-agent-rules": "my-agent",
+  "my-agent-proactive": "my-agent",
+  "my-agent-skills": "skills",
   visibility: "general",
   danger: "general",
   projects: "advanced",
@@ -83,7 +89,7 @@ export function useSettingsPage(): SettingsPage {
   return (SETTINGS_PAGES as readonly string[]).includes(hash) ? (hash as SettingsPage) : "profile";
 }
 
-function useSettingsHash() {
+export function useSettingsHash() {
   return useSyncExternalStore(subscribeHash, () => window.location.hash.split("#").pop() ?? "", () => "");
 }
 
@@ -145,11 +151,9 @@ export function SettingsShell({
   }, [onMain]);
   const page = (id: SettingsPage, label: string): NavItem => ({ key: id, label, href: `${base}#${id}`, page: id });
   const route = (segment: string, label: string, testId?: string): NavItem => ({ key: segment, label, href: `${base}/${segment}`, testId });
-  const away = (key: string, label: string, href: string): NavItem => ({ key, label, href });
-  // design-final p15: four groups. My agent, Squads and Skills open their own pages; Projects,
-  // Cycle settings, Automations, Export, Import and System sit under Advanced.
+  // Four groups: Personal, Workspace, Agent, and System (owner/admins only).
   const groups: { title: string; items: NavItem[] }[] = [
-    { title: t("Personal"), items: [page("profile", t("Your profile")), away("my-agent", t("My agent"), `/${workspaceId}/agent?settings=general`)] },
+    { title: t("Personal"), items: [page("profile", t("Your profile")), page("my-agent", t("My agent"))] },
     {
       title: t("Workspace"),
       items: [page("general", t("General")), page("members", t("Members")), page("labels", t("Labels")), page("page-templates", t("Page templates")), page("plugins", t("Plugins"))],
@@ -158,7 +162,7 @@ export function SettingsShell({
       title: t("Agent"),
       items: [
         page("shared-agents", t("Shared agents")),
-        away("skills", t("Skills"), `/${workspaceId}/team?tab=skills`),
+        page("skills", t("Skills")),
         page("agent", t("Harness")),
         page("model-api", t("Model API")),
         page("access", t("REST and MCP")),

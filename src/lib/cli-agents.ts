@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DATA_DIR } from "./data-dir";
 import { TacosError } from "./tacos-error";
-import { isManagedSkillPath } from "./skill-files";
+import { isManagedSkillPath, scanLocalSkills } from "./skill-files";
 import type { AgentSkill, CliEngine, CliEngineStatus, CodexModel } from "./ai-constants";
 import { isServerMode } from "./server-mode";
 
@@ -311,23 +311,40 @@ export function codexDefaults(): { model: string; effort: string } {
   };
 }
 
-// --- Codex skills ----------------------------------------------------------
+// --- Local & Codex skills --------------------------------------------------
 
-const SKILLS_CACHE_MS = 5 * 60_000;
-let skillCache: Cached<AgentSkill[]> | null = null;
+const SKILLS_CACHE_MS = 60_000;
+let codexExtraCache: Cached<AgentSkill[]> | null = null;
 
-// Codex already knows which skills this machine has (user folders, `~/.agents/skills`,
-// enabled plugin marketplaces). Asking its app-server instead of re-implementing the
-// discovery keeps the @ menu and turn/start agreeing on the exact names and paths.
-export async function listCodexSkills(): Promise<AgentSkill[]> {
+export function invalidateLocalSkillsCache(): void {
+  codexExtraCache = null;
+}
+
+/**
+ * Discover skills installed on this machine across ~/.agents/skills, ~/.claude/skills and
+ * ~/.codex/skills directly from disk (fast, zero Codex requirement), then optionally merge
+ * non-overlapping Codex plugin/system skills when Codex is installed.
+ */
+export async function listLocalSkills(options: { force?: boolean; includeCodexExtras?: boolean } = {}): Promise<AgentSkill[]> {
   if (isServerMode()) return [];
-  if (skillCache && Date.now() - skillCache.at < SKILLS_CACHE_MS) return skillCache.value;
+  const direct = scanLocalSkills();
+  if (options.includeCodexExtras === false) return direct;
   const binary = findBinary("codex");
-  if (!binary) return [];
-  const skills = await readSkills(binary).catch(() => [] as AgentSkill[]);
-  // A failed scan must not pin an empty menu for five minutes.
-  if (skills.length > 0 || !skillCache) skillCache = { at: Date.now(), value: skills };
-  return skills;
+  if (!binary) return direct;
+  let extras: AgentSkill[];
+  if (!options.force && codexExtraCache && Date.now() - codexExtraCache.at < SKILLS_CACHE_MS) {
+    extras = codexExtraCache.value;
+  } else {
+    const probed = await readSkills(binary).catch(() => [] as AgentSkill[]);
+    extras = probed.filter((skill) => !skill.managed);
+    codexExtraCache = { at: Date.now(), value: extras };
+  }
+  const seen = new Set(direct.map((skill) => skill.name.toLowerCase()));
+  return [...direct, ...extras.filter((skill) => !seen.has(skill.name.toLowerCase()))];
+}
+
+export async function listCodexSkills(options: { force?: boolean } = {}): Promise<AgentSkill[]> {
+  return listLocalSkills(options);
 }
 
 function modifiedAt(file: string): string | undefined {
@@ -414,14 +431,29 @@ function readSkills(binary: string): Promise<AgentSkill[]> {
   });
 }
 
-// The person writes "@documents" and the turn gets that skill attached; the text itself
+// The person writes "@documents" or "@文献精读" and the turn gets that skill attached; the text itself
 // is left alone so the transcript still reads exactly like what was typed.
-const SKILL_MENTION = /(?:^|[^\w/@])@([A-Za-z0-9_.:-]+)/g;
+const SKILL_MENTION = /(?:^|[^\w/@])@([A-Za-z0-9_.:\u4e00-\u9fff-]+)/g;
+
+export function skillMentionTokens(text: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const match of text.matchAll(SKILL_MENTION)) {
+    const token = match[1]?.trim();
+    if (!token) continue;
+    const key = token.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(token);
+    }
+  }
+  return out;
+}
 
 export function skillsInText(text: string, skills: AgentSkill[]): AgentSkill[] {
   const picked: AgentSkill[] = [];
-  for (const match of text.matchAll(SKILL_MENTION)) {
-    const token = match[1].toLowerCase();
+  for (const rawToken of skillMentionTokens(text)) {
+    const token = rawToken.toLowerCase();
     const found =
       skills.find((skill) => skill.name.toLowerCase() === token) ??
       skills.find((skill) => skill.name.toLowerCase().split(":").pop() === token);

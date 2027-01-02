@@ -1,15 +1,16 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookOpen, Check, Ellipsis, FileCode, FileText, Info, Laptop, Lock, Pencil, Plus, Search, Share2, X } from "lucide-react";
+import { BookOpen, Check, Download, Ellipsis, FileCode, FileText, Info, Laptop, Lock, Pencil, Plus, Search, Share2, SlidersHorizontal, X } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { useT } from "@/components/i18n-context";
 import { Menu, MenuItem } from "@/components/menu";
 import { AgentFace } from "@/components/team-view";
 import { DialogFrame, Switch } from "@/components/ui/dialog-frame";
 import { ICON_BTN, PageHead, PRIMARY_BTN, type PageTab } from "@/components/ui/page-head";
-import { createSkillAction, deleteSkillAction, setSkillOnAgentAction, shareMachineSkillAction, updateSkillAction } from "@/app/skill-actions";
+import { createSkillAction, deleteSkillAction, installTeamSkillLocallyAction, setSkillOnAgentAction, shareMachineSkillAction, updateSkillAction } from "@/app/skill-actions";
 import { useUI } from "@/components/ui-context";
 import type { SkillFile, SkillSummary } from "@/lib/org/skills";
 import type { SkillAgent, SkillPageData, SkillsList } from "@/lib/org/skill-page";
@@ -74,7 +75,7 @@ function MountedOn({ skill }: { skill: SkillSummary }) {
 
 // --- the library (clean Team › Skills: one-click mount to My agent + modal import from this computer) ---
 
-const GRID = "grid grid-cols-[20px_minmax(0,1fr)_180px_130px_124px] items-center gap-3 rounded-lg px-3 max-[600px]:grid-cols-[20px_minmax(0,1fr)_auto] max-[600px]:gap-2.5 max-[600px]:px-2";
+const GRID = "grid grid-cols-[20px_minmax(0,1fr)_160px_120px_236px] items-center gap-3 rounded-lg px-3 max-[760px]:grid-cols-[20px_minmax(0,1fr)_auto] max-[600px]:gap-2 max-[600px]:px-2";
 
 export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: string; viewerId: string; tabs: PageTab[]; data: SkillsList }) {
   const t = useT();
@@ -83,6 +84,7 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
   const [creating, setCreating] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [sharing, setSharing] = useState<string | null>(null);
+  const [installingId, setInstallingId] = useState<string | null>(null);
   const [mountingId, setMountingId] = useState<string | null>(null);
   const [localMountState, setLocalMountState] = useState<Record<string, boolean>>({});
   const [searching, setSearching] = useState(false);
@@ -91,6 +93,8 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
   const match = (text: string) => !needle || text.toLowerCase().includes(needle);
   const skills = data.skills.filter((skill) => match(`${skill.name} ${skill.description}`));
   const myAgent = data.agents.find((agent) => agent.personal) ?? null;
+  const runnerOffline = data.serverMode && !data.runnerOnline;
+  const showImportAction = data.machine.length > 0 || runnerOffline;
 
   function isMountedOnMyAgent(skill: SkillSummary): boolean {
     if (skill.id in localMountState) return localMountState[skill.id];
@@ -114,6 +118,19 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
     router.refresh();
   }
 
+  async function installLocally(skill: SkillSummary) {
+    if (installingId || runnerOffline) return;
+    setInstallingId(skill.id);
+    const res = await installTeamSkillLocallyAction(workspaceId, skill.id);
+    setInstallingId(null);
+    if (!res.ok) {
+      toast(t(res.error));
+      return;
+    }
+    toast(t("Installed to {path}", { path: res.data.path }));
+    router.refresh();
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-team-view="skills">
       {creating && <NewSkillDialog workspaceId={workspaceId} agents={data.agents} onClose={() => setCreating(false)} />}
@@ -121,42 +138,75 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
         <DialogFrame
           from={t("Skills")}
           title={t("Import from this computer")}
-          width={520}
+          width={560}
           onClose={() => setImportOpen(false)}
           footer={<button type="button" onClick={() => setImportOpen(false)} className={GHOST_BTN}>{t("Done")}</button>}
         >
           <p className="mb-3 text-small leading-relaxed text-muted">
             {t("Share a local skill folder with your team so teammates can add it to their agents.")}
           </p>
-          <div className="space-y-1">
-            {data.machine.map((skill) => (
-              <div key={skill.path} className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-surface" data-machine-skill={skill.name}>
-                <BookOpen size={15} className="shrink-0 text-muted" aria-hidden />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-body text-text">{skill.name}</div>
-                  <div className="mt-0.5 truncate font-mono text-meta leading-[1.45] text-faint">{skill.path}</div>
-                </div>
-                <button
-                  type="button"
-                  disabled={sharing === skill.name}
-                  onClick={() => {
-                    setSharing(skill.name);
-                    void shareMachineSkillAction(workspaceId, skill.name).then((res) => {
-                      setSharing(null);
-                      if (!res.ok) toast(t(res.error));
-                      else {
-                        setImportOpen(false);
-                        router.push(`/${workspaceId}/team/skills/${res.data.id}`);
-                      }
-                    });
-                  }}
-                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-border px-2.5 text-small text-text transition-colors hover:bg-active disabled:opacity-50"
-                >
-                  <Share2 size={12} aria-hidden />{t("Share to team")}
-                </button>
-              </div>
-            ))}
-          </div>
+          {runnerOffline && (
+            <div className="mb-3 flex items-start gap-2 rounded-[10px] border border-border bg-surface px-3 py-2.5 text-small text-muted" data-runner-offline>
+              <Info size={14} className="mt-0.5 shrink-0 text-faint" aria-hidden />
+              <span>{t("Your computer is offline. Connect TaCos on your computer to import local skills.")}</span>
+            </div>
+          )}
+          {data.machine.length === 0 ? (
+            !runnerOffline && (
+              <p className="py-4 text-center text-small text-faint">{t("No skills found on this machine.")}</p>
+            )
+          ) : (
+            <div className="space-y-1">
+              {data.machine.map((skill) => {
+                const desc = skill.description?.trim();
+                const showDesc = Boolean(desc && desc !== skill.name);
+                return (
+                  <div key={skill.path} className="-mx-2 flex items-start gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-surface" data-machine-skill={skill.name}>
+                    <BookOpen size={15} className="mt-0.5 shrink-0 text-muted" aria-hidden />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-body font-medium text-text">{skill.name}</span>
+                        {skill.sharedSkillId && (
+                          <Link
+                            href={`/${workspaceId}/team/skills/${skill.sharedSkillId}`}
+                            onClick={() => setImportOpen(false)}
+                            className="shrink-0 rounded-full border border-border bg-surface px-1.5 py-px text-caption text-muted transition-colors hover:border-border-strong hover:text-text"
+                          >
+                            {t("Shared")}
+                          </Link>
+                        )}
+                      </div>
+                      {showDesc && (
+                        <div className="mt-0.5 truncate text-small text-muted" title={desc}>{desc}</div>
+                      )}
+                      <div className="mt-1 flex min-w-0 items-center gap-1.5">
+                        <span className="shrink-0 rounded border border-border bg-surface px-1.5 py-px font-mono text-caption text-faint">{skill.sourceRoot}</span>
+                        <span className="min-w-0 truncate font-mono text-caption text-faint">{skill.path}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={sharing === skill.name || runnerOffline}
+                      onClick={() => {
+                        setSharing(skill.name);
+                        void shareMachineSkillAction(workspaceId, skill.name).then((res) => {
+                          setSharing(null);
+                          if (!res.ok) toast(t(res.error));
+                          else {
+                            setImportOpen(false);
+                            router.push(`/${workspaceId}/team/skills/${res.data.id}`);
+                          }
+                        });
+                      }}
+                      className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border bg-bg px-2.5 text-small text-text transition-colors hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Share2 size={12} aria-hidden />{t("Share to team")}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </DialogFrame>
       )}
       <PageHead
@@ -171,7 +221,16 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
                 className="mr-1 h-[30px] w-52 max-[600px]:w-32 rounded-lg border border-border-strong bg-bg px-2.5 text-small text-text placeholder:text-faint focus:outline-none" />
             )}
             <button type="button" aria-label={t("Search skills")} aria-pressed={searching} onClick={() => { setSearching(!searching); setQuery(""); }} className={ICON_BTN}><Search /></button>
-            {data.machine.length > 0 && (
+            <Link
+              href={`/${workspaceId}/settings#skills`}
+              aria-label={t("Manage in Settings")}
+              title={t("Manage in Settings")}
+              className={`${GHOST_BTN} ml-0.5 max-[600px]:w-[30px] max-[600px]:justify-center max-[600px]:px-0`}
+            >
+              <SlidersHorizontal aria-hidden />
+              <span className="max-[600px]:hidden">{t("Manage in Settings")}</span>
+            </Link>
+            {showImportAction && (
               <button type="button" onClick={() => setImportOpen(true)} className={`${GHOST_BTN} ml-0.5 max-[600px]:hidden`}>
                 <Laptop aria-hidden />{t("Import local")}
               </button>
@@ -187,9 +246,9 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
           </span>
           <h2 className="m-0 mb-1.5 text-lead font-semibold text-text">{t("No shared skills yet")}</h2>
           <p className="m-0 mb-4 max-w-[420px] text-body leading-[1.6] text-muted">{t("Skills are reusable instructions and workflows that any agent can follow.")}</p>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-center gap-2">
             <button type="button" onClick={() => setCreating(true)} className={PRIMARY_BTN}><Plus />{t("New skill")}</button>
-            {data.machine.length > 0 && (
+            {showImportAction && (
               <button type="button" onClick={() => setImportOpen(true)} className={GHOST_BTN}><Laptop />{t("Import from this computer")}</button>
             )}
           </div>
@@ -197,36 +256,47 @@ export function SkillsTab({ workspaceId, viewerId, tabs, data }: { workspaceId: 
       ) : (
       <div className="min-h-0 flex-1 overflow-y-auto pb-6">
         <div className="max-w-[1160px] px-2 pt-2">
-          <div className={`${GRID} min-h-9 text-meta font-medium text-faint max-[600px]:hidden`} aria-hidden>
+          <div className={`${GRID} min-h-9 text-meta font-medium text-faint max-[760px]:hidden`} aria-hidden>
             <span /><span>{t("Skill")}</span><span>{t("Used by")}</span><span>{t("Author")}</span><span />
           </div>
           {skills.map((skill) => {
             const onMine = isMountedOnMyAgent(skill);
             return (
               <div key={skill.id} data-skill-row={skill.slug}
-                onClick={(event) => { if (!(event.target as HTMLElement).closest("button")) router.push(`/${workspaceId}/team/skills/${skill.id}`); }}
+                onClick={(event) => { if (!(event.target as HTMLElement).closest("button,a")) router.push(`/${workspaceId}/team/skills/${skill.id}`); }}
                 className={`${GRID} min-h-14 cursor-pointer text-body hover:bg-surface`}>
                 <BookOpen size={16} className="text-muted" aria-hidden />
                 <span className="min-w-0">
                   <span className="block truncate text-text">{skill.name}</span>
                   <span className="mt-0.5 block truncate text-small text-faint">{skill.description}</span>
                 </span>
-                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[600px]:hidden"><MountedOn skill={skill} /></span>
-                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[600px]:hidden">
+                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[760px]:hidden"><MountedOn skill={skill} /></span>
+                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[760px]:hidden">
                   {skill.createdBy
                     ? <><AssigneeAvatar displayName={skill.createdBy.displayName} avatar={skill.createdBy.avatar} size={20} /><span className="truncate">{skill.createdBy.id === viewerId ? t("You") : skill.createdBy.displayName}</span></>
                     : "—"}
                 </span>
-                <span className="flex justify-end">
+                <span className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    disabled={installingId === skill.id || runnerOffline}
+                    aria-label={t("Install locally")}
+                    title={runnerOffline ? t("Your computer is offline") : t("Install locally")}
+                    onClick={() => void installLocally(skill)}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-bg px-2 text-meta text-text transition-colors hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-45 max-[600px]:w-7 max-[600px]:justify-center max-[600px]:px-0"
+                  >
+                    <Download size={12} aria-hidden />
+                    <span className="max-[600px]:hidden">{installingId === skill.id ? t("Installing…") : t("Install locally")}</span>
+                  </button>
                   {myAgent && (
                     <button
                       type="button"
                       disabled={mountingId === skill.id}
                       onClick={() => void toggleMountOnMyAgent(skill)}
-                      className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-meta transition-colors disabled:opacity-50 ${
+                      className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-meta transition-colors disabled:opacity-50 ${
                         onMine
-                          ? "bg-elevated font-medium text-text hover:bg-active"
-                          : "text-muted hover:bg-elevated hover:text-text"
+                          ? "border border-border bg-surface font-medium text-text hover:bg-elevated"
+                          : "border border-transparent text-muted hover:bg-elevated hover:text-text"
                       }`}
                     >
                       {onMine ? <><Check size={12} aria-hidden />{t("On My agent")}</> : <><Plus size={12} aria-hidden />{t("Use on My agent")}</>}
@@ -334,9 +404,12 @@ function NewSkillDialog({ workspaceId, agents, onClose }: { workspaceId: string;
   const [error, setError] = useState<string | null>(null);
   const others = agents.filter((agent) => !agent.canManage);
   const managers = [...new Set(others.map((agent) => (agent.managerName ?? "").split(/\s+/)[0]).filter(Boolean))];
+  const slugPreview = slugOf(name) || (name.trim() ? t("Auto-generated folder slug") : "");
 
   const create = async () => {
+    if (!name.trim()) return;
     setBusy(true);
+    setError(null);
     const result = await createSkillAction(workspaceId, { name, description, files }, mountOn);
     setBusy(false);
     if (!result.ok) { setError(result.error); return; }
@@ -348,23 +421,23 @@ function NewSkillDialog({ workspaceId, agents, onClose }: { workspaceId: string;
     <DialogFrame from={t("New skill")} onClose={onClose} width={680} top={64}
       footer={(
         <>
-          <span className="text-small text-faint">{error ? <span className="text-[#d93025]">{error}</span> : t("Used from the next run that starts after saving")}</span>
+          <span className="text-small text-faint">{error ? <span className="text-[#d93025]">{t(error)}</span> : t("Used from the next run that starts after saving")}</span>
           <span className="flex-1" />
           <button type="button" onClick={onClose} className={GHOST_BTN}>{t("Cancel")}</button>
           <button type="button" disabled={busy || !name.trim()} onClick={() => void create()} className={`${PRIMARY_BTN} disabled:opacity-40`}>{t("Create skill")}</button>
         </>
       )}>
       <div className="flex flex-col gap-3.5 pt-1" data-new-skill>
-        <div className="grid grid-cols-[200px_minmax(0,1fr)] gap-3">
+        <div className="grid grid-cols-[200px_minmax(0,1fr)] gap-3 max-[600px]:grid-cols-1">
           <label className="flex flex-col gap-1.5"><span className={LABEL}>{t("Name")}</span>
-            <input autoFocus value={name} onChange={(event) => setName(event.target.value)} aria-label={t("Name")} className={FIELD} />
+            <input autoFocus value={name} onChange={(event) => { setName(event.target.value); if (error) setError(null); }} aria-label={t("Name")} className={FIELD} />
           </label>
           <label className="flex flex-col gap-1.5"><span className={LABEL}>{t("Description")}</span>
-            <input value={description} onChange={(event) => setDescription(event.target.value)} aria-label={t("Description")} placeholder={t("What it’s for: agents pick skills by this line")} className={`${FIELD} placeholder:text-faint`} />
+            <input value={description} onChange={(event) => { setDescription(event.target.value); if (error) setError(null); }} aria-label={t("Description")} placeholder={t("What it’s for: agents pick skills by this line")} className={`${FIELD} placeholder:text-faint`} />
           </label>
         </div>
         <div className="flex flex-col gap-1.5"><span className={LABEL}>{t("Files")}</span>
-          <FilesEditor files={files} active={active} onActive={setActive} editing slug={slugOf(name)} description={description}
+          <FilesEditor files={files} active={active} onActive={setActive} editing slug={slugPreview} description={description}
             onChange={(path, body) => setFiles((list) => list.map((file) => (file.path === path ? { ...file, body } : file)))}
             onAdd={(path) => { setFiles((list) => (list.some((file) => file.path === path) ? list : [...list, { path, body: "" }])); setActive(path); }}
             onRemove={(path) => { setFiles((list) => list.filter((file) => file.path !== path)); setActive(SKILL_FILE); }} />
@@ -412,6 +485,7 @@ function editNote(before: string, after: string): string {
 
 export function SkillPage({ workspaceId, viewerId, viewerName, data }: { workspaceId: string; viewerId: string; viewerName: string; data: SkillPageData }) {
   const t = useT();
+  const { toast } = useUI();
   const router = useRouter();
   const now = useMemo(() => new Date(), []);
   const { skill, agents } = data;
@@ -420,6 +494,7 @@ export function SkillPage({ workspaceId, viewerId, viewerName, data }: { workspa
   const [description, setDescription] = useState(skill.description);
   const [active, setActive] = useState(SKILL_FILE);
   const [busy, setBusy] = useState(false);
+  const [installing, setInstalling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const creator = skill.createdBy;
@@ -429,6 +504,7 @@ export function SkillPage({ workspaceId, viewerId, viewerName, data }: { workspa
   const discard = () => { setFiles(skill.files); setDescription(skill.description); setEditing(false); setError(null); };
   const save = async () => {
     setBusy(true);
+    setError(null);
     const before = bodyOf(skill.files.find((file) => file.path === SKILL_FILE)?.body ?? "");
     const after = bodyOf(files.find((file) => file.path === SKILL_FILE)?.body ?? "");
     const result = await updateSkillAction(workspaceId, skill.id, {
@@ -439,6 +515,17 @@ export function SkillPage({ workspaceId, viewerId, viewerName, data }: { workspa
     if (!result.ok) { setError(result.error); return; }
     setEditing(false);
     router.refresh();
+  };
+  const installLocally = async () => {
+    if (installing) return;
+    setInstalling(true);
+    const res = await installTeamSkillLocallyAction(workspaceId, skill.id);
+    setInstalling(false);
+    if (!res.ok) {
+      toast(t(res.error));
+      return;
+    }
+    toast(t("Installed to {path}", { path: res.data.path }));
   };
   const toggle = async (agent: SkillAgent, on: boolean) => {
     const result = await setSkillOnAgentAction(workspaceId, skill.id, agent.id, on);
@@ -476,15 +563,26 @@ export function SkillPage({ workspaceId, viewerId, viewerName, data }: { workspa
               <button type="button" disabled={busy} onClick={() => void save()} className={`${PRIMARY_BTN} ml-1 disabled:opacity-50`}>{t("Save changes")}</button>
             </>
           ) : (
-            <Menu align="right" width={200} ariaLabel={t("More for {name}", { name: skill.name })} triggerClassName={ICON_BTN} trigger={<Ellipsis size={16} />}>
-              {(close) => (
-                <>
-                  {skill.canEdit && <MenuItem onSelect={() => { close(); setEditing(true); }}>{t("Edit skill")}</MenuItem>}
-                  <MenuItem onSelect={() => { close(); void navigator.clipboard?.writeText(skill.files.find((file) => file.path === SKILL_FILE)?.body ?? ""); }}>{t("Copy SKILL.md")}</MenuItem>
-                  {skill.canEdit && <MenuItem danger onSelect={() => { close(); setDeleting(true); }}>{t("Delete skill")}</MenuItem>}
-                </>
-              )}
-            </Menu>
+            <>
+              <button
+                type="button"
+                disabled={installing}
+                onClick={() => void installLocally()}
+                className="inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-bg px-2.5 text-small text-text transition-colors hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Download size={12} aria-hidden />
+                <span>{installing ? t("Installing…") : t("Install locally")}</span>
+              </button>
+              <Menu align="right" width={200} ariaLabel={t("More for {name}", { name: skill.name })} triggerClassName={ICON_BTN} trigger={<Ellipsis size={16} />}>
+                {(close) => (
+                  <>
+                    {skill.canEdit && <MenuItem onSelect={() => { close(); setEditing(true); }}>{t("Edit skill")}</MenuItem>}
+                    <MenuItem onSelect={() => { close(); void navigator.clipboard?.writeText(skill.files.find((file) => file.path === SKILL_FILE)?.body ?? ""); }}>{t("Copy SKILL.md")}</MenuItem>
+                    {skill.canEdit && <MenuItem danger onSelect={() => { close(); setDeleting(true); }}>{t("Delete skill")}</MenuItem>}
+                  </>
+                )}
+              </Menu>
+            </>
           )}
         />
         {!skill.canEdit && creator && (
@@ -494,7 +592,7 @@ export function SkillPage({ workspaceId, viewerId, viewerName, data }: { workspa
           </div>
         )}
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 pt-3 pb-5">
-          {error && <p className="m-0 text-small text-[#d93025]">{error}</p>}
+          {error && <p className="m-0 text-small text-[#d93025]">{t(error)}</p>}
           <FilesEditor files={files} active={active} onActive={setActive} editing={editing} ring={editing} slug={skill.slug} description={description} onDescription={setDescription}
             onChange={(path, body) => setFiles((list) => list.map((file) => (file.path === path ? { ...file, body } : file)))}
             onAdd={(path) => { setFiles((list) => (list.some((file) => file.path === path) ? list : [...list, { path, body: "" }])); setActive(path); }}
