@@ -619,7 +619,7 @@ export function NewIssueDialog({ workspaceId }: { workspaceId: string }) {
             <span className="flex-1" />
             <label className="inline-flex cursor-pointer items-center gap-2 text-small text-muted">
               <input type="checkbox" role="switch" checked={continueCreating} onChange={event=>setContinueCreating(event.target.checked)} className="peer sr-only"/>
-              <span aria-hidden className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${continueCreating ? "bg-control-accent" : "bg-border-strong"}`}>
+              <span aria-hidden className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${continueCreating ? "bg-accent" : "bg-border-strong"}`}>
                 <span className={`absolute top-0.5 size-3.5 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,.2)] transition-[left] ${continueCreating ? "left-[14px]" : "left-0.5"}`} />
               </span>
               {t("Create and continue")}

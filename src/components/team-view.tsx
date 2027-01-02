@@ -1,7 +1,8 @@
 "use client";
-import { useRouter } from "next/navigation";
-import { Bot, Copy, Ellipsis, Lock, Pause, Play, Plus, Search, UserPlus } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { BookOpen, Bot, Ellipsis, Lock, Pause, Play, Plus, Search, UserPlus } from "lucide-react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { InviteDialog } from "@/components/invite-dialog";
 import { useLocale, useT } from "@/components/i18n-context";
@@ -11,7 +12,7 @@ import { ROLE_LABEL } from "@/lib/org/roles";
 import type { TeamAgent, TeamOverview, TeamPerson } from "@/lib/org/team";
 import type { JoinInvite } from "@/lib/issues";
 import { EditAgentLoader } from "@/components/agent-page";
-import { copyAgentSpecToMyAgentAction, setAgentAcceptingAction } from "@/app/agent-org-actions";
+import { setAgentAcceptingAction } from "@/app/agent-org-actions";
 import { useUI } from "@/components/ui-context";
 import { HARNESS_LABEL } from "@/lib/org/harness-labels";
 import { SkillsTab } from "@/components/skills-view";
@@ -77,20 +78,22 @@ function personLastActive(person: TeamPerson, now: Date, locale: string, t: Retu
   return minutes < 60 ? t("{n}m ago", { n: minutes }) : t("{n}h ago", { n: Math.floor(minutes / 60) });
 }
 
-// Team › Shared agents: face, name over how it runs, manager, status, quick copy + menu.
-const AGENT_GRID = "grid grid-cols-[28px_minmax(0,1fr)_160px_130px_auto] items-center gap-3 rounded-lg px-3 max-[600px]:grid-cols-[28px_minmax(0,1fr)_auto] max-[600px]:gap-2.5 max-[600px]:px-2";
+// Team › Shared agents: face, name & description, mounted skills, manager & compute host, status, menu.
+const AGENT_GRID = "grid grid-cols-[28px_minmax(0,1.1fr)_minmax(0,1fr)_185px_112px_30px] items-center gap-3 rounded-lg px-3 max-[960px]:grid-cols-[28px_minmax(0,1fr)_175px_110px_30px] max-[600px]:grid-cols-[28px_minmax(0,1fr)_30px] max-[600px]:gap-2.5 max-[600px]:px-2";
 
-/** "Codex · on Alex’s Mac · 3 skills", "Built-in API agent · runs on the server · 2 skills". */
-function agentLine(agent: TeamAgent, viewerId: string, serverMode: boolean, t: ReturnType<typeof useT>): string {
-  const parts: string[] = [t(HARNESS_LABEL[agent.source === "api" ? "api" : agent.engine] ?? agent.engine)];
-  if (agent.source === "api") parts.push(t("runs on the server"));
-  else if (!serverMode) parts.push(t("on this computer"));
-  else if (agent.managerId) {
+/** "Codex · Your Mac", "Codex · Alex’s Mac", or "Built-in API · Server". */
+function agentComputeLine(agent: TeamAgent, viewerId: string, serverMode: boolean, t: ReturnType<typeof useT>): string {
+  const engine = agent.source === "api" ? t("Built-in API") : t(HARNESS_LABEL[agent.engine] ?? agent.engine);
+  if (agent.source === "api") return `${engine} · ${t("Server")}`;
+  if (!serverMode) return `${engine} · ${t("This computer")}`;
+  if (agent.managerId) {
     const device = agent.device ?? t("computer");
-    parts.push(agent.managerId === viewerId ? t("on your {device}", { device }) : t("on {name}’s {device}", { name: (agent.managerName ?? "").split(/\s+/)[0], device }));
+    const where = agent.managerId === viewerId
+      ? t("Your {device}", { device })
+      : t("{name}’s {device}", { name: (agent.managerName ?? "").split(/\s+/)[0], device });
+    return `${engine} · ${where}`;
   }
-  if (agent.skills) parts.push(agent.skills === 1 ? t("1 skill") : t("{n} skills", { n: agent.skills }));
-  return parts.join(" · ");
+  return engine;
 }
 
 export function AgentStatus({ agent, t }: { agent: TeamAgent; t: ReturnType<typeof useT> }) {
@@ -127,16 +130,43 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
   const locale = useLocale();
   const { toast } = useUI();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const createParam = searchParams.get("createAgent");
+  const skillParam = searchParams.get("skill");
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const [inviting, setInviting] = useState(false);
   /** The agent in Edit agent; "" is New agent. */
   const [editing, setEditing] = useState<string | null>(null);
+  const queryKey = tab === "agents" && createParam === "1" ? `1:${skillParam ?? ""}` : "";
+  const [prevQueryKey, setPrevQueryKey] = useState(queryKey);
+  const [dismissedQueryKey, setDismissedQueryKey] = useState("");
+  if (prevQueryKey !== queryKey) {
+    setPrevQueryKey(queryKey);
+    if (dismissedQueryKey) setDismissedQueryKey("");
+  }
+  const openFromQuery = Boolean(queryKey) && dismissedQueryKey !== queryKey;
+  const activeEditing = editing !== null ? editing : openFromQuery ? "" : null;
+  const activeInitialSkillId = editing === null && openFromQuery ? skillParam : null;
+
+  const handleCloseEdit = useCallback((outcome?: { created?: boolean }) => {
+    setEditing(null);
+    if (queryKey) setDismissedQueryKey(queryKey);
+    if (!outcome?.created && (createParam || skillParam)) {
+      router.replace(`/${workspaceId}/team?tab=agents`, { scroll: false });
+    }
+  }, [createParam, queryKey, router, skillParam, workspaceId]);
+
   const now = useMemo(() => new Date(), []);
   const tabs = teamTabs(workspaceId, team, tab, t);
   const needle = query.trim().toLowerCase();
   const people = team.people.filter((person) => !needle || person.displayName.toLowerCase().includes(needle) || (person.email ?? "").toLowerCase().includes(needle));
-  const agents = team.agents.filter((agent) => !needle || agent.name.toLowerCase().includes(needle) || agent.description.toLowerCase().includes(needle));
+  const agents = team.agents.filter((agent) =>
+    !needle
+    || agent.name.toLowerCase().includes(needle)
+    || agent.description.toLowerCase().includes(needle)
+    || agent.skillItems.some((sk) => sk.name.toLowerCase().includes(needle))
+  );
 
   const personRow = (person: TeamPerson) => (
     <div key={person.id} className={`${ROW} cursor-pointer hover:bg-active`} data-team-row="person"
@@ -168,46 +198,66 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
     </div>
   );
 
-  const sharedRow = (agent: TeamAgent) => (
-    <div key={agent.id} className={`group ${AGENT_GRID} min-h-[60px] cursor-pointer text-body hover:bg-surface`} data-team-row="agent"
-      onClick={(event) => { if (!(event.target as HTMLElement).closest("button,[role=menu]")) router.push(`/${workspaceId}/team/agents/${agent.id}`); }}>
-      <AgentFace size={28} />
-      <span className="min-w-0">
-        <span className="block truncate text-body text-text">{agent.name}</span>
-        <span className="mt-0.5 block truncate text-meta tabular-nums text-faint">{agentLine(agent, viewerId, serverMode, t)}</span>
-        <span className="mt-0.5 hidden max-[600px]:flex"><AgentStatus agent={agent} t={t} /></span>
+  const renderSkillChips = (skillItems: TeamAgent["skillItems"]) => {
+    if (skillItems.length === 0) return <span className="text-meta text-faint">—</span>;
+    const shown = skillItems.slice(0, 3);
+    const extra = skillItems.length - shown.length;
+    return (
+      <span className="flex flex-wrap items-center gap-1">
+        {shown.map((sk) => (
+          <Link
+            key={sk.id}
+            href={`/${workspaceId}/team/skills/${sk.id}`}
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-bg px-2 text-meta text-muted transition-colors hover:border-border-strong hover:bg-active hover:text-text"
+          >
+            <BookOpen size={11} aria-hidden />
+            <span className="max-w-[140px] truncate">{sk.name}</span>
+          </Link>
+        ))}
+        {extra > 0 && (
+          <span className="inline-flex h-6 items-center rounded-md border border-border bg-surface px-1.5 text-meta tabular-nums text-faint">
+            +{extra}
+          </span>
+        )}
       </span>
-      <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted max-[600px]:hidden">
-        {agent.managerId
-          ? <><AssigneeAvatar displayName={agent.managerName ?? ""} avatar={agent.managerAvatar} size={20} /><span className="truncate">{agent.managerId === viewerId ? t("You") : agent.managerName}</span></>
-          : <span className="text-faint">{t("No manager")}</span>}
-      </span>
-      <span className="max-[600px]:hidden"><AgentStatus agent={agent} t={t} /></span>
-      <span className="flex items-center justify-end gap-1">
-        <button
-          type="button"
-          onClick={() => {
-            void copyAgentSpecToMyAgentAction(workspaceId, agent.id).then((res) => {
-              if (!res.ok) toast(t(res.error));
-              else toast(t("Copied to My agent"));
-            });
-          }}
-          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-caption text-muted opacity-0 transition-opacity hover:bg-elevated hover:text-text focus-visible:opacity-100 group-hover:opacity-100 max-[600px]:hidden"
-        >
-          <Copy size={12} aria-hidden />
-          {t("Copy to My agent")}
-        </button>
+    );
+  };
+
+  const sharedRow = (agent: TeamAgent) => {
+    const compute = agentComputeLine(agent, viewerId, serverMode, t);
+    const subtitle = agent.description.trim() || compute;
+    return (
+      <div key={agent.id} className={`group ${AGENT_GRID} min-h-[60px] cursor-pointer py-2 text-body hover:bg-surface`} data-team-row="agent"
+        onClick={(event) => { if (!(event.target as HTMLElement).closest("button,a,[role=menu]")) router.push(`/${workspaceId}/team/agents/${agent.id}`); }}>
+        <AgentFace size={28} />
+        <span className="min-w-0">
+          <span className="block truncate text-body text-text">{agent.name}</span>
+          <span className="mt-0.5 block truncate text-meta text-faint">{subtitle}</span>
+          <span className="mt-1 hidden items-center gap-2 max-[600px]:flex">
+            <AgentStatus agent={agent} t={t} />
+            {agent.description.trim() && <span className="truncate text-caption text-faint">{compute}</span>}
+          </span>
+          {agent.skillItems.length > 0 && (
+            <span className="mt-1.5 hidden max-[960px]:flex">{renderSkillChips(agent.skillItems)}</span>
+          )}
+        </span>
+        <span className="min-w-0 max-[960px]:hidden">
+          {renderSkillChips(agent.skillItems)}
+        </span>
+        <span className="min-w-0 max-[600px]:hidden">
+          <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-small text-muted">
+            {agent.managerId
+              ? <><AssigneeAvatar displayName={agent.managerName ?? ""} avatar={agent.managerAvatar} size={20} /><span className="truncate">{agent.managerId === viewerId ? t("You") : agent.managerName}</span></>
+              : <span className="text-faint">{t("No manager")}</span>}
+          </span>
+          <span className="mt-0.5 block truncate text-caption text-faint">{compute}</span>
+        </span>
+        <span className="max-[600px]:hidden"><AgentStatus agent={agent} t={t} /></span>
         <RowMenu label={t("More for {name}", { name: agent.name })}>
           {(close) => (
             <>
               <MenuItem onSelect={() => { close(); router.push(`/${workspaceId}/team/agents/${agent.id}`); }}>{t("Open")}</MenuItem>
-              <MenuItem onSelect={() => {
-                close();
-                void copyAgentSpecToMyAgentAction(workspaceId, agent.id).then((res) => {
-                  if (!res.ok) toast(t(res.error));
-                  else toast(t("Copied to My agent"));
-                });
-              }}><Copy size={13} aria-hidden />{t("Copy to My agent")}</MenuItem>
               {(isAdmin || agent.managerId === viewerId) && agent.managerId && (
                 <MenuItem onSelect={() => {
                   close();
@@ -224,16 +274,25 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
             </>
           )}
         </RowMenu>
-      </span>
-    </div>
-  );
+      </div>
+    );
+  };
 
   if (tab === "skills" && skills) return <SkillsTab workspaceId={workspaceId} viewerId={viewerId} tabs={tabs} data={skills} />;
 
   if (tab === "agents") {
     return (
       <div className="flex min-h-0 flex-1 flex-col" data-team-view={tab}>
-        {editing !== null && <EditAgentLoader workspaceId={workspaceId} viewerId={viewerId} agentId={editing} serverMode={serverMode} onClose={() => setEditing(null)} />}
+        {activeEditing !== null && (
+          <EditAgentLoader
+            workspaceId={workspaceId}
+            viewerId={viewerId}
+            agentId={activeEditing}
+            serverMode={serverMode}
+            initialSkillId={activeEditing === "" ? activeInitialSkillId : null}
+            onClose={handleCloseEdit}
+          />
+        )}
         <PageHead
           title={t("Team")}
           tabs={tabs}
@@ -261,7 +320,12 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
           <div className="max-w-[1160px] px-2 pt-2">
             {agents.length > 0 && (
               <div className={`${AGENT_GRID} min-h-9 text-meta font-medium text-faint max-[600px]:hidden`} aria-hidden>
-                <span /><span>{t("Shared agent")}</span><span>{t("Host")}</span><span>{t("Status")}</span><span />
+                <span />
+                <span>{t("Shared agent")}</span>
+                <span className="max-[960px]:hidden">{t("Mounted skills")}</span>
+                <span>{t("Host")}</span>
+                <span>{t("Status")}</span>
+                <span />
               </div>
             )}
             {agents.map(sharedRow)}
@@ -269,7 +333,7 @@ export function TeamView({ workspaceId, viewerId, team, tab, invite, isAdmin, se
               <p className="max-w-[58ch] px-3 py-8 text-small leading-relaxed text-faint">
                 {needle
                   ? t("No matching shared agents.")
-                  : t("No shared agents yet. Share an agent running on your computer so teammates can assign tasks to it or copy its skills to My agent.")}
+                  : t("No shared agents yet. Share an agent running on your computer so teammates can assign tasks to it.")}
               </p>
             )}
           </div>

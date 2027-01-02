@@ -154,7 +154,7 @@ async function main() {
     [sharedAgent.id, zhouAgent.id]
   );
   // Lin's skillPage puts My agent at the top!
-  const linSkillPage = skillPage.skillPage("ws-lab", "u-lin", skill.id);
+  const linSkillPage = await skillPage.skillPage("ws-lab", "u-lin", skill.id);
   assert.equal(linSkillPage.agents[0]?.personal, true, "My agent appears at top of skill Mounted on");
   assert.equal(linSkillPage.agents[0]?.mounted, false, "not mounted on Lin's personal agent yet");
   // Lin's listSkills does not leak Zhou's personal mount!

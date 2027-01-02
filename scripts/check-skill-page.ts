@@ -38,11 +38,14 @@ async function main() {
   // 1. In use, then off, then on no agent.
   assert.deepEqual(skills.listSkills("ws").map((skill) => skill.name), ["Run the tests", "Check licenses", "Field data QC"]);
 
-  // 2. Rain's view of a skill on Builder: Builder (not hers, switch locked) and Scout, which she manages.
-  const view = page.skillPage("ws", "rain", used.id);
-  assert.deepEqual(view.agents.map((agent) => [agent.name, agent.mounted, agent.canManage]), [["Builder", true, false], ["Scout", false, true]]);
+  // 2. Rain's view of a skill on Builder: My agent (always mountable), Builder (not hers, switch locked) and Scout, which she manages.
+  const view = await page.skillPage("ws", "rain", used.id);
+  assert.deepEqual(
+    view.agents.map((agent) => [agent.name, agent.mounted, agent.canManage]),
+    [["My agent", false, true], ["Builder", true, false], ["Scout", false, true]]
+  );
   assert.equal(view.skill.canEdit, false, "Alex made it");
-  assert.equal(page.skillPage("ws", "alex", used.id).agents.length, 1, "Alex manages no agent it is not on");
+  assert.equal((await page.skillPage("ws", "alex", used.id)).agents.filter((a) => !a.personal).length, 1, "Alex manages no shared agent it is not on");
 
   // 3. The switch: on mounts, off turns off, on again turns back on; only the manager or an admin.
   skills.setSkillOnAgent("ws", "rain", scout.id, used.id, true);
@@ -61,10 +64,13 @@ async function main() {
     harnesses: [], models: {}, keyed: [], editModel: null,
     skills: [skill("pdf", "/Users/rain/.agents/skills/pdf/SKILL.md", true), skill("openai-docs", "/home/rain/.codex/skills/openai-docs/SKILL.md", true), skill("plugin-thing", "/Users/rain/.codex/plugins/x/SKILL.md", false)],
   } as never);
-  assert.deepEqual(await page.machineSkills("rain"), [
-    { name: "openai-docs", path: "~/.codex/skills/openai-docs", updatedAt: "2026-11-12T10:00:00.000Z" },
-    { name: "pdf", path: "~/.agents/skills/pdf", updatedAt: "2026-11-12T10:00:00.000Z" },
-  ]);
+  assert.deepEqual(
+    (await page.machineSkills("rain")).map(({ name, path, sourceRoot, updatedAt }) => ({ name, path, sourceRoot, updatedAt })),
+    [
+      { name: "openai-docs", path: "~/.codex/skills/openai-docs", sourceRoot: "~/.codex/skills", updatedAt: "2026-11-12T10:00:00.000Z" },
+      { name: "pdf", path: "~/.agents/skills/pdf", sourceRoot: "~/.agents/skills", updatedAt: "2026-11-12T10:00:00.000Z" },
+    ]
+  );
   assert.deepEqual(await page.machineSkills("sam"), [], "no runner, nothing listed");
 
   console.log("check-skill-page: ok");

@@ -590,12 +590,16 @@ async function execute(run: ClaimedRun): Promise<void> {
               // A delegation payload is replaced by beginDelegation before it reaches a runner.
               yield { type: "error" as const, message: "This delegated run was not prepared on the server." };
             })();
+    let sentTerminal = false;
     for await (const event of events) {
       timer.event(event);
       await sender.push(event);
-      if (event.type === "error" || event.type === "done") break;
+      if (event.type === "error" || event.type === "done") {
+        sentTerminal = true;
+        break;
+      }
     }
-    await sender.push({ type: "done" });
+    if (!sentTerminal) await sender.push({ type: "done" });
   } catch (err) {
     await sender.push({ type: "error", message: err instanceof Error ? err.message : "The run failed on this computer." });
   } finally {

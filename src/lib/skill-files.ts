@@ -200,16 +200,94 @@ export function scanLocalSkills(): AgentSkill[] {
   return found.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function collectSkillFiles(dir: string, relBase = "", acc: { files: SkillFile[]; totalBytes: number } = { files: [], totalBytes: 0 }): SkillFile[] {
+export type SkippedSkillFile = { path: string; reason: string };
+
+const SENSITIVE_NAME_RE =
+  /(^|[._-])(secret|secrets|token|tokens|credential|credentials|apikey|api_key|passwd|password)([._-]|$)/i;
+const SENSITIVE_EXT_RE = /\.(key|pem|p12|pfx|jks|env)$/i;
+const LOCAL_OVERRIDE_RE = /(^|[/.])[^/]+\.local(\.[^/]+)?$/i;
+const SSH_KEY_RE = /^(id_rsa|id_ed25519|id_ecdsa)(\..*)?$/i;
+
+function escapeRegex(text: string): string {
+  return text.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+}
+
+function globToRegex(pattern: string): RegExp {
+  const escaped = escapeRegex(pattern).replace(/\\\*/g, "[^/]*").replace(/\\\?/g, "[^/]");
+  return new RegExp(`^${escaped}$`, "i");
+}
+
+/** Parse basic .gitignore rules inside a skill folder so ignored local files are never shared. */
+function loadGitignoreMatcher(rootDir: string): (relPath: string, isDir: boolean) => boolean {
+  const file = path.join(rootDir, ".gitignore");
+  let raw = "";
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch {
+    return () => false;
+  }
+  const rules: { dirOnly: boolean; anchored: boolean; match: (rel: string, base: string) => boolean }[] = [];
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith("!")) continue;
+    const dirOnly = line.endsWith("/");
+    const clean = line.replace(/^\/+/, "").replace(/\/+$/, "");
+    if (!clean) continue;
+    const anchored = line.startsWith("/") || clean.includes("/");
+    const re = globToRegex(clean);
+    rules.push({
+      dirOnly,
+      anchored,
+      match: (rel, base) => (anchored ? re.test(rel) : re.test(base) || re.test(rel)),
+    });
+  }
+  return (relPath, isDir) => {
+    const norm = relPath.replaceAll("\\", "/").replace(/^\/+/, "");
+    const base = path.posix.basename(norm);
+    for (const rule of rules) {
+      if (rule.dirOnly && !isDir) continue;
+      if (rule.match(norm, base)) return true;
+    }
+    return false;
+  };
+}
+
+function sensitiveSkipReason(relPath: string, stat: fs.Stats): string | null {
+  const norm = relPath.replaceAll("\\", "/");
+  const base = path.posix.basename(norm);
+  const isMarkdown = /\.md$/i.test(base);
+  if (LOCAL_OVERRIDE_RE.test(norm)) return "local config (*.local.*)";
+  if (SENSITIVE_EXT_RE.test(base) || /^\.env(\.|$)/i.test(base) || SSH_KEY_RE.test(base)) {
+    return "sensitive key or env file";
+  }
+  if (!isMarkdown && SENSITIVE_NAME_RE.test(base)) {
+    return "sensitive credential filename";
+  }
+  if (process.platform !== "win32" && !isMarkdown && (stat.mode & 0o077) === 0) {
+    return "private file permissions (0600)";
+  }
+  return null;
+}
+
+function collectSkillFiles(
+  dir: string,
+  relBase = "",
+  acc: {
+    files: SkillFile[];
+    skipped: SkippedSkillFile[];
+    totalBytes: number;
+    isIgnored: (rel: string, isDir: boolean) => boolean;
+  } = { files: [], skipped: [], totalBytes: 0, isIgnored: () => false }
+): { files: SkillFile[]; skipped: SkippedSkillFile[] } {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
-    return acc.files;
+    return { files: acc.files, skipped: acc.skipped };
   }
   for (const entry of entries) {
     if (acc.files.length >= MAX_LOCAL_FILES) break;
-    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "__pycache__") continue;
     const full = path.join(dir, entry.name);
     const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
     let stat: fs.Stats;
@@ -219,10 +297,23 @@ function collectSkillFiles(dir: string, relBase = "", acc: { files: SkillFile[];
       continue;
     }
     if (stat.isDirectory()) {
+      if (acc.isIgnored(rel, true)) {
+        acc.skipped.push({ path: `${rel}/`, reason: ".gitignore" });
+        continue;
+      }
       if (rel.split("/").length <= 3) collectSkillFiles(full, rel, acc);
       continue;
     }
     if (!stat.isFile() || BINARY_EXT.test(entry.name)) continue;
+    if (acc.isIgnored(rel, false)) {
+      acc.skipped.push({ path: rel, reason: ".gitignore" });
+      continue;
+    }
+    const secretReason = sensitiveSkipReason(rel, stat);
+    if (secretReason) {
+      acc.skipped.push({ path: rel, reason: secretReason });
+      continue;
+    }
     if (stat.size > MAX_LOCAL_FILE_BYTES) continue;
     if (acc.totalBytes + stat.size > MAX_LOCAL_SKILL_BYTES) continue;
     try {
@@ -234,13 +325,13 @@ function collectSkillFiles(dir: string, relBase = "", acc: { files: SkillFile[];
       continue;
     }
   }
-  return acc.files;
+  return { files: acc.files, skipped: acc.skipped };
 }
 
-/** Read a managed local skill folder by folder name/slug or SKILL.md path. */
+/** Read a managed local skill folder by folder name/slug or SKILL.md path (honoring .gitignore & sensitive-file guards). */
 export function readLocalSkillFolder(
   nameOrPath: string
-): { slug: string; name: string; description: string; path: string; files: SkillFile[] } | null {
+): { slug: string; name: string; description: string; path: string; files: SkillFile[]; skipped: SkippedSkillFile[] } | null {
   const target = nameOrPath.trim();
   if (!target) return null;
   let skillFile: string | null = null;
@@ -266,7 +357,8 @@ export function readLocalSkillFolder(
     return null;
   }
   const meta = parseSkillMarkdownMeta(rawSkillMd, folderName);
-  const files = collectSkillFiles(dir);
+  const isIgnored = loadGitignoreMatcher(dir);
+  const { files, skipped } = collectSkillFiles(dir, "", { files: [], skipped: [], totalBytes: 0, isIgnored });
   // Ensure SKILL.md is first
   files.sort((a, b) => (a.path === "SKILL.md" ? -1 : b.path === "SKILL.md" ? 1 : a.path.localeCompare(b.path)));
   if (!files.some((f) => f.path === "SKILL.md")) {
@@ -279,6 +371,7 @@ export function readLocalSkillFolder(
     description: meta.description || meta.name || folderName,
     path: skillFile,
     files,
+    skipped,
   };
 }
 

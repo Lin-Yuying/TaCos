@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   BookOpen, ChevronDown, CircleCheck, CirclePause, CircleSlash, CircleX, Clock, Copy, Eye, ListFilter, LoaderCircle, Play, Plus, RotateCcw, Settings, User, X,
@@ -504,21 +504,46 @@ function Select({ label, value, children, width = 260 }: { label: string; value:
 }
 
 /** Opens Edit agent for `agentId` from a list, loading its setup first; "" opens New agent. */
-export function EditAgentLoader({ workspaceId, viewerId, agentId, serverMode, onClose }: { workspaceId: string; viewerId: string; agentId: string; serverMode: boolean; onClose: () => void }) {
+export function EditAgentLoader({ workspaceId, viewerId, agentId, serverMode, initialSkillId, onClose }: {
+  workspaceId: string;
+  viewerId: string;
+  agentId: string;
+  serverMode: boolean;
+  initialSkillId?: string | null;
+  onClose: (outcome?: { created?: boolean }) => void;
+}) {
   const [setup, setSetup] = useState<AgentSetup | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
   useEffect(() => {
     let live = true;
     void agentSetupAction(workspaceId, agentId).then((result) => {
       if (!live) return;
       if (result.ok) setSetup(result.data);
-      else onClose();
+      else onCloseRef.current();
     });
     return () => { live = false; };
-  }, [workspaceId, agentId, onClose]);
-  return setup ? <EditAgentDialog workspaceId={workspaceId} viewerId={viewerId} setup={setup} serverMode={serverMode} onClose={onClose} /> : null;
+  }, [workspaceId, agentId]);
+  return setup ? (
+    <EditAgentDialog
+      workspaceId={workspaceId}
+      viewerId={viewerId}
+      setup={setup}
+      serverMode={serverMode}
+      initialSkillId={initialSkillId}
+      onClose={onClose}
+    />
+  ) : null;
 }
 
-export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onClose }: { workspaceId: string; viewerId: string; setup: AgentSetup; serverMode: boolean; onClose: () => void }) {
+export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, initialSkillId, onClose }: {
+  workspaceId: string;
+  viewerId: string;
+  setup: AgentSetup;
+  serverMode: boolean;
+  initialSkillId?: string | null;
+  onClose: (outcome?: { created?: boolean }) => void;
+}) {
   const t = useT();
   const router = useRouter();
   const { agent } = setup;
@@ -532,7 +557,18 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
   const [instructions, setInstructions] = useState(agent.instructions);
   const [readonlyText, setReadonlyText] = useState((agent.sandboxReadonlyPaths ?? []).join("\n"));
   const [managerId, setManagerId] = useState<string | null>(agent.managerId);
-  const [mounted, setMounted] = useState<string[]>(setup.mounts.map((mount) => mount.id));
+  const [mounted, setMounted] = useState<string[]>(() => {
+    const initial = setup.mounts.map((mount) => mount.id);
+    if (
+      creating &&
+      initialSkillId &&
+      setup.skills.some((skill) => skill.id === initialSkillId) &&
+      !initial.includes(initialSkillId)
+    ) {
+      return [...initial, initialSkillId];
+    }
+    return initial;
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const skillName = new Map([...setup.skills, ...setup.mounts].map((skill) => [skill.id, skill.name]));
@@ -559,23 +595,27 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
     const result = await saveAgentAction(workspaceId, creating ? null : agent.id, draft);
     setBusy(false);
     if (!result.ok) { setError(result.error); return; }
-    onClose();
-    if (creating) router.push(`/${workspaceId}/team/agents/${result.data.id}`);
-    else router.refresh();
+    if (creating) {
+      onClose({ created: true });
+      router.push(`/${workspaceId}/team/agents/${result.data.id}`);
+    } else {
+      onClose();
+      router.refresh();
+    }
   };
 
   return (
-    <DialogFrame from={creating ? t("New agent") : t("Edit agent · {name}", { name: agent.name })} onClose={onClose} width={600} top={56}
+    <DialogFrame from={creating ? t("New agent") : t("Edit agent · {name}", { name: agent.name })} onClose={() => onClose()} width={600} top={56}
       footer={(
         <>
           <span className="text-small text-faint">{error ? <span className="text-[#d93025]">{error}</span> : creating ? t("Its first run starts when you assign it a task") : t("Changes apply to the next run")}</span>
           <span className="flex-1" />
-          <button type="button" onClick={onClose} className={GHOST_BTN}>{t("Cancel")}</button>
+          <button type="button" onClick={() => onClose()} className={GHOST_BTN}>{t("Cancel")}</button>
           <button type="button" disabled={busy || !name.trim()} onClick={() => void save()} className={PRIMARY_BTN}>{creating ? t("Create agent") : t("Save")}</button>
         </>
       )}>
       <div className="flex flex-col gap-3.5 pt-1" data-edit-agent>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 max-[520px]:grid-cols-1">
           <label className="flex flex-col gap-1.5"><span className={LABEL}>{t("Name")}</span>
             <input value={name} onChange={(event) => setName(event.target.value)} className={FIELD} aria-label={t("Name")} autoFocus={creating} />
           </label>
@@ -594,7 +634,7 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
         <label className="flex flex-col gap-1.5"><span className={LABEL}>{t("Purpose")}</span>
           <input value={description} onChange={(event) => setDescription(event.target.value)} placeholder={t("What it’s for, in one line")} className={`${FIELD} placeholder:text-faint`} aria-label={t("Purpose")} />
         </label>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 max-[520px]:grid-cols-1">
           <div className="flex flex-col gap-1.5"><span className={LABEL}>{t("Harness")}</span>
             <Select label={t("Harness")} width={310} value={<span className="truncate">{harnessText(chosen)}</span>}>
               {(close) => [...HARNESS_CHOICES, ...(setup.isAdmin || chosen === "api" ? ["api" as const] : [])].map((id) => {
@@ -638,7 +678,7 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
           </p>
         )}
         <div className="flex flex-col gap-1.5"><span className={LABEL}>{t("Approval")}</span>
-          <span className="inline-flex gap-px self-start rounded-lg bg-elevated p-0.5" role="radiogroup" aria-label={t("Approval")}>
+          <span className="inline-flex max-w-full flex-wrap gap-px self-start rounded-lg bg-elevated p-0.5" role="radiogroup" aria-label={t("Approval")}>
             {APPROVALS.map((key) => (
               <button key={key} type="button" role="radio" aria-checked={approval === key} onClick={() => setApproval(key)}
                 className={`inline-flex h-[26px] items-center rounded-md px-2.5 text-small ${approval === key ? "bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,.08)]" : "text-muted hover:text-text"}`}>
@@ -664,8 +704,8 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
         <div className="flex flex-col gap-1.5"><span className={LABEL}>{t("Skills")}</span>
           <div className="flex flex-wrap gap-1.5">
             {mounted.map((id) => (
-              <span key={id} className={CHIP}><BookOpen />{skillName.get(id) ?? id}
-                <button type="button" aria-label={t("Take off {name}", { name: skillName.get(id) ?? "" })} onClick={() => setMounted((list) => list.filter((item) => item !== id))} className="grid place-items-center text-muted hover:text-text"><X size={13} /></button>
+              <span key={id} className={`${CHIP} max-w-full`}><BookOpen className="shrink-0" /><span className="truncate">{skillName.get(id) ?? id}</span>
+                <button type="button" aria-label={t("Take off {name}", { name: skillName.get(id) ?? "" })} onClick={() => setMounted((list) => list.filter((item) => item !== id))} className="grid shrink-0 place-items-center text-muted hover:text-text"><X size={13} /></button>
               </span>
             ))}
             <Menu width={260} ariaLabel={t("Mount a skill")} triggerClassName={`${CHIP} border-dashed text-faint hover:text-text`} trigger={<><Plus />{t("Mount a skill")}</>}>

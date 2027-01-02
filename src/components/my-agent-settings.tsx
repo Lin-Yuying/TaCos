@@ -4,12 +4,13 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  ArrowRight, Bot, Check, ChevronDown, CircleDot, Ellipsis, Lock, MessageSquare, Pencil, Plus, X,
+  ArrowUpRight, Bot, Check, ChevronDown, CircleDot, Ellipsis, Lock, MessageSquare, Pencil, Plus, X,
 } from "lucide-react";
 import { Menu, MenuItem } from "@/components/menu";
 import { Switch } from "@/components/ui/dialog-frame";
 import { useSettingsHash, useSettingsPage } from "@/components/settings-shell";
 import { SETTINGS_GHOST_BTN, SETTINGS_PRIMARY_BTN } from "@/components/settings-parts";
+import { SettingsSkillsSection } from "@/components/settings-skills-section";
 import { useLocale, useT } from "@/components/i18n-context";
 import { useUI } from "@/components/ui-context";
 import { useAgentModelChoices } from "@/lib/ui/agent-model-choices";
@@ -17,6 +18,7 @@ import { nativeEffortLabel, type AgentEngineId, type AgentHarnessOption, type Co
 import { HARNESS_LABEL } from "@/lib/org/harness-labels";
 import type { ProactiveSettings } from "@/lib/org/proactive-choices";
 import type { MemoryRowView } from "@/lib/org/my-agent";
+import type { SkillsList } from "@/lib/org/skill-page";
 import { formatAutomationSchedule, WEEKDAY_NAMES, type PersonalAutomation } from "@/lib/org/personal-automation-text";
 import {
   addMemoryAction, addPersonalAutomationAction, forgetMemoryAction, removePersonalAutomationAction, setPersonalAutomationAction, myAgentSettingsAction, setMyAgentRuleAction, setMyProactiveAction, updateMemoryAction, updateMyAgentAction,
@@ -24,22 +26,22 @@ import {
 } from "@/app/my-agent-actions";
 
 /**
- * My agent's settings, rendered inline under Settings › My agent (#my-agent and #my-agent-<section>)
- * with Skills living under Settings › Skills (#skills). Legacy /agent?settings=<section> links
+ * My agent's settings, rendered inline under Settings › My agent (#my-agent and #my-agent-<section>),
+ * including Skills (#my-agent-skills / #skills). Legacy /agent?settings=<section> links
  * redirect seamlessly via the headless MyAgentSettingsDialog component.
  */
 export const MY_AGENT_SECTIONS = ["general", "instructions", "skills", "memory", "rules", "proactive"] as const;
 export type MyAgentSection = (typeof MY_AGENT_SECTIONS)[number];
 
-type MyAgentInlineTab = "general" | "instructions" | "memory" | "rules" | "proactive";
+type MyAgentInlineTab = "general" | "instructions" | "skills" | "memory" | "rules" | "proactive";
 
 function myAgentSettingsHref(workspaceId: string, section: MyAgentSection) {
-  if (section === "skills") return `/${workspaceId}/settings#skills`;
+  if (section === "skills") return `/${workspaceId}/settings#my-agent-skills`;
   if (section === "general") return `/${workspaceId}/settings#my-agent`;
   return `/${workspaceId}/settings#my-agent-${section}`;
 }
 
-/** Builds deep links to Settings › My agent (or Settings › Skills). */
+/** Builds deep links to Settings › My agent sections. */
 export function useMyAgentSettingsHref() {
   return myAgentSettingsHref;
 }
@@ -72,6 +74,7 @@ const APPROVALS = [
 ] as const;
 
 function parseMyAgentTab(hash: string): MyAgentInlineTab {
+  if (hash === "skills" || hash === "my-agent-skills") return "skills";
   if (hash === "my-agent-instructions") return "instructions";
   if (hash === "my-agent-memory") return "memory";
   if (hash === "my-agent-rules") return "rules";
@@ -80,7 +83,15 @@ function parseMyAgentTab(hash: string): MyAgentInlineTab {
 }
 
 /** Inline My agent settings rendered directly inside Settings › My agent. */
-export function MyAgentSettingsInline({ workspaceId, engines }: { workspaceId: string; engines: AgentHarnessOption[] }) {
+export function MyAgentSettingsInline({
+  workspaceId,
+  engines,
+  skillsData,
+}: {
+  workspaceId: string;
+  engines: AgentHarnessOption[];
+  skillsData: SkillsList;
+}) {
   const t = useT();
   const router = useRouter();
   const settingsPage = useSettingsPage();
@@ -126,8 +137,7 @@ export function MyAgentSettingsInline({ workspaceId, engines }: { workspaceId: s
   }, [active, workspaceId, reloadNonce]);
 
   const selectTab = (tab: MyAgentInlineTab) => {
-    const target = tab === "general" ? `/${workspaceId}/settings#my-agent` : `/${workspaceId}/settings#my-agent-${tab}`;
-    router.replace(target, { scroll: false });
+    router.replace(myAgentSettingsHref(workspaceId, tab), { scroll: false });
   };
 
   const patch = (next: Partial<MyAgentSettings>) =>
@@ -137,10 +147,11 @@ export function MyAgentSettingsInline({ workspaceId, engines }: { workspaceId: s
         : current
     );
 
-  const tabs: { id: MyAgentInlineTab; label: string; count?: number }[] = [
+  const tabs: { id: MyAgentInlineTab; label: string }[] = [
     { id: "general", label: t("General") },
     { id: "instructions", label: t("Instructions") },
-    { id: "memory", label: t("Memory"), count: data && data.memories.length > 0 ? data.memories.length : undefined },
+    { id: "skills", label: t("Skills") },
+    { id: "memory", label: t("Memory") },
     { id: "rules", label: t("Rules") },
     { id: "proactive", label: t("Proactive") },
   ];
@@ -163,34 +174,28 @@ export function MyAgentSettingsInline({ workspaceId, engines }: { workspaceId: s
                 aria-selected={on}
                 data-testid={`my-agent-settings-${item.id}`}
                 onClick={() => selectTab(item.id)}
-                className={`inline-flex h-[30px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2.5 text-small transition-colors ${
+                className={`inline-flex h-[30px] shrink-0 cursor-pointer items-center whitespace-nowrap rounded-[7px] px-2.5 text-small transition-colors ${
                   on ? "bg-elevated font-medium text-text" : "text-muted hover:bg-surface hover:text-text"
                 }`}
               >
                 <span>{item.label}</span>
-                {item.count !== undefined && (
-                  <span className="text-meta font-normal tabular-nums text-faint">{item.count}</span>
-                )}
               </button>
             );
           })}
         </div>
         <Link
-          href={`/${workspaceId}/settings#skills`}
-          onClick={(event) => {
-            if (event.metaKey || event.ctrlKey) return;
-            event.preventDefault();
-            router.push(`/${workspaceId}/settings#skills`, { scroll: false });
-          }}
-          className="inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-2 text-small text-muted transition-colors hover:bg-surface hover:text-text"
+          href={`/${workspaceId}/team?tab=skills`}
+          className="inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-2 text-small text-muted transition-colors hover:bg-surface hover:text-text max-[540px]:hidden"
         >
-          <span>{t("Skills")}</span>
-          <ArrowRight size={13} className="text-faint" aria-hidden />
+          <span>{t("Team library")}</span>
+          <ArrowUpRight size={13} className="text-faint" aria-hidden />
         </Link>
       </div>
 
       <div className="flex min-w-0 flex-col gap-5">
-        {error ? (
+        {activeTab === "skills" ? (
+          <SettingsSkillsSection workspaceId={workspaceId} data={skillsData} />
+        ) : error ? (
           <div role="alert" className="flex flex-wrap items-center gap-3 rounded-[10px] border border-border bg-bg px-4 py-3 text-body text-danger">
             <span>{t(error)}</span>
             <button

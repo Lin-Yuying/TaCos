@@ -6,17 +6,18 @@ import { rememberTabHash } from "@/lib/ui/tabs";
 import { useT } from "@/components/i18n-context";
 import { PageHead } from "@/components/ui/page-head";
 
-// Hash values double as deep links (#labels, #plugins, #page-templates, #my-agent, #skills).
-const SETTINGS_PAGES = ["profile", "my-agent", "general", "members", "labels", "page-templates", "plugins", "shared-agents", "skills", "agent", "model-api", "access", "usage", "advanced"] as const;
+// Hash values double as deep links (#labels, #plugins, #page-templates, #my-agent, #my-agent-skills).
+const SETTINGS_PAGES = ["profile", "my-agent", "general", "members", "labels", "page-templates", "plugins", "agent", "model-api", "access", "usage", "advanced"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 // Sections and common hash aliases that map to a settings page.
 const SECTION_PAGE: Record<string, SettingsPage> = {
+  skills: "my-agent",
   "my-agent-general": "my-agent",
   "my-agent-instructions": "my-agent",
+  "my-agent-skills": "my-agent",
   "my-agent-memory": "my-agent",
   "my-agent-rules": "my-agent",
   "my-agent-proactive": "my-agent",
-  "my-agent-skills": "skills",
   visibility: "general",
   danger: "general",
   projects: "advanced",
@@ -26,7 +27,6 @@ const SECTION_PAGE: Record<string, SettingsPage> = {
   mcp: "access",
   harness: "agent",
   api: "model-api",
-  agents: "shared-agents",
 };
 
 // Browsers without the Navigation API report a pushState by nothing at all, so one shared
@@ -131,10 +131,18 @@ export function SettingsShell({
   const pathname = usePathname();
   const router = useRouter();
   const hashPage = useSettingsPage();
+  const rawHash = useSettingsHash();
   const base = `/${workspaceId}/settings`;
   const onMain = pathname === base;
   useEffect(() => {
     if (!onMain) return;
+    if (rawHash === "shared-agents" || rawHash === "agents") {
+      router.replace(`/${workspaceId}/team?tab=agents`);
+    }
+  }, [onMain, rawHash, router, workspaceId]);
+  useEffect(() => {
+    if (!onMain) return;
+    if (rawHash === "shared-agents" || rawHash === "agents") return;
     rememberTabHash(base, `#${hashPage}`);
     if (window.location.hash.lastIndexOf("#") > 0) {
       history.replaceState(history.state, "", `${window.location.pathname}${window.location.search}#${window.location.hash.split("#").pop()}`);
@@ -161,8 +169,6 @@ export function SettingsShell({
     {
       title: t("Agent"),
       items: [
-        page("shared-agents", t("Shared agents")),
-        page("skills", t("Skills")),
         page("agent", t("Harness")),
         page("model-api", t("Model API")),
         page("access", t("REST and MCP")),

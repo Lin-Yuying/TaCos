@@ -49,7 +49,7 @@ function Toggle({ on, onChange, label, data }: { on: boolean; onChange: (next: b
     <label className="flex h-[30px] cursor-pointer items-center justify-between gap-3 text-small text-text">
       {label}
       <input type="checkbox" role="switch" {...{ [data]: "" }} checked={on} onChange={(event) => onChange(event.target.checked)} className="peer sr-only" />
-      <span aria-hidden className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${on ? "bg-control-accent" : "bg-border-strong"}`}>
+      <span aria-hidden className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${on ? "bg-accent" : "bg-border-strong"}`}>
         <span className={`absolute top-[2px] size-[14px] rounded-full bg-bg shadow-[0_1px_2px_rgba(0,0,0,.2)] transition-[left] ${on ? "left-[14px]" : "left-[2px]"}`} />
       </span>
     </label>

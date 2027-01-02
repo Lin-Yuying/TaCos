@@ -1877,7 +1877,7 @@ function SkillResultCard({ step }: { step: AgentStepFrame }) {
         : t("Local");
   const manageHref = effectiveTeamSkillId
     ? `/${context.workspaceId}/team/skills/${effectiveTeamSkillId}`
-    : `/${context.workspaceId}/settings#skills`;
+    : `/${context.workspaceId}/settings#my-agent-skills`;
 
   return (
     <div
@@ -2956,11 +2956,11 @@ function Composer({
                       <Paperclip size={13} /> {t("Attach files…")}
                     </MenuItem>
                     <MenuSeparator />
-                    {/* Skills are managed under Settings › Skills (both local and team skills). */}
+                    {/* Skills are managed under Settings › My agent › Skills. */}
                     <MenuItem
                       onSelect={() => {
                         close();
-                        router.push(`/${workspaceId}/settings#skills`);
+                        router.push(`/${workspaceId}/settings#my-agent-skills`);
                       }}
                     >
                       <Wrench size={13} /> {t("Workspace skills…")}

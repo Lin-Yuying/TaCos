@@ -23,7 +23,7 @@ async function Skill({ params }: { params: Promise<{ workspaceId: string; skillI
   await requireWorkspace(workspaceId);
   let data: SkillPageData;
   try {
-    data = skillPage(workspaceId, user.id, skillId);
+    data = await skillPage(workspaceId, user.id, skillId);
   } catch {
     redirect(`/${workspaceId}/team?tab=skills`);
   }

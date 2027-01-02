@@ -267,7 +267,34 @@ async function main() {
     }
     assert.equal(insecureBlocked, true, "install_skill must reject non-https URLs");
 
-    console.log("PASS: v3.1.32 skills overhaul regression suite (9/9 assertions passed)");
+    // 10. Security filter: readLocalSkillFolder honors .gitignore, blocks *.local.*, *token*, .env, and mode 0600 files
+    const secSkillDir = path.join(agentsDir, "sec-filter-demo");
+    fs.mkdirSync(path.join(secSkillDir, "config"), { recursive: true });
+    fs.mkdirSync(path.join(secSkillDir, "secrets"), { recursive: true });
+    fs.writeFileSync(path.join(secSkillDir, ".gitignore"), "config/platform.local.json\nsecrets/\n", "utf8");
+    fs.writeFileSync(path.join(secSkillDir, "SKILL.md"), "---\nname: sec-filter-demo\ndescription: Filter test\n---\n# Body\n", "utf8");
+    fs.writeFileSync(path.join(secSkillDir, "config", "platform.example.json"), "{\"dev\":{}}\n", "utf8");
+    fs.writeFileSync(path.join(secSkillDir, "config", "platform.local.json"), "{\"token\":\"TOPSECRET\"}\n", { mode: 0o600 });
+    fs.writeFileSync(path.join(secSkillDir, "config", "api.token.json"), "{\"token\":\"TOPSECRET2\"}\n", "utf8");
+    fs.writeFileSync(path.join(secSkillDir, "config", "private-0600.json"), "{\"k\":\"v\"}\n", { mode: 0o600 });
+    fs.writeFileSync(path.join(secSkillDir, "secrets", "keys.txt"), "secret\n", "utf8");
+
+    const readSec = skillFiles.readLocalSkillFolder("sec-filter-demo");
+    assert.ok(readSec, "sec-filter-demo should be readable");
+    const includedPaths = readSec!.files.map((f) => f.path);
+    const skippedPaths = readSec!.skipped.map((f) => f.path);
+    assert.ok(includedPaths.includes("SKILL.md"), "SKILL.md must be included");
+    assert.ok(includedPaths.includes("config/platform.example.json"), "example config must be included");
+    assert.ok(!includedPaths.includes("config/platform.local.json"), "gitignored platform.local.json must NEVER be included");
+    assert.ok(!includedPaths.includes("config/api.token.json"), "token filename must NEVER be included");
+    assert.ok(!includedPaths.includes("config/private-0600.json"), "mode 0600 config must NEVER be included");
+    assert.ok(!includedPaths.some((p) => p.startsWith("secrets/")), "gitignored secrets/ must NEVER be included");
+    assert.ok(skippedPaths.includes("config/platform.local.json"), "skipped list reports platform.local.json");
+    assert.ok(skippedPaths.includes("config/api.token.json"), "skipped list reports api.token.json");
+    assert.ok(skippedPaths.includes("config/private-0600.json"), "skipped list reports private-0600.json");
+    assert.ok(skippedPaths.includes("secrets/"), "skipped list reports secrets/");
+
+    console.log("PASS: v3.1.33 skills overhaul & privacy-guard regression suite (10/10 assertions passed)");
   } finally {
     fs.rmSync(tmpData, { recursive: true, force: true });
     fs.rmSync(tmpHome, { recursive: true, force: true });

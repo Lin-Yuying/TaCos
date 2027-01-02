@@ -45,15 +45,12 @@ import type { AgentHarnessOption, AiSettingsView, ModelKeysView } from "@/lib/ai
 import { SettingsPanel, useSettingsPage } from "@/components/settings-shell";
 import { Segmented, SettingsField, SettingsGroup, SettingsRow, SETTINGS_GHOST_BTN, SETTINGS_INPUT, SETTINGS_PRIMARY_BTN } from "@/components/settings-parts";
 import { MyAgentSettingsInline } from "@/components/my-agent-settings";
-import { SettingsSkillsSection } from "@/components/settings-skills-section";
 import type { SkillsList } from "@/lib/org/skill-page";
 import { Modal } from "@/components/ui/modal";
 import { Menu, MenuItem } from "@/components/menu";
 import { useUI } from "@/components/ui-context";
 import { ICON_BTN, SETTINGS_PAGE, SETTINGS_SCROLL } from "@/lib/page-chrome";
 import { harnessesFor, ModelKeysSection, useModelKeysView } from "@/components/model-keys-section";
-import { AgentSettingsSection, type SkillChoice } from "@/components/agent-settings-section";
-import type { TeamAgent } from "@/lib/org/team";
 import { AgentUsageSection } from "@/components/agent-usage-section";
 import { Switch } from "@/components/ui/switch";
 import { HarnessSubscription } from "@/components/harness-subscription";
@@ -257,8 +254,6 @@ export function SettingsView({
   pageTemplates,
   canManagePageTemplates,
   agents,
-  teamAgents,
-  skills,
   skillsData,
   agentEngines,
   agentUsage,
@@ -291,8 +286,6 @@ export function SettingsView({
   pageTemplates: PageTemplate[];
   canManagePageTemplates: boolean;
   agents: AgentView[];
-  teamAgents: TeamAgent[];
-  skills: SkillChoice[];
   skillsData: SkillsList;
   agentEngines: AgentHarnessOption[];
   agentUsage: AgentUsageSummary;
@@ -1035,7 +1028,7 @@ export function SettingsView({
           title={t("My agent")}
           description={t("Default harness, standing instructions, memory, permission rules, and proactive checks for your personal assistant.")}
         >
-          <MyAgentSettingsInline workspaceId={workspace.id} engines={agentEngines} />
+          <MyAgentSettingsInline workspaceId={workspace.id} engines={agentEngines} skillsData={skillsData} />
         </SettingsPanel>
 
         <SettingsPanel id="general" title={t("General")} description={t("Basics and icon for this workspace.")}>
@@ -1735,28 +1728,6 @@ export function SettingsView({
             onBackToHarness={() => router.push(`/${workspace.id}/settings#agent`, { scroll: false })}
             onChanged={() => void reDetectHarnesses(true)}
           />
-        </SettingsPanel>
-
-        <SettingsPanel id="shared-agents" title={t("Shared agents")} bare>
-        <AgentSettingsSection
-          workspaceId={workspace.id}
-          viewerId={currentUser.id}
-          agents={agents}
-          team={teamAgents}
-          members={members}
-          skills={skills}
-          projects={projects}
-          isAdmin={isAdmin}
-          serverMode={serverMode}
-        />
-        </SettingsPanel>
-
-        <SettingsPanel
-          id="skills"
-          title={t("Skills")}
-          description={t("Ask your Agent in chat to create or install a skill, or manage skills already installed on your computer below. Every local skill works on demand via @skill; toggle Always on only for skills you want loaded in every chat.")}
-        >
-          <SettingsSkillsSection workspaceId={workspace.id} data={skillsData} />
         </SettingsPanel>
 
         <SettingsPanel id="plugins" title={t("Plugins")} description={t("Extra features on top of tasks and agents. Only official TaCos plugins for now.")}>

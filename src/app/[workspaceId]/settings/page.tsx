@@ -24,8 +24,6 @@ import { agentUsageSummary } from "@/lib/agent-usage";
 import { getAutomationSettingsView } from "@/lib/automations/store";
 import { getCycleSettings, listCycles, syncCycleLifecycle } from "@/lib/planning/cycles";
 import { SettingsView } from "@/components/settings-view";
-import { teamOverview } from "@/lib/org/team";
-import { listSkills } from "@/lib/org/skills";
 import { skillsList } from "@/lib/org/skill-page";
 import { pluginSettingsView } from "@/lib/plugins";
 
@@ -122,8 +120,6 @@ async function View({ params }: { params: Promise<{ workspaceId: string }> }) {
       pageTemplates={pageTemplates}
       canManagePageTemplates={canManagePageTemplates(workspaceId, ws.user.id)}
       agents={agents}
-      teamAgents={teamOverview(workspaceId, new Date(), ws.user.id).agents}
-      skills={listSkills(workspaceId).map((skill) => ({ id: skill.id, name: skill.name, agentIds: skill.mounts.filter((mount) => mount.enabled).map((mount) => mount.agentId) }))}
       skillsData={skillsData}
       agentEngines={agentEngines}
       agentUsage={usage}

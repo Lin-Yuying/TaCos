@@ -106,11 +106,13 @@ export type SkillsList = {
 export async function skillsList(workspaceId: string, viewerId: string): Promise<SkillsList> {
   await ensurePersonalAgent(workspaceId, viewerId).catch(() => {});
   const teamSkills = listSkills(workspaceId, viewerId);
+  const agents = mountableAgents(workspaceId, viewerId, null);
+  const myAgent = agents.find((a) => a.personal) ?? null;
   const pinnedSet = new Set(listPinnedLocalSkills(workspaceId, viewerId).map((s) => s.toLowerCase()));
-  const teamBySlug = new Map<string, string>();
+  const teamBySlug = new Map<string, SkillSummary>();
   for (const skill of teamSkills) {
-    teamBySlug.set(skill.slug.toLowerCase(), skill.id);
-    teamBySlug.set(skill.name.toLowerCase(), skill.id);
+    teamBySlug.set(skill.slug.toLowerCase(), skill);
+    teamBySlug.set(skill.name.toLowerCase(), skill);
   }
   const serverMode = isServerMode();
   let runnerOnline = true;
@@ -128,38 +130,85 @@ export async function skillsList(workspaceId: string, viewerId: string): Promise
       const shortDir = shortenHomePath(skill.path);
       const lower = skill.name.toLowerCase();
       const slug = safeLocalSkillSlug(skill.name).toLowerCase();
+      const matchedTeam = teamBySlug.get(lower) ?? teamBySlug.get(slug) ?? null;
+      const mountedOnMine = Boolean(
+        matchedTeam && myAgent && matchedTeam.mounts.some((m) => m.agentId === myAgent.id && m.enabled)
+      );
       return {
         name: skill.name,
         description: skill.description || skill.name,
         path: shortDir,
         sourceRoot: inferSourceRoot(shortDir, skill.sourceRoot),
         updatedAt: skill.updatedAt ?? null,
-        pinned: pinnedSet.has(lower) || pinnedSet.has(slug),
-        sharedSkillId: teamBySlug.get(lower) ?? teamBySlug.get(slug) ?? null,
+        pinned: pinnedSet.has(lower) || pinnedSet.has(slug) || mountedOnMine,
+        sharedSkillId: matchedTeam?.id ?? null,
       };
     })
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name));
   return {
     skills: teamSkills,
     machine,
-    agents: mountableAgents(workspaceId, viewerId, null),
+    agents,
     runnerOnline,
     serverMode,
   };
 }
 
-export type SkillPageData = { skill: SkillDetail; agents: SkillAgent[] };
+export type SkillPageData = {
+  skill: SkillDetail;
+  agents: SkillAgent[];
+  installedLocally: boolean;
+  localName: string | null;
+  localRoot: string | null;
+  pinnedLocally: boolean;
+  runnerOnline: boolean;
+  serverMode: boolean;
+};
 
 /**
  * One skill. "Mounted on" lists My agent (always mountable by the viewer), then shared agents
  * it is mounted on or that the viewer manages.
  */
-export function skillPage(workspaceId: string, viewerId: string, skillId: string): SkillPageData {
+export async function skillPage(workspaceId: string, viewerId: string, skillId: string): Promise<SkillPageData> {
+  await ensurePersonalAgent(workspaceId, viewerId).catch(() => {});
   const skill = getSkill(workspaceId, viewerId, skillId);
   const agents = mountableAgents(workspaceId, viewerId, skillId).filter(
     (agent) => agent.personal || agent.mounted || agent.managerId === viewerId
   );
-  return { skill, agents };
+  const serverMode = isServerMode();
+  let runnerOnline = true;
+  let localSkills: AgentSkill[] = [];
+  if (serverMode) {
+    const view = await runnerViewFor(viewerId);
+    runnerOnline = view.online;
+    localSkills = view.capabilities?.skills ?? [];
+  } else {
+    localSkills = await listLocalSkills();
+  }
+  const slugLower = skill.slug.toLowerCase();
+  const nameLower = skill.name.toLowerCase();
+  const localHit = localSkills.find(
+    (s) =>
+      s.managed &&
+      (s.name.toLowerCase() === slugLower ||
+        s.name.toLowerCase() === nameLower ||
+        safeLocalSkillSlug(s.name).toLowerCase() === slugLower)
+  );
+  const pinnedSet = new Set(listPinnedLocalSkills(workspaceId, viewerId).map((s) => s.toLowerCase()));
+  const localName = localHit?.name ?? null;
+  const pinnedLocally = Boolean(
+    localName && (pinnedSet.has(localName.toLowerCase()) || pinnedSet.has(slugLower))
+  );
+  return {
+    skill,
+    agents,
+    installedLocally: Boolean(localHit),
+    localName,
+    localRoot: localHit ? inferSourceRoot(shortenHomePath(localHit.path), localHit.sourceRoot) : null,
+    pinnedLocally,
+    runnerOnline,
+    serverMode,
+  };
 }
 
 export function skillNames(workspaceId: string): { id: string; name: string }[] {

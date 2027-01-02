@@ -63,7 +63,7 @@ async function AgentContent({
   const sp = await searchParams;
   if (typeof sp.settings === "string") {
     const reqSec = sp.settings.trim();
-    if (reqSec === "skills") redirect(`/${workspaceId}/settings#skills`);
+    if (reqSec === "skills") redirect(`/${workspaceId}/settings#my-agent-skills`);
     if (["instructions", "memory", "rules", "proactive"].includes(reqSec)) {
       redirect(`/${workspaceId}/settings#my-agent-${reqSec}`);
     }
@@ -130,19 +130,23 @@ async function AgentContent({
   const ready = gate.agentAllowed || engines.some((engine) => engine.available) || threads.length > 0 || Boolean(active);
   const hasMoreThreads = threads.filter((thread) => !thread.pinnedAt).length >= 100;
   // Merge workspace team skills ahead of local machine skills so "@" and "+" offer both in server and local modes.
-  const teamSkillItems = listSkills(workspaceId, user.id).map((skill) => ({
-    name: skill.slug,
+  // Use display name when non-ASCII so Chinese skill names autocomplete directly via @技能名.
+  const rawTeamSkills = listSkills(workspaceId, user.id);
+  const teamSkillItems = rawTeamSkills.map((skill) => ({
+    name: /[^\x00-\x7f]/.test(skill.name) ? skill.name : skill.slug,
     path: `workspace:${skill.id}`,
     description: skill.description || skill.name,
     scope: "workspace" as const,
     managed: false,
     updatedAt: skill.updatedAt,
   }));
-  const teamSlugs = new Set(teamSkillItems.map((s) => s.name.toLowerCase()));
+  const teamKeys = new Set(
+    rawTeamSkills.flatMap((s) => [s.slug.toLowerCase(), s.name.toLowerCase()])
+  );
   const localMachineSkills = isServerMode() ? (computer?.skills ?? []) : await listLocalSkills();
   const initialSkills = [
     ...teamSkillItems,
-    ...localMachineSkills.filter((s) => !teamSlugs.has(s.name.toLowerCase())),
+    ...localMachineSkills.filter((s) => !teamKeys.has(s.name.toLowerCase())),
   ];
   return (
     <AgentWorkspace

@@ -20,13 +20,15 @@ import {
   readLocalSkillFolder,
   shortenHomePath,
   writeLocalSkillFolder,
+  type SkippedSkillFile,
 } from "@/lib/skill-files";
 import { ensurePersonalAgent } from "@/lib/workspace-agents";
 import { TacosError } from "@/lib/tacos-error";
+import { getDb } from "@/db/client";
 import type { ActionResult } from "./actions";
 
 /**
- * Workspace & personal local skills actions (Settings › Skills and Team › Skills).
+ * Workspace & personal local skills actions (Settings › My agent › Skills and Team › Skills).
  * Anyone in the workspace can add or share a skill; only its creator or an admin edits/deletes it;
  * only an agent's manager (or an admin) mounts it.
  */
@@ -45,6 +47,13 @@ function refresh(workspaceId: string) {
 }
 
 export type SkillDraft = { name: string; description: string; files: SkillFile[]; note?: string };
+export type SharePreview = {
+  slug: string;
+  name: string;
+  description: string;
+  files: string[];
+  skipped: SkippedSkillFile[];
+};
 
 export async function createSkillAction(workspaceId: string, draft: SkillDraft, mountOn: string[]): Promise<ActionResult<{ id: string }>> {
   return run(async () => {
@@ -97,6 +106,38 @@ export async function toggleLocalSkillPinAction(
   });
 }
 
+/**
+ * Single authoritative "Always on" toggle for a skill across My agent & Team › Skills.
+ * Keeps personal_local_skills and My agent's agent_skills mount in sync so a shared skill never shows conflicting states.
+ */
+export async function toggleUnifiedSkillPinAction(
+  workspaceId: string,
+  input: { localSlug?: string | null; teamSkillId?: string | null },
+  enabled: boolean
+): Promise<ActionResult<{ pinned: boolean }>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    if (input.localSlug) {
+      setLocalSkillPinned(workspaceId, user.id, input.localSlug, enabled);
+    }
+    if (input.teamSkillId) {
+      const mine = await ensurePersonalAgent(workspaceId, user.id);
+      if (enabled) {
+        setSkillOnAgent(workspaceId, user.id, mine.id, input.teamSkillId, true);
+      } else {
+        const mounted = getDb()
+          .$client.prepare("SELECT 1 FROM agent_skills WHERE agent_id = ? AND skill_id = ?")
+          .get(mine.id, input.teamSkillId);
+        if (mounted) {
+          setSkillOnAgent(workspaceId, user.id, mine.id, input.teamSkillId, false);
+        }
+      }
+    }
+    refresh(workspaceId);
+    return { pinned: enabled };
+  });
+}
+
 /** Rescan local skill folders (~/.agents/skills, ~/.claude/skills, ~/.codex/skills) on this computer (or connected runner). */
 export async function refreshMachineSkillsAction(workspaceId: string): Promise<ActionResult<{ count: number }>> {
   return run(async () => {
@@ -114,28 +155,54 @@ export async function refreshMachineSkillsAction(workspaceId: string): Promise<A
   });
 }
 
-/** Share a local machine skill folder into the workspace Team › Skills library (works in both local & server mode). */
-export async function shareMachineSkillAction(workspaceId: string, skillName: string): Promise<ActionResult<{ id: string }>> {
+async function readFolderForViewer(
+  workspaceId: string,
+  userId: string,
+  skillName: string
+): Promise<{ slug: string; name: string; description: string; files: SkillFile[]; skipped: SkippedSkillFile[] }> {
+  if (isServerMode()) {
+    const res = await runSkillOpOnRunner<{
+      slug: string;
+      name: string;
+      description: string;
+      files: SkillFile[];
+      skipped?: SkippedSkillFile[];
+    }>(workspaceId, userId, { kind: "skill-op", op: "read", name: skillName });
+    if (!res.ok || !res.data) {
+      throw new TacosError(res.ok ? "Could not read this local skill on your computer" : res.error, 400);
+    }
+    return { ...res.data, skipped: res.data.skipped ?? [] };
+  }
+  const folder = readLocalSkillFolder(skillName);
+  if (!folder) {
+    throw new TacosError("Could not read this local skill on this computer", 404);
+  }
+  return folder;
+}
+
+/** Inspect safe files and automatically skipped private/.gitignore files before sharing a local skill. */
+export async function previewShareMachineSkillAction(
+  workspaceId: string,
+  skillName: string
+): Promise<ActionResult<SharePreview>> {
   return run(async () => {
     const { user } = await requireWorkspace(workspaceId);
-    let folder: { slug: string; name: string; description: string; files: SkillFile[] } | null = null;
-    if (isServerMode()) {
-      const res = await runSkillOpOnRunner<{ slug: string; name: string; description: string; files: SkillFile[] }>(
-        workspaceId,
-        user.id,
-        { kind: "skill-op", op: "read", name: skillName }
-      );
-      if (!res.ok || !res.data) {
-        throw new TacosError(res.ok ? "Could not read this local skill on your computer" : res.error, 400);
-      }
-      folder = res.data;
-    } else {
-      folder = readLocalSkillFolder(skillName);
-    }
-    if (!folder) {
-      throw new TacosError("Could not read this local skill on this computer", 404);
-    }
-    const mine = await ensurePersonalAgent(workspaceId, user.id);
+    const folder = await readFolderForViewer(workspaceId, user.id, skillName);
+    return {
+      slug: folder.slug,
+      name: folder.name,
+      description: folder.description.slice(0, 280),
+      files: folder.files.map((f) => f.path),
+      skipped: folder.skipped,
+    };
+  });
+}
+
+/** Share a local machine skill folder into the workspace Team › Skills library (honors .gitignore & private file guards; never silently pins). */
+export async function shareMachineSkillAction(workspaceId: string, skillName: string): Promise<ActionResult<{ id: string; skippedCount: number }>> {
+  return run(async () => {
+    const { user } = await requireWorkspace(workspaceId);
+    const folder = await readFolderForViewer(workspaceId, user.id, skillName);
     const created = upsertWorkspaceSkill(
       workspaceId,
       user.id,
@@ -145,10 +212,10 @@ export async function shareMachineSkillAction(workspaceId: string, skillName: st
         description: folder.description.slice(0, 280),
         files: folder.files,
       },
-      [mine.id]
+      []
     );
     refresh(workspaceId);
-    return { id: created.id };
+    return { id: created.id, skippedCount: folder.skipped.length };
   });
 }
 

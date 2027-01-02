@@ -28,15 +28,16 @@ export async function GET(request: Request, { params }: { params: Promise<{ work
       const localSkills = isServerMode()
         ? (await runnerViewFor(user.id)).capabilities?.skills ?? []
         : await listLocalSkills({ force: forceRefresh });
-      const teamSkills = listSkills(workspaceId, user.id).map((skill) => ({
-        name: skill.slug,
+      const rawTeam = listSkills(workspaceId, user.id);
+      const teamSkills = rawTeam.map((skill) => ({
+        name: /[^\x00-\x7f]/.test(skill.name) ? skill.name : skill.slug,
         path: `workspace:${skill.id}`,
         description: skill.description || skill.name,
         scope: "workspace" as const,
         managed: false,
         updatedAt: skill.updatedAt,
       }));
-      const seen = new Set(teamSkills.map((s) => s.name.toLowerCase()));
+      const seen = new Set(rawTeam.flatMap((s) => [s.slug.toLowerCase(), s.name.toLowerCase()]));
       const merged = [
         ...teamSkills,
         ...localSkills.filter((s) => !seen.has(s.name.toLowerCase())),

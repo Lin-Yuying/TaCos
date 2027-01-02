@@ -37,6 +37,8 @@ export type TeamAgent = {
   enabled: boolean;
   /** Skills mounted on it, on or off ("3 skills", p23/01). */
   skills: number;
+  /** Enabled skills mounted on this shared agent for inline chip display. */
+  skillItems: { id: string; name: string; slug: string }[];
   /** Runs going now ("Running 1"). */
   running: number;
   /** The manager's computer as their runner reported it: "Mac", "PC"; null when unknown. */
@@ -86,6 +88,22 @@ export function teamOverview(workspaceId: string, now = new Date(), viewerId?: s
   }));
   const server = isServerMode();
   const runnerSince = now.getTime() - RUNNER_ONLINE_MS;
+  const agentSkillRows = db
+    .prepare(
+      `SELECT m.agent_id, s.id, s.name, s.slug
+       FROM agent_skills m
+       JOIN skills s ON s.id = m.skill_id
+       JOIN workspace_agents a ON a.id = m.agent_id
+       WHERE a.workspace_id = ? AND a.personal = 0 AND m.enabled = 1
+       ORDER BY m.created_at, m.rowid`
+    )
+    .all(workspaceId) as { agent_id: string; id: string; name: string; slug: string }[];
+  const skillsByAgent = new Map<string, { id: string; name: string; slug: string }[]>();
+  for (const row of agentSkillRows) {
+    const list = skillsByAgent.get(row.agent_id) ?? [];
+    list.push({ id: row.id, name: row.name, slug: row.slug });
+    skillsByAgent.set(row.agent_id, list);
+  }
   const agents = (db.prepare(`SELECT a.id, a.name, a.description, a.source, a.enabled, a.manager_id, u.display_name AS manager_name, u.avatar AS manager_avatar,
       r.last_seen_at AS runner_seen, r.capabilities AS runner_caps, a.engine,
       (SELECT max(created_at) FROM agent_runs WHERE agent_id = a.id) AS last_run,
@@ -117,6 +135,7 @@ export function teamOverview(workspaceId: string, now = new Date(), viewerId?: s
       engine: row.engine,
       enabled: Boolean(row.enabled),
       skills: row.skills,
+      skillItems: skillsByAgent.get(row.id) ?? [],
       running: row.running,
       device: deviceOf(row.runner_caps),
     };
