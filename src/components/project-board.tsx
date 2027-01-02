@@ -7,6 +7,7 @@ import {
   CornerDownRight,
   FileText,
   MessageSquare,
+  MoreHorizontal,
   Paperclip,
   Pencil,
   Pin,
@@ -25,6 +26,7 @@ import {
 } from "@/app/project-board-actions";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { Markdown } from "@/components/markdown";
+import { Menu, MenuItem, MenuSeparator } from "@/components/menu";
 import { AgentFace } from "@/components/team-view";
 import { ReactionBar, ReactionPickerTrigger } from "@/components/ui/reaction-bar";
 import { SidePanel } from "@/components/ui/side-panel";
@@ -37,6 +39,25 @@ import { uploadPageFile } from "@/lib/upload-client";
 
 function dayKey(iso: string): string {
   return iso.slice(0, 10);
+}
+
+function stripMarkdownSummary(text: string): string {
+  return text
+    .replace(/```[^\n]*\n?/g, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)?/g, "$1")
+    .replace(/`+([^`]*)`+/g, "$1")
+    .replace(/`/g, "")
+    .replace(/^[ \t]*(?:#{1,6}[ \t]+|(?:>[ \t]?)+|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|\d+\.[ \t]+)/gm, "")
+    .replace(/^[ \t]*(?:---+|\*\*\*+|___+)[ \t]*$/gm, "")
+    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "$1")
+    .replace(/(^|[^\w])__(?=\S)(.+?)(?<=\S)__(?!\w)/g, "$1$2")
+    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, "$1")
+    .replace(/(^|[^\w])\*([^*\n]+)\*(?!\w)/g, "$1$2")
+    .replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, "$1$2")
+    .replace(/\*\*|~~/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function formatDayLabel(day: string, locale: string): string {
@@ -113,6 +134,26 @@ export function ProjectBoard({
     mq.addEventListener("change", update);
     return () => mq.removeEventListener("change", update);
   }, []);
+
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    if (!body) {
+      el.style.height = "";
+      el.style.overflowY = "hidden";
+      return;
+    }
+    el.style.height = "auto";
+    const max = 160;
+    const next = Math.min(el.scrollHeight, max);
+    el.style.height = `${Math.max(32, next)}px`;
+    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+  }, [body, isCompact]);
+
+  const fullPlaceholder = t("Message #{key} board… Type @ to mention or # to link a task", { key: projectKey }).replace(/\.{4,}/g, "…");
+  const compactPlaceholder = fullPlaceholder.includes("…")
+    ? fullPlaceholder.slice(0, fullPlaceholder.indexOf("…") + 1)
+    : fullPlaceholder;
 
   const refresh = useCallback(async () => {
     const res = await listBoardMessagesAction(workspaceId, projectId);
@@ -341,7 +382,7 @@ export function ProjectBoard({
             >
               <CornerDownRight size={11} className="shrink-0" aria-hidden />
               <span className="truncate">
-                {t("Replied to {name}", { name: msg.parentPreview.authorName })}: {msg.parentPreview.body}
+                {t("Replied to {name}", { name: msg.parentPreview.authorName })}: {stripMarkdownSummary(msg.parentPreview.body)}
               </span>
             </button>
           )}
@@ -408,24 +449,110 @@ export function ProjectBoard({
             onToggle={(emoji) => void mutate(() => toggleBoardReactionAction(workspaceId, projectId, msg.id, emoji))}
           />
 
-          {!inThread && msg.replyCount > 0 && !msg.parentId && (
-            <button
-              type="button"
-              data-board-thread-trigger={msg.id}
-              onClick={() => setActiveThreadId(msg.id)}
-              className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-caption font-medium tabular-nums text-reaction-mine-text transition-colors hover:bg-reaction-mine"
-            >
-              <MessageSquare size={12} aria-hidden />
-              <span className="tabular-nums">{t("{count} replies", { count: String(msg.replyCount) })}</span>
-              {msg.lastReplyAt && (
-                <span className="font-normal tabular-nums text-faint">· {activityTime(msg.lastReplyAt, locale)}</span>
-              )}
-              <ChevronRight size={12} aria-hidden />
-            </button>
-          )}
-          {/* Floating Slack/Discord hover action toolbar (inline on touch / narrow screens) */}
+          {(() => {
+            const hasThreadPill = !inThread && msg.replyCount > 0 && !msg.parentId;
+            const showMobileReact = !isEditing && canComment && msg.reactions.length === 0;
+            const showMobileReply = !isEditing && !inThread && !msg.parentId && canComment && !hasThreadPill;
+            const showMobileMore = !isEditing && (canManage || isAuthor);
+            const hasMobileActions = showMobileReact || showMobileReply || showMobileMore;
+            if (!hasThreadPill && !hasMobileActions) return null;
+            return (
+              <div className={`mt-1.5 flex-wrap items-center gap-1 ${hasThreadPill ? "flex" : "hidden max-[600px]:flex [@media(hover:none)]:flex"}`}>
+                {hasThreadPill && (
+                  <button
+                    type="button"
+                    data-board-thread-trigger={msg.id}
+                    onClick={() => setActiveThreadId(msg.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-caption font-medium tabular-nums text-reaction-mine-text transition-colors hover:bg-reaction-mine"
+                  >
+                    <MessageSquare size={12} aria-hidden />
+                    <span className="tabular-nums">{t("{count} replies", { count: String(msg.replyCount) })}</span>
+                    {msg.lastReplyAt && (
+                      <span className="font-normal tabular-nums text-faint">· {activityTime(msg.lastReplyAt, locale)}</span>
+                    )}
+                    <ChevronRight size={12} aria-hidden />
+                  </button>
+                )}
+                {hasMobileActions && (
+                  <div className="hidden items-center gap-1 max-[600px]:inline-flex [@media(hover:none)]:inline-flex">
+                    {showMobileReact && (
+                      <ReactionPickerTrigger
+                        compact
+                        showQuickStrip={false}
+                        align="left"
+                        onToggle={(emoji) => void mutate(() => toggleBoardReactionAction(workspaceId, projectId, msg.id, emoji))}
+                      />
+                    )}
+                    {showMobileReply && (
+                      <button
+                        type="button"
+                        aria-label={t("Reply in thread")}
+                        onClick={() => setActiveThreadId(msg.id)}
+                        className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-caption text-faint transition-colors hover:bg-elevated hover:text-text"
+                      >
+                        <MessageSquare size={12} aria-hidden />
+                        <span>{t("Reply")}</span>
+                      </button>
+                    )}
+                    {showMobileMore && (
+                      <Menu
+                        width={176}
+                        align="left"
+                        ariaLabel={t("More actions")}
+                        triggerClassName="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text"
+                        trigger={<MoreHorizontal size={14} aria-hidden />}
+                      >
+                        {(close) => (
+                          <>
+                            {canManage && (
+                              <MenuItem
+                                onSelect={() => {
+                                  close();
+                                  void mutate(() => togglePinBoardMessageAction(workspaceId, projectId, msg.id));
+                                }}
+                              >
+                                {msg.pinnedAt ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
+                                {t(msg.pinnedAt ? "Unpin" : "Pin to board")}
+                              </MenuItem>
+                            )}
+                            {isAuthor && canComment && (
+                              <MenuItem
+                                onSelect={() => {
+                                  close();
+                                  setEditing({ id: msg.id, body: msg.body });
+                                }}
+                              >
+                                <Pencil size={13} aria-hidden />
+                                {t("Edit")}
+                              </MenuItem>
+                            )}
+                            {(isAuthor || canManage) && (
+                              <>
+                                {(canManage || (isAuthor && canComment)) && <MenuSeparator />}
+                                <MenuItem
+                                  danger
+                                  onSelect={() => {
+                                    close();
+                                    void mutate(() => deleteBoardMessageAction(workspaceId, projectId, msg.id));
+                                  }}
+                                >
+                                  <Trash2 size={13} aria-hidden />
+                                  {t("Delete")}
+                                </MenuItem>
+                              </>
+                            )}
+                          </>
+                        )}
+                      </Menu>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+          {/* Floating Slack/Discord hover action toolbar (desktop hover only; mobile uses compact action row above) */}
           {!isEditing && (canComment || canManage || isAuthor) && (
-            <div className="absolute right-2 top-1.5 flex items-center gap-0.5 rounded-xl bg-overlay px-1 py-0.5 opacity-0 shadow-[var(--shadow-popover)] transition-opacity focus-within:opacity-100 group-hover:opacity-100 max-[600px]:static max-[600px]:mt-1.5 max-[600px]:w-fit max-[600px]:border max-[600px]:border-border-soft max-[600px]:opacity-100 max-[600px]:shadow-none [@media(hover:none)]:static [@media(hover:none)]:mt-1.5 [@media(hover:none)]:w-fit [@media(hover:none)]:border [@media(hover:none)]:border-border-soft [@media(hover:none)]:opacity-100 [@media(hover:none)]:shadow-none">
+            <div className="absolute right-2 top-1.5 flex items-center gap-0.5 rounded-xl bg-overlay px-1 py-0.5 opacity-0 shadow-[var(--shadow-popover)] transition-opacity focus-within:opacity-100 group-hover:opacity-100 max-[600px]:hidden [@media(hover:none)]:hidden">
               {canComment && (
                 <ReactionPickerTrigger
                   compact={inThread}
@@ -502,10 +629,11 @@ export function ProjectBoard({
             <div className="mx-auto max-w-[744px]">
             <button
               type="button"
+              aria-expanded={pinnedOpen}
               onClick={() => setPinnedOpen((v) => !v)}
               className="flex w-full items-center gap-1.5 text-left text-small font-medium text-text"
             >
-              {pinnedOpen ? <ChevronDown size={14} className="text-muted" /> : <ChevronRight size={14} className="text-muted" />}
+              {pinnedOpen ? <ChevronDown size={14} className="text-muted" aria-hidden /> : <ChevronRight size={14} className="text-muted" aria-hidden />}
               <Pin size={13} className="text-muted" aria-hidden />
               <span>{t("Pinned")}</span>
               <span className="ml-1 text-caption font-normal text-faint">
@@ -522,7 +650,7 @@ export function ProjectBoard({
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1 text-pretty text-small">
                         <span className="font-medium text-text">{pin.author.name}</span>
-                        <span className="ml-2 text-text">{pin.body}</span>
+                        <span className="ml-2 text-text">{stripMarkdownSummary(pin.body)}</span>
                       </div>
                       {canManage && (
                         <button
@@ -530,6 +658,7 @@ export function ProjectBoard({
                           onClick={() => void mutate(() => togglePinBoardMessageAction(workspaceId, projectId, pin.id))}
                           className="shrink-0 rounded p-1 text-faint hover:bg-elevated hover:text-text"
                           title={t("Unpin")}
+                          aria-label={t("Unpin")}
                         >
                           <PinOff size={12} aria-hidden />
                         </button>
@@ -550,7 +679,7 @@ export function ProjectBoard({
         )}
 
         {/* Main Flat Message Stream */}
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-4 max-[600px]:pb-8 sm:px-6">
           <div className="mx-auto max-w-[744px] space-y-1">
             {view.messages.length === 0 ? (
               <div className="py-16 text-center">
@@ -623,6 +752,7 @@ export function ProjectBoard({
                     <span className="max-w-[160px] truncate">{att.name}</span>
                     <button
                       type="button"
+                      aria-label={t("Remove")}
                       onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
                       className="rounded-full p-0.5 hover:bg-elevated hover:text-text"
                     >
@@ -658,7 +788,7 @@ export function ProjectBoard({
                 ref={composerRef}
                 value={body}
                 rows={1}
-                placeholder={t("Message #{key} board… Type @ to mention or # to link a task", { key: projectKey })}
+                placeholder={isCompact ? compactPlaceholder : fullPlaceholder}
                 onChange={(e) => {
                   setBody(e.target.value);
                   detectTrigger(e.target.value, e.target.selectionStart ?? e.target.value.length);
@@ -675,7 +805,7 @@ export function ProjectBoard({
                     void sendMain();
                   }
                 }}
-                className="max-h-[160px] min-h-[32px] min-w-0 flex-1 resize-none bg-transparent py-1 text-body text-text placeholder:text-faint focus:outline-none"
+                className="max-h-[160px] min-h-[32px] min-w-0 flex-1 resize-none overflow-hidden bg-transparent py-1 text-body text-text placeholder:truncate placeholder:text-faint focus:outline-none"
               />
               <button
                 type="button"
@@ -714,7 +844,7 @@ export function ProjectBoard({
               </button>
             </header>
 
-            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
               <div className="border-b border-border-soft pb-2">{renderMessage(activeThreadRoot, true)}</div>
               {activeThreadReplies.map((reply) => renderMessage(reply, true))}
             </div>

@@ -172,7 +172,7 @@ export function CodeCopyButton({ code }: { code: string }) {
       title={t(copied ? "Copied" : "Copy code")}
       aria-label={t(copied ? "Copied" : "Copy code")}
       data-code-copied={copied ? "" : undefined}
-      className={`inline-flex size-5 items-center justify-center rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${copied ? "text-control-accent" : "text-faint hover:bg-elevated hover:text-text"}`}
+      className={`inline-flex size-5 items-center justify-center rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring max-[600px]:size-8 ${copied ? "text-control-accent" : "text-faint hover:bg-elevated hover:text-text"}`}
     >
       {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
     </button>
@@ -203,7 +203,7 @@ export function CodeCollapseButton({
         event.stopPropagation();
         onToggle();
       }}
-      className="flex h-5 w-5 items-center justify-center rounded text-faint transition-colors hover:bg-elevated hover:text-text"
+      className="flex h-5 w-5 items-center justify-center rounded text-faint transition-colors hover:bg-elevated hover:text-text max-[600px]:size-8"
     >
       {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
     </button>
@@ -261,7 +261,7 @@ export function CodeLanguageMenu({
         aria-expanded={open}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => setOpen((value) => !value)}
-        className={`group/lang flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-meta text-faint transition-colors hover:bg-elevated hover:text-text ${
+        className={`group/lang flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-meta text-faint transition-colors hover:bg-elevated hover:text-text max-[600px]:h-8 max-[600px]:px-2 ${
           open ? "bg-elevated text-text" : ""
         }`}
       >
@@ -308,7 +308,7 @@ export function CodeLineNumbersButton() {
     title={t(showNumbers ? "Hide line numbers" : "Show line numbers")}
     onMouseDown={(event) => event.preventDefault()}
     onClick={() => setLineNumbers(!showNumbers)}
-    className={`inline-flex size-5 items-center justify-center rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${showNumbers
+    className={`inline-flex size-5 items-center justify-center rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring max-[600px]:size-8 ${showNumbers
       ? "bg-elevated text-text" : "text-faint hover:bg-elevated hover:text-text"}`}>
     <ListOrdered size={13} aria-hidden />
   </button>;
@@ -343,10 +343,10 @@ export function CodeCardToolbar({ lang, code, collapsed, onToggle, onLanguageCha
     const count = code ? code.split("\n").length : 0;
     return <div data-code-card-toolbar contentEditable={false} data-code-summary
       onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
-      className="flex h-7 min-w-0 items-center justify-between gap-1 px-1 pr-1.5">
+      className="flex h-7 min-w-0 items-center justify-between gap-1 px-1 pr-1.5 max-[600px]:h-9">
       <button type="button" aria-label={t("Expand code")} title={t("Expand code")} aria-expanded={false}
         onMouseDown={(event) => event.preventDefault()} onClick={onToggle}
-        className="inline-flex h-6 min-w-0 items-center gap-1 rounded px-1 text-small text-muted hover:bg-elevated hover:text-text">
+        className="inline-flex h-6 min-w-0 items-center gap-1 rounded px-1 text-small text-muted hover:bg-elevated hover:text-text max-[600px]:h-8">
         <ChevronRight size={12} className="shrink-0" aria-hidden />
         <span className="min-w-0 truncate font-mono text-meta">{t(languageLabel(lang))}</span>
         <span aria-hidden="true" className="text-faint">·</span>
@@ -357,7 +357,7 @@ export function CodeCardToolbar({ lang, code, collapsed, onToggle, onLanguageCha
   }
   return <div data-code-card-toolbar contentEditable={false}
     onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
-    className="flex h-7 items-center gap-1 border-b border-border/70 px-1">
+    className="flex h-7 items-center gap-1 border-b border-border/70 px-1 max-[600px]:h-9">
     <CodeCollapseButton collapsed={collapsed} onToggle={onToggle} />
     <div className="ml-auto flex items-center gap-1">
       <CodeLanguageMenu lang={lang} onChange={onLanguageChange} />

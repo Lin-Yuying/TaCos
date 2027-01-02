@@ -1507,7 +1507,7 @@ export function ProjectOverview({
       <div ref={scrollRef} className={`@container h-full overflow-y-auto ${commentsOpen ? "@min-[800px]:pr-[420px]" : ""}`}>
         {/* design-final p03/01: one 760 px column, every block on the same left edge, 28 px apart;
             "On this page" sits in the 160 px beside it. */}
-        <div data-reading-sheet="overview" className="relative pb-12 pl-14 pr-8 pt-7 @min-[1100px]:pr-[216px] max-[600px]:px-4" style={{ minHeight: descriptionFolded ? foldedScrollFloor : undefined }}>
+        <div data-reading-sheet="overview" className="relative pb-12 pl-14 pr-8 pt-7 @min-[1100px]:pr-[216px] max-[600px]:px-4 max-[600px]:pt-5" style={{ minHeight: descriptionFolded ? foldedScrollFloor : undefined }}>
           <div className="flex max-w-[680px] flex-col gap-8">
           {cover}
           <header className="min-w-0">
@@ -1807,7 +1807,7 @@ export function ProjectOverview({
               <X size={14} />
             </button>
           </header>
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
             {threads.length === 0 && <p className="text-small text-faint">{t("No comments yet.")}</p>}
             {threads.filter((group) => !orphanThreads.includes(group)).map((group) => (
               <div
@@ -1850,7 +1850,7 @@ export function ProjectOverview({
           title={t("Edit this overview with My agent")}
           className={HEADER_TOOL}
         >
-          <Bot size={15} />
+          <Bot size={15} aria-hidden />
         </button>,
         toolsHost,
       )}

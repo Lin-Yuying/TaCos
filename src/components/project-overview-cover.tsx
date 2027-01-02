@@ -60,7 +60,7 @@ export function ProjectOverviewCover({ workspaceId, projectId, savedCover, canEd
   return (
     // design-final p03 draws no cover: without one, "Add cover" waits in the page's top padding,
     // out of the column's flow, and shows on hover.
-    <div className={cover ? "group/cover" : "group/cover absolute inset-x-14 top-0.5 z-10 h-6"} data-testid="project-cover-slot">
+    <div className={cover ? "group/cover" : "group/cover absolute inset-x-14 top-0.5 z-10 h-6 max-[600px]:hidden [@media(hover:none)]:hidden"} data-testid="project-cover-slot">
       {canEdit && <input ref={input} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden
         onChange={(event) => {
           const file = event.target.files?.[0];
@@ -84,7 +84,7 @@ export function ProjectOverviewCover({ workspaceId, projectId, savedCover, canEd
           )}
         </div>
       ) : (
-        <div className="px-1 opacity-0 transition-opacity group-hover/cover:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100">
+        <div className="px-1 opacity-0 transition-opacity group-hover/cover:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100">
           {picker}
         </div>
       )}

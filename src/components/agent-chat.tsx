@@ -1026,7 +1026,8 @@ function ProjectChip({
       width={240}
       align="left"
       disabled={disabled}
-      triggerClassName="flex h-7 items-center gap-1.5 rounded-[7px] px-1.5 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:cursor-not-allowed disabled:opacity-50"
+      className="inline-flex min-w-0 max-w-full"
+      triggerClassName="flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-[7px] px-1.5 text-small text-muted transition-colors hover:bg-elevated hover:text-text disabled:cursor-not-allowed disabled:opacity-50 max-[600px]:h-8"
       trigger={
         <>
           {current ? (
@@ -1034,7 +1035,7 @@ function ProjectChip({
           ) : (
             <Folder size={13} className="shrink-0" />
           )}
-          <span className="max-w-[clamp(64px,16cqw,138px)] truncate" title={current?.name}>{current?.name ?? t("Project")}</span>
+          <span className={`${current ? "min-w-0 max-w-[clamp(80px,22cqw,180px)] truncate max-[600px]:max-w-none" : "shrink-0 whitespace-nowrap"}`} title={current?.name}>{current?.name ?? t("Project")}</span>
           {!disabled && <ChevronDown size={11} className="shrink-0 text-muted opacity-60" />}
         </>
       }
@@ -1327,7 +1328,7 @@ function ChatHarnessChip({
         if (entry.efforts.length <= 1) close();
       }}
     >
-      <span className="min-w-0 flex-1 truncate text-left">{modelName(entry)}</span>
+      <span translate="no" className="min-w-0 flex-1 truncate text-left">{modelName(entry)}</span>
       {showEndpointSource && entry.description ? (
         <span className="max-w-[96px] shrink-0 truncate text-caption text-faint">{entry.description}</span>
       ) : entry.slug === defaultModel && entry.slug ? (
@@ -1351,7 +1352,7 @@ function ChatHarnessChip({
           active ? "bg-elevated font-medium text-text" : "text-text active:bg-surface"
         }`}
       >
-        <span className="min-w-0 flex-1 truncate">{modelName(entry)}</span>
+        <span translate="no" className="min-w-0 flex-1 truncate">{modelName(entry)}</span>
         {showEndpointSource && entry.description ? (
           <span className="max-w-[110px] shrink-0 truncate text-caption text-faint">{entry.description}</span>
         ) : entry.slug === defaultModel && entry.slug ? (
@@ -1376,7 +1377,7 @@ function ChatHarnessChip({
         >
           <span data-testid="composer-harness" className="flex min-w-0 items-center gap-1.5">
             <HarnessGlyph engine={value} size={12} />
-            <span className="max-w-[clamp(130px,56cqw,300px)] truncate">{label}</span>
+            <span translate="no" className="max-w-[clamp(130px,56cqw,300px)] truncate">{label}</span>
             <ChevronDown size={11} className="shrink-0 opacity-60" aria-hidden />
           </span>
         </button>
@@ -1423,7 +1424,7 @@ function ChatHarnessChip({
                         }`}
                       >
                         <HarnessGlyph engine={entry.id} size={13} />
-                        <span>{shortEngineLabel(entry)}</span>
+                        <span translate="no">{shortEngineLabel(entry)}</span>
                         {isDefault && (
                           <span className="rounded bg-bg/80 px-1 py-px text-caption font-normal text-faint">
                             {t("Default")}
@@ -1521,7 +1522,7 @@ function ChatHarnessChip({
       trigger={
         <span data-testid="composer-harness" className="flex min-w-0 items-center gap-1.5">
           <HarnessGlyph engine={value} size={12} />
-          <span className="max-w-[clamp(130px,56cqw,300px)] truncate">{label}</span>
+          <span translate="no" className="max-w-[clamp(130px,56cqw,300px)] truncate">{label}</span>
           <ChevronDown size={11} className="shrink-0 opacity-60" aria-hidden />
         </span>
       }
@@ -1551,7 +1552,7 @@ function ChatHarnessChip({
                       }`}
                     >
                       <HarnessGlyph engine={entry.id} size={13} />
-                      <span className="min-w-0 flex-1 truncate">{shortEngineLabel(entry)}</span>
+                      <span translate="no" className="min-w-0 flex-1 truncate">{shortEngineLabel(entry)}</span>
                       {isDefault && (
                         <span className="shrink-0 rounded bg-elevated px-1 py-px text-caption font-normal text-faint">
                           {t("Default")}
@@ -2746,7 +2747,7 @@ function Composer({
               type="button"
               disabled={busy && !queueWhileBusy}
               onClick={() => fileInput.current?.click()}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-elevated hover:text-text disabled:opacity-40 max-[600px]:h-9 max-[600px]:w-9"
               aria-label={t("Attach files")}
               title={t("Attach files")}
             >
@@ -2757,7 +2758,7 @@ function Composer({
                 width={260}
                 align="left"
                 ariaLabel={t("Attach files or skills")}
-                triggerClassName="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.94]"
+                triggerClassName="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-muted transition-[color,background-color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.94] max-[600px]:h-9 max-[600px]:w-9"
                 trigger={<Plus size={15} />}
               >
                 {(close) => (
@@ -2830,7 +2831,7 @@ function Composer({
                 )}
               </Menu>
             )}
-            <div className="flex min-w-0 items-center gap-0.5 whitespace-nowrap">
+            <div className="flex min-w-0 items-center gap-0.5 whitespace-nowrap max-[600px]:flex-1">
               {actions}
             </div>
           </div>
@@ -2842,7 +2843,7 @@ function Composer({
               type="button"
               onClick={() => (stopping && onStop ? onStop() : submitComposer())}
               disabled={!stopping && (!canSend || submitDisabled)}
-              className={`flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] transition-[color,background-color,opacity,scale] duration-120 ease-out active:enabled:scale-[0.95] disabled:bg-elevated disabled:text-faint ${stopping ? "bg-text text-bg hover:bg-accent-hover" : "bg-accent text-white hover:bg-accent-hover"}`}
+              className={`flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] transition-[color,background-color,opacity,scale] duration-120 ease-out active:enabled:scale-[0.95] disabled:bg-elevated disabled:text-faint max-[600px]:h-9 max-[600px]:w-9 ${stopping ? "bg-text text-bg hover:bg-accent-hover" : "bg-accent text-white hover:bg-accent-hover"}`}
               aria-label={t(stopping ? "Stop" : busy ? "Send after this reply" : "Send")}
               title={t(stopping ? "Stop" : busy ? "Send after this reply" : "Send")}
             >
@@ -2978,7 +2979,7 @@ function StartComposer({
               actions={
                 <>
                   <PermissionModeChip value={approval} onChange={onApproval} disabled={busy} />
-                  <div data-agent-composer-project>
+                  <div data-agent-composer-project className="min-w-0 max-[600px]:flex-1">
                     <ProjectChip projects={projects} value={projectId} onChange={onProject} disabled={busy} />
                   </div>
                 </>
@@ -3410,7 +3411,7 @@ export function AgentWorkspace({
           <ul className="mt-3 space-y-2">
             {engines.map((option) => (
               <li key={option.id} className="text-small leading-relaxed">
-                <span className="font-medium text-text">{option.label}</span>
+                <span translate="no" className="font-medium text-text">{option.label}</span>
                 <span className="text-muted"> — {option.hint ? t(option.hint) : t("Available")}</span>
               </li>
             ))}
@@ -3427,7 +3428,7 @@ export function AgentWorkspace({
   }
 
   return (
-    <div className="relative @container flex h-full min-h-0 w-full bg-surface">
+    <div className="relative @container/agent-shell flex h-full min-h-0 w-full bg-surface">
       {!sidebarClosed && <ThreadSidebar onCollapse={() => setSidebarClosed(true)}
         workspaceId={workspaceId}
         viewer={viewer}
@@ -3550,7 +3551,7 @@ export function AgentWorkspace({
                 </span>
               )}
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="tacos-fade-top min-h-0 flex-1 overflow-y-auto">
               <div className="px-[clamp(16px,4cqw,32px)]">
                 <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6 pb-8 pt-6 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
                   <div className="flex flex-col items-end gap-1">
@@ -3580,7 +3581,7 @@ export function AgentWorkspace({
                   actions={
                     <>
                       <PermissionModeChip value={optimisticLaunch.approval} onChange={() => {}} disabled />
-                      <div data-agent-composer-project>
+                      <div data-agent-composer-project className="min-w-0 max-[600px]:flex-1">
                         <ProjectChip projects={projects} value={optimisticLaunch.projectId} onChange={() => {}} disabled />
                       </div>
                     </>
@@ -3613,7 +3614,7 @@ export function AgentWorkspace({
                 <button
                   type="button"
                   onClick={() => setDrawer(true)}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[640px]:hidden"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[640px]/agent-shell:hidden max-[600px]:h-9 max-[600px]:w-9"
                   title={t("Conversations")}
                   aria-label={t("Conversations")}
                 >
@@ -3625,7 +3626,7 @@ export function AgentWorkspace({
                     type="button"
                     onClick={() => setSidebarClosed(false)}
                     data-testid="my-agent-sidebar-expand"
-                    className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[640px]:flex"
+                    className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[640px]/agent-shell:flex"
                     title={t("Show conversations")}
                     aria-label={t("Show conversations")}
                   >
@@ -4510,7 +4511,7 @@ function Conversation({
           <button
             type="button"
             onClick={onOpenSidebar}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[640px]:hidden max-[600px]:order-last"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[640px]/agent-shell:hidden max-[600px]:order-last max-[600px]:h-9 max-[600px]:w-9"
             title={t("Conversations")}
             aria-label={t("Conversations")}
           >
@@ -4522,7 +4523,7 @@ function Conversation({
               type="button"
               onClick={onShowSidebar}
               data-testid="my-agent-sidebar-expand"
-              className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[640px]:flex"
+              className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text @[640px]/agent-shell:flex"
               title={t("Show conversations")}
               aria-label={t("Show conversations")}
             >
@@ -4610,8 +4611,10 @@ function Conversation({
               disabled={pinBusy}
               onClick={() => void togglePinOngoing()}
               data-testid="my-agent-pin-ongoing"
+              aria-label={t(pinned ? "Remove from Ongoing" : "Pin to Ongoing")}
+              aria-pressed={pinned}
               title={t(pinned ? "Remove from Ongoing" : "Pin to Ongoing")}
-              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors disabled:opacity-50 ${
+              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors disabled:opacity-50 max-[600px]:h-9 max-[600px]:min-w-9 max-[600px]:justify-center ${
                 pinned ? "bg-elevated font-medium text-text" : "text-muted hover:bg-elevated hover:text-text"
               }`}
             >
@@ -4627,25 +4630,27 @@ function Conversation({
               title={t(inspectorOpen ? "Hide outputs" : "Show outputs")}
               aria-label={t(inspectorOpen ? "Hide outputs" : "Show outputs")}
               aria-pressed={inspectorOpen}
-              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors ${inspectorOpen ? "bg-elevated font-medium text-text" : "text-muted hover:bg-elevated hover:text-text"}`}
+              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-small transition-colors max-[600px]:h-9 ${inspectorOpen ? "bg-elevated font-medium text-text" : "text-muted hover:bg-elevated hover:text-text"}`}
             >
               <PanelRight size={14} aria-hidden />
               <span>{t("Outputs")}</span>
             </button>
           )}
-          <ThreadMenu
-            workspaceId={workspaceId}
-            thread={active}
-            projects={projects}
-            headerItems={messages.length > 0 ? (close) => (
-              <>
-                <MenuItem disabled={busy || forkBusy !== null} onSelect={() => { close(); void forkAt(messages[messages.length - 1].id); }}>
-                  <GitBranch size={13} aria-hidden /> {t("Open a copy")}
-                </MenuItem>
-                <MenuSeparator />
-              </>
-            ) : undefined}
-          />
+          <span className="inline-flex max-[600px]:[&_button]:h-9 max-[600px]:[&_button]:w-9 max-[600px]:[&_button]:rounded-lg">
+            <ThreadMenu
+              workspaceId={workspaceId}
+              thread={active}
+              projects={projects}
+              headerItems={messages.length > 0 ? (close) => (
+                <>
+                  <MenuItem disabled={busy || forkBusy !== null} onSelect={() => { close(); void forkAt(messages[messages.length - 1].id); }}>
+                    <GitBranch size={13} aria-hidden /> {t("Open a copy")}
+                  </MenuItem>
+                  <MenuSeparator />
+                </>
+              ) : undefined}
+            />
+          </span>
         </div>
       </header>
 
@@ -4661,7 +4666,7 @@ function Conversation({
         } else if (scrolledUp && !smoothScrollingRef.current) {
           setFollow(false);
         }
-      }} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      }} className="tacos-fade-top min-h-0 min-w-0 flex-1 overflow-y-auto">
         <div className="px-[clamp(16px,4cqw,32px)] @[540px]:pr-12">
         <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6 pb-8 pt-6 max-[600px]:gap-3 max-[600px]:pb-4 max-[600px]:pt-3.5">
           {messages.length === 0 && (
@@ -4751,7 +4756,7 @@ function Conversation({
         aria-label={t("Jump to latest")}
         title={t("Jump to latest")}
         tabIndex={follow ? -1 : 0}
-        className={`absolute bottom-3 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-bg/95 text-muted shadow-[0_2px_10px_rgba(13,13,13,0.10),0_1px_2px_rgba(13,13,13,0.06)] backdrop-blur-sm transition-[opacity,transform,color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-bg hover:text-text hover:shadow-[0_4px_14px_rgba(13,13,13,0.14)] active:scale-[0.93] ${
+        className={`absolute bottom-3 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-bg/95 text-muted shadow-[0_2px_10px_rgba(13,13,13,0.10),0_1px_2px_rgba(13,13,13,0.06)] backdrop-blur-sm transition-[opacity,transform,color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-bg hover:text-text hover:shadow-[0_4px_14px_rgba(13,13,13,0.14)] active:scale-[0.93] max-[600px]:h-9 max-[600px]:w-9 ${
           follow ? "pointer-events-none translate-y-2 opacity-0" : "translate-y-0 opacity-100"
         }`}
       >
@@ -4862,13 +4867,13 @@ function Conversation({
                     disabled={busy}
                   />
                 )}
-                <div data-agent-composer-project className="min-w-0">
+                <div data-agent-composer-project className="min-w-0 max-[600px]:flex-1">
                   {active.mine ? (
                     <ProjectChip projects={projects} value={active.projectId} onChange={(projectId) => void changeProject(projectId)} disabled={busy} />
                   ) : (
                     <span className="flex min-w-0 items-center gap-1.5 px-1 text-small text-muted">
                       <Folder size={13} className="shrink-0" />
-                      <span className="max-w-[150px] truncate">{active.projectName || t("No project")}</span>
+                      <span className="max-w-[150px] truncate max-[600px]:max-w-full">{active.projectName || t("No project")}</span>
                     </span>
                   )}
                 </div>
@@ -5074,7 +5079,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                     title={t("Edit and resend")}
                     aria-label={t("Edit and resend")}
                     onClick={() => { onEdit(splitAttachments(message.content).text); }}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text disabled:opacity-40"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text disabled:opacity-40 max-[600px]:h-9 max-[600px]:w-9"
                   >
                     <Pencil size={12} aria-hidden />
                   </button>
@@ -5083,7 +5088,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                     title={t("Copy")}
                     aria-label={t("Copy")}
                     onClick={() => void copyText(message.content).then((ok) => onCopy(t(ok ? "Copied" : "Could not copy")))}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text max-[600px]:h-9 max-[600px]:w-9"
                   >
                     <Copy size={12} aria-hidden />
                   </button>
@@ -5180,7 +5185,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                       title={t("Copy")}
                       aria-label={t("Copy")}
                       onClick={() => void copyText(copyTextValue).then((ok) => onCopy(t(ok ? "Copied" : "Could not copy")))}
-                      className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text max-[600px]:h-9 max-[600px]:w-9"
                     >
                       <Copy size={12} aria-hidden />
                     </button>
@@ -5191,7 +5196,7 @@ const MessageList=memo(function MessageList({messages,live,visibility,forkBusy,w
                         title={t("Branch from here")}
                         aria-label={t("Branch from here")}
                         onClick={() => void onFork(message.id)}
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text disabled:opacity-40"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-faint transition-colors hover:bg-elevated hover:text-text disabled:opacity-40 max-[600px]:h-9 max-[600px]:w-9"
                       >
                         <GitBranch size={12} aria-hidden />
                       </button>

@@ -1,9 +1,10 @@
 "use client";
 
 import { Fragment, useState, type ReactNode } from "react";
-import { CheckCircle2, CornerUpLeft, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { CheckCircle2, CornerUpLeft, Ellipsis, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { Markdown } from "@/components/markdown";
 import { MentionBox } from "@/components/mention-box";
+import { Menu, MenuItem, MenuSeparator } from "@/components/menu";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { AgentFace } from "@/components/team-view";
 import { ReactionBar, ReactionPickerTrigger } from "@/components/ui/reaction-bar";
@@ -121,7 +122,7 @@ export function CommentsSection({
         data-testid={`comment-${item.id}`}
         data-comment-state={item.deletedAt ? "deleted" : item.resolvedAt ? "resolved" : "open"}
         tabIndex={-1}
-        className={`group grid gap-x-3 ${isReply ? "mt-2.5 grid-cols-[20px_1fr] pl-10" : "grid-cols-[28px_1fr]"}`}
+        className={`group grid gap-x-3 ${isReply ? "mt-2.5 grid-cols-[20px_1fr] pl-10 max-[600px]:pl-7" : "grid-cols-[28px_1fr]"}`}
       >
         {item.author ? (
           <AssigneeAvatar displayName={item.author.displayName} avatar={item.author.avatar} size={isReply ? 20 : 28} />
@@ -129,35 +130,36 @@ export function CommentsSection({
           <AgentFace size={isReply ? 20 : 28} />
         )}
         <div className="min-w-0">
-        <div className={`flex items-center gap-2 text-small ${isReply ? "min-h-5" : "min-h-7"}`}>
-          <span className="truncate"><b className="font-medium">{authorName(item)}</b>
-            {" "}{isReply ? t("replied") : t("commented")}</span>
-          <span suppressHydrationWarning className="ml-0.5 shrink-0 text-meta tabular-nums text-faint" title={item.createdAt}>
-            {activityTime(item.createdAt, locale)}
-          </span>
-          {item.editedAt && !item.deletedAt && (
-            <span className="text-caption text-faint" title={item.editedAt}>
-              {t("edited")}
+        <div className={`relative flex items-start justify-between gap-2 text-small ${isReply ? "min-h-5" : "min-h-7"}`}>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 py-0.5">
+            <span className="min-w-0"><b className="font-medium">{authorName(item)}</b>{" "}{isReply ? t("replied") : t("commented")}</span>
+            <span suppressHydrationWarning className="shrink-0 text-meta tabular-nums text-faint" title={item.createdAt}>
+              {activityTime(item.createdAt, locale)}
             </span>
-          )}
-          {item.reviewState && (
-            <span
-              data-testid="comment-review-badge"
-              className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border text-caption font-medium ${
-                item.reviewState === "approve"
-                  ? "border-transparent bg-[#e8f5ee] text-[#17694a]"
-                  : "border-[#f2994a]/50 text-[#f2994a]"
-              }`}
-            >
-              {t(item.reviewState === "approve" ? "Approved" : "Changes requested")}
-            </span>
-          )}
-          {!isReply && item.resolvedAt && (
-            <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border border-border text-caption font-medium text-faint">
-              {t("Resolved")}
-            </span>
-          )}
-          <span className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+            {item.editedAt && !item.deletedAt && (
+              <span className="text-caption text-faint" title={item.editedAt}>
+                {t("edited")}
+              </span>
+            )}
+            {item.reviewState && (
+              <span
+                data-testid="comment-review-badge"
+                className={`inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border text-caption font-medium ${
+                  item.reviewState === "approve"
+                    ? "border-transparent bg-[#e8f5ee] text-[#17694a]"
+                    : "border-[#f2994a]/50 text-[#f2994a]"
+                }`}
+              >
+                {t(item.reviewState === "approve" ? "Approved" : "Changes requested")}
+              </span>
+            )}
+            {!isReply && item.resolvedAt && (
+              <span className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 whitespace-nowrap border border-border text-caption font-medium text-faint">
+                {t("Resolved")}
+              </span>
+            )}
+          </div>
+          <span className="pointer-events-none absolute top-0 right-0 flex shrink-0 items-center gap-0.5 rounded-lg bg-bg/95 pl-1.5 opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:opacity-100 max-[600px]:hidden">
             {!item.deletedAt && (
               <ReactionPickerTrigger
                 triggerTestId={`comment-reactions-${item.id}`}
@@ -239,6 +241,90 @@ export function CommentsSection({
                 }
                 data-testid={`comment-restore-${item.id}`}
                 className="rounded px-1 py-0.5 text-caption text-muted hover:bg-elevated hover:text-text"
+              >
+                {t("Restore")}
+              </button>
+            )}
+          </span>
+          <span className="hidden shrink-0 items-center gap-0.5 max-[600px]:inline-flex">
+            {!item.deletedAt && (
+              <ReactionPickerTrigger
+                compact
+                showQuickStrip={false}
+                disabled={pending === item.id}
+                onToggle={(emoji) =>
+                  void run(item.id, () =>
+                    toggleCommentReactionAction(workspaceId, issueId, item.id, emoji)
+                  )
+                }
+              />
+            )}
+            {!item.deletedAt && (!isReply || isAuthor || canDelete(item)) && (
+              <Menu
+                width={180}
+                align="right"
+                ariaLabel={t("More actions")}
+                triggerClassName="grid size-7 place-items-center rounded-md text-faint hover:bg-elevated hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+                trigger={<Ellipsis size={14} aria-hidden />}
+              >
+                {(close) => (
+                  <>
+                    {!isReply && (
+                      <MenuItem onSelect={() => { close(); onReply(item, authorName(item)); }}>
+                        <CornerUpLeft size={14} aria-hidden className="text-muted" />
+                        {t("Reply")}
+                      </MenuItem>
+                    )}
+                    {!isReply && (
+                      <MenuItem onSelect={() => {
+                        close();
+                        void run(item.id, () =>
+                          setCommentResolvedAction(workspaceId, issueId, item.id, !item.resolvedAt)
+                        );
+                      }}>
+                        {item.resolvedAt
+                          ? <RotateCcw size={14} aria-hidden className="text-muted" />
+                          : <CheckCircle2 size={14} aria-hidden className="text-muted" />}
+                        {item.resolvedAt ? t("Reopen") : t("Resolve")}
+                      </MenuItem>
+                    )}
+                    {isAuthor && (
+                      <MenuItem onSelect={() => { close(); setEditing({ id: item.id, body: item.body }); }}>
+                        <Pencil size={14} aria-hidden className="text-muted" />
+                        {t("Edit")}
+                      </MenuItem>
+                    )}
+                    {canDelete(item) && (
+                      <>
+                        {(!isReply || isAuthor) && <MenuSeparator />}
+                        <MenuItem
+                          danger
+                          onSelect={() => {
+                            close();
+                            void run(item.id, () =>
+                              deleteCommentAction(workspaceId, issueId, item.id)
+                            ).then((ok) => {
+                              if (ok) setUndo({ id: item.id });
+                              setEditing(null);
+                            });
+                          }}
+                        >
+                          <Trash2 size={14} aria-hidden />
+                          {t("Delete comment")}
+                        </MenuItem>
+                      </>
+                    )}
+                  </>
+                )}
+              </Menu>
+            )}
+            {item.deletedAt && (canModerate || isAuthor) && (
+              <button
+                type="button"
+                onClick={() =>
+                  void run(item.id, () => restoreCommentAction(workspaceId, issueId, item.id))
+                }
+                className="rounded px-1.5 py-1 text-caption text-muted hover:bg-elevated hover:text-text"
               >
                 {t("Restore")}
               </button>

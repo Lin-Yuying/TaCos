@@ -18,7 +18,7 @@ export type UserInfo = {
   siteRole: "admin" | "member";
 };
 
-const AVATAR_BUTTON = "flex size-7 items-center justify-center rounded-full [box-shadow:0_2px_6px_rgba(0,0,0,0.18)]";
+const AVATAR_BUTTON = "flex size-7 items-center justify-center rounded-full shadow-[0_0_0_1px_rgba(13,13,13,0.08),0_1px_2px_rgba(13,13,13,0.06)]";
 
 export function UserMenu({
   user,
@@ -101,6 +101,7 @@ export function UserMenu({
     <Menu
       width={224}
       align="right"
+      ariaLabel={user.displayName}
       onOpenChange={(open) => { if (open) void loadPeople(); }}
       triggerClassName={AVATAR_BUTTON}
       trigger={

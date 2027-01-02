@@ -426,12 +426,12 @@ export function IssueTable({
               status: twoLine && workspaceId
                 ? <button type="button" aria-label={t("Change status of {ref}", { ref: identifier })} onClick={(event) => { event.stopPropagation(); setSheetFor(issue); }} className="-m-2 flex p-2"><StatusIcon status={issue.status} size={14} /></button>
                 : <StatusIcon status={issue.status} size={14} />,
-              id: <span data-task-column="identifier" title={identifier === issue.identifier ? identifier : `${identifier} · ${issue.identifier}`} className="truncate font-mono text-meta tabular-nums text-faint">{identifier}</span>,
+              id: <span data-task-column="identifier" translate="no" title={identifier === issue.identifier ? identifier : `${identifier} · ${issue.identifier}`} className="truncate font-mono text-meta tabular-nums text-faint">{identifier}</span>,
               title: <span data-task-column="title" className="relative min-w-0">
                 <span title={renameField ? undefined : issue.title} aria-hidden={renameField ? true : undefined} className={`block truncate ${closed ? "text-muted" : ""} ${renameField ? "invisible" : ""}`}>{issue.title}</span>
                 {twoLine && (
                   <span className="mt-0.5 flex items-center gap-2 text-meta tabular-nums text-faint">
-                    <span className="truncate font-mono">{identifier}</span>
+                    <span translate="no" className="truncate font-mono">{identifier}</span>
                     {show("priority") && issue.priority ? <PriorityIcon priority={issue.priority} size={12} /> : null}
                     {show("dates") && <span className="ml-auto shrink-0" suppressHydrationWarning>{listTime(issue.updatedAt, locale)}</span>}
                   </span>
@@ -472,9 +472,18 @@ export function IssueTable({
                   if (selection?.mode) selection.toggle(issue.id);
                   else openIssue(issue.id, undefined, { preferDocked: true });
                 }}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setFocusIndex(index);
+                    if (selection?.mode) selection.toggle(issue.id);
+                    else openIssue(issue.id, undefined, { preferDocked: true });
+                  }
+                }}
                 onMouseEnter={() => setFocusIndex(index)}
                 style={{ gridTemplateColumns: columns.map((column) => COLUMN_WIDTH[column]).join(" ") }}
-                className={`mx-2 grid ${twoLine ? "h-[52px]" : "h-10"} cursor-default items-center gap-3 rounded-lg px-3 text-body transition-colors duration-100 ${
+                className={`mx-2 grid ${twoLine ? "h-[52px]" : "h-10"} cursor-default items-center gap-3 rounded-lg px-3 max-[600px]:pr-9 [@media(hover:none)]:pr-9 text-body transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring ${
                   checked || opened ? "bg-active" : focused ? "bg-row-active" : ""}`}
               >
                 {(() => { const cell = cellFor(renameField); return columns.map((column) => <Fragment key={column}>{cell[column]}</Fragment>); })()}

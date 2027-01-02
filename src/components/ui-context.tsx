@@ -440,9 +440,13 @@ export function UIProvider({
     >
       {children}
       <ConfirmDialog message={confirmation?.message ?? null} options={confirmation?.options} onFinish={(ok) => { confirmation?.resolve(ok); setConfirmation(null); }} />
-      <div className="pointer-events-none fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-1.5">
+      <div
+        aria-live="polite"
+        aria-atomic="true"
+        className="pointer-events-none fixed bottom-6 left-1/2 z-[95] flex -translate-x-1/2 flex-col items-center gap-1.5 max-[600px]:bottom-[calc(58px+env(safe-area-inset-bottom))]"
+      >
         {storageFull && (
-          <div role="alert" className="pointer-events-auto flex w-max max-w-[92vw] items-center gap-2 rounded-lg border border-border bg-bg px-3 py-2 text-small text-text shadow-[0_6px_20px_rgba(0,0,0,0.12)]">
+          <div role="alert" className="pointer-events-auto flex w-max max-w-[92vw] items-center gap-2 rounded-lg border border-border bg-bg px-3 py-2 text-small text-text shadow-[var(--shadow-popover)]">
             <span className="min-w-0 flex-1">{t("Local storage is full. Keep this page open and copy your draft.")}</span>
             <button type="button" onClick={() => exportLocalDrafts(scope)} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small shrink-0 border border-border transition-colors bg-bg text-text hover:bg-active">{t("Export")}</button>
             <button type="button" aria-label={t("Close")} onClick={() => setStorageFull(false)} className="shrink-0 rounded-md p-1 text-faint transition-colors hover:bg-elevated hover:text-text"><X size={13} /></button>

@@ -4,7 +4,7 @@ import { DailyPaperFigure, DailyPaperFigureContext } from "./daily-paper-figure"
 import { memo } from "react";
 
 import Link from "next/link";
-import { ArrowUpRight, FileText, Globe, Package } from "lucide-react";
+import { ArrowUpRight, FileText, Folder, Globe, Package } from "lucide-react";
 import { splitMentions } from "@/lib/mentions";
 import {
   useEffect,
@@ -122,22 +122,33 @@ function formatWebLabel(href: string): string {
   }
 }
 
-function MinimalDocRef({ target, ctx }: { target: PageRefEntry; ctx: PageContext }) {
+function MinimalDocRef({
+  target,
+  ctx,
+  label,
+  href,
+}: {
+  target: PageRefEntry;
+  ctx?: PageContext;
+  label?: string;
+  href?: string;
+}) {
+  const text = label || target.title;
   const inner = (
     <>
       <span className="tc-ref-ico" aria-hidden>
         <FileText size={12.5} />
       </span>
-      <span className="break-words">{target.title}</span>
+      <span className="break-words">{text}</span>
     </>
   );
-  if (ctx.onOpen) {
+  if (ctx?.onOpen) {
     return (
       <button
         type="button"
         data-ref-kind="doc"
         data-page-ref={target.id}
-        title={target.title}
+        title={text}
         onClick={(event) => {
           event.stopPropagation();
           ctx.onOpen?.(target.id);
@@ -148,8 +159,98 @@ function MinimalDocRef({ target, ctx }: { target: PageRefEntry; ctx: PageContext
       </button>
     );
   }
+  const to = href ?? (ctx ? `${ctx.base}${target.id}` : `/${target.id}`);
   return (
-    <Link href={`${ctx.base}${target.id}`} data-ref-kind="doc" data-page-ref={target.id} title={target.title} className="tc-ref">
+    <Link
+      href={to}
+      data-ref-kind="doc"
+      data-page-ref={target.id}
+      title={text}
+      onClick={(event) => event.stopPropagation()}
+      className="tc-ref"
+    >
+      {inner}
+    </Link>
+  );
+}
+
+function MinimalProjectRef({
+  href,
+  projectId,
+  label,
+  project,
+}: {
+  href: string;
+  projectId: string;
+  label: string;
+  project?: ProjectLinkEntry;
+}) {
+  const text = label || project?.name || projectId;
+  return (
+    <Link
+      href={href}
+      data-ref-kind="project"
+      data-project-ref={projectId}
+      title={text}
+      onClick={(event) => event.stopPropagation()}
+      className="tc-ref"
+    >
+      <span className="tc-ref-ico" aria-hidden>
+        {project ? <ProjectIcon color={project.color} icon={project.icon} size={12.5} /> : <Folder size={12.5} />}
+      </span>
+      <span className="break-words">{text}</span>
+    </Link>
+  );
+}
+
+function MinimalInternalTaskRef({
+  href,
+  issueId,
+  label,
+  canOpenById,
+  ctx,
+}: {
+  href: string;
+  issueId: string;
+  label: string;
+  canOpenById: boolean;
+  ctx?: IssueContext;
+}) {
+  const text = label || issueId;
+  const inner = (
+    <>
+      <span className="tc-ref-ico" aria-hidden>
+        <PriorityIcon priority={0} size={12} />
+      </span>
+      <span className="break-words">{text}</span>
+    </>
+  );
+  if (canOpenById && ctx?.onOpen) {
+    return (
+      <button
+        type="button"
+        data-ref-kind="task"
+        data-issue-ref={issueId}
+        title={text}
+        onClick={(event) => {
+          event.stopPropagation();
+          ctx.onOpen?.(issueId);
+        }}
+        className="tc-ref"
+      >
+        {inner}
+      </button>
+    );
+  }
+  return (
+    <Link
+      href={href}
+      data-ref-kind="task"
+      data-issue-ref={issueId}
+      title={text}
+      onClick={(event) => event.stopPropagation()}
+      className="tc-ref"
+    >
       {inner}
     </Link>
   );
@@ -332,6 +433,70 @@ function matchDocUrl(href: string, pages?: PageContext): PageRefEntry | null {
   return pages.lookup[m[1]!] ?? null;
 }
 
+type InternalLinkMatch =
+  | { kind: "doc"; id: string }
+  | { kind: "task"; id: string; byId: boolean }
+  | { kind: "project"; id: string }
+  | { kind: "other" };
+
+function decodeSafe(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function parseInternalLink(href: string, pages?: PageContext): InternalLinkMatch | null {
+  const trimmed = href.trim();
+  let pathname = "";
+  let search = "";
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    const hashIdx = trimmed.indexOf("#");
+    const noHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+    const queryIdx = noHash.indexOf("?");
+    pathname = queryIdx >= 0 ? noHash.slice(0, queryIdx) : noHash;
+    search = queryIdx >= 0 ? noHash.slice(queryIdx + 1) : "";
+  } else if (/^https?:\/\//i.test(trimmed) && pages?.base && pages.base.startsWith("/")) {
+    try {
+      const url = new URL(trimmed);
+      const wsPrefix = pages.base.replace(/\/docs\/?$/, "");
+      if (wsPrefix && (url.pathname === wsPrefix || url.pathname.startsWith(`${wsPrefix}/`))) {
+        pathname = url.pathname;
+        search = url.search.replace(/^\?/, "");
+      } else {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  } else {
+    return null;
+  }
+
+  const docMatch = /^\/[^/]+\/docs\/([^/?#]+)/.exec(pathname);
+  if (docMatch) return { kind: "doc", id: decodeSafe(docMatch[1]!) };
+  const projectMatch = /^\/[^/]+\/projects\/([^/?#]+)/.exec(pathname);
+  if (projectMatch) return { kind: "project", id: decodeSafe(projectMatch[1]!) };
+  const issuePathMatch = /^\/[^/]+\/issue\/([^/?#]+)/.exec(pathname);
+  if (issuePathMatch) return { kind: "task", id: decodeSafe(issuePathMatch[1]!), byId: false };
+  if (search) {
+    const params = new URLSearchParams(search);
+    const issueParam = params.get("issue");
+    if (issueParam) return { kind: "task", id: issueParam, byId: true };
+    const docParam = params.get("doc");
+    if (docParam) return { kind: "doc", id: docParam };
+  }
+  return { kind: "other" };
+}
+
+function findIssueByIdOrIdentifier(idOrIdent: string, issues?: IssueContext): IssueRefEntry | null {
+  if (!issues) return null;
+  if (issues.lookup[idOrIdent]) return issues.lookup[idOrIdent]!;
+  const upper = idOrIdent.trim().toUpperCase();
+  return Object.values(issues.lookup).find((it) => it.identifier.toUpperCase() === upper) ?? null;
+}
+
 function renderAutoRichText(
   text: string,
   key: string,
@@ -354,10 +519,41 @@ function renderAutoRichText(
       const href = raw.replace(/[.,;!?]+$/, "");
       const artifactHit = matchArtifactUrl(href, artifacts);
       const docHit = matchDocUrl(href, pages);
+      const internalHit = parseInternalLink(href, pages);
       if (artifactHit) {
         out.push(<MinimalArtifactRef key={`${key}-a${start}`} entry={artifactHit} ctx={artifacts} />);
       } else if (docHit && pages) {
-        out.push(<MinimalDocRef key={`${key}-d${start}`} target={docHit} ctx={pages} />);
+        out.push(<MinimalDocRef key={`${key}-d${start}`} target={docHit} ctx={pages} href={href} />);
+      } else if (internalHit?.kind === "doc") {
+        const target = pages?.lookup[internalHit.id] ?? { id: internalHit.id, title: internalHit.id, icon: null };
+        out.push(<MinimalDocRef key={`${key}-di${start}`} target={target} ctx={pages} href={href} />);
+      } else if (internalHit?.kind === "task") {
+        const iss = findIssueByIdOrIdentifier(internalHit.id, issues);
+        out.push(
+          iss ? (
+            <MinimalTaskRef key={`${key}-ti${start}`} entry={iss} ctx={issues} showTitle />
+          ) : (
+            <MinimalInternalTaskRef
+              key={`${key}-ti${start}`}
+              href={href}
+              issueId={internalHit.id}
+              label={internalHit.id}
+              canOpenById={internalHit.byId}
+              ctx={issues}
+            />
+          )
+        );
+      } else if (internalHit?.kind === "project") {
+        const proj = issues?.projectLinks?.lookup.get(internalHit.id);
+        out.push(
+          <MinimalProjectRef
+            key={`${key}-pi${start}`}
+            href={href}
+            projectId={internalHit.id}
+            label={proj?.name ?? internalHit.id}
+            project={proj}
+          />
+        );
       } else {
         out.push(<MinimalWebRef key={`${key}-w${start}`} href={href} />);
       }
@@ -761,22 +957,80 @@ function renderInline(
         const linkedProject = node.href === node.text ? resolveProjectLink(node.href, issues?.projectLinks) : undefined;
         if (linkedProject && issues?.projectLinks)
           return <ProjectReferenceChip key={key} project={linkedProject} workspaceId={issues.projectLinks.workspaceId} />;
+        const internal = parseInternalLink(node.href, pages);
+        const customLabel = node.text && node.text !== node.href ? node.text : undefined;
         if (minimalRefs) {
           const artifactHit = matchArtifactUrl(node.href, artifacts);
           if (artifactHit) {
             return (
               <MinimalArtifactRef
                 key={key}
-                entry={node.text && node.text !== node.href ? { ...artifactHit, name: node.text } : artifactHit}
+                entry={customLabel ? { ...artifactHit, name: customLabel } : artifactHit}
                 ctx={artifacts}
               />
             );
           }
           const docHit = matchDocUrl(node.href, pages);
-          if (docHit && pages) return <MinimalDocRef key={key} target={docHit} ctx={pages} />;
+          if (docHit && pages) {
+            return <MinimalDocRef key={key} target={docHit} ctx={pages} label={customLabel} href={node.href} />;
+          }
+          if (internal?.kind === "doc") {
+            const target = pages?.lookup[internal.id] ?? { id: internal.id, title: customLabel ?? internal.id, icon: null };
+            return <MinimalDocRef key={key} target={target} ctx={pages} label={customLabel} href={node.href} />;
+          }
+          if (internal?.kind === "task") {
+            const issueHit = findIssueByIdOrIdentifier(internal.id, issues);
+            if (issueHit) {
+              return <MinimalTaskRef key={key} entry={issueHit} ctx={issues} showTitle />;
+            }
+            return (
+              <MinimalInternalTaskRef
+                key={key}
+                href={node.href}
+                issueId={internal.id}
+                label={customLabel ?? internal.id}
+                canOpenById={internal.byId}
+                ctx={issues}
+              />
+            );
+          }
+          if (internal?.kind === "project") {
+            const proj = issues?.projectLinks?.lookup.get(internal.id);
+            return (
+              <MinimalProjectRef
+                key={key}
+                href={node.href}
+                projectId={internal.id}
+                label={customLabel ?? proj?.name ?? internal.id}
+                project={proj}
+              />
+            );
+          }
+          if (internal) {
+            return (
+              <Link
+                key={key}
+                href={node.href}
+                title={customLabel ?? node.href}
+                onClick={(event) => event.stopPropagation()}
+                className="tc-ref"
+              >
+                <span className="break-words">{customLabel ?? node.href}</span>
+              </Link>
+            );
+          }
           return <MinimalWebRef key={key} href={node.href} label={node.text} />;
         }
-        const link = (
+        if (node.href !== node.text && internal?.kind === "doc") {
+          const target = pages?.lookup[internal.id] ?? { id: internal.id, title: node.text, icon: null };
+          return <MinimalDocRef key={key} target={target} ctx={pages} label={node.text} href={node.href} />;
+        }
+        const link = internal ? (
+          <Link key={key} href={node.href}
+            className="text-accent underline decoration-accent/40 underline-offset-2 [overflow-wrap:anywhere] hover:decoration-accent">
+            {node.text}
+          </Link>
+        ) : (
           <a key={key} href={node.href} target="_blank" rel="noopener noreferrer"
             className="text-accent underline decoration-accent/40 underline-offset-2 [overflow-wrap:anywhere] hover:decoration-accent">
             {node.text}

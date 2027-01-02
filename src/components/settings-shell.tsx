@@ -175,10 +175,10 @@ export function SettingsShell({
       <div className="flex min-h-0 min-w-0 flex-1 max-[760px]:flex-col">
       <nav
         aria-label={t("Settings sections")}
-        className="flex w-[220px] shrink-0 flex-col gap-px overflow-auto border-r border-border px-2 py-3 max-[760px]:w-full max-[760px]:flex-row max-[760px]:border-b max-[760px]:border-r-0"
+        className="tacos-no-scrollbar flex w-[220px] shrink-0 flex-col gap-px overflow-y-auto border-r border-border px-2 py-3 max-[760px]:w-full max-[760px]:flex-row max-[760px]:gap-1 max-[760px]:overflow-x-auto max-[760px]:overflow-y-hidden max-[760px]:overscroll-x-contain max-[760px]:border-b max-[760px]:border-r-0 max-[760px]:px-3 max-[760px]:py-2"
       >
         {groups.map((group, index) => (
-          <div key={group.title} className="flex flex-col gap-px max-[760px]:flex-row">
+          <div key={group.title} className="flex flex-col gap-px max-[760px]:shrink-0 max-[760px]:flex-row max-[760px]:gap-1">
             <h2 className={`px-2.5 pb-1 text-meta font-medium text-faint max-[760px]:hidden ${index ? "pt-4" : "pt-0.5"}`}>{group.title}</h2>
             {group.items.map((item) => {
               const active = item.page ? (onMain && hashPage === item.page) || (item.page === "advanced" && advancedRoutes) : pathname === item.href;
@@ -204,7 +204,7 @@ export function SettingsShell({
           </div>
         ))}
       </nav>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
       </div>
     </div>
   );

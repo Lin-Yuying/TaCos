@@ -21,7 +21,7 @@ export function Modal({ open, onClose, title, children, className = "max-w-[640p
             e.preventDefault();
           }
         }} onCloseAutoFocus={onCloseAutoFocus}
-        className={`tacos-dialog fixed left-1/2 top-24 z-[70] max-h-[calc(100dvh-7rem)] w-[92vw] -translate-x-1/2 overflow-x-hidden overflow-y-auto rounded-[14px] bg-bg shadow-[var(--shadow-dialog)] ${bare ? "" : "p-4"} ${className}`}>
+        className={`tacos-dialog fixed left-1/2 top-[min(6rem,12dvh)] z-[70] max-h-[calc(100dvh-7rem)] w-[92vw] -translate-x-1/2 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[14px] bg-bg shadow-[var(--shadow-dialog)] ${bare ? "" : "p-4"} ${className}`}>
         <Dialog.Title className="sr-only">{title}</Dialog.Title>{children}
       </Dialog.Content>
     </Dialog.Portal>

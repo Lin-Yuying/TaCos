@@ -37,7 +37,7 @@ type Tab = "active" | "completed" | "all";
 type Sort = "target" | "name" | "updated" | "created";
 const SORTS: [Sort, string][] = [["target", "Target date"], ["name", "Name"], ["updated", "Last updated"], ["created", "Created"]];
 const HEALTH_TEXT = { on_track: "text-[#17694a]", at_risk: "text-[#8a6d0b]", off_track: "text-[#a9541a]" } as const;
-const GRID = "grid grid-cols-[minmax(0,1fr)_148px_136px_166px_126px_96px] items-center @max-[900px]:grid-cols-[minmax(0,1fr)_148px_92px] max-[600px]:grid-cols-[minmax(0,1fr)_auto] max-[600px]:gap-2.5";
+const GRID = "grid grid-cols-[minmax(0,1fr)_148px_136px_166px_126px_96px] items-center @max-[900px]:@min-[600px]:grid-cols-[minmax(0,1fr)_148px_92px] @max-[600px]:grid-cols-[minmax(0,1fr)_auto] @max-[600px]:gap-2.5 max-[600px]:grid-cols-[minmax(0,1fr)_auto] max-[600px]:gap-2.5";
 const WIDE = "@max-[900px]:hidden";
 const TOOL = "flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-small hover:bg-elevated hover:text-text [&>svg]:size-3.5";
 
@@ -88,8 +88,8 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
       <li key={project.id} data-project-row={project.id}>
         <EntityRow kind="project" id={project.id} title={project.name} placement="overlay" inlinePin>
           {(renameField) => (
-            <div className={`${GRID} min-h-[52px] rounded-lg px-3 transition-colors hover:bg-active`}>
-              <div className="relative flex min-w-0 items-center gap-2.5">
+            <div className={`${GRID} min-h-[52px] rounded-lg px-3 transition-colors hover:bg-active max-[600px]:pr-9 [@media(hover:none)]:pr-9`}>
+              <div className="relative flex min-w-0 items-center gap-2.5 pr-6 @max-[600px]:pr-0 max-[600px]:pr-0">
                 {projectPins.has(project.id) && <span data-project-pin role="img" aria-label={t("Pinned")} className="pointer-events-none absolute -left-4 top-1/2 -translate-y-1/2"><PinnedIcon /></span>}
                 <span className="shrink-0"><ProjectIcon color={project.color} icon={project.icon} size={16} /></span>
                 {renameField ? <span className="relative h-6 min-w-0 flex-1">{renameField}</span> : (
@@ -112,7 +112,7 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
               <span className={`flex min-w-0 items-center gap-1.5 text-small text-text ${WIDE}`}>
                 {project.lead ? <><AssigneeAvatar displayName={project.lead.displayName} avatar={project.lead.avatar} size={18} /><span className="truncate">{project.lead.displayName.split(" ")[0]}</span></> : <span className="text-faint">—</span>}
               </span>
-              <span className={`text-meta tabular-nums max-[600px]:hidden ${project.targetDate ? "text-muted" : "text-faint"}`}>{date(project.targetDate)}</span>
+              <span className={`text-meta tabular-nums @max-[600px]:hidden max-[600px]:hidden ${project.targetDate ? "text-muted" : "text-faint"}`}>{date(project.targetDate)}</span>
             </div>
           )}
         </EntityRow>
@@ -158,10 +158,10 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
               <input autoFocus={!query} aria-label={t("Search projects")} placeholder={t("Search projects")} value={query} onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => { if (event.key === "Escape" && !query) setSearching(false); }}
                 className="min-w-0 flex-1 border-0 bg-transparent text-small text-text outline-none placeholder:text-faint" />
-              <button type="button" aria-label={t("Clear search")} onClick={() => { setQuery(""); setSearching(false); }} className="shrink-0 text-faint hover:text-text"><X size={12} /></button>
+              <button type="button" aria-label={t("Clear search")} onClick={() => { setQuery(""); setSearching(false); }} className="shrink-0 text-faint hover:text-text"><X size={12} aria-hidden /></button>
             </label>
-          ) : <button type="button" aria-label={t("Search projects")} title={t("Search projects")} onClick={() => setSearching(true)} className={ICON_BTN}><Search /></button>}
-          <button type="button" data-testid="projects-new" aria-label={t("New project")} title={t("New project")} onClick={() => setProjectComposerOpen(true)} className={`${PRIMARY_BTN} ml-1 max-[600px]:px-2`}><Plus /><span className="max-[600px]:hidden">{t("New project")}</span></button>
+          ) : <button type="button" aria-label={t("Search projects")} title={t("Search projects")} onClick={() => setSearching(true)} className={ICON_BTN}><Search aria-hidden /></button>}
+          <button type="button" data-testid="projects-new" aria-label={t("New project")} title={t("New project")} onClick={() => setProjectComposerOpen(true)} className={`${PRIMARY_BTN} ml-1 max-[600px]:px-2`}><Plus aria-hidden /><span className="max-[600px]:hidden">{t("New project")}</span></button>
         </>}
         tabsRight={<div className="hidden items-center gap-1 min-[601px]:flex">{filterAndSort}</div>} />
       <div className="hidden shrink-0 items-center gap-1 overflow-x-auto border-b border-border-soft px-3 py-1.5 max-[600px]:flex">
@@ -169,7 +169,7 @@ export function ProjectsIndex({ workspaceId, projects, tab }: { workspaceId: str
       </div>
       <div className="min-h-0 flex-1 overflow-auto px-2 pb-6 pt-1">
         <div className="max-w-[1160px]">
-        <div aria-hidden className={`${GRID} h-9 px-3 text-meta font-medium text-faint max-[600px]:hidden`}>
+        <div aria-hidden className={`${GRID} h-9 px-3 text-meta font-medium text-faint @max-[600px]:hidden max-[600px]:hidden`}>
           <span>{t("Name")}</span><span>{t("Status")}</span><span className={WIDE}>{t("Health")}</span>
           <span className={WIDE}>{t("Progress")}</span><span className={WIDE}>{t("Lead")}</span><span>{t("Target")}</span>
         </div>

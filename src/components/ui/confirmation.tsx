@@ -18,7 +18,7 @@ export type ConfirmOptions = {
 export function ConfirmDialog({ message, options, onFinish }: { message: string | null; options?: ConfirmOptions; onFinish: (ok: boolean) => void }) {
   const t = useT();
   if (options?.eyebrow) return (
-    <Modal open={message !== null} title={message ?? t("Confirm")} className="!top-[220px] max-w-[440px] !p-0" onClose={() => onFinish(false)}>
+    <Modal open={message !== null} title={message ?? t("Confirm")} className="!top-[min(220px,18dvh)] max-w-[440px] !p-0" onClose={() => onFinish(false)}>
       <div className="flex h-12 items-center pl-5 pr-2.5 text-small text-muted">
         <span className="flex-1">{options.eyebrow}</span>
         <button type="button" aria-label={t("Close")} onClick={() => onFinish(false)} className="grid size-[30px] place-items-center rounded-lg text-muted transition-colors hover:bg-active hover:text-text"><X size={16} /></button>
@@ -44,7 +44,7 @@ export function ConfirmDialog({ message, options, onFinish }: { message: string 
         <button type="button" autoFocus onClick={() => onFinish(false)} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap h-[30px] rounded-lg px-2.5 text-small border border-border transition-colors bg-bg text-text hover:bg-active">
           {t("Cancel")}
         </button>
-        <button type="button" onClick={() => onFinish(true)} className={`rounded-md px-3 py-1.5 text-small font-medium text-white transition-opacity hover:opacity-90 ${options?.tone === "primary" ? "bg-accent" : "bg-danger"}`}>
+        <button type="button" onClick={() => onFinish(true)} className={`inline-flex h-[30px] items-center justify-center whitespace-nowrap rounded-lg px-3 text-small font-medium text-white transition-opacity hover:opacity-90 ${options?.tone === "primary" ? "bg-accent" : "bg-danger"}`}>
           {options?.action ?? t("Confirm")}
         </button>
       </div>

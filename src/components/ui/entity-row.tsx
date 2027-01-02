@@ -134,7 +134,7 @@ export function EntityRow({ kind, id, title, children, placement = "reserve", in
       {!editing && <div className={`absolute ${placement === "directory"
         ? "right-[var(--page-gutter,24px)] top-[6px]"
         : `opacity-0 transition-opacity focus-within:opacity-100 group-hover/entity:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100 ${placement === "corner" ? "right-1 top-1 rounded-md bg-bg" : "right-0.5 top-1/2 -translate-y-1/2"}`}`} onClick={(e) => e.stopPropagation()}>
-        <Menu align={placement === "directory" ? "right" : "left"} onOpenChange={(open) => {if(open) void inspect();}} width={240} triggerClassName="flex h-7 w-7 items-center justify-center rounded text-faint hover:bg-elevated focus-visible:text-text" trigger={<span aria-label={t("More actions")}><MoreHorizontal size={14}/></span>}>
+        <Menu align={placement === "directory" ? "right" : "left"} ariaLabel={t("More actions")} onOpenChange={(open) => {if(open) void inspect();}} width={240} triggerClassName="flex h-7 w-7 max-[600px]:h-8 max-[600px]:w-8 items-center justify-center rounded text-faint hover:bg-elevated focus-visible:text-text" trigger={<MoreHorizontal size={14} aria-hidden />}>
           {(close) => <>{!cap && <p className="p-2 text-small text-faint">{t("Loading…")}</p>}{actions.map((action) => <Fragment key={action.label}>{action.danger&&<MenuSeparator />}<MenuItem disabled={action.disabled} danger={action.danger} onSelect={() => {close();void action.run();}}>{action.label}</MenuItem></Fragment>)}</>}
         </Menu>
       </div>}

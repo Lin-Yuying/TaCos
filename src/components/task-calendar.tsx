@@ -9,7 +9,7 @@ import classicTheme from "@fullcalendar/react/themes/classic";
 import "@fullcalendar/react/skeleton.css";
 import "@fullcalendar/react/themes/classic/theme.css";
 import "@fullcalendar/react/themes/classic/palette.css";
-import { GripVertical } from "lucide-react";
+import { CalendarDays, GripVertical, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { updateIssueAction } from "@/app/actions";
@@ -47,6 +47,8 @@ export default function TaskCalendar({ workspaceId, issues }: { workspaceId: str
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [saved, setSaved] = useState<ReadonlyMap<string, { previous: string | null; date: string | null }>>(new Map());
   const [draggingScheduled, setDraggingScheduled] = useState(false);
+  const [schedulingId, setSchedulingId] = useState<string | null>(null);
+  const [scheduleDate, setScheduleDate] = useState<string>(() => localDateKey(new Date()));
   const saving = useRef(new Set<string>());
   const tray = useRef<HTMLDivElement>(null);
   const trayDropZone = useRef<HTMLElement>(null);
@@ -160,9 +162,11 @@ export default function TaskCalendar({ workspaceId, issues }: { workspaceId: str
     }
   }
 
+  const schedulingIssue = schedulingId ? undated.find((issue) => issue.id === schedulingId) ?? null : null;
+
   return (
-    <div data-task-calendar className="task-calendar flex min-h-0 min-w-0 flex-1 flex-col text-small">
-      <div ref={monthArea} data-calendar-month className={`min-h-0 flex-1 overflow-auto overscroll-contain pb-2 ${PAGE_INSET}`}>
+    <div data-task-calendar className="task-calendar flex h-full min-h-0 min-w-0 flex-1 flex-col text-small">
+      <div ref={monthArea} data-calendar-month className={`min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain pb-2 ${PAGE_INSET}`}>
         <FullCalendar
           ref={calendar}
           plugins={plugins}
@@ -225,14 +229,99 @@ export default function TaskCalendar({ workspaceId, issues }: { workspaceId: str
       >
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <h2 className="font-medium text-text">{t("Unscheduled tasks")} <span className="tabular-nums text-faint">{undated.length}</span></h2>
-          <p className="text-faint">{t(draggingScheduled || undated.length === 0
-            ? "Drop a task here to clear its due date."
-            : "Drag a task onto a date.")}</p>
+          {draggingScheduled || undated.length === 0 ? (
+            <p className="text-faint">{t("Drop a task here to clear its due date.")}</p>
+          ) : (
+            <p className="text-faint">
+              <span className="max-[600px]:hidden">{t("Drag a task onto a date.")}</span>
+              <span className="hidden max-[600px]:inline">{t("Tap a task to schedule it.")}</span>
+            </p>
+          )}
         </div>
         {error && <p role="alert" className="py-1 text-danger">{t(error)}</p>}
-        <div ref={tray} data-unscheduled-tray className="flex min-h-[38px] min-w-0 items-center gap-2 overflow-x-auto overscroll-x-contain py-1">
+        {schedulingIssue && (
+          <form
+            data-calendar-quick-schedule
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setSchedulingId(null);
+            }}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!scheduleDate) return;
+              const targetId = schedulingIssue.id;
+              setSchedulingId(null);
+              void schedule(targetId, scheduleDate);
+            }}
+            className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-2"
+          >
+            <span className="min-w-0 flex-1 truncate text-small font-medium text-text">{schedulingIssue.title}</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="date"
+                aria-label={t("Due date")}
+                value={scheduleDate}
+                onChange={(event) => setScheduleDate(event.target.value)}
+                className="h-[30px] rounded-lg border border-border bg-bg px-2 text-small tabular-nums text-text focus:border-border-strong focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={pending.has(schedulingIssue.id)}
+                onClick={() => {
+                  const targetId = schedulingIssue.id;
+                  setSchedulingId(null);
+                  void schedule(targetId, localDateKey(new Date()));
+                }}
+                className="inline-flex h-[30px] items-center rounded-lg border border-border bg-bg px-2.5 text-small text-text transition-colors hover:bg-active disabled:opacity-50"
+              >
+                {t("Today")}
+              </button>
+              <button
+                type="button"
+                disabled={pending.has(schedulingIssue.id)}
+                onClick={() => {
+                  const tomorrow = new Date();
+                  tomorrow.setDate(tomorrow.getDate() + 1);
+                  const targetId = schedulingIssue.id;
+                  setSchedulingId(null);
+                  void schedule(targetId, localDateKey(tomorrow));
+                }}
+                className="inline-flex h-[30px] items-center rounded-lg border border-border bg-bg px-2.5 text-small text-text transition-colors hover:bg-active disabled:opacity-50"
+              >
+                {t("Tomorrow")}
+              </button>
+              <button
+                type="submit"
+                disabled={!scheduleDate || pending.has(schedulingIssue.id)}
+                className="inline-flex h-[30px] items-center rounded-lg border border-border-strong bg-bg px-2.5 text-small font-medium text-text transition-colors hover:bg-active disabled:opacity-50"
+              >
+                {t("Save")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = schedulingIssue.id;
+                  setSchedulingId(null);
+                  openIssue(targetId);
+                }}
+                className="inline-flex h-[30px] items-center rounded-lg px-2 text-small text-muted transition-colors hover:bg-elevated hover:text-text"
+              >
+                {t("Open task")}
+              </button>
+              <button
+                type="button"
+                aria-label={t("Cancel")}
+                onClick={() => setSchedulingId(null)}
+                className="grid size-[30px] place-items-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text"
+              >
+                <X size={14} aria-hidden />
+              </button>
+            </div>
+          </form>
+        )}
+        <div ref={tray} data-unscheduled-tray className="tacos-no-scrollbar flex min-h-[38px] min-w-0 items-center gap-2 overflow-x-auto overscroll-x-contain py-1">
           {undated.map((issue) => {
             const busy = pending.has(issue.id);
+            const active = schedulingId === issue.id;
             return <button
               key={issue.id}
               type="button"
@@ -240,11 +329,22 @@ export default function TaskCalendar({ workspaceId, issues }: { workspaceId: str
               data-id={issue.id}
               data-title={issue.title}
               title={issue.title}
+              aria-expanded={active}
               disabled={busy}
-              onClick={() => openIssue(issue.id)}
-              className="inline-flex h-[30px] max-w-56 shrink-0 cursor-grab items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-surface px-2 text-text hover:bg-elevated active:cursor-grabbing disabled:cursor-wait disabled:opacity-60"
+              onClick={() => {
+                if (active) {
+                  setSchedulingId(null);
+                } else {
+                  setSchedulingId(issue.id);
+                  setScheduleDate(localDateKey(new Date()));
+                }
+              }}
+              className={`inline-flex h-[30px] max-w-56 shrink-0 cursor-grab items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-text hover:bg-elevated active:cursor-grabbing disabled:cursor-wait disabled:opacity-60 ${
+                active ? "border-border-strong bg-elevated" : "border-border bg-surface"
+              }`}
             >
-              <GripVertical size={13} className="shrink-0 text-faint" aria-hidden />
+              <GripVertical size={13} className="shrink-0 text-faint max-[600px]:hidden" aria-hidden />
+              <CalendarDays size={13} className="hidden shrink-0 text-faint max-[600px]:block" aria-hidden />
               <span className="truncate">{issue.title}</span>
             </button>;
           })}

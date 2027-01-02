@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import * as Dialog from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
 import { useUI } from "@/components/ui-context";
 import { FilePlus2, Inbox, Plus, Search, Settings, SquarePen } from "lucide-react";
@@ -38,10 +39,24 @@ function RecentIcon({ item }: { item: RecentItem }) {
 }
 
 export function CommandPalette({ workspaceId }: { workspaceId: string }) {
-  const { paletteOpen } = useUI();
-  if (!paletteOpen) return null;
-  // Mounted fresh on every open, so the query and any old results start clean.
-  return <PaletteInner workspaceId={workspaceId} />;
+  const t = useT();
+  const { paletteOpen, setPaletteOpen } = useUI();
+  return (
+    <Dialog.Root open={paletteOpen} onOpenChange={setPaletteOpen}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[60] bg-[var(--color-scrim)]" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          onEscapeKeyDown={(e) => e.stopPropagation()}
+          className="fixed left-1/2 top-[min(110px,14dvh)] z-[70] w-[640px] max-w-[94vw] -translate-x-1/2 outline-none"
+        >
+          <Dialog.Title className="sr-only">{t("Open something")}</Dialog.Title>
+          {/* Mounted fresh on every open, so the query and any old results start clean. */}
+          <PaletteInner workspaceId={workspaceId} />
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
 }
 
 function PaletteInner({ workspaceId }: { workspaceId: string }) {
@@ -64,18 +79,6 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
   const loading = hasSearch && !currentResult;
   const error = currentResult?.error ?? commandError;
   const results = currentResult?.hits ?? [];
-
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setPaletteOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [setPaletteOpen]);
 
   useEffect(() => {
     if (!hasSearch) return;
@@ -184,9 +187,6 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
   );
 
   return (
-    <>
-      <div className="tacos-scrim-enter fixed inset-0 z-40 bg-[var(--color-scrim)]" onClick={close} />
-      <div role="dialog" aria-modal="true" aria-label={t("Open something")} className="tacos-dialog-enter fixed left-1/2 top-[110px] z-50 w-[640px] max-w-[94vw] -translate-x-1/2">
         <Command
           loop
           shouldFilter={false}
@@ -214,7 +214,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
               autoFocus
               value={query}
               onValueChange={setQuery}
-              placeholder={t("Open something")}
+              placeholder={t("Open something…")}
               className="!pl-11 !pr-14 outline-none"
               // The global :focus-visible ring is unlayered, so a utility class cannot remove
               // it; the palette already marks focus by opening itself, so the input stays flat.
@@ -257,7 +257,7 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
               </div>
             )}
           </div>
-          <Command.List className="max-h-[420px] overflow-y-auto px-1.5 pb-1.5">
+          <Command.List className="max-h-[420px] overflow-y-auto overscroll-contain px-1.5 pb-1.5">
             {error && hasSearch ? (
               <Command.Item
                 value="search error retry"
@@ -476,7 +476,5 @@ function PaletteInner({ workspaceId }: { workspaceId: string }) {
             <span className="flex items-center gap-1"><kbd className={KBD}>⌘</kbd><kbd className={KBD}>↵</kbd>{t("Open in new tab")}</span>
           </div>
         </Command>
-      </div>
-    </>
   );
 }

@@ -103,7 +103,7 @@ export function TaskComposer({
 
   let index = -1;
   return (
-    <div className="relative mt-3 mr-5 mb-4 ml-[60px] shrink-0" data-testid="comment-composer">
+    <div className="relative mt-3 mr-5 mb-4 ml-[60px] shrink-0 max-[600px]:mx-4 max-[600px]:mb-3" data-testid="comment-composer">
       {open && (
         <div data-testid="mention-menu" role="listbox" aria-label={t("Mention")}
           className="tacos-popover-enter origin-bottom absolute bottom-full left-0 z-30 mb-3 w-[400px] max-w-full rounded-xl bg-overlay p-1.5 text-body shadow-[var(--shadow-popover)]">
@@ -137,7 +137,7 @@ export function TaskComposer({
         </div>
       )}
       {error && <p role="alert" className="mb-1 text-small text-danger">{t(error)}</p>}
-      <div className="flex min-h-11 items-end gap-2 rounded-xl border border-border bg-bg py-[7px] pr-2 pl-3.5 shadow-[0_1px_2px_rgba(0,0,0,.04)] transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-border-strong focus-within:shadow-[0_0_0_3px_rgba(13,13,13,0.06)]">
+      <div className="flex min-h-11 items-end gap-2 rounded-xl border border-border bg-bg py-[7px] pr-2 pl-3.5 shadow-[0_1px_2px_rgba(0,0,0,.04)] transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-border-strong focus-within:shadow-[0_0_0_3px_rgba(13,13,13,0.06)] max-[600px]:pr-1.5 max-[600px]:pl-3">
         <textarea
           ref={box}
           value={value}
@@ -174,10 +174,10 @@ export function TaskComposer({
               if (value.trim() && !busy) onSubmit();
             }
           }}
-          className="max-h-[180px] min-h-7 flex-1 resize-none self-center bg-transparent py-[3px] text-prose leading-[1.6] text-text placeholder:text-faint focus:outline-none"
+          className="max-h-[180px] min-h-7 flex-1 resize-none self-center bg-transparent py-[3px] text-prose leading-[1.6] text-text placeholder:text-faint focus:outline-none max-[600px]:placeholder:text-body"
         />
         <button type="button" aria-label={t("Send comment")} title={t("Send")} disabled={!value.trim() || busy} onClick={onSubmit}
-          className="grid size-7 shrink-0 place-items-center rounded-lg bg-elevated text-muted transition-[color,background-color,scale] duration-120 ease-out hover:text-text active:enabled:scale-[0.95] disabled:cursor-default disabled:opacity-60 enabled:hover:bg-active">
+          className="grid size-7 shrink-0 place-items-center rounded-lg bg-elevated text-muted transition-[color,background-color,scale] duration-120 ease-out hover:text-text active:enabled:scale-[0.95] disabled:cursor-default disabled:opacity-60 enabled:hover:bg-active max-[600px]:size-9">
           <CornerDownLeft size={14} aria-hidden />
         </button>
       </div>

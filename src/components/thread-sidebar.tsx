@@ -557,7 +557,7 @@ export function ThreadSidebar({
           data-testid="agent-new-chat"
           href={`/${workspaceId}/agent`}
           onClick={onNavigate}
-          className="flex h-[34px] w-full items-center gap-2 rounded-[9px] border border-[rgba(13,13,13,0.08)] bg-bg px-2.5 text-small font-medium text-text shadow-[0_1px_2px_rgba(13,13,13,0.03)] transition-all hover:border-border-strong active:scale-[0.99]"
+          className="flex h-[34px] w-full items-center gap-2 rounded-[9px] border border-[rgba(13,13,13,0.08)] bg-bg px-2.5 text-small font-medium text-text shadow-[0_1px_2px_rgba(13,13,13,0.03)] transition-[color,background-color,border-color,box-shadow] hover:border-border-strong active:scale-[0.99]"
         >
           <Plus size={14} strokeWidth={1.9} aria-hidden />
           <span className="truncate">{t("New chat")}</span>

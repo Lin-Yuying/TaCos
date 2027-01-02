@@ -49,7 +49,7 @@ export function DialogFrame({ open = true, onClose, from, title, children, foote
               <X size={16} />
             </Dialog.Close>
           </div>
-          <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto px-5 pb-4">
+          <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto overscroll-contain px-5 pb-4">
             {title && <Dialog.Title className="m-0 text-lead font-semibold text-text">{title}</Dialog.Title>}
             {children}
           </div>

@@ -479,9 +479,12 @@ export function parseInline(text: string, depth = 0): Inline[] {
   });
 }
 
-// javascript:/data: URLs would turn a document into an attack on the reader.
+// javascript:/data: and protocol-relative // URLs are rejected; safe single-slash internal routes are allowed.
 export function safeHref(href: string): string {
-  return documentLinkHref(href) ?? "#";
+  const ext = documentLinkHref(href);
+  if (ext) return ext;
+  const value = href.trim();
+  return /^\/(?!\/)[^\s<>]*$/.test(value) ? value : "#";
 }
 
 // The selection toolbar only stores a web or mail address. Anything else is refused.

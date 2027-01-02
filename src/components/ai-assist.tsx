@@ -439,7 +439,7 @@ export function AiTaskDialog({
       <div
         role="dialog"
         aria-label={t("Generate tasks with AI")}
-        className="w-[560px] max-w-full overflow-hidden rounded-xl border border-border bg-bg shadow-2xl shadow-black/20"
+        className="w-[560px] max-w-full overflow-hidden rounded-xl border border-border bg-bg shadow-[var(--shadow-dialog)]"
       >
         <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
           <Sparkles size={14} className="text-accent" />

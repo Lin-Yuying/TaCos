@@ -63,7 +63,7 @@ export function AuthForm({ mode, invite, addAccountBackHref }: {
       <div className={GATE_CARD}>
         <div className="flex items-center gap-2">
           <OtterMark className="h-7 w-7" />
-          <span className="text-body font-semibold">TaCos</span>
+          <span translate="no" className="text-body font-semibold">TaCos</span>
         </div>
         <h1 className={GATE_TITLE}>
           {addAccountBackHref ? t("Add account") : mode === "login" ? t("Sign in") : t("Create your account")}

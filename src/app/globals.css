@@ -30,7 +30,7 @@
   --color-row-active: #f3f3f3;
 
   /* Code tokens stay muted enough to sit inside a page, not on top of it. */
-  --color-code-keyword: #9a6dd7;
+  --color-code-keyword: #7c4ec4;
   --color-code-builtin: #2563b8;
   --color-code-string: #0f7b64;
   --color-code-number: #b45309;
@@ -88,7 +88,13 @@ body {
   font-size: 14px;
   line-height: 1.55;
   letter-spacing: -0.004em;
-  overscroll-behavior: none;
+}
+/* Suppress rubber-band bounce only on fine-pointer desktop devices; preserve mobile pull-to-refresh. */
+@media (pointer: fine) {
+  html,
+  body {
+    overscroll-behavior: none;
+  }
 }
 
 /* Keep CJK prose airy and optically aligned on white surfaces: use native SF Pro + PingFang SC
@@ -125,7 +131,22 @@ html[lang^="zh"] .tacos-zh-punct-center {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+  button,
+  a,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
 }
+
+/* Pre-paint platform shortcut toggle: eliminates Ctrl+K -> ⌘K hydration flicker. */
+html[data-platform="mac"] .tacos-kbd-other { display: none; }
+html:not([data-platform="mac"]) .tacos-kbd-mac { display: none; }
 
 ::selection {
   background: color-mix(in srgb, var(--color-text) 16%, transparent);
@@ -232,7 +253,6 @@ input[type="search"]:focus-visible { outline: none; }
   font-size: var(--text-body);
   color: var(--color-text);
   cursor: default;
-  transition: background-color 80ms ease-out, color 80ms ease-out;
 }
 .cmdk-palette [cmdk-item][data-selected="true"] {
   background: var(--color-active);
@@ -289,6 +309,16 @@ html[data-desktop] .app-windowbar .app-windowbar-left[data-rail] {
   mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 14px), transparent 100%);
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 14px), transparent 100%);
 }
+.tacos-fade-top {
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 10px, #000 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 10px, #000 100%);
+}
+.tacos-no-scrollbar {
+  scrollbar-width: none;
+}
+.tacos-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
 
 @keyframes tacos-turn-flash {
   0% { background-color: rgba(36, 91, 219, 0.08); }
@@ -317,14 +347,14 @@ html[data-desktop] .app-windowbar .app-tab {
   -webkit-app-region: no-drag;
 }
 
-/* A tab added to the strip slides open from nothing to its width. */
+/* Compositor-only tab entrance (avoid layout-thrashing width/padding keyframes). */
 @keyframes app-tab-enter {
-  from { min-width: 0; max-width: 0; padding-left: 0; padding-right: 0; opacity: 0; }
+  from { opacity: 0; transform: translateX(-4px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 
 .app-tab-enter {
-  overflow: hidden;
-  animation: app-tab-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: app-tab-enter 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Tactile, desktop-grade, hardware-accelerated overlay & pane choreography (transform + opacity only).
@@ -424,7 +454,9 @@ html[data-desktop] .app-windowbar .app-tab {
   .tacos-toast-enter,
   .tacos-toast-exit,
   .tacos-panel-enter,
-  .tacos-drawer-enter {
+  .tacos-drawer-enter,
+  .tacos-turn-flash,
+  .doc-heading-flash {
     animation: none !important;
   }
 }
@@ -485,6 +517,9 @@ html[lang^="en"] .doc-reading .document-editor .ProseMirror { font-weight: 450; 
 .doc-reading .document-editor .ProseMirror :is(strong, b) { font-weight: 600; }
 .doc-reading .document-editor .ProseMirror li + li { margin-block-start: 4px; }
 .doc-reading .document-editor .ProseMirror li { min-height: 0; }
+.doc-reading .document-editor .ProseMirror ul:not([data-type="taskList"]) > li::before {
+  top: calc(var(--text-lead) * 1.76 / 2 - 2.5px);
+}
 /* With the comments panel open the threads are listed there, so the margin counts step aside. */
 .doc-reading[data-comments-open] [data-testid="doc-comment-count"] { display: none; }
 /* The 28px comment gutter sits inside the page padding without ever overflowing the scroll container. */
@@ -644,6 +679,26 @@ html[lang^="zh"] .document-editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) { let
   font-size: var(--text-meta);
   line-height: 1.4;
 }
+/* Replace FullCalendar default #3788d8 (3.70:1 AA fail) with calm high-contrast TaCos paper pills. */
+.task-calendar {
+  --fc-event-color: var(--color-elevated);
+  --fc-event-contrast-color: var(--color-text);
+  --fc-event-bg-color: var(--color-elevated);
+  --fc-event-border-color: var(--color-border-strong);
+  --fc-event-text-color: var(--color-text);
+}
+.task-calendar .fc-event,
+.task-calendar .fc-daygrid-event,
+.task-calendar a.fc-event {
+  background-color: var(--color-elevated) !important;
+  border-color: var(--color-border-strong) !important;
+  color: var(--color-text) !important;
+}
+.task-calendar .fc-event:hover,
+.task-calendar .fc-daygrid-event:hover {
+  background-color: var(--color-active) !important;
+  border-color: var(--color-muted) !important;
+}
 .task-calendar [role="columnheader"] {
   font-size: var(--text-meta);
   font-weight: 500;
@@ -752,7 +807,12 @@ section[hidden] { display: none; }
 html:has([data-workspace-shell]),
 body:has([data-workspace-shell]) {
   overflow: clip;
-  overscroll-behavior: none;
+}
+@media (pointer: fine) {
+  html:has([data-workspace-shell]),
+  body:has([data-workspace-shell]) {
+    overscroll-behavior: none;
+  }
 }
 
 /* The workspace owns the frame: every route and detail view shares these edges. */

@@ -26,7 +26,14 @@ type Scale = "weeks" | "months" | "quarters";
 const SCALES: [Scale, string][] = [["weeks", "Weeks"], ["months", "Months"], ["quarters", "Quarters"]];
 /** How many columns fill the grid before it scrolls sideways. */
 const VISIBLE: Record<Scale, number> = { weeks: 8, months: 4, quarters: 4 };
+const HEADER_H = 52;
 const ROW = 40;
+
+function estimateLabelPx(label: string): number {
+  let em = 0;
+  for (const ch of label) em += ch.charCodeAt(0) > 255 ? 1 : 0.6;
+  return em * 12;
+}
 
 /** The first day of the column that holds `day`. */
 function unitStart(day: string, scale: Scale): string {
@@ -115,7 +122,7 @@ export function ProjectTimeline({
       for (const line of ordered(loose)) out.push({ kind: "task", ...line });
     }
     return out;
-  }, [issues, milestones, t]);
+  }, [issues, milestones, t, today]);
 
   // Columns start one before today's and run until the last date shown, at least a screen's worth.
   const units = useMemo(() => {
@@ -201,7 +208,7 @@ export function ProjectTimeline({
         </div>, headSlot)}
       <div className="grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)] overflow-y-auto max-[600px]:grid-cols-[152px_minmax(0,1fr)]">
         <div className="border-r border-border" data-testid="timeline-names">
-          <div className="sticky top-0 z-10 flex h-10 items-center border-b border-border bg-bg px-5 text-small text-faint">{t("Milestones and tasks")}</div>
+          <div className="sticky top-0 z-10 flex h-[52px] items-start border-b border-border bg-bg px-5 pt-1.5 text-small text-faint">{t("Milestones and tasks")}</div>
           {lines.map((line, index) => line.kind === "milestone" ? (
             line.milestone ? (
               <button key={`m${index}`} type="button" data-testid="timeline-milestone" onClick={() => openEdit(line.milestone!)} title={t("Edit {name}", { name: line.name })}
@@ -222,28 +229,28 @@ export function ProjectTimeline({
           </button>
         </div>
         <div className="min-w-0 overflow-x-auto overflow-y-hidden" data-testid="timeline-grid">
-          <div className="relative h-full" style={{ width, minHeight: (lines.length + 2) * ROW }}>
-            <div className="sticky top-0 z-10 flex h-10 border-b border-border bg-bg">
+          <div className="relative h-full" style={{ width, minHeight: HEADER_H + (lines.length + 1) * ROW }}>
+            <div className="sticky top-0 z-10 flex h-[52px] border-b border-border bg-bg">
               {units.map((start, index) => (
-                <span key={start} className={`flex min-w-0 flex-1 items-center whitespace-nowrap px-2.5 text-small tabular-nums text-faint ${index ? "border-l border-border" : ""}`}>
+                <span key={start} className={`flex min-w-0 flex-1 items-start whitespace-nowrap px-2.5 pt-1.5 text-small tabular-nums text-faint ${index ? "border-l border-border" : ""}`}>
                   <span className="truncate">{unitLabel(start, scale, locale)}</span>
                 </span>
               ))}
               {todayAt > 0 && todayAt < units.length && (
                 <b
                   aria-hidden
-                  className="pointer-events-none absolute top-2 z-20 inline-flex h-[22px] -translate-x-1/2 items-center rounded-[5px] bg-bg px-1.5 text-center text-caption font-medium text-[#f2994a] ring-1 ring-[#f2994a]/30"
+                  className="pointer-events-none absolute bottom-1 z-20 inline-flex h-[18px] -translate-x-1/2 items-center rounded-[4px] bg-bg px-1.5 text-center text-caption font-medium leading-none text-[#f2994a] ring-1 ring-[#f2994a]/35"
                   style={{ left: pct(todayAt) }}
                 >
                   {t("Today")}
                 </b>
               )}
             </div>
-            <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 top-10 flex">
+            <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 top-[52px] flex">
               {units.map((start, index) => <i key={start} className={`flex-1 ${index ? "border-l border-surface" : ""}`} />)}
             </div>
             {todayAt > 0 && todayAt < units.length && (
-              <div aria-hidden className="pointer-events-none absolute bottom-0 top-10 w-px bg-[#f2994a]/70" style={{ left: pct(todayAt) }} />
+              <div aria-hidden className="pointer-events-none absolute bottom-0 top-[52px] w-px bg-[#f2994a]/70" style={{ left: pct(todayAt) }} />
             )}
             {lines.length === 0 && (
               <p className="relative z-[1] px-6 py-10 text-small text-faint">
@@ -251,7 +258,7 @@ export function ProjectTimeline({
               </p>
             )}
             {lines.map((line, index) => {
-              const top = ROW + index * ROW;
+              const top = HEADER_H + index * ROW;
               if (line.kind === "milestone") {
                 const day = line.milestone?.targetDate;
                 if (!day) return null;
@@ -261,6 +268,10 @@ export function ProjectTimeline({
               }
               if (!line.bar) return null;
               const left = at(line.bar.from), right = Math.max(at(line.bar.to), left + (line.bar.undated ? 0.22 : 0.08));
+              const spanCols = right - left;
+              const viewportShare = spanCols / VISIBLE[scale];
+              const isNarrow = viewportShare < 0.1 || viewportShare * 900 < estimateLabelPx(line.bar.label) + 24;
+              const nearRightEdge = right > units.length - 0.55 && left > 0.6;
               const tone = line.bar.undated
                 ? "border border-dashed border-border-strong bg-surface/60 text-faint"
                 : line.bar.tone === "done" ? "bg-elevated shadow-[inset_3px_0_0_#4cb782] text-muted"
@@ -268,9 +279,17 @@ export function ProjectTimeline({
               return (
                 <button key={line.task.id} type="button" data-testid="timeline-bar" onClick={() => openIssue(line.task.id)}
                   title={`${issueRef(line.task)} ${line.task.title}`}
-                  className={`absolute z-[1] flex h-6 items-center overflow-hidden whitespace-nowrap rounded-md pl-[11px] pr-2 text-meta hover:bg-active ${tone}`}
-                  style={{ top: top + 8, left: pct(left), width: pct(right - left) }}>
-                  {line.bar.label}
+                  className={`absolute z-[1] flex h-6 items-center whitespace-nowrap rounded-md text-meta hover:bg-active ${
+                    isNarrow ? "min-w-[10px] overflow-visible" : "overflow-hidden pl-[11px] pr-2"
+                  } ${tone}`}
+                  style={{ top: top + 8, left: pct(left), width: pct(spanCols) }}>
+                  {isNarrow ? (
+                    <span className={`absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-meta text-muted ${nearRightEdge ? "right-full mr-1.5" : "left-full ml-1.5"}`}>
+                      {line.bar.label}
+                    </span>
+                  ) : (
+                    <span className="truncate">{line.bar.label}</span>
+                  )}
                 </button>
               );
             })}

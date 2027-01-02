@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useRouter } from "next/navigation";
 import {
   ArrowUpRight, AtSign, Bell, BellOff, Bot, Check, CheckCheck, ChevronLeft, ChevronRight, CircleAlert, CircleX, CornerDownLeft, Ellipsis,
-  Eye, Info, Inbox, ListFilter, MessageSquare, Settings, Trash2, User, X,
+  Eye, FileText, Info, Inbox, ListFilter, MessageSquare, Settings, Trash2, User, UserCheck, X,
 } from "lucide-react";
 import { AssigneeAvatar } from "@/components/issue-table";
 import { AgentFace } from "@/components/team-view";
@@ -96,45 +96,73 @@ const TAB = "inline-flex h-[26px] items-center gap-1.5 rounded-md px-2 text-smal
 const MENU_ICON = "[&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted";
 
 function dataFor(item: NotificationRow): NotificationData {
-  return item.data ?? parseLegacyNotificationBody(item.type, item.body) ?? {};
+  const parsed = parseLegacyNotificationBody(item.type, item.body);
+  if (!item.data) return parsed ?? {};
+  if (!parsed) return item.data;
+  return { ...parsed, ...item.data };
+}
+
+function actorNameFor(item: NotificationRow, data: NotificationData): string {
+  const explicit = data.actorName?.trim();
+  if (explicit) return explicit;
+  const body = item.body.trim();
+  if (!body) return "";
+  const enMatch = body.match(/^(.+?)\s+(?:assigned you to|commented on|replied to|mentioned you|approved|requested changes|claimed|released|handed|reported|added|moved)\b/i);
+  if (enMatch?.[1]?.trim()) return enMatch[1].trim();
+  const zhMatch = body.match(/^(.+?)\s*(?:把任务分配给|给你分了|分配给你|评论了|回复了|提及了|提到了|批准了|要求修改)/);
+  if (zhMatch?.[1]?.trim()) return zhMatch[1].trim();
+  if (
+    ["doc_mentioned", "doc_commented", "mentioned", "claimed", "released", "claim_transferred", "blocker"].includes(item.type) &&
+    body.length <= 40 &&
+    !body.includes("\n") &&
+    !/[。！？.!?]/.test(body)
+  ) {
+    return body;
+  }
+  return "";
+}
+
+function isAgentActorName(type: string, actorName: string): boolean {
+  return AGENT_TYPES.has(type) || /^Agent(\s*\(|$)/i.test(actorName) || actorName === "MCP agent" || actorName.startsWith("API · ");
 }
 
 /** The 3.0 sentence: the row's tooltip, and its headline when there is no shorter one. */
 function sentence(item: NotificationRow, t: T): string {
   const data = dataFor(item);
-  const name = data.actorName ?? "";
+  const name = actorNameFor(item, data);
+  const person = name || t("Someone");
   const title = data.title ?? item.issueTitle;
   switch (item.type) {
     case "assigned":
-      return t("{name} assigned you to “{title}”", { name, title });
+      return t("{name} assigned you to “{title}”", { name: person, title });
     case "mentioned":
-      return data.agentName ? t("{name} mentioned your agent {agent}", { name, agent: data.agentName }) : t("{name} mentioned you", { name });
+      return data.agentName ? t("{name} mentioned your agent {agent}", { name: person, agent: data.agentName }) : t("{name} mentioned you", { name: person });
     case "review_request":
       return t("{name} created “{title}” and needs your review", { name: name || t("An agent"), title });
     case "review_decision":
-      return data.decision === "approved" ? t("{name} approved “{title}”", { name, title }) : t("{name} requested changes on “{title}”", { name, title });
+      return data.decision === "approved" ? t("{name} approved “{title}”", { name: person, title }) : t("{name} requested changes on “{title}”", { name: person, title });
     case "commented":
-      return data.replyToName ? t("{name} replied to your comment on “{title}”", { name, title }) : t("{name} commented on “{title}”", { name, title });
+      return data.replyToName ? t("{name} replied to your comment on “{title}”", { name: person, title }) : t("{name} commented on “{title}”", { name: person, title });
     case "project_commented":
-      return t("{name} commented on “{title}”", { name, title });
+      return t("{name} commented on “{title}”", { name: person, title });
     case "doc_mentioned":
-      return data.agentName ? t("{name} mentioned your agent {agent} in a document", { name, agent: data.agentName }) : t("{name} mentioned you in a document", { name });
+      return data.agentName ? t("{name} mentioned your agent {agent} in a document", { name: person, agent: data.agentName }) : t("{name} mentioned you in a document", { name: person });
     case "doc_commented":
-      return t("{name} commented on your document", { name });
+      return t("{name} commented on your document", { name: person });
     case "claimed":
-      return t("{name} claimed a task you follow", { name });
+      return t("{name} claimed a task you follow", { name: person });
     case "released":
-      return t("{name} released a task you follow", { name });
+      return t("{name} released a task you follow", { name: person });
     case "claim_transferred":
-      return t("{name} handed a task to you", { name });
+      return t("{name} handed a task to you", { name: person });
     case "blocker":
-      return t("{name} reported a blocker", { name });
+      return t("{name} reported a blocker", { name: person });
     case "view_added":
-      return t("{name} added “{title}” to {view}", { name, title, view: data.viewName ?? t("a view you follow") });
+      return t("{name} added “{title}” to {view}", { name: person, title, view: data.viewName ?? t("a view you follow") });
     case "view_completed":
-      return t("{name} moved “{title}” to {status} in {view}", { name, title, status: data.statusLabel ?? "", view: data.viewName ?? t("a view you follow") });
+      return t("{name} moved “{title}” to {status} in {view}", { name: person, title, status: data.statusLabel ?? "", view: data.viewName ?? t("a view you follow") });
     case "automation":
-      return t("{name}: {note}", { name: data.ruleName ?? data.actorName ?? t("Automation"), note: data.note ?? "" });
+      return t("{name}: {note}", { name: data.ruleName ?? (name || t("Automation")), note: data.note ?? "" });
     case "due_soon":
       return t("Due {date}: reminder", { date: data.date ?? item.body });
     case "handoff_done":
@@ -161,7 +189,8 @@ function sentence(item: NotificationRow, t: T): string {
 /** A row's first line: who in bold, then what (p01). */
 function headline(item: NotificationRow, t: T): { actor: string | null; rest: string } {
   const data = dataFor(item);
-  const name = data.actorName ?? "";
+  const name = actorNameFor(item, data);
+  const person = name || t("Someone");
   switch (item.type) {
     case "handoff_waiting": return { actor: t("My agent"), rest: t("needs your approval") };
     case "handoff_done": return { actor: t("My agent"), rest: t("finished") };
@@ -171,14 +200,14 @@ function headline(item: NotificationRow, t: T): { actor: string | null; rest: st
     case "delegation_failed": return { actor: name || t("An agent"), rest: t("run failed") };
     case "delegation_changes_requested": return { actor: null, rest: t("Changes requested") };
     case "agent_suggestion": return { actor: name || t("My agent"), rest: data.suggestion ? t("suggests {what}", { what: data.suggestion }) : t("has a suggestion") };
-    case "mentioned": return { actor: name, rest: data.agentName ? t("mentioned {agent}", { agent: data.agentName }) : t("mentioned you") };
-    case "assigned": return { actor: name, rest: t("assigned a task to you") };
-    case "commented": return { actor: name, rest: data.replyToName ? t("replied to your comment") : t("commented") };
-    case "project_commented": return { actor: name, rest: t("commented on the project") };
+    case "mentioned": return { actor: person, rest: data.agentName ? t("mentioned {agent}", { agent: data.agentName }) : t("mentioned you") };
+    case "assigned": return { actor: person, rest: t("assigned a task to you") };
+    case "commented": return { actor: person, rest: data.replyToName ? t("replied to your comment") : t("commented") };
+    case "project_commented": return { actor: person, rest: t("commented on the project") };
     case "review_request": return { actor: name || t("An agent"), rest: t("published a task for review") };
-    case "review_decision": return { actor: name, rest: data.decision === "approved" ? t("approved your task") : t("requested changes") };
-    case "doc_mentioned": return { actor: name, rest: t("mentioned you in a document") };
-    case "doc_commented": return { actor: name, rest: t("commented on your document") };
+    case "review_decision": return { actor: person, rest: data.decision === "approved" ? t("approved your task") : t("requested changes") };
+    case "doc_mentioned": return { actor: person, rest: t("mentioned you in a document") };
+    case "doc_commented": return { actor: person, rest: t("commented on your document") };
     default: {
       const text = sentence(item, t);
       return name && text.startsWith(name) ? { actor: name, rest: text.slice(name.length).trim() } : { actor: null, rest: text };
@@ -206,12 +235,38 @@ function kindIcon(type: string): ReactNode {
   }
 }
 
+function fallbackFaceIcon(type: string): ReactNode {
+  switch (type) {
+    case "assigned": case "claim_transferred": case "claimed": case "released": return <UserCheck />;
+    case "commented": case "doc_commented": case "project_commented": return <MessageSquare />;
+    case "mentioned": case "doc_mentioned": return <AtSign />;
+    case "handoff_waiting": case "blocker": return <CircleAlert />;
+    case "delegation_review": case "review_request": case "review_decision": return <Eye />;
+    case "delegation_failed": case "handoff_failed": return <CircleX />;
+    case "agent_suggestion": return <Bot />;
+    default: return <Bell />;
+  }
+}
+
 /** The kit avatar with the small kind badge at its lower right. */
-function Face({ face, size, kind }: { face: InboxFace; size: number; kind?: ReactNode }) {
+function Face({ face, size, kind, fallbackIcon }: { face: InboxFace; size: number; kind?: ReactNode; fallbackIcon?: ReactNode }) {
+  const unknown = !face.agent && !face.avatar && !face.name.trim();
   return (
     <span className="relative grid shrink-0 place-items-center" style={{ width: size, height: size }}>
-      {face.agent ? <AgentFace size={size} /> : <AssigneeAvatar displayName={face.name} avatar={face.avatar} size={size} />}
-      {kind && <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-bg text-muted shadow-[0_0_0_1px_var(--color-border)] [&>svg]:size-2.5 [&>svg]:stroke-[2.25]">{kind}</span>}
+      {face.agent ? (
+        <AgentFace size={size} />
+      ) : unknown ? (
+        <span
+          aria-hidden
+          className="grid shrink-0 place-items-center rounded-full bg-elevated text-muted [&>svg]:size-4"
+          style={{ width: size, height: size }}
+        >
+          {fallbackIcon ?? kind ?? <Bell />}
+        </span>
+      ) : (
+        <AssigneeAvatar displayName={face.name} avatar={face.avatar} size={size} />
+      )}
+      {kind && !unknown && <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-bg text-muted shadow-[0_0_0_1px_var(--color-border)] [&>svg]:size-2.5 [&>svg]:stroke-[2.25]">{kind}</span>}
     </span>
   );
 }
@@ -779,6 +834,11 @@ export function NotificationsView({
   const reviewCount = reviews.length;
   const empty = rows.length === 0;
   const zero = empty && view === "unread" && show === "everything" && !initialQuery;
+  const openShortcutLabel = selected?.item?.pageId
+    ? t("Open document")
+    : selected?.item?.type === "project_commented"
+      ? t("Open project")
+      : t("Open task");
 
   // --- render --------------------------------------------------------------------------------
 
@@ -898,7 +958,7 @@ export function NotificationsView({
             <div className="flex shrink-0 gap-3 px-5 py-3 text-caption text-faint max-[600px]:hidden" data-inbox-keys>
               {view === "review"
                 ? <><span><Kbd>A</Kbd>{t("Approve")}</span><span><Kbd>R</Kbd>{t("Request changes")}</span><span><Kbd>J</Kbd><Kbd>K</Kbd>{t("Next")}</span></>
-                : <><span><Kbd>↑</Kbd><Kbd>↓</Kbd>{t("Move")}</span><span><Kbd>⏎</Kbd>{t("Reply")}</span><span><Kbd>E</Kbd>{t("Open task")}</span></>}
+                : <><span><Kbd>↑</Kbd><Kbd>↓</Kbd>{t("Move")}</span><span><Kbd>⏎</Kbd>{t("Reply")}</span><span><Kbd>E</Kbd>{openShortcutLabel}</span></>}
             </div>
           </div>
           <div className={`flex h-full min-h-0 min-w-0 flex-col max-[600px]:absolute max-[600px]:inset-0 max-[600px]:z-20 max-[600px]:bg-bg ${mobileDetailOpen && selected ? "" : "max-[600px]:hidden"}`}>
@@ -991,9 +1051,10 @@ export function NotificationsView({
   function renderRow(item: NotificationRow) {
     const unread = item.state === "unread";
     const on = selected?.key === item.id;
+    const noticeData = dataFor(item);
     const head = headline(item, t);
-    const actorName = dataFor(item).actorName ?? "";
-    const agent = AGENT_TYPES.has(item.type);
+    const actorName = actorNameFor(item, noticeData);
+    const agent = isAgentActorName(item.type, actorName);
     const face: InboxFace = { name: agent ? head.actor ?? "Agent" : actorName, agent, avatar: agent ? null : faces[actorName] ?? null };
     const projectId = item.issueProjectId || (item.type === "project_commented" ? item.data?.projectId : null);
     const muted = mutes.some((muteRow) =>
@@ -1003,14 +1064,21 @@ export function NotificationsView({
     return (
       <div
         role="button"
-        tabIndex={-1}
+        tabIndex={0}
         onClick={() => select(item.id)}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            select(item.id);
+          }
+        }}
         title={sentence(item, t)}
         data-inbox-read={unread ? "false" : "true"}
         data-inbox-row={item.type}
-        className={`group mx-2 grid cursor-default grid-cols-[32px_minmax(0,1fr)_auto] gap-3 rounded-[10px] px-3 py-2.5 ${on ? "bg-active" : "hover:bg-surface"}`}
+        className={`group mx-2 grid cursor-default grid-cols-[32px_minmax(0,1fr)_auto] gap-3 rounded-[10px] px-3 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring ${on ? "bg-active" : "hover:bg-surface"}`}
       >
-        <Face face={face} size={32} kind={kindIcon(item.type)} />
+        <Face face={face} size={32} kind={kindIcon(item.type)} fallbackIcon={fallbackFaceIcon(item.type)} />
         <div className="min-w-0">
           <div className={`truncate text-small ${unread ? "text-text" : "text-muted"}`}>
             {head.actor && <span className={unread ? "font-semibold" : "font-medium"}>{head.actor} </span>}{head.rest}
@@ -1018,8 +1086,8 @@ export function NotificationsView({
           <div className="mt-0.5 truncate text-meta text-faint">{subline(item, t)}{muted ? ` · ${t("Muted")}` : ""}</div>
         </div>
         <div className="relative flex items-start">
-          <span className="text-caption tabular-nums text-faint group-hover:invisible" suppressHydrationWarning>{rowTime(item.createdAt, t)}</span>
-          <div className="absolute top-[-4px] right-[-6px] hidden group-hover:block" onClick={(event) => event.stopPropagation()}>
+          <span className="text-caption tabular-nums text-faint group-hover:invisible group-focus-within:invisible" suppressHydrationWarning>{rowTime(item.createdAt, t)}</span>
+          <div className="absolute top-[-4px] right-[-6px] hidden group-hover:block group-focus-within:block" onClick={(event) => event.stopPropagation()}>
             <Menu width={200} align="right" ariaLabel={t("Notification options")} triggerClassName="grid size-7 place-items-center rounded-md text-faint hover:bg-elevated hover:text-text [&>svg]:size-4" trigger={<Ellipsis />}>
               {(close) => (
                 <>
@@ -1047,8 +1115,21 @@ export function NotificationsView({
       : review.reason === "created" ? t("You created it")
       : t("Published through an agent");
     return (
-      <div key={review.key} role="button" tabIndex={-1} onClick={() => select(review.key)} data-inbox-review={review.identifier}
-        className={`mx-2 grid cursor-default grid-cols-[16px_32px_minmax(0,1fr)_auto] items-center gap-3 rounded-[10px] px-3 py-2.5 ${on ? "bg-active" : "hover:bg-surface"}`}>
+      <div
+        key={review.key}
+        role="button"
+        tabIndex={0}
+        onClick={() => select(review.key)}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            select(review.key);
+          }
+        }}
+        data-inbox-review={review.identifier}
+        className={`mx-2 grid cursor-default grid-cols-[16px_32px_minmax(0,1fr)_auto] items-center gap-3 rounded-[10px] px-3 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring ${on ? "bg-active" : "hover:bg-surface"}`}
+      >
         <button type="button" role="checkbox" aria-checked={approving} disabled={approving}
           aria-label={t("Approve {task}", { task: review.identifier })} title={t("Approve")} data-review-approve
           onClick={(event) => { event.stopPropagation(); void approveRow(review); }}
@@ -1078,6 +1159,73 @@ export function NotificationsView({
     if (!data) {
       // Still loading, or a notice without a task (a document, a project, a deleted workspace).
       if (targetOf(selected) && pane?.key !== selected.key) return <div className="min-w-0" data-inbox-pane="loading" />;
+      if (item && (item.pageId || item.type === "project_commented")) {
+        const noticeData = dataFor(item);
+        const actorName = actorNameFor(item, noticeData);
+        const agent = isAgentActorName(item.type, actorName);
+        const head = headline(item, t);
+        const face: InboxFace = { name: agent ? head.actor ?? "Agent" : actorName, agent, avatar: agent ? null : faces[actorName] ?? null };
+        const summary = sentence(item, t);
+        const isDoc = Boolean(item.pageId);
+        const resourceTitle = isDoc ? (item.pageTitle ?? t("Deleted document")) : (noticeData.title ?? t("Project"));
+        const actionLabel = isDoc ? t("Open document") : t("Open project");
+        const rawBody = item.body.trim();
+        const excerpt = noticeData.detail?.trim() || noticeData.note?.trim() || (rawBody && rawBody !== actorName && rawBody !== summary ? rawBody : "");
+        return (
+          <div className="flex h-full min-h-0 min-w-0 flex-col" data-inbox-pane="notice">
+            <div className="flex h-11 shrink-0 items-center gap-2 pr-4 pl-10 max-[600px]:border-b max-[600px]:border-border-soft max-[600px]:px-3">
+              <button type="button" aria-label={t("Inbox")} onClick={() => setMobileDetailOpen(false)} className="-ml-1 hidden size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-active hover:text-text max-[600px]:inline-flex">
+                <ChevronLeft size={18} aria-hidden />
+              </button>
+              <span className="flex min-w-0 items-center gap-1.5 truncate text-meta text-faint">
+                {isDoc && <FileText size={13} className="shrink-0" aria-hidden />}
+                <span className="shrink-0">{isDoc ? t("Document") : t("Project")}</span>
+                <ChevronRight size={12} className="shrink-0" aria-hidden />
+                <span className="truncate">{resourceTitle}</span>
+              </span>
+              <span className="flex-1" />
+              <button type="button" onClick={openTarget} className={GHOST}>{actionLabel}<ArrowUpRight /></button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-10 pt-4 pb-8 max-[600px]:px-4">
+              <div className="flex max-w-[640px] flex-col">
+                <h2 className="m-0 mb-5 text-heading font-semibold max-[600px]:mb-4 max-[600px]:text-lead">{resourceTitle}</h2>
+                <div className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
+                  <Face face={face} size={28} kind={kindIcon(item.type)} fallbackIcon={fallbackFaceIcon(item.type)} />
+                  <div className="min-w-0">
+                    <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-0.5 text-small">
+                      <span>
+                        {head.actor && <span className="font-semibold text-text">{head.actor} </span>}
+                        <span className="text-muted">{head.rest}</span>
+                      </span>
+                      <span className="ml-0.5 text-meta tabular-nums text-faint" suppressHydrationWarning>{paneTime(item.createdAt, t)}</span>
+                    </div>
+                    <div className="mt-2 overflow-hidden rounded-xl border border-border bg-bg" data-inbox-card="notice">
+                      <div className="space-y-2.5 px-4 py-3.5">
+                        <p className="m-0 text-prose leading-[1.68] text-text">{summary}</p>
+                        {excerpt && (
+                          <div className="rounded-lg bg-surface px-3 py-2 text-body leading-relaxed text-muted [&_p]:m-0 [&_p+p]:mt-2">
+                            <Markdown source={excerpt} prose />
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 border-t border-border-soft bg-surface py-2.5 pr-3 pl-4">
+                        <span className="flex min-w-0 items-center gap-1.5 text-meta text-faint">
+                          {isDoc && <FileText size={13} className="shrink-0" aria-hidden />}
+                          <span className="truncate">{resourceTitle}</span>
+                          <span aria-hidden>·</span>
+                          <span className="shrink-0 tabular-nums" suppressHydrationWarning>{paneTime(item.createdAt, t)}</span>
+                        </span>
+                        <span className="flex-1" />
+                        <button type="button" onClick={openTarget} className={PRIMARY}>{actionLabel}<ArrowUpRight /></button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
       return (
         <div className="flex min-w-0 flex-col px-10 pt-14 max-[600px]:px-4 max-[600px]:pt-3" data-inbox-pane="notice">
           <div className="mb-3 hidden items-center max-[600px]:flex">
@@ -1086,9 +1234,6 @@ export function NotificationsView({
             </button>
           </div>
           <p className="m-0 max-w-[640px] text-prose leading-[1.68] text-text">{item ? sentence(item, t) : ""}</p>
-          {item && (item.pageId || item.type === "project_commented") && (
-            <div className="mt-4"><button type="button" onClick={openTarget} className={GHOST}>{item.pageId ? t("Open document") : t("Open project")}<ArrowUpRight /></button></div>
-          )}
         </div>
       );
     }

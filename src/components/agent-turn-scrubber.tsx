@@ -408,11 +408,11 @@ export function AgentTurnScrubber({
                   const first = item.turns[0];
                   if (first) jumpToTurn(first.id);
                 }}
-                className="flex w-6 shrink-0 cursor-pointer items-center justify-center py-[3px] focus:outline-none"
+                className="flex w-6 shrink-0 cursor-pointer items-center justify-center rounded-sm py-[3px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
               >
                 <span
                   aria-hidden
-                  className={`block h-[14px] rounded-full transition-all duration-150 ${
+                  className={`block h-[14px] rounded-full transition-[width,height,background-color,opacity] duration-150 ${
                     isCurrent
                       ? "w-[4.5px] bg-text"
                       : isHovered
@@ -433,11 +433,11 @@ export function AgentTurnScrubber({
               onMouseEnter={(e) => openForButton(item.id, e.currentTarget)}
               onFocus={(e) => openForButton(item.id, e.currentTarget)}
               onClick={() => jumpToTurn(item.turn.id)}
-              className="flex w-6 shrink-0 cursor-pointer items-center justify-center py-[3.5px] focus:outline-none"
+              className="flex w-6 shrink-0 cursor-pointer items-center justify-center rounded-sm py-[3.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
             >
               <span
                 aria-hidden
-                className={`block rounded-full transition-all duration-150 ${
+                className={`block rounded-full transition-[width,height,background-color,opacity] duration-150 ${
                   isHovered
                     ? "h-[7px] w-[7px] bg-[#4a4a4a]"
                     : isCurrent

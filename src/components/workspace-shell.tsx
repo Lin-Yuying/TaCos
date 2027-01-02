@@ -124,7 +124,7 @@ function NavItem({
       // open their own tab instead of replacing the current one (see TabBar's click handler).
       data-nav-new-tab=""
       aria-disabled={disabled || undefined}
-      className={`relative flex h-[30px] items-center gap-[9px] rounded-[7px] px-2 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 focus-visible:ring-offset-1 focus-visible:ring-offset-bg ${className ?? ""} ${
+      className={`relative flex h-[30px] items-center gap-[9px] rounded-[7px] px-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${className ?? ""} ${
         disabled
           ? "cursor-not-allowed text-faint opacity-60"
           : active
@@ -164,7 +164,8 @@ function SidebarSearchButton({ compact = false }: { compact?: boolean }) {
       {!compact && <>
         <span data-sidebar-label className="min-w-0 truncate">{t("Search")}</span>
         <kbd aria-hidden data-sidebar-accessory className={`${KBD} ml-auto`}>
-          {modifier}K
+          <span className="tacos-kbd-mac">⌘K</span>
+          <span className="tacos-kbd-other">Ctrl+K</span>
         </kbd>
       </>}
     </button>
@@ -566,6 +567,7 @@ function WorkspaceSwitcher({
     <Menu
       width={250}
       offset={-14}
+      ariaLabel={compact ? workspace.name : undefined}
       className={compact ? "shrink-0" : "inline-flex max-w-full min-w-0 overflow-hidden"}
       triggerClassName={(open) =>
         compact ? `grid size-7 place-items-center rounded-lg ${open ? "bg-elevated" : ""}` : switcherButton(open)
@@ -702,7 +704,7 @@ function CustomizeSidebarDialog({ teamShown, sectionOrder, counts, onDrop, onMov
                   event.preventDefault();
                   onMove(key, event.key === "ArrowUp" ? -1 : 1);
                 }}
-                className={`${DIALOG_ROW} relative cursor-grab bg-bg active:cursor-grabbing focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 after:pointer-events-none after:absolute after:inset-x-1 after:h-0.5 after:rounded-full data-[drop-position=before]:after:-top-1.5 data-[drop-position=after]:after:-bottom-1.5 data-[drop-position]:after:bg-accent`}
+                className={`${DIALOG_ROW} relative cursor-grab bg-bg active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring after:pointer-events-none after:absolute after:inset-x-1 after:h-0.5 after:rounded-full data-[drop-position=before]:after:-top-1.5 data-[drop-position=after]:after:-bottom-1.5 data-[drop-position]:after:bg-accent`}
               >
                 <GripVertical size={15} className="shrink-0 text-faint" aria-hidden />
                 <span>{t(SIDEBAR_GROUPS[key])}</span>
@@ -1020,7 +1022,7 @@ function SidebarResizer({
         resizeTo(next);
       }}
       onDoubleClick={() => resizeTo(resetTo)}
-      className="group absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize touch-none focus-visible:outline-none"
+      className="group absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize touch-none focus-visible:bg-accent/25 focus-visible:outline-none"
     >
       {/* The invisible hit area stays on the sidebar side of the actual divider. */}
       <div
@@ -1200,6 +1202,17 @@ function TabBar({
   const qs = keyParams.toString();
   const current = `${pathname}${qs ? `?${qs}` : ""}`;
   const sameTab = (a: string, b: string) => tabIdentity(a) === tabIdentity(b);
+  const activeLabel =
+    current === startKey
+      ? ""
+      : tabMeta(current, workspace, projects, members, pages, t, agents, skills).label;
+
+  useEffect(() => {
+    document.title = activeLabel ? `${activeLabel} · TaCos` : "TaCos";
+    return () => {
+      document.title = "TaCos";
+    };
+  }, [activeLabel]);
 
   useEffect(() => {
     try {
@@ -1523,7 +1536,7 @@ function TabBar({
               <button
                 type="button"
                 onClick={() => router.push(tabHref(key))}
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded outline-none focus-visible:text-text"
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:text-text"
                 title={label}
               >
                 <span className="flex shrink-0 items-center">{icon}</span>
@@ -1534,7 +1547,7 @@ function TabBar({
                 onClick={() => closeTab(key)}
                 aria-label={t("Close {label}", { label })}
                 className={`shrink-0 rounded p-0.5 text-faint transition-[opacity,background-color,color,scale] duration-120 ease-out hover:bg-elevated hover:text-text active:scale-[0.9] ${
-                  isActive ? "text-muted" : "w-0 opacity-0 group-hover:w-auto group-hover:opacity-70"
+                  isActive ? "text-muted" : "w-0 opacity-0 group-hover:w-auto group-hover:opacity-70 focus-visible:w-auto focus-visible:opacity-100"
                 }`}
               >
                 <X size={12} />
@@ -1569,7 +1582,8 @@ function TabBar({
           aria-hidden="true"
           className="pointer-events-none absolute right-full mr-1.5 whitespace-nowrap rounded border border-border bg-surface px-1 py-0.5 font-mono text-caption text-faint opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
         >
-          {modifier}K
+          <span className="tacos-kbd-mac">⌘K</span>
+          <span className="tacos-kbd-other">Ctrl+K</span>
         </kbd>
       </button>
 
@@ -1848,7 +1862,7 @@ export function WorkspaceShell({
           />}
         </aside>
 
-        <main data-workspace-content className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-clip ${onAgentRoute ? "bg-surface pb-2 pr-2 max-[600px]:p-0" : "rounded-xl"}`}>
+        <main id="main-content" tabIndex={-1} data-workspace-content className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-clip focus:outline-none ${onAgentRoute ? "bg-surface pb-2 pr-2 max-[600px]:p-0" : "rounded-xl"}`}>
           <ConnectionBanner />
           <DetailLayout detail={<><IssuePanelHost workspaceId={workspace.id} currentUserId={user.id} /><DocPanelHost workspaceId={workspace.id} /></>}>
             {children}
@@ -1863,6 +1877,8 @@ export function WorkspaceShell({
           workspaceName={workspace.name}
           projects={projects}
           account={<UserMenu user={user} adminUrl={user.siteRole === "admin" ? "/admin" : workspace.role === "admin" ? `/admin/${workspace.id}` : null} />}
+          accountName={user.displayName}
+          accountHandle={user.username}
           unread={(unread ?? 0) + activeReviewTasks}
           agentAllowed={agentAllowed}
           hidden={hiddenSections}

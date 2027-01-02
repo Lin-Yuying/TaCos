@@ -114,7 +114,7 @@ const RUN_GRID = "grid grid-cols-[72px_minmax(0,1fr)_150px_64px_56px] items-cent
 
 function RunsTable({ runs, paused, viewerId, filter }: { runs: AgentRunRow[]; paused: boolean; viewerId: string; filter: "all" | RunKind }) {
   const t = useT();
-  const { openIssue } = useUI();
+  const { openIssue, setComposerOpen } = useUI();
   const rows = runs.map((run) => ({ run, kind: runKind(run, paused) }))
     .filter(({ kind }) => filter === "all" || kind === filter || (filter === "paused" && kind === "waiting"));
   return (
@@ -131,7 +131,19 @@ function RunsTable({ runs, paused, viewerId, filter }: { runs: AgentRunRow[]; pa
           <span className="whitespace-nowrap text-right text-small tabular-nums text-muted max-[600px]:hidden">{tokens(run.tokens)}</span>
         </button>
       ))}
-      {rows.length === 0 && <p className="px-5 py-6 text-small text-faint">{runs.length ? t("No runs match this filter.") : t("No runs yet. Assign a task to this agent to start one.")}</p>}
+      {rows.length === 0 && (
+        <div className="flex flex-col items-start gap-3 px-5 py-6 max-[600px]:px-4">
+          <p className="m-0 text-small text-faint">
+            {runs.length ? t("No runs match this filter.") : t("No runs yet. Assign a task to this agent to start one.")}
+          </p>
+          {runs.length === 0 && (
+            <button type="button" onClick={() => setComposerOpen(true)} className={PRIMARY_BTN}>
+              <Plus aria-hidden />
+              {t("Assign a task")}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -163,8 +175,8 @@ function feedRows(history: AgentHistoryEntry[], setup: AgentSetup, viewerId: str
       }
       case "renamed": text = <>{t("renamed it to")} {b(data.to ?? "")}</>; sub = data.from ? t("Was: {value}", { value: data.from }) : null; break;
       case "purpose": text = <>{t("changed the purpose")}</>; sub = data.to || null; break;
-      case "harness": text = <>{t("changed the harness to")} {b(harness(data.source === "api" ? "api" : data.to))}</>; sub = data.from ? t("Was: {value}", { value: harness(data.from) }) : null; break;
-      case "model": text = <>{t("changed the model to")} {b(data.to || t("Default model"))}</>; sub = t("Was: {value}", { value: data.from || t("Default model") }); break;
+      case "harness": text = <>{t("changed the harness to")} <b className="font-semibold" translate={data.source === "api" ? undefined : "no"}>{harness(data.source === "api" ? "api" : data.to)}</b></>; sub = data.from ? t("Was: {value}", { value: harness(data.from) }) : null; break;
+      case "model": text = <>{t("changed the model to")} <b className="font-semibold" translate={data.to ? "no" : undefined}>{data.to || t("Default model")}</b></>; sub = t("Was: {value}", { value: data.from || t("Default model") }); break;
       case "approval": text = <>{t("changed approval to")} {b(t(APPROVAL_LABEL[data.to ?? ""] ?? data.to ?? ""))}</>; sub = data.from ? t("Was: {value}", { value: t(APPROVAL_LABEL[data.from] ?? data.from) }) : null; break;
       case "instructions": text = <>{t("changed the instructions")}</>; sub = data.note || null; break;
       case "manager": text = <>{t("made {name} the manager", { name: who(data.to) })}</>; break;
@@ -278,7 +290,8 @@ function SideCard({ workspaceId, setup, viewerId, serverMode }: { workspaceId: s
             ? <><AssigneeAvatar displayName={agent.managerName ?? ""} avatar={setup.people.find((person) => person.id === agent.managerId)?.avatar ?? null} size={20} /><span className="truncate">{agent.managerId === viewerId ? t("You") : agent.managerName}</span></>
             : <span className="text-muted">{agent.formerManagerName ? t("None · {name} left", { name: agent.formerManagerName }) : t("None")}</span>}
         </dd>
-        <dt className="text-muted">{t("Harness")}</dt><dd className="m-0 truncate">{harness}</dd>
+        <dt className="text-muted">{t("Harness")}</dt>
+        <dd className="m-0 truncate" translate={agent.source === "api" ? undefined : "no"}>{harness}</dd>
         <dt className="text-muted">{t("Runs on")}</dt>
         <dd className={`m-0 truncate ${offline ? "text-muted" : ""}`}>{offline ? t("{place} · offline", { place: runsOn }) : runsOn}</dd>
         <dt className="text-muted">{t("Approval")}</dt><dd className="m-0">{t(APPROVAL_LABEL[agent.approval] ?? agent.approval)}</dd>
@@ -427,6 +440,10 @@ export function AgentPage({ workspaceId, viewerId, setup, runs, total, history, 
           )}
         />
         <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="px-5 pt-4 pb-2 max-[600px]:px-4">
+            <h1 className="m-0 text-title font-semibold text-text">{agent.name}</h1>
+            {agent.description && <p className="mt-1 mb-0 text-small leading-relaxed text-muted">{agent.description}</p>}
+          </div>
           {pausedNoManager && (
             <div className="mx-5 mt-3 mb-1 flex items-center gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3 text-body" data-agent-paused>
               <CirclePause size={16} className="shrink-0 text-[#f2994a]" />
@@ -602,12 +619,12 @@ export function EditAgentDialog({ workspaceId, viewerId, setup, serverMode, onCl
             </Select>
           </div>
           <div className="flex flex-col gap-1.5"><span className={LABEL}>{t("Model")}</span>
-            <Select label={t("Model")} value={<span className="truncate">{modelLabel}</span>}>
+            <Select label={t("Model")} value={<span translate={model ? "no" : undefined} className="truncate">{modelLabel}</span>}>
               {(close) => (
                 <>
                   <MenuItem active={!model} onSelect={() => { setModel(""); close(); }}>{t("Default model")}</MenuItem>
                   {(chosen === (agent.source === "api" ? "api" : agent.engine) ? models : []).map((item) => (
-                    <MenuItem key={item.slug} active={item.slug === model} onSelect={() => { setModel(item.slug); close(); }}>{item.label}</MenuItem>
+                    <MenuItem key={item.slug} active={item.slug === model} onSelect={() => { setModel(item.slug); close(); }}><span translate="no">{item.label}</span></MenuItem>
                   ))}
                 </>
               )}
@@ -685,7 +702,9 @@ export function ChooseManagerDialog({ workspaceId, viewerId, setup, onClose }: {
   const person = people.find((item) => item.id === picked) ?? null;
   const former = setup.formerManagerId && setup.place ? placeName(setup.place, agent.formerManagerName, viewerId, t) : null;
   const runner = person && agent.source !== "api"
-    ? person.place.harness ? `${placeName(person.place, person.displayName, viewerId, t)} · ${person.place.harness}` : t("{name} has no runner with {harness} yet", { name: person.id === viewerId ? t("You") : first(person.displayName), harness: t(HARNESS_LABEL[agent.engine] ?? agent.engine) })
+    ? person.place.harness
+      ? <>{placeName(person.place, person.displayName, viewerId, t)} · <span translate="no">{person.place.harness}</span></>
+      : t("{name} has no runner with {harness} yet", { name: person.id === viewerId ? t("You") : first(person.displayName), harness: t(HARNESS_LABEL[agent.engine] ?? agent.engine) })
     : null;
 
   const confirm = async () => {

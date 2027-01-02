@@ -228,7 +228,7 @@ export function InsightsView({
         tabs={tabs}
         actions={
           <>
-            <a href={exportHref} download className={TB} data-testid="insight-export-csv"><Download aria-hidden />{t("Export CSV")}</a>
+            <a href={exportHref} download aria-label={t("Export CSV")} title={t("Export CSV")} className={`${TB} max-[900px]:w-[30px] max-[900px]:justify-center max-[900px]:px-0`} data-testid="insight-export-csv"><Download aria-hidden /><span className="max-[900px]:hidden">{t("Export CSV")}</span></a>
             <Menu width={220} align="right" ariaLabel={t("More")} triggerClassName={PAGE_ICON_BTN} trigger={<Ellipsis aria-hidden />}>
               {(close) => (
                 <>
@@ -241,9 +241,9 @@ export function InsightsView({
           </>
         }
         tabsRight={
-          <div className="flex items-center gap-1" data-testid="insight-filters">
-            <Menu width={240} align="right" ariaLabel={t("Date range")} triggerClassName={TB}
-              trigger={<span className="inline-flex items-center gap-1.5" data-testid="insight-range"><Calendar aria-hidden />{rangeLabel}<ChevronDown size={12} className="text-faint" aria-hidden /></span>}>
+          <div className="flex items-center gap-0.5 sm:gap-1" data-testid="insight-filters">
+            <Menu width={240} align="right" ariaLabel={t("Date range")} triggerClassName={`${TB} max-[640px]:w-[30px] max-[640px]:justify-center max-[640px]:px-0`}
+              trigger={<span className="inline-flex items-center gap-1.5" title={rangeLabel} data-testid="insight-range"><Calendar aria-hidden /><span className="max-[640px]:hidden">{rangeLabel}</span><ChevronDown size={12} className="text-faint max-[640px]:hidden" aria-hidden /></span>}>
               {(close) => (
                 <div className="space-y-1">
                   {RANGE_WEEKS.map((count) => (
@@ -267,8 +267,8 @@ export function InsightsView({
                 </div>
               )}
             </Menu>
-            <Menu width={260} align="right" ariaLabel={t("Which tasks")} triggerClassName={TB}
-              trigger={<span className="inline-flex items-center gap-1.5" data-testid="insight-scope"><ListFilter aria-hidden />{scopeLabel}<ChevronDown size={12} className="text-faint" aria-hidden /></span>}>
+            <Menu width={260} align="right" ariaLabel={t("Which tasks")} triggerClassName={`${TB} max-[640px]:w-[30px] max-[640px]:justify-center max-[640px]:px-0 ${hasFilters ? "bg-elevated text-text" : ""}`}
+              trigger={<span className="inline-flex items-center gap-1.5" title={scopeLabel} data-testid="insight-scope"><ListFilter aria-hidden /><span className="max-[640px]:hidden">{scopeLabel}</span><ChevronDown size={12} className="text-faint max-[640px]:hidden" aria-hidden /></span>}>
               {(close) => (
                 <div className="space-y-2 p-1.5">
                   <ChipSelect icon={Box} label={t("Project")} active={Boolean(filters.projectId)} value={filters.projectId ?? ""} onChange={(value) => patch({ projectId: value || null })} testId="insight-project-filter">
@@ -292,8 +292,8 @@ export function InsightsView({
                 </div>
               )}
             </Menu>
-            <Menu width={240} align="right" ariaLabel={t("Saved views")} triggerClassName={TB}
-              trigger={<span className="inline-flex items-center gap-1.5" data-testid="insight-saved-views-open"><Bookmark aria-hidden />{activeView ? activeView.name : t("Saved views")}</span>}>
+            <Menu width={240} align="right" ariaLabel={t("Saved views")} triggerClassName={`${TB} max-[900px]:w-[30px] max-[900px]:justify-center max-[900px]:px-0 ${activeView ? "bg-elevated text-text" : ""}`}
+              trigger={<span className="inline-flex items-center gap-1.5" title={activeView ? activeView.name : t("Saved views")} data-testid="insight-saved-views-open"><Bookmark aria-hidden /><span className="max-[900px]:hidden">{activeView ? activeView.name : t("Saved views")}</span></span>}>
               {(close) => (
                 <div data-testid="insight-saved-views">
                   {savedViews.length === 0 ? (
@@ -320,9 +320,9 @@ export function InsightsView({
         }
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         {pending ? (
-          <div className="mx-6 mt-4 animate-pulse rounded-lg border border-border bg-surface px-3 py-2 text-small text-muted" data-testid="insight-loading" role="status">
+          <div className="mx-4 mt-4 animate-pulse rounded-lg border border-border bg-surface px-3 py-2 text-small text-muted sm:mx-6" data-testid="insight-loading" role="status">
             {t("Loading the selected range…")}
           </div>
         ) : null}
@@ -469,8 +469,8 @@ export function InsightsView({
 }
 
 const KPI_GRID = "grid grid-cols-2 lg:grid-cols-4 rounded-xl border border-border-soft";
-const KPI_CELL = "border-l border-border-soft px-4 py-3.5 first:border-l-0 max-lg:[&:nth-child(odd)]:border-l-0 max-lg:[&:nth-child(n+3)]:border-t";
-const PANEL = "flex flex-col gap-2.5 rounded-xl border border-border-soft px-4 py-3.5";
+const KPI_CELL = "min-w-0 border-l border-border-soft px-3.5 py-3.5 sm:px-4 first:border-l-0 max-lg:[&:nth-child(odd)]:border-l-0 max-lg:[&:nth-child(n+3)]:border-t";
+const PANEL = "flex min-w-0 flex-col gap-2.5 rounded-xl border border-border-soft px-4 py-3.5";
 
 function Kpi({ label, value, unit, caption, testId }: { label: string; value: string; unit?: string; caption: string; testId: string }) {
   return (
@@ -515,26 +515,30 @@ function OverviewTab({ data, empty, previousCompleted, rangeLabel, currentUserId
   const most = Math.max(1, ...people.map((row) => row.active)) * 1.1;
   const unsized = data.workload.reduce((sum, row) => sum + row.unsizedActive, 0);
   return (
-    <div className="flex max-w-[1160px] flex-col gap-4 px-6 pb-8 pt-5" data-testid="insight-overview">
+    <div className="flex max-w-[1160px] flex-col gap-4 px-4 pb-8 pt-5 sm:px-6" data-testid="insight-overview">
       <div className={KPI_GRID} data-testid="insight-metrics">
         <Kpi label={t("Completed in range")} value={String(metrics.completed)} caption={deltaText} testId="insight-metric-completed" />
         <Kpi label={t("Cycle time")} value={oneDecimal(metrics.cycleTimeDays)} unit={t("days")} caption={t("Median, start to done")} testId="insight-metric-cycle-time" />
         <Kpi label={t("Review latency")} value={oneDecimal(metrics.reviewLatencyHours)} unit={t("hours")} caption={t("Median wait for a reviewer")} testId="insight-metric-review-latency" />
         <Kpi label={t("Delegation coverage")} value={metrics.delegationCoverage === null ? "—" : String(Math.round(metrics.delegationCoverage * 100))} unit="%" caption={t("Done tasks an agent worked on")} testId="insight-metric-delegation-coverage" />
       </div>
-      <div className="grid grid-cols-[1.4fr_1fr] gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.4fr_1fr]">
         <section className={PANEL} data-testid="insight-weekly">
           <h2 className="flex items-center gap-2 text-body font-semibold">{t("Completed per week")}<span className="ml-auto text-small font-normal tabular-nums text-faint">{t("This week {count}", { count: weeks.at(-1)?.completed ?? 0 })}</span></h2>
-          <div className="flex h-[190px] items-end gap-2.5 border-b border-border pt-2">
-            {weeks.map((week, index) => (
-              <div key={week.weekStart} className="flex h-full flex-1 flex-col items-center justify-end gap-1" title={t("{count} completed in the week of {date}", { count: week.completed, date: formatDay(week.weekStart, locale) })}>
-                <span className="text-caption tabular-nums text-faint">{week.completed}</span>
-                <i className={`block w-full max-w-[34px] rounded-t ${index === weeks.length - 1 ? "bg-muted" : "bg-border-strong"}`} style={{ height: `${(week.completed / top) * 100}%` }} />
+          <div className="tacos-no-scrollbar -mx-1 overflow-x-auto px-1">
+            <div style={{ minWidth: weeks.length > 5 ? `${weeks.length * 60}px` : undefined }}>
+              <div className="flex h-[190px] items-end gap-2 border-b border-border pt-2 sm:gap-2.5">
+                {weeks.map((week, index) => (
+                  <div key={week.weekStart} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={t("{count} completed in the week of {date}", { count: week.completed, date: formatDay(week.weekStart, locale) })}>
+                    <span className="text-caption tabular-nums text-faint">{week.completed}</span>
+                    <i className={`block w-full max-w-[34px] rounded-t ${index === weeks.length - 1 ? "bg-muted" : "bg-border-strong"}`} style={{ height: `${(week.completed / top) * 100}%` }} />
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-          <div className="flex gap-1.5">
-            {weeks.map((week) => <span key={week.weekStart} className="flex-1 whitespace-nowrap text-center text-caption tabular-nums text-faint">{formatDay(week.weekStart, locale)}</span>)}
+              <div className="mt-2 flex gap-1.5">
+                {weeks.map((week) => <span key={week.weekStart} className="min-w-0 flex-1 whitespace-nowrap text-center text-caption tabular-nums text-faint">{formatDay(week.weekStart, locale)}</span>)}
+              </div>
+            </div>
           </div>
         </section>
         <section className={PANEL} data-testid="insight-workload">
@@ -546,7 +550,7 @@ function OverviewTab({ data, empty, previousCompleted, rangeLabel, currentUserId
           {people.length === 0 ? <p className="text-small text-faint">{t("No one holds active tasks.")}</p> : (
             <div className="flex flex-col gap-3">
               {people.map((row) => (
-                <div key={row.assigneeId} className="grid grid-cols-[120px_1fr_32px] items-center gap-2.5 text-body" data-testid="insight-workload-row">
+                <div key={row.assigneeId} className="grid grid-cols-[104px_1fr_28px] items-center gap-2.5 text-body sm:grid-cols-[120px_1fr_32px]" data-testid="insight-workload-row">
                   <span className="flex min-w-0 items-center gap-2 whitespace-nowrap"><AssigneeAvatar displayName={row.name} avatar={row.avatar} size={20} /><span className="truncate">{row.assigneeId === currentUserId ? t("You") : row.name}</span></span>
                   <span className="flex h-2 overflow-hidden rounded bg-elevated" title={t("{progress} In Progress, {todo} Todo", { progress: row.inProgress, todo: row.active - row.inProgress })}>
                     <i className="block h-full bg-[#f2c94c]" style={{ width: `${(row.inProgress / most) * 100}%` }} />
@@ -587,14 +591,14 @@ function AgentsTab({ data, currentUserId, rangeLabel, onReset }: { data: Insight
   const TD = "h-11 border-t border-border-soft px-2.5 text-body";
   const NUM = `${TD} whitespace-nowrap text-right tabular-nums`;
   return (
-    <div className="flex max-w-[1160px] flex-col gap-4 px-6 pb-8 pt-5" data-testid="insight-agents">
+    <div className="flex max-w-[1160px] flex-col gap-4 px-4 pb-8 pt-5 sm:px-6" data-testid="insight-agents">
       <div className={KPI_GRID} data-testid="insight-agent-metrics">
         <Kpi label={t("Agent runs")} value={String(panel.agentRuns)} caption={rangeLabel} testId="insight-agent-runs" />
         <Kpi label={t("Failure rate")} value={rate === null ? "—" : String(rate)} unit="%" caption={t("{count} failed runs", { count: panel.agentFailed })} testId="insight-agent-failure" />
         <Kpi label={t("Median duration")} value={median === null ? "—" : String(median)} unit={t("min")} caption={t("Start to finish")} testId="insight-agent-duration" />
         <Kpi label={t("Tokens")} value={compact(panel.totalTokens)} unit={compactUnit(panel.totalTokens)} caption={t("Input {input} · Output {output}", { input: `${compact(panel.inputTokens)}${compactUnit(panel.inputTokens)}`, output: `${compact(panel.outputTokens)}${compactUnit(panel.outputTokens)}` })} testId="insight-agent-tokens" />
       </div>
-      <div className="rounded-xl border border-border-soft px-1 py-1.5">
+      <div className="tacos-no-scrollbar overflow-x-auto rounded-xl border border-border-soft px-1 py-1.5">
         <table className="w-full border-collapse" data-testid="insight-agent-table">
           <thead>
             <tr>

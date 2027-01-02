@@ -11,7 +11,7 @@ import { useT } from "@/components/i18n-context";
 import { FAVORITE_COLOR } from "@/lib/page-chrome";
 
 /** The kit's 30px icon button (`.ib`). */
-export const PANEL_ICON = "inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
+export const PANEL_ICON = "inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring max-[600px]:min-h-8 max-[600px]:min-w-8";
 
 /**
  * The task panel's top line (design-final p02/01–03): "Core › CORE-15", previous and next,
@@ -60,16 +60,16 @@ export function PanelHeader({
     }).catch(() => toast(t("Could not copy. Retry.")));
   };
   return (
-    <div className="flex h-11 shrink-0 items-center gap-0.5 pr-2.5 pl-5" data-testid="task-panel-head">
-      <nav data-testid="task-breadcrumb" aria-label={t("Breadcrumb")} className="mr-1.5 flex min-w-0 items-center gap-1.5 text-small text-faint">
+    <div className="flex h-11 shrink-0 items-center gap-0.5 pr-2.5 pl-5 max-[600px]:h-12 max-[600px]:pr-2 max-[600px]:pl-4" data-testid="task-panel-head">
+      <nav data-testid="task-breadcrumb" aria-label={t("Breadcrumb")} className="mr-1.5 flex min-w-0 items-center gap-1.5 text-small text-faint max-[600px]:mr-1">
         <span className="max-w-[160px] truncate">{detail.projectName}</span>
         <ChevronRight size={12} aria-hidden className="shrink-0" />
-        <span className="shrink-0 font-mono text-meta tabular-nums">{detail.identifier}</span>
+        <span translate="no" className="shrink-0 font-mono text-meta tabular-nums">{detail.identifier}</span>
       </nav>
-      {navigation}
+      <span className="flex shrink-0 items-center gap-0.5 empty:hidden max-[600px]:[&_button]:min-h-8 max-[600px]:[&_button]:min-w-8">{navigation}</span>
       <span className="flex-1" />
       {blocker}
-      <div className="flex shrink-0 items-center gap-0.5" data-testid="task-header-actions">
+      <div className="flex shrink-0 items-center gap-0.5 max-[600px]:[&_button]:min-h-8 max-[600px]:[&_button]:min-w-8" data-testid="task-header-actions">
         {agent}
         {watch}
         <button type="button" aria-label={t("Copy link")} title={t("Copy link")} onClick={copyLink} className={PANEL_ICON}>

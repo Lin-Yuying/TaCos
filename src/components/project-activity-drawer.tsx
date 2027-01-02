@@ -43,6 +43,25 @@ function firstName(name: string) {
   return name.split(/\s+/)[0] || name;
 }
 
+function stripMarkdownExcerpt(text: string): string {
+  return text
+    .replace(/```[^\n]*\n?/g, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)?/g, "$1")
+    .replace(/`+([^`]*)`+/g, "$1")
+    .replace(/`/g, "")
+    .replace(/^[ \t]*(?:#{1,6}[ \t]+|(?:>[ \t]?)+|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|\d+\.[ \t]+)/gm, "")
+    .replace(/^[ \t]*(?:---+|\*\*\*+|___+)[ \t]*$/gm, "")
+    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "$1")
+    .replace(/(^|[^\w])__(?=\S)(.+?)(?<=\S)__(?!\w)/g, "$1$2")
+    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, "$1")
+    .replace(/(^|[^\w])\*([^*\n]+)\*(?!\w)/g, "$1$2")
+    .replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, "$1$2")
+    .replace(/\*\*|~~/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function dayKey(iso: string): string {
   const d = new Date(iso);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -605,7 +624,7 @@ export function ProjectActivityDrawer({
           onClick={onClose}
           className="ml-auto rounded-md p-1 text-faint transition-colors hover:bg-elevated hover:text-text"
         >
-          <X size={14} />
+          <X size={14} aria-hidden />
         </button>
       </header>
 
@@ -632,7 +651,7 @@ export function ProjectActivityDrawer({
             ))}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-2">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-2">
             {error && (
               <p role="alert" className="py-2 text-small text-danger">
                 {t(error)}{" "}
@@ -692,7 +711,7 @@ export function ProjectActivityDrawer({
           </div>
         </>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6 pt-2" data-overview-revisions>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-6 pt-2" data-overview-revisions>
           {edits.length === 0 ? (
             <p className="px-1 py-8 text-small text-faint">
               {t("No overview revisions yet. Edits to the project overview will appear here.")}
@@ -704,7 +723,7 @@ export function ProjectActivityDrawer({
                 const diffState = diffs[edit.id];
                 const author = edit.author?.displayName ?? t("Unknown");
                 const summary =
-                  edit.summary ||
+                  (edit.summary ? stripMarkdownExcerpt(edit.summary) : "") ||
                   (edit.added === 0 && edit.removed === 0
                     ? t("Adjusted layout or formatting")
                     : edit.added > 0 && edit.removed === 0
@@ -732,7 +751,7 @@ export function ProjectActivityDrawer({
                             {timeAgo(edit.createdAt, locale)}
                           </span>
                           <span className="ml-auto shrink-0 text-faint">
-                            {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                            {expanded ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
                           </span>
                         </span>
                         <span className="mt-0.5 block truncate text-meta tabular-nums text-muted">{summary}</span>
@@ -741,7 +760,7 @@ export function ProjectActivityDrawer({
 
                     {expanded && (
                       <div className="mt-1.5 px-2 pb-1">
-                        <div className="max-h-[280px] overflow-y-auto rounded-lg bg-surface/60 px-3 py-2 text-small">
+                        <div className="max-h-[280px] overflow-y-auto overscroll-contain rounded-lg bg-surface/60 px-3 py-2 text-small">
                           {diffState === "loading" && (
                             <p className="text-caption text-faint">{t("Loading changes…")}</p>
                           )}
@@ -807,9 +826,11 @@ export function ProjectActivityDrawer({
 }
 
 function QuotePreview({ text }: { text: string }) {
+  const clean = stripMarkdownExcerpt(text);
+  if (!clean) return null;
   return (
     <div className="mt-1 line-clamp-2 border-l-2 border-border pl-2 text-pretty text-meta text-faint">
-      {text}
+      {clean}
     </div>
   );
 }

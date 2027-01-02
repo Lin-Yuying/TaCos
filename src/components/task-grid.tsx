@@ -138,7 +138,7 @@ export function TaskGrid({
         cell: ({ row }) => {
           const id=issueRef(row.original);
           const parts=/^(.*?)(-\d+)$/.exec(id);
-          return <span title={id} className="flex min-w-0 whitespace-nowrap font-mono text-meta tabular-nums text-faint">
+          return <span title={id} translate="no" className="flex min-w-0 whitespace-nowrap font-mono text-meta tabular-nums text-faint">
             {parts ? <><span className="truncate">{parts[1]}</span><span className="shrink-0">{parts[2]}</span></> : <span className="truncate">{id}</span>}
           </span>;
         },
@@ -147,7 +147,7 @@ export function TaskGrid({
         id: "title",
         header: t("Title"),
         ...TASK_GRID_COLUMN_SIZES.title,
-        cell: ({ row }) => <EntityRow kind="task" id={row.original.id} title={row.original.title}><input aria-label={t("Title")} title={row.original.title} key={row.original.title} defaultValue={row.original.title} onClick={e=>e.stopPropagation()} onBlur={e=>{if(e.target.value!==row.original.title)void update(row.original.id,{title:e.target.value});}} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing)e.currentTarget.blur();}} className={`${CELL_INPUT} truncate`}/></EntityRow>,
+        cell: ({ row }) => <div className="min-w-0 flex-1 max-[600px]:[&_.pr-8]:pr-9 max-[600px]:[&_button[aria-haspopup='menu']]:size-8"><EntityRow kind="task" id={row.original.id} title={row.original.title}><input aria-label={t("Title")} title={row.original.title} key={row.original.title} defaultValue={row.original.title} onClick={e=>e.stopPropagation()} onBlur={e=>{if(e.target.value!==row.original.title)void update(row.original.id,{title:e.target.value});}} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing)e.currentTarget.blur();}} className={`${CELL_INPUT} truncate`}/></EntityRow></div>,
       }),
       column.accessor("status", {
         id: "status",
@@ -279,11 +279,20 @@ export function TaskGrid({
             return (
               <div
                 key={row.id}
+                role="button"
+                tabIndex={0}
                 data-task-row={row.original.id}
                 onClick={() => openIssue(row.original.id)}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    openIssue(row.original.id);
+                  }
+                }}
                 style={{ position: "absolute", top: 0, transform: `translateY(${item.start}px)`, height: ROW_HEIGHT }}
                 data-selected={selection?.selected.has(row.original.id) || undefined}
-                className="flex w-full cursor-pointer items-center border-b border-border/60 hover:bg-elevated/60"
+                className="flex w-full cursor-pointer items-center border-b border-border/60 hover:bg-elevated/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
               >
                 {selection?.mode ? (
                   <div className="sticky left-0 z-[3] flex shrink-0 items-center justify-center bg-bg" style={{width:selectionWidth}}>

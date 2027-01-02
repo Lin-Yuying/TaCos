@@ -324,8 +324,16 @@ export function SettingsView({
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState(currentUser.displayName);
   const [nameError, setNameError] = useState<string | null>(null);
+  const [nameSaved, setNameSaved] = useState(false);
   const [email, setEmail] = useState(currentUser.email ?? "");
   const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailSaved, setEmailSaved] = useState(false);
+  const nameSavedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const emailSavedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (nameSavedTimer.current) clearTimeout(nameSavedTimer.current);
+    if (emailSavedTimer.current) clearTimeout(emailSavedTimer.current);
+  }, []);
   const [icon, setIcon] = useState(workspace.icon);
   const [iconError, setIconError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -761,10 +769,14 @@ export function SettingsView({
     }
     setBusy(true);
     setNameError(null);
+    setNameSaved(false);
     const result = await saveDisplayNameAction(name);
     setBusy(false);
     if (result.ok) {
       setDisplayName(name);
+      setNameSaved(true);
+      if (nameSavedTimer.current) clearTimeout(nameSavedTimer.current);
+      nameSavedTimer.current = setTimeout(() => setNameSaved(false), 2500);
       router.refresh();
     } else {
       setNameError(result.error);
@@ -780,10 +792,14 @@ export function SettingsView({
     }
     setBusy(true);
     setEmailError(null);
+    setEmailSaved(false);
     const result = await saveEmailAction(value);
     setBusy(false);
     if (result.ok) {
       setEmail(value);
+      setEmailSaved(true);
+      if (emailSavedTimer.current) clearTimeout(emailSavedTimer.current);
+      emailSavedTimer.current = setTimeout(() => setEmailSaved(false), 2500);
       router.refresh();
     } else {
       setEmailError(result.error);
@@ -877,8 +893,8 @@ export function SettingsView({
     : null;
 
   return (
-    <div ref={root} className={SETTINGS_SCROLL}>
-      <div className={`max-w-[864px] ${SETTINGS_PAGE}`}>
+    <div ref={root} className={`${SETTINGS_SCROLL} overflow-x-hidden max-[760px]:[scrollbar-width:none] max-[760px]:[&::-webkit-scrollbar]:hidden`}>
+      <div className={`max-w-[864px] ${SETTINGS_PAGE} max-[600px]:px-4 max-[600px]:pt-5`}>
         <SettingsPanel id="profile" title={t("Your profile")} description={t("Applies to this account on every device.")}>
         <div>
           <SettingsField label={t("Avatar")} align="start">
@@ -931,35 +947,51 @@ export function SettingsView({
             {avatarError && <div className="mt-1.5 text-small text-danger">{t(avatarError)}</div>}
           </SettingsField>
           <SettingsField label={t("Display name")} htmlFor="settings-display-name">
-            <input
-              id="settings-display-name"
-              value={displayName}
-              maxLength={40}
-              aria-invalid={Boolean(nameError) || undefined}
-              onChange={(e) => { setDisplayName(e.target.value); if (nameError) setNameError(null); }}
-              onBlur={() => void saveDisplayName()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-              className={`${SETTINGS_INPUT} ${nameError ? "border-danger focus:border-danger" : ""}`}
-            />
+            <div className="relative">
+              <input
+                id="settings-display-name"
+                value={displayName}
+                maxLength={40}
+                aria-invalid={Boolean(nameError) || undefined}
+                onChange={(e) => { setDisplayName(e.target.value); if (nameError) setNameError(null); if (nameSaved) setNameSaved(false); }}
+                onBlur={() => void saveDisplayName()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+                className={`${SETTINGS_INPUT} ${nameSaved ? "pr-20" : ""} ${nameError ? "border-danger focus:border-danger" : ""}`}
+              />
+              {nameSaved && (
+                <span role="status" className="pointer-events-none absolute top-1/2 right-2.5 inline-flex -translate-y-1/2 items-center gap-1 text-caption font-medium text-faint">
+                  <Check size={12} aria-hidden className="text-[#4cb782]" />
+                  {t("Saved")}
+                </span>
+              )}
+            </div>
             {nameError && <div role="alert" className="mt-1.5 text-small text-danger">{t(nameError)}</div>}
           </SettingsField>
           <SettingsField label={t("Email")} htmlFor="settings-email">
-            <input
-              id="settings-email"
-              type="email"
-              value={email}
-              maxLength={254}
-              placeholder="you@example.com"
-              aria-invalid={Boolean(emailError) || undefined}
-              onChange={(e) => { setEmail(e.target.value); if (emailError) setEmailError(null); }}
-              onBlur={() => void saveEmail()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-              className={`${SETTINGS_INPUT} text-muted focus:text-text ${emailError ? "border-danger focus:border-danger" : ""}`}
-            />
+            <div className="relative">
+              <input
+                id="settings-email"
+                type="email"
+                value={email}
+                maxLength={254}
+                placeholder="you@example.com"
+                aria-invalid={Boolean(emailError) || undefined}
+                onChange={(e) => { setEmail(e.target.value); if (emailError) setEmailError(null); if (emailSaved) setEmailSaved(false); }}
+                onBlur={() => void saveEmail()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+                className={`${SETTINGS_INPUT} text-muted focus:text-text ${emailSaved ? "pr-20" : ""} ${emailError ? "border-danger focus:border-danger" : ""}`}
+              />
+              {emailSaved && (
+                <span role="status" className="pointer-events-none absolute top-1/2 right-2.5 inline-flex -translate-y-1/2 items-center gap-1 text-caption font-medium text-faint">
+                  <Check size={12} aria-hidden className="text-[#4cb782]" />
+                  {t("Saved")}
+                </span>
+              )}
+            </div>
             {emailError && <div role="alert" className="mt-1.5 text-small text-danger">{t(emailError)}</div>}
           </SettingsField>
         </div>

@@ -860,7 +860,7 @@ export function DocPageView({
           data-reading-sheet="document"
           data-doc-reading-column
           data-comments-open={side === "comments" ? "" : undefined}
-          className="doc-reading group/sheet mx-auto w-full pt-7 max-[600px]:pt-0.5"
+          className="doc-reading group/sheet mx-auto w-full pt-7 max-[600px]:pt-5"
           style={{
             ...READING_PAGE_STYLE,
             "--doc-pad-x": compact ? "clamp(24px, 5cqw, 40px)" : `${READING_PAD}px`,
@@ -905,7 +905,7 @@ export function DocPageView({
             </div>
           )}
           {(uploading > 0 || (canEdit && !cover)) && (
-            <div className={`-mt-6 flex h-6 items-center gap-3 text-small text-faint transition-opacity focus-within:opacity-100 group-hover/sheet:opacity-100 ${uploading > 0 ? "" : "opacity-0"}`}>
+            <div className={`-mt-6 flex h-6 items-center gap-3 text-small text-faint transition-opacity focus-within:opacity-100 group-hover/sheet:opacity-100 max-[600px]:-mt-5 max-[600px]:h-5 ${uploading > 0 ? "" : "opacity-0"}`}>
               {canEdit && !icon && (
                 <button type="button" data-doc-add-icon onClick={() => void pickIcon(ICONS[0])}
                   className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-elevated hover:text-text">
@@ -925,10 +925,11 @@ export function DocPageView({
               {uploading > 0 && <span data-doc-uploading>{t("Uploading…")}</span>}
             </div>
           )}
-          <div data-document-title-row className="flex min-w-0 items-center gap-1.5">
+          <div data-document-title-row className="flex min-w-0 items-start gap-1.5">
             {icon && (canEdit ? (
             <Menu
               width={304}
+              ariaLabel={t("Change icon")}
               triggerClassName="shrink-0 rounded-md p-1 text-display leading-none transition-colors hover:bg-elevated"
               trigger={
                 <span title={t("Change icon")}>
@@ -951,21 +952,33 @@ export function DocPageView({
                 />
               )}
             </Menu>
-            ) : <span className="text-display">{icon}</span>)}
-            <div className={`relative -my-0.5 min-w-0 max-w-full shrink rounded-md font-semibold text-text ${compact ? "text-heading" : "text-display"}`}>
-              <span aria-hidden="true" className="invisible block min-w-0 overflow-hidden whitespace-pre py-0.5">{(title === "Untitled" ? "" : title) || t("Untitled")}</span>
-              <input
+            ) : <span className="shrink-0 text-display leading-none">{icon}</span>)}
+            <div className={`relative -my-0.5 min-w-0 flex-1 rounded-md font-semibold text-text ${compact ? "text-heading" : "text-display"}`}>
+              <span aria-hidden="true" className="invisible block min-w-0 whitespace-pre-wrap break-words py-0.5">{((title === "Untitled" ? "" : title) || t("Untitled")) + "\u200b"}</span>
+              <textarea
+                rows={1}
                 value={title === "Untitled" ? "" : title}
-                onChange={(event) => setTitle(event.target.value)}
+                onChange={(event) => setTitle(event.target.value.replace(/[\r\n]+/g, ""))}
                 onBlur={() => void saveTitle()}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-                  if (event.key === "Enter") event.currentTarget.blur();
-                  if (event.key === "Escape") setTitle(page.title);
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    if (canEditBody && editorRef.current?.isEditable) {
+                      editorRef.current.commands.focus("start");
+                    } else {
+                      event.currentTarget.blur();
+                    }
+                  }
+                  if (event.key === "Escape") {
+                    event.stopPropagation();
+                    setTitle(page.title);
+                  }
                 }}
                 readOnly={!canEdit}
                 aria-label={t("Document title")}
-                className="absolute inset-0 min-w-0 w-full rounded-md bg-transparent py-0.5 font-[inherit] placeholder:text-faint hover:bg-elevated/40 focus:bg-bg focus:outline-none"
+                style={{ fontSize: "inherit" }}
+                className="absolute inset-0 h-full min-h-0 w-full min-w-0 resize-none overflow-hidden whitespace-pre-wrap break-words rounded-md bg-transparent py-0.5 font-[inherit] placeholder:text-faint hover:bg-elevated/40 focus:bg-bg focus:outline-none"
                 placeholder={t("Untitled")}
               />
             </div>
